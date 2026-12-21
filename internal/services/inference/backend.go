@@ -74,6 +74,9 @@ func NewProvider(cfg config.InferenceConfig, server *LlamaCppServer, logger *slo
 	case constants.InferenceProviderOllama:
 		return NewOllamaBackend(cfg.OllamaEndpoint, logger)
 	case constants.InferenceProviderLlamaCpp:
+		if cfg.Engine {
+			return NewEngineBackend(cfg.LlamaCppModelRoot, cfg.LlamaCppTuning, logger)
+		}
 		var opts LlamaCppBackendOptions
 		if cfg.LlamaCppManaged {
 			opts = server.backendOptions()

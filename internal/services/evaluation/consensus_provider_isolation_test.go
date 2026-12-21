@@ -50,6 +50,9 @@ func TestDecisionConsensusProviderIsolation_ComparesLlamaCppEndpoints(t *testing
 	require.ErrorIs(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"), constants.ErrEvaluationConsensusProviderShared)
 	ops[1].RuntimeConfig = &operatorv1.OperatorRuntimeConfig{InferenceOllamaEndpoint: "http://separate-host:11434"}
 	require.NoError(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"), "a llama.cpp consensus provider is isolated from a separate Ollama campaign provider")
+	ops[1].RuntimeConfig = &operatorv1.OperatorRuntimeConfig{InferenceEngine: true, InferenceLlamacppModelRoot: "/models"}
+	require.NoError(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"), "an in-process engine campaign Operator is isolated from a separate consensus Operator")
+	require.ErrorIs(t, ValidateConsensusProviderIsolation(binding, ops, "consensus"), constants.ErrEvaluationConsensusProviderShared, "same Operator still fails closed")
 }
 
 func TestDecisionOnlyOperatorExcludedFromDefaultCampaignSelection(t *testing.T) {

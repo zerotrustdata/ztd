@@ -4438,8 +4438,12 @@ type OperatorRuntimeConfig struct {
 	// Execution boundary profile for data-capable Operators. Unspecified defaults
 	// to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
 	ExecutionProfile OperatorExecutionProfile `protobuf:"varint,30,opt,name=execution_profile,json=executionProfile,proto3,enum=ztd.operator.v1.OperatorExecutionProfile" json:"execution_profile,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The Operator runs ztd's built-in in-process llama.cpp inference engine
+	// (--inference-engine) over inference_llamacpp_model_root, with no external
+	// llama-server process or loopback port.
+	InferenceEngine bool `protobuf:"varint,31,opt,name=inference_engine,json=inferenceEngine,proto3" json:"inference_engine,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *OperatorRuntimeConfig) Reset() {
@@ -4638,6 +4642,13 @@ func (x *OperatorRuntimeConfig) GetExecutionProfile() OperatorExecutionProfile {
 		return x.ExecutionProfile
 	}
 	return OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_UNSPECIFIED
+}
+
+func (x *OperatorRuntimeConfig) GetInferenceEngine() bool {
+	if x != nil {
+		return x.InferenceEngine
+	}
+	return false
 }
 
 // LlamaCppTuning is the typed llama-server tuning a managed router passes to
@@ -15732,7 +15743,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\tR\n" +
 	"operatorId\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\x87\f\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xb2\f\n" +
 	"\x15OperatorRuntimeConfig\x12\x1d\n" +
 	"\n" +
 	"cloud_mode\x18\x01 \x01(\bR\tcloudMode\x12%\n" +
@@ -15758,7 +15769,8 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x1ainference_hosted_providers\x18\x1b \x03(\tR\x18inferenceHostedProviders\x12<\n" +
 	"\x1ainference_llamacpp_managed\x18\x1c \x01(\bR\x18inferenceLlamacppManaged\x12[\n" +
 	"\x19inference_llamacpp_tuning\x18\x1d \x01(\v2\x1f.ztd.operator.v1.LlamaCppTuningR\x17inferenceLlamacppTuning\x12V\n" +
-	"\x11execution_profile\x18\x1e \x01(\x0e2).ztd.operator.v1.OperatorExecutionProfileR\x10executionProfileJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\n" +
+	"\x11execution_profile\x18\x1e \x01(\x0e2).ztd.operator.v1.OperatorExecutionProfileR\x10executionProfile\x12)\n" +
+	"\x10inference_engine\x18\x1f \x01(\bR\x0finferenceEngineJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\n" +
 	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\thttp_portR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"\x9d\x01\n" +
 	"\x0eLlamaCppTuning\x12\x19\n" +
 	"\bctx_size\x18\x01 \x01(\x05R\actxSize\x12\x1d\n" +

@@ -66,8 +66,9 @@ struct ztde_gen {
     common_chat_session    session;
     common_params_sampling sparams;
     common_sampler *       smpl = nullptr;
-    std::string            text;
-    int32_t                max_tokens   = 0;
+    std::string              text;
+    std::vector<std::string> extra_stops;
+    int32_t                  max_tokens   = 0;
     int32_t                n_prompt     = 0;
     int32_t                n_cached     = 0;
     int32_t                n_completion = 0;
@@ -95,6 +96,35 @@ ztde_model * ztde_model_load(const ztde_model_params * p, char ** err) {
     auto mp = llama_model_default_params();
     if (p->n_gpu_layers >= 0) {
         mp.n_gpu_layers = p->n_gpu_layers;
+    }
+    std::vector<ggml_backend_dev_t> selected_devs;
+    if (p->devices != nullptr && p->devices[0] != '\0') {
+        std::string dev_list(p->devices);
+        if (dev_list == "none" || dev_list == "NONE" || dev_list == "None") {
+            mp.n_gpu_layers = 0;
+        } else {
+            size_t start = 0;
+            while (start <= dev_list.size()) {
+                size_t comma = dev_list.find(',', start);
+                std::string name = comma == std::string::npos ? dev_list.substr(start) : dev_list.substr(start, comma - start);
+                if (!name.empty()) {
+                    ggml_backend_dev_t dev = ggml_backend_dev_by_name(name.c_str());
+                    if (dev == nullptr) {
+                        set_err(err, std::string("unknown offload device: ") + name);
+                        return nullptr;
+                    }
+                    selected_devs.push_back(dev);
+                }
+                if (comma == std::string::npos) {
+                    break;
+                }
+                start = comma + 1;
+            }
+            if (!selected_devs.empty()) {
+                selected_devs.push_back(nullptr);
+                mp.devices = selected_devs.data();
+            }
+        }
     }
     llama_model * model = llama_model_load_from_file(p->path, mp);
     if (model == nullptr) {
@@ -194,6 +224,22 @@ ztde_gen * ztde_gen_start(ztde_model * m, const ztde_gen_params * p, char ** err
         inputs.reasoning_format    = COMMON_REASONING_FORMAT_AUTO;
         if (p->enable_thinking >= 0) {
             inputs.enable_thinking = p->enable_thinking != 0;
+        }
+        if (p->json_schema != nullptr && p->json_schema[0] != '\0') {
+            inputs.json_schema = p->json_schema;
+        }
+        if (p->stop_json != nullptr && p->stop_json[0] != '\0') {
+            auto stops = common_json::parse(p->stop_json);
+            if (stops.is_array()) {
+                for (const auto & item : stops) {
+                    if (item.is_string()) {
+                        const std::string s = item.get<std::string>();
+                        if (!s.empty()) {
+                            g->extra_stops.push_back(s);
+                        }
+                    }
+                }
+            }
         }
 
         g->session = common_chat_session(m->tmpls.get(), m->vocab, inputs, {});
@@ -315,6 +361,14 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         g->parse_ms += ms(t);
 
         for (const auto & stop : g->session.additional_stops()) {
+            if (!stop.empty() && g->text.size() >= stop.size() &&
+                g->text.compare(g->text.size() - stop.size(), stop.size(), stop) == 0) {
+                g->done          = true;
+                g->finish_reason = "stop";
+                return 1;
+            }
+        }
+        for (const auto & stop : g->extra_stops) {
             if (!stop.empty() && g->text.size() >= stop.size() &&
                 g->text.compare(g->text.size() - stop.size(), stop.size(), stop) == 0) {
                 g->done          = true;

@@ -40,6 +40,7 @@ const modelHashBufferBytes = 4 << 20
 type Params struct {
 	Path      string
 	Name      string
+	Device    string
 	NCtx      int
 	NBatch    int
 	NThreads  int
@@ -56,6 +57,7 @@ type Model struct {
 	name   string
 	digest string
 	info   string
+	nCtx   int
 	calls  chan func()
 	wg     sync.WaitGroup
 }
@@ -116,12 +118,15 @@ func Load(p Params) (*Model, error) {
 	}
 	cpath := C.CString(p.Path)
 	defer C.free(unsafe.Pointer(cpath))
+	cdev := C.CString(p.Device)
+	defer C.free(unsafe.Pointer(cdev))
 	quiet := C.int32_t(1)
 	if p.Verbose {
 		quiet = 0
 	}
 	cp := C.ztde_model_params{
 		path:         cpath,
+		devices:      cdev,
 		n_ctx:        C.int32_t(p.NCtx),
 		n_batch:      C.int32_t(p.NBatch),
 		n_threads:    C.int32_t(p.NThreads),
@@ -145,6 +150,12 @@ func Load(p Params) (*Model, error) {
 		}
 		model.m = cm
 		model.info = takeStr(C.ztde_model_info(cm))
+		var meta struct {
+			NCtx int `json:"n_ctx"`
+		}
+		if json.Unmarshal([]byte(model.info), &meta) == nil && meta.NCtx > 0 {
+			model.nCtx = meta.NCtx
+		}
 	})
 	if lerr != nil {
 		close(model.calls)
@@ -156,6 +167,9 @@ func Load(p Params) (*Model, error) {
 
 // Info returns the model metadata reported by llama.cpp as JSON.
 func (m *Model) Info() string { return m.info }
+
+// ContextWindow returns the context window (n_ctx) the model was loaded with.
+func (m *Model) ContextWindow() int { return m.nCtx }
 
 // ModelName implements engine.Backend.
 func (m *Model) ModelName() string { return m.name }
@@ -197,10 +211,22 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 		return nil, constants.ErrEngineModelClosed
 	}
 
+	var stopJSON string
+	if len(p.StopSequences) > 0 {
+		encoded, err := json.Marshal(p.StopSequences)
+		if err != nil {
+			<-m.sem
+			return nil, fmt.Errorf("llama: marshal stop sequences: %w", err)
+		}
+		stopJSON = string(encoded)
+	}
+
 	cs := []*C.char{
 		C.CString(string(p.Messages)),
 		C.CString(string(p.Tools)),
 		C.CString(string(p.ToolChoice)),
+		C.CString(stopJSON),
+		C.CString(string(p.JSONSchema)),
 	}
 	defer func() {
 		for _, s := range cs {
@@ -212,6 +238,8 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 		messages_json:       cs[0],
 		tools_json:          cs[1],
 		tool_choice_json:    cs[2],
+		stop_json:           cs[3],
+		json_schema:         cs[4],
 		parallel_tool_calls: boolInt(p.ParallelToolCalls),
 		max_tokens:          C.int32_t(p.MaxTokens),
 		temperature:         -1,

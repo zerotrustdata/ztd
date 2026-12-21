@@ -38,6 +38,12 @@ func ValidateConsensusProviderIsolation(binding *models.ConsensusPolicy, operato
 	if consensus == nil || campaign == nil || campaignOperatorID == binding.InferenceOperatorID {
 		return invalid()
 	}
+	// An Operator running ztd's in-process engine owns its weights inside its
+	// own process with no shared HTTP listener, so two distinct Operators
+	// cannot share an inference server when either runs in-process.
+	if consensus.GetRuntimeConfig().GetInferenceEngine() || campaign.GetRuntimeConfig().GetInferenceEngine() {
+		return nil
+	}
 	var a string
 	var err error
 	if binding.AllowHosted {

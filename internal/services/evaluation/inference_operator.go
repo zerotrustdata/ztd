@@ -193,7 +193,8 @@ func ModelPullProvider(operators []*operatorv1.OperatorDocument, inferenceSessio
 		return selected.Provider, nil
 	case constants.InferenceProviderLlamaCpp:
 		for _, op := range operators {
-			if op.GetOperatorSessionId() == inferenceSessionID && op.GetRuntimeConfig().GetInferenceLlamacppManaged() {
+			rc := op.GetRuntimeConfig()
+			if op.GetOperatorSessionId() == inferenceSessionID && (rc.GetInferenceLlamacppManaged() || rc.GetInferenceEngine()) {
 				return selected.Provider, nil
 			}
 		}

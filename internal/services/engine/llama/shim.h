@@ -19,6 +19,7 @@ typedef struct ztde_gen   ztde_gen;
 
 typedef struct ztde_model_params {
     const char * path;
+    const char * devices;      // comma-separated device names, "none" for CPU, or ""/NULL for default
     int32_t      n_ctx;        // 0 = model default
     int32_t      n_batch;      // 0 = 2048
     int32_t      n_threads;    // 0 = hardware default
@@ -30,6 +31,8 @@ typedef struct ztde_gen_params {
     const char *    messages_json;       // OpenAI chat messages array
     const char *    tools_json;          // OpenAI tools array, already compiled by policy ("" = none)
     const char *    tool_choice_json;    // OpenAI tool_choice as JSON ("\"auto\"", {...})
+    const char *    stop_json;           // JSON string array of extra stop sequences ("" = none)
+    const char *    json_schema;         // optional JSON Schema for structured output ("" = none)
     int32_t         parallel_tool_calls;
     int32_t         max_tokens;          // <= 0 = until EOG or context end
     float           temperature;         // < 0 = default

@@ -303,6 +303,9 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.InferenceLlamaCppManaged {
 		args = append(args, "--inference-llamacpp-managed")
 	}
+	if opts.InferenceEngine {
+		args = append(args, "--inference-engine")
+	}
 	if opts.InferenceLlamaCppServerBin != "" {
 		args = append(args, "--inference-llamacpp-server-bin", opts.InferenceLlamaCppServerBin)
 	}

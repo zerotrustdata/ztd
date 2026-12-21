@@ -50,6 +50,10 @@ func TestModelPullProvider_ServesOllamaAndManagedLlamaCpp(t *testing.T) {
 	provider, err = ModelPullProvider(modelPullOperator(&operatorv1.OperatorRuntimeConfig{InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppManaged: true}), "sess-inf-1")
 	require.NoError(t, err)
 	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
+
+	provider, err = ModelPullProvider(modelPullOperator(&operatorv1.OperatorRuntimeConfig{InferenceEngine: true, InferenceLlamacppModelRoot: "/models"}), "sess-inf-1")
+	require.NoError(t, err)
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
 }
 
 func TestModelPullProvider_RejectsUnmanagedLlamaCpp(t *testing.T) {

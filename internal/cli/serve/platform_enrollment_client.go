@@ -447,6 +447,7 @@ func operatorRuntimeConfig(cfg *config.Config) (json.RawMessage, error) {
 		InferenceLlamacppEndpoint:            cfg.Inference.LlamaCppEndpoint,
 		InferenceLlamacppModelRoot:           cfg.Inference.LlamaCppModelRoot,
 		InferenceLlamacppManaged:             cfg.Inference.LlamaCppManaged,
+		InferenceEngine:                      cfg.Inference.Engine,
 		InferenceLlamacppTuning:              models.LlamaCppTuningToProto(cfg.Inference.LlamaCppTuning),
 		InferenceKeepAlive:                   cfg.Inference.KeepAlive,
 		InferenceAllowHostedDecision:         cfg.Inference.AllowHostedDecision,

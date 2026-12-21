@@ -1,0 +1,467 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package inference
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zerotrustdata/ztd/internal/config"
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest"
+	"github.com/zerotrustdata/ztd/internal/testutil"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+)
+
+type fakeEngineStep struct {
+	piece     string
+	done      bool
+	err       error
+	reasoning string
+	content   string
+}
+
+type fakeEngineStream struct {
+	steps    []fakeEngineStep
+	idx      int
+	finalMsg engine.Message
+	stats    engine.Stats
+	closed   bool
+}
+
+func (s *fakeEngineStream) Step(ctx context.Context) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", true, err
+	}
+	if s.idx >= len(s.steps) {
+		return "", true, nil
+	}
+	step := s.steps[s.idx]
+	s.idx++
+	return step.piece, step.done, step.err
+}
+
+func (s *fakeEngineStream) Message(final bool) (engine.Message, error) {
+	if final {
+		return s.finalMsg, nil
+	}
+	cur := s.idx - 1
+	if cur < 0 {
+		cur = 0
+	}
+	if cur >= len(s.steps) {
+		cur = len(s.steps) - 1
+	}
+	step := s.steps[cur]
+	c := step.content
+	return engine.Message{
+		Role:             "assistant",
+		ReasoningContent: step.reasoning,
+		Content:          &c,
+	}, nil
+}
+
+func (s *fakeEngineStream) Stats() engine.Stats { return s.stats }
+func (s *fakeEngineStream) Grammar() string     { return "" }
+func (s *fakeEngineStream) Close()              { s.closed = true }
+
+type fakeEngineModel struct {
+	mu       sync.Mutex
+	name     string
+	digest   string
+	nCtx     int
+	closed   bool
+	startErr error
+	lastGen  engine.GenParams
+	makeStm  func(p engine.GenParams) engine.Stream
+}
+
+func (m *fakeEngineModel) ModelName() string   { return m.name }
+func (m *fakeEngineModel) ModelDigest() string { return m.digest }
+func (m *fakeEngineModel) ContextWindow() int  { return m.nCtx }
+func (m *fakeEngineModel) Close() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+}
+
+func (m *fakeEngineModel) isClosed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.closed
+}
+
+func (m *fakeEngineModel) Start(_ context.Context, p engine.GenParams) (engine.Stream, error) {
+	m.mu.Lock()
+	m.lastGen = p
+	err := m.startErr
+	fn := m.makeStm
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return fn(p), nil
+}
+
+func writeEngineTestGGUF(t *testing.T, root, name, arch string) string {
+	t.Helper()
+	body := inferencetest.GGUF(arch)
+	fullPath := filepath.Join(root, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
+	require.NoError(t, os.WriteFile(fullPath, body, 0o600))
+	return models.SHA256Hex(body)
+}
+
+func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
+
+	var loads int
+	var gotParams engineLoadParams
+	model := &fakeEngineModel{
+		name:   "gemma4-e4b",
+		digest: digest,
+		nCtx:   16384,
+		makeStm: func(engine.GenParams) engine.Stream {
+			answer := "checking file"
+			return &fakeEngineStream{
+				steps: []fakeEngineStep{
+					{piece: "plan", reasoning: "plan"},
+					{piece: " step", reasoning: "plan step"},
+					{piece: "checking", reasoning: "plan step", content: "checking"},
+					{piece: " file", reasoning: "plan step", content: "checking file", done: true},
+				},
+				finalMsg: engine.Message{
+					Role:             "assistant",
+					ReasoningContent: "plan step",
+					Content:          &answer,
+					ToolCalls: []engine.ToolCall{{
+						Index: 0,
+						ID:    "call_1",
+						Type:  "function",
+						Function: engine.FunctionCall{
+							Name:      "read_file",
+							Arguments: `{"b":2,"a":1}`,
+						},
+					}},
+				},
+				stats: engine.Stats{
+					PromptTokens:     42,
+					CachedTokens:     10,
+					CompletionTokens: 12,
+					PrefillMS:        15.5,
+					SampleMS:         2.0,
+					DecodeMS:         18.0,
+					ParseMS:          1.0,
+					FinishReason:     "tool_calls",
+				},
+			}
+		},
+	}
+
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			loads++
+			gotParams = p
+			return model, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := context.Background()
+	req := models.GenerateRequest{
+		Model:       "gemma4-e4b",
+		ModelDigest: digest,
+		Messages: []*operatorv1.InferenceMessage{{
+			Role:    operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+			Content: "inspect config",
+		}},
+		Tools: []*operatorv1.InferenceToolDeclaration{{
+			Name:           "read_file",
+			Description:    "read a file",
+			ParametersJson: `{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}}}`,
+		}},
+		Thinking: &operatorv1.InferenceThinkingControl{
+			Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true},
+		},
+		StopSequences: []string{"</done>"},
+		Temperature:   0.2,
+	}
+
+	resp, err := backend.Generate(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, 1, loads)
+	assert.Equal(t, 16384, gotParams.NCtx)
+	assert.Equal(t, -1, gotParams.GPULayers)
+	assert.Equal(t, "CUDA0", gotParams.Device)
+	assert.Equal(t, "stop", resp.FinishReason)
+	assert.Equal(t, int32(42), resp.PromptTokens)
+	assert.Equal(t, int32(12), resp.CompletionTokens)
+	assert.Equal(t, int32(54), resp.TotalTokens)
+	assert.True(t, resp.UsageReported)
+	require.NotNil(t, resp.CacheTokens)
+	assert.Equal(t, int32(10), *resp.CacheTokens)
+	require.NotNil(t, resp.ThinkingTokens)
+	assert.Equal(t, int32(2), *resp.ThinkingTokens)
+	assert.Equal(t, int32(16384), resp.ContextWindow)
+	assert.Equal(t, digest, resp.ServedModelDigest)
+	assert.True(t, models.IsSHA256Hex(resp.NormalizedRequestHash))
+	assert.True(t, models.IsSHA256Hex(resp.OutputHash))
+	assert.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp.TimingSource)
+	require.NotNil(t, resp.PromptEvalDurationNS)
+	require.NotNil(t, resp.GenerationDurationNS)
+	require.NotNil(t, resp.LoadDurationNS)
+	assert.GreaterOrEqual(t, *resp.LoadDurationNS, int64(0))
+	require.NotNil(t, model.lastGen.EnableThinking)
+	assert.True(t, *model.lastGen.EnableThinking)
+	assert.Equal(t, []string{"</done>"}, model.lastGen.StopSequences)
+
+	// Verify tool call arguments were canonicalized.
+	var sawTool *operatorv1.InferenceToolCall
+	for _, part := range resp.Parts {
+		if tc := part.GetToolCall(); tc != nil {
+			sawTool = tc
+		}
+	}
+	require.NotNil(t, sawTool)
+	assert.Equal(t, "call_1", sawTool.GetCallId())
+	assert.Equal(t, "read_file", sawTool.GetName())
+	assert.Equal(t, `{"a":1,"b":2}`, sawTool.GetArgumentsJson())
+
+	// Second call reuses the warm resident model without reloading.
+	resp2, err := backend.Generate(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, 1, loads)
+	require.NotNil(t, resp2.LoadDurationNS)
+	assert.Equal(t, int64(0), *resp2.LoadDurationNS)
+}
+
+func TestEngineBackend_ModelsMaxEvictsAndReleaseUnloads(t *testing.T) {
+	root := testutil.TempDir(t)
+	d1 := writeEngineTestGGUF(t, root, "model-a.gguf", "gemma4")
+	d2 := writeEngineTestGGUF(t, root, "model-b.gguf", "gemma4")
+
+	modelsByID := map[string]*fakeEngineModel{}
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{ModelsMax: 1},
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			answer := "ok"
+			m := &fakeEngineModel{
+				name:   p.Name,
+				digest: map[string]string{"model-a": d1, "model-b": d2}[p.Name],
+				nCtx:   8192,
+				makeStm: func(engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: "ok", content: "ok", done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &answer},
+						stats:    engine.Stats{PromptTokens: 4, CompletionTokens: 1, FinishReason: "stop"},
+					}
+				},
+			}
+			modelsByID[p.Name] = m
+			return m, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := context.Background()
+	msg := []*operatorv1.InferenceMessage{{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Content: "hi"}}
+
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-a", Messages: msg})
+	require.NoError(t, err)
+	res, err := backend.ReadResidency(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"model-a"}, res.Names())
+	assert.False(t, modelsByID["model-a"].isClosed())
+
+	// Loading model-b with ModelsMax=1 evicts and closes model-a first.
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-b", Messages: msg})
+	require.NoError(t, err)
+	assert.True(t, modelsByID["model-a"].isClosed(), "evicted model must be closed")
+	assert.False(t, modelsByID["model-b"].isClosed())
+	res, err = backend.ReadResidency(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"model-b"}, res.Names())
+
+	// ReleaseModels unloads model-b and rejects unknown model tags.
+	require.ErrorIs(t, backend.ReleaseModels(ctx, []string{"nonexistent"}), constants.ErrInferenceModelNotFound)
+	require.NoError(t, backend.ReleaseModels(ctx, []string{"model-b"}))
+	assert.True(t, modelsByID["model-b"].isClosed())
+	res, err = backend.ReadResidency(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, res.Names())
+}
+
+func TestEngineBackend_KeepAliveZeroUnloadsAfterGeneration(t *testing.T) {
+	root := testutil.TempDir(t)
+	writeEngineTestGGUF(t, root, "model-a.gguf", "gemma4")
+
+	var loaded *fakeEngineModel
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{},
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			answer := "done"
+			loaded = &fakeEngineModel{
+				name: p.Name,
+				nCtx: 4096,
+				makeStm: func(engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: "done", content: "done", done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &answer},
+						stats:    engine.Stats{PromptTokens: 2, CompletionTokens: 1, FinishReason: "stop"},
+					}
+				},
+			}
+			return loaded, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := context.Background()
+	_, err = backend.Generate(ctx, models.GenerateRequest{
+		Model:     "model-a",
+		KeepAlive: constants.InferenceUnloadKeepAlive,
+		Messages:  []*operatorv1.InferenceMessage{{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Content: "hi"}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, loaded)
+	assert.True(t, loaded.isClosed())
+	res, err := backend.ReadResidency(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, res.Names())
+}
+
+func TestEngineBackend_GenerateRepetitionAndContextOverflow(t *testing.T) {
+	root := testutil.TempDir(t)
+	writeEngineTestGGUF(t, root, "loop.gguf", "gemma4")
+
+	// Build a repeating token stream exceeding the short-loop detection span.
+	chunk := "repeat-me "
+	steps := make([]fakeEngineStep, 0, 80)
+	var acc strings.Builder
+	for range 80 {
+		acc.WriteString(chunk)
+		steps = append(steps, fakeEngineStep{piece: chunk, content: acc.String()})
+	}
+
+	model := &fakeEngineModel{
+		name: "loop",
+		nCtx: 4096,
+		makeStm: func(engine.GenParams) engine.Stream {
+			return &fakeEngineStream{
+				steps: steps,
+				stats: engine.Stats{PromptTokens: 10, CompletionTokens: 70},
+			}
+		},
+	}
+
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{},
+		testutil.NewTestLogger(),
+		func(context.Context, engineLoadParams) (engineModel, error) { return model, nil },
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := context.Background()
+	msg := []*operatorv1.InferenceMessage{{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Content: "go"}}
+
+	resp, err := backend.Generate(ctx, models.GenerateRequest{Model: "loop", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, constants.InferenceFinishReasonRepetition, resp.FinishReason)
+
+	// Start error reporting context overflow maps to ErrInferenceContextOverflow.
+	model.startErr = json.Unmarshal([]byte("bad"), &struct{}{}) // unused placeholder replaced below
+	model.startErr = constants.ErrEngineBackendFailed
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "loop", Messages: msg})
+	require.ErrorIs(t, err, constants.ErrInferenceGenerateFailed)
+
+	// ContextLimit exceeded maps to ErrInferenceContextOverflow.
+	model.startErr = nil
+	answer := "ok"
+	model.makeStm = func(engine.GenParams) engine.Stream {
+		return &fakeEngineStream{
+			steps:    []fakeEngineStep{{piece: "ok", content: "ok", done: true}},
+			finalMsg: engine.Message{Role: "assistant", Content: &answer},
+			stats:    engine.Stats{PromptTokens: 100, CompletionTokens: 20, FinishReason: "stop"},
+		}
+	}
+	limit := int32(64)
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "loop", Messages: msg, ContextLimit: &limit})
+	require.ErrorIs(t, err, constants.ErrInferenceContextOverflow)
+}
+
+func TestEngineBackend_StatusInventoryAndUnsupportedOps(t *testing.T) {
+	root := testutil.TempDir(t)
+	d1 := writeEngineTestGGUF(t, root, "alpha.gguf", "gemma4")
+	d2 := writeEngineTestGGUF(t, root, filepath.Join("beta", "model.gguf"), "qwen3")
+
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{},
+		testutil.NewTestLogger(),
+		func(context.Context, engineLoadParams) (engineModel, error) {
+			return &fakeEngineModel{nCtx: 4096}, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := context.Background()
+	status, err := backend.Status(ctx)
+	require.NoError(t, err)
+	assert.True(t, status.Available)
+	assert.Equal(t, []string{"alpha", "beta"}, status.Models)
+
+	entries, err := backend.ListProviderModelInventory(ctx)
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, entries[0].ProviderClass)
+	assert.Equal(t, "alpha", entries[0].ServedModelTag)
+	assert.Equal(t, d1, entries[0].ModelDigest)
+	assert.Equal(t, "gemma4", entries[0].ModelFamily)
+	assert.Equal(t, "beta", entries[1].ServedModelTag)
+	assert.Equal(t, d2, entries[1].ModelDigest)
+	assert.Equal(t, "qwen3", entries[1].ModelFamily)
+
+	require.ErrorIs(t, backend.PullModel(ctx, "alpha"), constants.ErrInferenceProviderOllamaRequired)
+	require.ErrorIs(t, backend.CopyModel(ctx, "alpha", "gamma"), constants.ErrInferenceProviderOllamaRequired)
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "alpha"})
+	require.ErrorIs(t, err, constants.ErrInferenceDecisionUnsupported)
+}
+
+func TestEngineBackend_ConstructorValidation(t *testing.T) {
+	logger := testutil.NewTestLogger()
+	loader := func(context.Context, engineLoadParams) (engineModel, error) { return &fakeEngineModel{nCtx: 4096}, nil }
+
+	_, err := newEngineBackendWithLoader("", config.LlamaCppTuning{}, logger, loader)
+	require.ErrorIs(t, err, constants.ErrInferenceLlamaCppModelRootRequired)
+
+	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{}, nil, loader)
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+
+	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{Parallel: 2}, logger, loader)
+	require.ErrorIs(t, err, constants.ErrInferenceLlamaCppTuningInvalid)
+}

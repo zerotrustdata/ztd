@@ -423,6 +423,16 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 			},
 		},
 		{
+			Id: "op-engine", OperatorType: string(constants.OperatorTypeRemote), Status: string(constants.OperatorStatusActive), CurrentHostname: "beepboop",
+			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+				Capabilities:               []string{string(constants.OperatorCapabilityInference)},
+				InferenceEngine:            true,
+				InferenceLlamacppModelRoot: `D:\AI\llamacpp-models`,
+				InferenceLlamacppTuning:    &operatorv1.LlamaCppTuning{CtxSize: 65536, GpuLayers: "all", ModelsMax: 1},
+				InferenceKeepAlive:         "-1", LocalDir: `D:\ztd`,
+			},
+		},
+		{
 			Id: string(constants.DocIDEmbeddedOperator), OperatorType: string(constants.OperatorTypeEmbedded), Status: string(constants.OperatorStatusActive),
 			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 				Capabilities:             []string{string(constants.OperatorCapabilityInference)},
@@ -446,6 +456,14 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 		{"inference", "--inference-llamacpp-parallel", "1"},
 		{"inference", "--inference-keep-alive", "-1"},
 	}, flagRowsFor(out, "op-managed"))
+	require.Equal(t, [][]string{
+		{"inference", "--inference-engine", "true"},
+		{"inference", "--inference-llamacpp-model-root", `D:\AI\llamacpp-models`},
+		{"inference", "--inference-llamacpp-ctx-size", "65536"},
+		{"inference", "--inference-llamacpp-gpu-layers", "all"},
+		{"inference", "--inference-llamacpp-models-max", "1"},
+		{"inference", "--inference-keep-alive", "-1"},
+	}, flagRowsFor(out, "op-engine"))
 	require.Equal(t, [][]string{
 		{"inference", "--inference-llamacpp-managed", "true"},
 		{"inference", "--inference-llamacpp-model-root", "/srv/gguf"},

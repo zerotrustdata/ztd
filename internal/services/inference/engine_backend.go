@@ -1,0 +1,964 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package inference
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/zerotrustdata/ztd/internal/config"
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/llamacpp"
+	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
+	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+)
+
+const engineBackendComponent = "engine_backend"
+
+// engineModel is the in-process model contract consumed by EngineBackend.
+// *llama.Model implements it when built with -tags llamaengine; unit tests
+// inject a lightweight fake implementation.
+type engineModel interface {
+	engine.Backend
+	ContextWindow() int
+	Close()
+}
+
+// engineLoadParams configures one in-process GGUF model load.
+type engineLoadParams struct {
+	Path      string
+	Name      string
+	Device    string
+	NCtx      int
+	NBatch    int
+	NThreads  int
+	GPULayers int
+	Verbose   bool
+}
+
+type engineModelLoader func(ctx context.Context, p engineLoadParams) (engineModel, error)
+
+type engineResident struct {
+	id        string
+	digest    string
+	ctxWindow int
+	model     engineModel
+	active    sync.WaitGroup
+}
+
+// EngineBackend implements Provider directly in-process using the statically
+// linked llama.cpp engine (internal/services/engine/llama), requiring no
+// external llama-server process or loopback port. Models are discovered from
+// modelRoot using the same llama.cpp --models-dir layout and SHA-256 digest
+// rules as LlamaCppBackend, and served under constants.InferenceProviderLlamaCpp.
+type EngineBackend struct {
+	modelRoot string
+	tuning    config.LlamaCppTuning
+	modelsMax int
+	logger    *slog.Logger
+	digester  *llamaCppModelDigester
+	loader    engineModelLoader
+
+	// loadSlot serializes model load, eviction, and unload transitions.
+	loadSlot chan struct{}
+	mu       sync.Mutex
+	closed   bool
+	resident map[string]*engineResident
+	lru      []string
+}
+
+// NewEngineBackend constructs an in-process native llama.cpp inference
+// provider over modelRoot. It fails closed when the binary was built without
+// the native engine (-tags llamaengine).
+func NewEngineBackend(modelRoot string, tuning config.LlamaCppTuning, logger *slog.Logger) (*EngineBackend, error) {
+	if !engineBuilt {
+		return nil, fmt.Errorf("engine_backend: %w", constants.ErrInferenceEngineNotBuilt)
+	}
+	return newEngineBackendWithLoader(modelRoot, tuning, logger, defaultEngineModelLoader)
+}
+
+func newEngineBackendWithLoader(modelRoot string, tuning config.LlamaCppTuning, logger *slog.Logger, loader engineModelLoader) (*EngineBackend, error) {
+	if strings.TrimSpace(modelRoot) == "" {
+		return nil, fmt.Errorf("engine_backend: %w", constants.ErrInferenceLlamaCppModelRootRequired)
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("engine_backend: logger: %w", constants.ErrMissingRequiredField)
+	}
+	if loader == nil {
+		return nil, fmt.Errorf("engine_backend: loader: %w", constants.ErrMissingRequiredField)
+	}
+	if err := tuning.Validate(); err != nil {
+		return nil, fmt.Errorf("engine_backend: %w", err)
+	}
+	if tuning.Parallel > 1 {
+		return nil, fmt.Errorf("engine_backend: --inference-llamacpp-parallel %d (native engine supports 1 slot per model): %w", tuning.Parallel, constants.ErrInferenceLlamaCppTuningInvalid)
+	}
+	modelsMax := tuning.ModelsMax
+	if modelsMax <= 0 {
+		modelsMax = 1
+	}
+	return &EngineBackend{
+		modelRoot: modelRoot,
+		tuning:    tuning,
+		modelsMax: modelsMax,
+		logger:    logger,
+		digester:  newLlamaCppModelDigester(modelRoot, logger),
+		loader:    loader,
+		loadSlot:  make(chan struct{}, 1),
+		resident:  make(map[string]*engineResident),
+	}, nil
+}
+
+// engineNormalizedRequest is the deterministic JSON payload hashed for
+// NormalizedRequestHash on in-process generations.
+type engineNormalizedRequest struct {
+	Model             string                `json:"model"`
+	Messages          []llamaCppChatMessage `json:"messages"`
+	Tools             []ollamaTool          `json:"tools,omitempty"`
+	ToolChoice        string                `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool                 `json:"parallel_tool_calls,omitempty"`
+	Temperature       float32               `json:"temperature"`
+	MaxTokens         int32                 `json:"max_tokens,omitempty"`
+	TopP              *float32              `json:"top_p,omitempty"`
+	TopK              *int32                `json:"top_k,omitempty"`
+	Seed              *int32                `json:"seed,omitempty"`
+	Stop              []string              `json:"stop,omitempty"`
+	EnableThinking    *bool                 `json:"enable_thinking,omitempty"`
+	JSONSchema        json.RawMessage       `json:"json_schema,omitempty"`
+}
+
+// engineRawCapture is the canonical provider artifact digested into the
+// attempt store for each completed in-process generation.
+type engineRawCapture struct {
+	Model   string         `json:"model"`
+	Message engine.Message `json:"message"`
+	Stats   engine.Stats   `json:"stats"`
+}
+
+// Generate runs a chat completion directly in-process via llama.cpp and
+// returns the generated parts, usage metadata, timings, and finish reason.
+func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest) (*models.GenerateResponse, error) {
+	if req.Model == "" {
+		return nil, fmt.Errorf("engine_backend: generate: %w", constants.ErrInferenceModelRefInvalid)
+	}
+	unload, err := llamaCppUnloadAfterRequest(req.KeepAlive)
+	if err != nil {
+		return nil, err
+	}
+	if req.ModelDigest != "" {
+		if err := b.verifyModelDigest(ctx, req.Model, req.ModelDigest); err != nil {
+			return nil, err
+		}
+	}
+
+	normReq, genParams, err := engineGenParamsFor(req)
+	if err != nil {
+		return nil, err
+	}
+
+	var stream *streamSegmenter
+	if req.Stream {
+		if reporter := ProgressReporterFromContext(ctx); reporter != nil {
+			stream, err = newStreamSegmenter(req.Scrubber, reporter, req.ProviderAttemptID)
+			if err != nil {
+				return nil, fmt.Errorf("engine_backend: generate: %w", err)
+			}
+		}
+	}
+
+	resident, loaded, releaseLease, err := b.acquireModel(ctx, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		releaseLease()
+		if unload {
+			b.unloadAfterRequest(ctx, req.Model)
+		}
+	}()
+
+	maxTokens := outputTokenLimit(req.MaxTokens, loaded)
+	normReq.MaxTokens = maxTokens
+	genParams.MaxTokens = int(maxTokens)
+
+	body, err := json.Marshal(normReq)
+	if err != nil {
+		return nil, fmt.Errorf("engine_backend: marshal request: %w", err)
+	}
+	normalizedRequestHash := models.SHA256Hex(body)
+
+	requestStartedAt := time.Now()
+	genStream, err := resident.model.Start(ctx, genParams)
+	if err != nil {
+		return nil, b.classifyStartError(ctx, err)
+	}
+	defer genStream.Close()
+
+	allowParallelToolCalls := req.ParallelToolCalls == nil || *req.ParallelToolCalls
+	outcome, err := b.runGenerationLoop(ctx, genStream, requestStartedAt, req.Model, allowParallelToolCalls, req.ProviderAttemptID, stream)
+	if err != nil {
+		return nil, err
+	}
+
+	if store := attemptStoreFromContext(ctx); store != nil {
+		rawBytes, marshalErr := json.Marshal(engineRawCapture{
+			Model:   req.Model,
+			Message: outcome.finalMessage,
+			Stats:   outcome.stats,
+		})
+		if marshalErr != nil {
+			return nil, fmt.Errorf("engine_backend: marshal raw response: %w", marshalErr)
+		}
+		if err := store.RecordRawResponse(context.WithoutCancel(ctx), req.ProviderAttemptID, rawBytes); err != nil {
+			return nil, fmt.Errorf("engine_backend: record raw response digest: %w", err)
+		}
+	}
+
+	finishReason := outcome.finishReason
+	if finishReason == "tool_calls" {
+		finishReason = "stop"
+	}
+	if finishReason == "" {
+		finishReason = "stop"
+	}
+
+	stoppedRepeating := finishReason == constants.InferenceFinishReasonRepetition
+	promptTokens := int32(outcome.stats.PromptTokens)
+	completionTokens := int32(outcome.stats.CompletionTokens)
+	usageReported := outcome.stats.PromptTokens > 0 || outcome.stats.CompletionTokens > 0
+	if int64(promptTokens)+int64(completionTokens) > math.MaxInt32 {
+		return nil, fmt.Errorf("engine_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
+	}
+	var cacheTokens *int32
+	if outcome.stats.CachedTokens >= 0 && usageReported {
+		cached := int32(outcome.stats.CachedTokens)
+		cacheTokens = &cached
+	}
+	var thinkingTokens *int32
+	if usageReported {
+		t := outcome.thinkingTokens
+		if t > completionTokens {
+			t = completionTokens
+		}
+		thinkingTokens = &t
+	}
+
+	if req.ContextLimit != nil && !stoppedRepeating {
+		if !usageReported {
+			return nil, fmt.Errorf("engine_backend: generate: context limit requires token usage: %w", constants.ErrInferenceProviderResponseInvalid)
+		}
+		if promptTokens >= *req.ContextLimit || int64(promptTokens)+int64(completionTokens) > int64(*req.ContextLimit) {
+			return nil, fmt.Errorf("engine_backend: generate: %w: prompt_tokens=%d completion_tokens=%d context_limit=%d", constants.ErrInferenceContextOverflow, promptTokens, completionTokens, *req.ContextLimit)
+		}
+	}
+
+	promptEvalDuration, generationDuration := engineDurations(outcome.stats)
+	timingSource := operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_UNSPECIFIED
+	if promptEvalDuration != nil || generationDuration != nil || outcome.timeToFirstToken != nil {
+		timingSource = operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER
+	}
+
+	outputHash, err := models.ComputeInferenceOutputHash(outcome.parts, finishReason)
+	if err != nil {
+		return nil, fmt.Errorf("engine_backend: generate: %w", err)
+	}
+
+	servedModelDigest := ""
+	if req.ModelDigest != "" {
+		if err := b.verifyModelDigest(ctx, req.Model, req.ModelDigest); err != nil {
+			return nil, err
+		}
+		servedModelDigest = req.ModelDigest
+	}
+
+	return &models.GenerateResponse{
+		Parts:                 outcome.parts,
+		PromptTokens:          promptTokens,
+		CompletionTokens:      completionTokens,
+		TotalTokens:           promptTokens + completionTokens,
+		UsageReported:         usageReported,
+		CacheTokens:           cacheTokens,
+		ThinkingTokens:        thinkingTokens,
+		LoadDurationNS:        loaded.LoadDurationNS,
+		PromptEvalDurationNS:  promptEvalDuration,
+		GenerationDurationNS:  generationDuration,
+		TimeToFirstTokenNS:    outcome.timeToFirstToken,
+		TimingSource:          timingSource,
+		FinishReason:          finishReason,
+		ContextWindow:         loaded.ContextWindow,
+		Model:                 req.Model,
+		ServedModelDigest:     servedModelDigest,
+		NormalizedRequestHash: normalizedRequestHash,
+		OutputHash:            outputHash,
+	}, nil
+}
+
+type engineGenerationOutcome struct {
+	parts            []*operatorv1.InferenceResponsePart
+	finalMessage     engine.Message
+	stats            engine.Stats
+	finishReason     string
+	thinkingTokens   int32
+	timeToFirstToken *int64
+}
+
+func (b *EngineBackend) runGenerationLoop(
+	ctx context.Context,
+	genStream engine.Stream,
+	requestStartedAt time.Time,
+	requestedModel string,
+	allowParallelToolCalls bool,
+	providerAttemptID string,
+	stream *streamSegmenter,
+) (engineGenerationOutcome, error) {
+	parts := make([]*operatorv1.InferenceResponsePart, 0)
+	repetition := newRepetitionDetector()
+	var timeToFirstToken *int64
+	var sentReasoning int
+	var sentContent int
+	var thinkingTokens int32
+
+	deliver := func(eventParts []*operatorv1.InferenceResponsePart) error {
+		if len(eventParts) == 0 {
+			return nil
+		}
+		if stream != nil {
+			released, err := stream.accept(ctx, eventParts)
+			if err != nil {
+				return fmt.Errorf("engine_backend: generate: stream segments: %w", err)
+			}
+			eventParts = released
+			if err := stream.publish(released, requestedModel, timeToFirstToken); err != nil {
+				b.logger.Warn("Inference progress delivery failed", "provider_attempt_id", providerAttemptID, "error", err)
+			}
+		}
+		parts = append(parts, eventParts...)
+		return nil
+	}
+
+	finishStream := func() {
+		if stream == nil {
+			return
+		}
+		tail := stream.finish(ctx)
+		if err := stream.publish(tail, requestedModel, timeToFirstToken); err != nil {
+			b.logger.Warn("Inference progress delivery failed", "provider_attempt_id", providerAttemptID, "error", err)
+		}
+		parts = append(parts, tail...)
+	}
+
+	for {
+		piece, done, err := genStream.Step(ctx)
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return engineGenerationOutcome{}, transportError(ctx, engineBackendComponent, "generate", err)
+			}
+			return engineGenerationOutcome{}, fmt.Errorf("engine_backend: generate: %w: %w", constants.ErrInferenceGenerateFailed, err)
+		}
+
+		if piece != "" {
+			msg, parseErr := genStream.Message(false)
+			if parseErr != nil {
+				return engineGenerationOutcome{}, fmt.Errorf("engine_backend: generate: %w: %w", constants.ErrInferenceProviderStreamError, parseErr)
+			}
+			var eventParts []*operatorv1.InferenceResponsePart
+			grewReasoning := false
+			grewAnswer := len(msg.ToolCalls) > 0
+			if len(msg.ReasoningContent) > sentReasoning {
+				delta := msg.ReasoningContent[sentReasoning:]
+				sentReasoning = len(msg.ReasoningContent)
+				grewReasoning = true
+				eventParts = append(eventParts, &operatorv1.InferenceResponsePart{
+					Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: delta},
+				})
+			}
+			if msg.Content != nil && len(*msg.Content) > sentContent {
+				delta := (*msg.Content)[sentContent:]
+				sentContent = len(*msg.Content)
+				grewAnswer = true
+				eventParts = append(eventParts, &operatorv1.InferenceResponsePart{
+					Part: &operatorv1.InferenceResponsePart_Text{Text: delta},
+				})
+			}
+			if grewReasoning && !grewAnswer {
+				thinkingTokens++
+			}
+			if len(eventParts) > 0 && timeToFirstToken == nil {
+				ttft := time.Since(requestStartedAt).Nanoseconds()
+				timeToFirstToken = &ttft
+			}
+			if err := deliver(eventParts); err != nil {
+				return engineGenerationOutcome{}, err
+			}
+			if !done && repetition.observe(eventParts) {
+				finishStream()
+				return engineGenerationOutcome{
+					parts:            parts,
+					stats:            genStream.Stats(),
+					finishReason:     constants.InferenceFinishReasonRepetition,
+					thinkingTokens:   thinkingTokens,
+					timeToFirstToken: timeToFirstToken,
+				}, nil
+			}
+		}
+
+		if done {
+			break
+		}
+	}
+
+	finalMsg, err := genStream.Message(true)
+	if err != nil {
+		return engineGenerationOutcome{}, fmt.Errorf("engine_backend: generate: %w: %w", constants.ErrInferenceProviderStreamError, err)
+	}
+	stats := genStream.Stats()
+
+	var finalParts []*operatorv1.InferenceResponsePart
+	if len(finalMsg.ReasoningContent) > sentReasoning {
+		delta := finalMsg.ReasoningContent[sentReasoning:]
+		finalParts = append(finalParts, &operatorv1.InferenceResponsePart{
+			Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: delta},
+		})
+	}
+	if finalMsg.Content != nil && len(*finalMsg.Content) > sentContent {
+		delta := (*finalMsg.Content)[sentContent:]
+		finalParts = append(finalParts, &operatorv1.InferenceResponsePart{
+			Part: &operatorv1.InferenceResponsePart_Text{Text: delta},
+		})
+	}
+	if !allowParallelToolCalls && len(finalMsg.ToolCalls) > 1 {
+		return engineGenerationOutcome{}, fmt.Errorf("engine_backend: generate: parallel tool calls: %w", constants.ErrInferenceProviderResponseInvalid)
+	}
+	for i, tc := range finalMsg.ToolCalls {
+		if tc.Function.Name == "" || tc.Function.Arguments == "" {
+			return engineGenerationOutcome{}, fmt.Errorf("engine_backend: generate: tool call %d: %w", i, constants.ErrInferenceProviderResponseInvalid)
+		}
+		arguments, err := canonicalizeJSON(tc.Function.Arguments, true, nil)
+		if err != nil {
+			return engineGenerationOutcome{}, fmt.Errorf("engine_backend: generate: tool call %d arguments: %w", i, constants.ErrInferenceProviderResponseInvalid)
+		}
+		finalParts = append(finalParts, &operatorv1.InferenceResponsePart{
+			Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
+				CallId:        tc.ID,
+				Name:          tc.Function.Name,
+				ArgumentsJson: arguments,
+			}},
+		})
+	}
+	if len(finalParts) > 0 && timeToFirstToken == nil {
+		ttft := time.Since(requestStartedAt).Nanoseconds()
+		timeToFirstToken = &ttft
+	}
+	if err := deliver(finalParts); err != nil {
+		return engineGenerationOutcome{}, err
+	}
+	finishStream()
+
+	finishReason := stats.FinishReason
+	if finishReason == "" {
+		finishReason = "stop"
+	}
+	return engineGenerationOutcome{
+		parts:            parts,
+		finalMessage:     finalMsg,
+		stats:            stats,
+		finishReason:     finishReason,
+		thinkingTokens:   thinkingTokens,
+		timeToFirstToken: timeToFirstToken,
+	}, nil
+}
+
+func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, engine.GenParams, error) {
+	ollamaMessages, err := inferenceMessagesToOllama(req.Messages)
+	if err != nil {
+		return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: messages: %w", err)
+	}
+	tools, err := inferenceToolsToOllama(req.Tools, req.ToolChoice)
+	if err != nil {
+		return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: tools: %w", err)
+	}
+	messages := llamaCppMessages(ollamaMessages)
+	messagesJSON, err := json.Marshal(messages)
+	if err != nil {
+		return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: marshal messages: %w", err)
+	}
+
+	var toolsJSON json.RawMessage
+	var toolChoiceJSON json.RawMessage
+	toolChoiceStr := ""
+	if len(tools) > 0 {
+		toolsJSON, err = json.Marshal(tools)
+		if err != nil {
+			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: marshal tools: %w", err)
+		}
+		toolChoiceStr = "auto"
+		toolChoiceJSON = json.RawMessage(`"auto"`)
+	}
+
+	var enableThinking *bool
+	if req.Thinking != nil {
+		switch mode := req.Thinking.GetMode().(type) {
+		case *operatorv1.InferenceThinkingControl_Enabled:
+			v := mode.Enabled
+			enableThinking = &v
+		case *operatorv1.InferenceThinkingControl_Level:
+			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: thinking level %q: %w", mode.Level, constants.ErrInferenceCapabilityUnsupported)
+		default:
+			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: thinking: %w", constants.ErrInferenceGenerationOptionsInvalid)
+		}
+	}
+
+	var jsonSchema json.RawMessage
+	if req.ResponseFormat != nil {
+		if req.ResponseFormat.GetMediaType() != inferenceJSONMediaType {
+			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: response format: %w", constants.ErrInferenceCapabilityUnsupported)
+		}
+		if err := validateInferenceToolSchema(req.ResponseFormat.GetJsonSchema()); err != nil {
+			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: response format: %w", err)
+		}
+		jsonSchema = json.RawMessage(req.ResponseFormat.GetJsonSchema())
+	}
+
+	temp := req.Temperature
+	parallelToolCalls := true
+	if req.ParallelToolCalls != nil {
+		parallelToolCalls = *req.ParallelToolCalls
+	}
+	var topK *int
+	if req.TopK != nil {
+		v := int(*req.TopK)
+		topK = &v
+	}
+	var seed *uint32
+	if req.Seed != nil {
+		v := uint32(*req.Seed)
+		seed = &v
+	}
+
+	norm := engineNormalizedRequest{
+		Model:             req.Model,
+		Messages:          messages,
+		Tools:             tools,
+		ToolChoice:        toolChoiceStr,
+		ParallelToolCalls: req.ParallelToolCalls,
+		Temperature:       req.Temperature,
+		TopP:              req.TopP,
+		TopK:              req.TopK,
+		Seed:              req.Seed,
+		Stop:              req.StopSequences,
+		EnableThinking:    enableThinking,
+		JSONSchema:        jsonSchema,
+	}
+	params := engine.GenParams{
+		Messages:          messagesJSON,
+		Tools:             toolsJSON,
+		ToolChoice:        toolChoiceJSON,
+		ParallelToolCalls: parallelToolCalls,
+		Temperature:       &temp,
+		TopP:              req.TopP,
+		TopK:              topK,
+		Seed:              seed,
+		EnableThinking:    enableThinking,
+		StopSequences:     req.StopSequences,
+		JSONSchema:        jsonSchema,
+	}
+	return norm, params, nil
+}
+
+func (b *EngineBackend) classifyStartError(ctx context.Context, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return transportError(ctx, engineBackendComponent, "generate", err)
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "exceeds context") {
+		return fmt.Errorf("engine_backend: generate: %w", constants.ErrInferenceContextOverflow)
+	}
+	return fmt.Errorf("engine_backend: generate: %w: %w", constants.ErrInferenceGenerateFailed, err)
+}
+
+func engineDurations(stats engine.Stats) (*int64, *int64) {
+	var promptNS *int64
+	if stats.PrefillMS > 0 && !math.IsNaN(stats.PrefillMS) && !math.IsInf(stats.PrefillMS, 0) {
+		v := int64(math.Round(stats.PrefillMS * float64(time.Millisecond)))
+		promptNS = &v
+	}
+	genMS := stats.SampleMS + stats.DecodeMS + stats.ParseMS
+	var genNS *int64
+	if genMS > 0 && !math.IsNaN(genMS) && !math.IsInf(genMS, 0) {
+		v := int64(math.Round(genMS * float64(time.Millisecond)))
+		genNS = &v
+	}
+	return promptNS, genNS
+}
+
+// acquireModel returns a resident handle for modelID, loading it in-process
+// when not resident and evicting least-recently-used models when ModelsMax
+// would be exceeded. The returned release callback must be called once the
+// caller is done using the model.
+func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engineResident, loadedModel, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, loadedModel{}, nil, transportError(ctx, engineBackendComponent, "load model", err)
+	}
+	select {
+	case b.loadSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, loadedModel{}, nil, transportError(ctx, engineBackendComponent, "load model", ctx.Err())
+	}
+	defer func() { <-b.loadSlot }()
+
+	modelSpec, digest, err := b.digester.modelDigest(ctx, modelID)
+	if err != nil {
+		return nil, loadedModel{}, nil, err
+	}
+	if len(modelSpec.Shards) == 0 {
+		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model %q: %w", modelID, constants.ErrInferenceModelNotFound)
+	}
+
+	var toClose []*engineResident
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", constants.ErrInferenceBackendUnavailable)
+	}
+	if existing, ok := b.resident[modelID]; ok {
+		if existing.digest == digest {
+			b.touchLRULocked(modelID)
+			existing.active.Add(1)
+			ctxWin := existing.ctxWindow
+			b.mu.Unlock()
+			zero := int64(0)
+			loaded, err := newLoadedModel(engineBackendComponent, modelID, int64(ctxWin), &zero)
+			if err != nil {
+				existing.active.Done()
+				return nil, loadedModel{}, nil, err
+			}
+			return existing, loaded, existing.active.Done, nil
+		}
+		// Weight file changed on disk: evict stale resident copy before reloading.
+		delete(b.resident, modelID)
+		b.removeLRULocked(modelID)
+		toClose = append(toClose, existing)
+	}
+	for len(b.resident) >= b.modelsMax && len(b.lru) > 0 {
+		victimID := b.lru[0]
+		b.lru = b.lru[1:]
+		if victim, ok := b.resident[victimID]; ok {
+			delete(b.resident, victimID)
+			toClose = append(toClose, victim)
+		}
+	}
+	b.mu.Unlock()
+
+	// Drain and release evicted models BEFORE loading the new model so peak
+	// device memory stays bounded by modelsMax.
+	for _, victim := range toClose {
+		victim.active.Wait()
+		victim.model.Close()
+	}
+
+	startedAt := time.Now()
+	gpuLayers, err := parseEngineGPULayers(b.tuning.GPULayers)
+	if err != nil {
+		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", err)
+	}
+	loadedEngine, err := b.loader(ctx, engineLoadParams{
+		Path:      modelSpec.Shards[0],
+		Name:      modelID,
+		Device:    b.tuning.Device,
+		NCtx:      b.tuning.CtxSize,
+		GPULayers: gpuLayers,
+	})
+	if err != nil {
+		if errors.Is(err, constants.ErrInferenceEngineNotBuilt) {
+			return nil, loadedModel{}, nil, err
+		}
+		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model %q: %w: %w", modelID, constants.ErrInferenceModelLoadFailed, err)
+	}
+	loadDurationNS := time.Since(startedAt).Nanoseconds()
+
+	ctxWindow := loadedEngine.ContextWindow()
+	loaded, err := newLoadedModel(engineBackendComponent, modelID, int64(ctxWindow), &loadDurationNS)
+	if err != nil {
+		loadedEngine.Close()
+		return nil, loadedModel{}, nil, err
+	}
+
+	res := &engineResident{
+		id:        modelID,
+		digest:    digest,
+		ctxWindow: ctxWindow,
+		model:     loadedEngine,
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		loadedEngine.Close()
+		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", constants.ErrInferenceBackendUnavailable)
+	}
+	res.active.Add(1)
+	b.resident[modelID] = res
+	b.lru = append(b.lru, modelID)
+	b.mu.Unlock()
+
+	b.logger.Info("In-process engine loaded model",
+		"context_window", ctxWindow,
+		"elapsed", time.Duration(loadDurationNS).Round(time.Millisecond).String())
+	return res, loaded, res.active.Done, nil
+}
+
+func (b *EngineBackend) touchLRULocked(modelID string) {
+	b.removeLRULocked(modelID)
+	b.lru = append(b.lru, modelID)
+}
+
+func (b *EngineBackend) removeLRULocked(modelID string) {
+	for i, id := range b.lru {
+		if id == modelID {
+			b.lru = append(b.lru[:i], b.lru[i+1:]...)
+			return
+		}
+	}
+}
+
+func parseEngineGPULayers(value string) (int, error) {
+	switch value {
+	case "", constants.LlamaCppGPULayersAuto, constants.LlamaCppGPULayersAll:
+		return -1, nil
+	default:
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return 0, fmt.Errorf("--inference-llamacpp-gpu-layers %q: %w", value, constants.ErrInferenceLlamaCppTuningInvalid)
+		}
+		return n, nil
+	}
+}
+
+func (b *EngineBackend) verifyModelDigest(ctx context.Context, model, expected string) error {
+	_, digest, err := b.digester.modelDigest(ctx, model)
+	if err != nil {
+		return err
+	}
+	if digest != expected {
+		return fmt.Errorf("engine_backend: model %q: %w", model, constants.ErrInferenceModelDigestMismatch)
+	}
+	return nil
+}
+
+func (b *EngineBackend) unloadAfterRequest(ctx context.Context, modelID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ProviderStatusTimeout)
+	defer cancel()
+	if err := b.unloadResident(ctx, modelID); err != nil {
+		b.logger.Warn("In-process engine keep-alive 0 unload failed", logging.ErrorKind(err))
+	}
+}
+
+func (b *EngineBackend) unloadResident(ctx context.Context, modelID string) error {
+	select {
+	case b.loadSlot <- struct{}{}:
+	case <-ctx.Done():
+		return transportError(ctx, engineBackendComponent, "release model", ctx.Err())
+	}
+	defer func() { <-b.loadSlot }()
+
+	b.mu.Lock()
+	res, ok := b.resident[modelID]
+	if ok {
+		delete(b.resident, modelID)
+		b.removeLRULocked(modelID)
+	}
+	b.mu.Unlock()
+	if ok {
+		res.active.Wait()
+		res.model.Close()
+	}
+	return nil
+}
+
+// Decide fails closed: the in-process generative engine does not serve System
+// One decision endpoints.
+func (b *EngineBackend) Decide(context.Context, models.DecisionRequest) (*models.DecisionResponse, error) {
+	return nil, constants.ErrInferenceDecisionUnsupported
+}
+
+// Status lists every GGUF model currently resolved beneath the model root.
+func (b *EngineBackend) Status(ctx context.Context) (*models.BackendStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, transportError(ctx, engineBackendComponent, "status", err)
+	}
+	resolved, err := llamacpp.ListModels(b.modelRoot)
+	if err != nil {
+		return nil, fmt.Errorf("engine_backend: status: %w: %w", constants.ErrInferenceBackendUnavailable, err)
+	}
+	names := make([]string, 0, len(resolved))
+	for _, m := range resolved {
+		names = append(names, m.ID)
+	}
+	return &models.BackendStatus{Available: true, Models: names}, nil
+}
+
+// ListProviderModelInventory resolves, hashes, and describes every GGUF model
+// beneath the model root under constants.InferenceProviderLlamaCpp.
+func (b *EngineBackend) ListProviderModelInventory(ctx context.Context) ([]ProviderModelInventoryEntry, error) {
+	startedAt := time.Now()
+	resolved, err := llamacpp.ListModels(b.modelRoot)
+	if err != nil {
+		return nil, fmt.Errorf("engine_backend: list provider model inventory: %w: %w", constants.ErrInferenceBackendUnavailable, err)
+	}
+	if len(resolved) == 0 {
+		return nil, fmt.Errorf("engine_backend: list provider model inventory: %w", constants.ErrInferenceModelNotFound)
+	}
+
+	workers := min(len(resolved), modelFileDigestConcurrency)
+	results := make([]*ProviderModelInventoryEntry, len(resolved))
+	var next atomic.Int64
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var errOnce sync.Once
+	var firstErr error
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(resolved) {
+					return
+				}
+				id := resolved[idx].ID
+				model, digest, err := b.digester.modelDigest(workCtx, id)
+				if err != nil {
+					recordErr(fmt.Errorf("engine_backend: list provider model inventory: model %q: %w", id, err))
+					return
+				}
+				entry, err := describeLlamaCppModel(model, digest)
+				if err != nil {
+					recordErr(fmt.Errorf("engine_backend: list provider model inventory: model %q: %w", id, err))
+					return
+				}
+				results[idx] = &entry
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+
+	entries := make([]ProviderModelInventoryEntry, 0, len(results))
+	for _, entry := range results {
+		if entry != nil {
+			entries = append(entries, *entry)
+		}
+	}
+	b.logger.Info("Provider model inventory listed",
+		"provider", constants.InferenceProviderLlamaCpp,
+		"engine", "native",
+		"models", len(entries),
+		"elapsed", time.Since(startedAt).Round(time.Millisecond).String())
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("engine_backend: list provider model inventory: %w", constants.ErrInferenceModelNotFound)
+	}
+	return entries, nil
+}
+
+// ReadResidency reports the models currently loaded in-process.
+func (b *EngineBackend) ReadResidency(ctx context.Context) (ProviderResidency, error) {
+	if err := ctx.Err(); err != nil {
+		return ProviderResidency{}, transportError(ctx, engineBackendComponent, "read residency", err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	residency := ProviderResidency{Models: make([]ProviderResidencyModel, 0, len(b.lru))}
+	for _, id := range b.lru {
+		if _, ok := b.resident[id]; ok {
+			residency.Models = append(residency.Models, ProviderResidencyModel{Name: id})
+		}
+	}
+	return residency, nil
+}
+
+// ReleaseModels unloads every requested model that is currently resident
+// in-process after validating that every requested tag resolves under
+// modelRoot.
+func (b *EngineBackend) ReleaseModels(ctx context.Context, release []string) error {
+	if len(release) == 0 {
+		return fmt.Errorf("engine_backend: release models: %w: at least one model is required", constants.ErrInferenceModelTagInvalid)
+	}
+	for _, model := range release {
+		if err := operatorcapability.ValidateServedModelTag(model); err != nil {
+			return fmt.Errorf("engine_backend: release models: %w", err)
+		}
+	}
+	status, err := b.Status(ctx)
+	if err != nil {
+		return err
+	}
+	for _, model := range release {
+		if !slices.Contains(status.Models, model) {
+			return fmt.Errorf("engine_backend: release model: %w: model %q", constants.ErrInferenceModelNotFound, model)
+		}
+	}
+	for _, model := range release {
+		if err := b.unloadResident(ctx, model); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PullModel fails closed: GGUF models are staged via LLAMACPP_MODEL_STAGE.
+func (b *EngineBackend) PullModel(context.Context, string) error {
+	return fmt.Errorf("engine_backend: pull model: %w", constants.ErrInferenceProviderOllamaRequired)
+}
+
+// CopyModel fails closed: the native engine has no provider alias.
+func (b *EngineBackend) CopyModel(context.Context, string, string) error {
+	return fmt.Errorf("engine_backend: copy model: %w", constants.ErrInferenceProviderOllamaRequired)
+}
+
+// Close waits for in-flight generations and frees every resident model.
+func (b *EngineBackend) Close() error {
+	b.loadSlot <- struct{}{}
+	defer func() { <-b.loadSlot }()
+
+	b.mu.Lock()
+	b.closed = true
+	toClose := make([]*engineResident, 0, len(b.resident))
+	for _, id := range b.lru {
+		if res, ok := b.resident[id]; ok {
+			toClose = append(toClose, res)
+		}
+	}
+	b.resident = make(map[string]*engineResident)
+	b.lru = nil
+	b.mu.Unlock()
+
+	for _, res := range toClose {
+		res.active.Wait()
+		res.model.Close()
+	}
+	return nil
+}

@@ -55,6 +55,7 @@ var startupSettings = []startupSetting{
 	{flag: "inference-llamacpp-endpoint", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppEndpoint }},
 	{flag: "inference-llamacpp-model-root", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppModelRoot }},
 	{flag: "inference-llamacpp-managed", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.InferenceLlamaCppManaged) }},
+	{flag: "inference-engine", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.InferenceEngine) }},
 	{flag: "inference-llamacpp-server-bin", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppServerBin }},
 	{flag: "inference-llamacpp-port", value: func(c serve.GatewayConfig) string {
 		if !c.InferenceLlamaCppManaged && c.InferenceLlamaCppPort == 0 {

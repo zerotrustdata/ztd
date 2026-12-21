@@ -23,3 +23,12 @@ func TestInferenceProvider_ManagedEndpointSelectsLlamaCpp(t *testing.T) {
 	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
 	assert.Equal(t, "http://127.0.0.1:11480", endpoint)
 }
+
+func TestInferenceProvider_NativeEngineSelectsLlamaCpp(t *testing.T) {
+	provider, endpoint := InferenceProvider(&operatorv1.OperatorRuntimeConfig{
+		InferenceEngine:            true,
+		InferenceLlamacppModelRoot: "/models",
+	})
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
+	assert.Empty(t, endpoint)
+}

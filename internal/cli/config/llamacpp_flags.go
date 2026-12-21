@@ -28,11 +28,11 @@ var LlamaCppTuningFlags = []string{FlagInferenceLlamaCppCtxSize, FlagInferenceLl
 // into t. Every flag is unset by default, which keeps llama-server's own
 // default; config validates the values at load.
 func RegisterLlamaCppTuningFlags(flags *pflag.FlagSet, t *config.LlamaCppTuning) {
-	flags.IntVar(&t.CtxSize, FlagInferenceLlamaCppCtxSize, 0, "Context window every model loads with on the managed llama-server router (llama-server --ctx-size; default: llama-server's)")
-	flags.StringVar(&t.GPULayers, FlagInferenceLlamaCppGPULayers, "", "Layers offloaded to the GPU on the managed router: auto, all, or a count (llama-server --gpu-layers; default: llama-server's)")
-	flags.IntVar(&t.Parallel, FlagInferenceLlamaCppParallel, 0, "Server slots per model on the managed router (llama-server --parallel; default: llama-server's)")
-	flags.StringVar(&t.Device, FlagInferenceLlamaCppDevice, "", "Comma-separated offload devices for the managed router, or none (llama-server --device; default: llama-server's)")
-	flags.IntVar(&t.ModelsMax, FlagInferenceLlamaCppModelsMax, 0, "Models the managed router keeps loaded at once; 1 gives each model the whole device (llama-server --models-max; default: llama-server's)")
+	flags.IntVar(&t.CtxSize, FlagInferenceLlamaCppCtxSize, 0, "Context window every model loads with on --inference-llamacpp-managed or --inference-engine (default: model/runtime default)")
+	flags.StringVar(&t.GPULayers, FlagInferenceLlamaCppGPULayers, "", "Layers offloaded to the GPU on --inference-llamacpp-managed or --inference-engine: auto, all, or a count")
+	flags.IntVar(&t.Parallel, FlagInferenceLlamaCppParallel, 0, "Server slots per model on --inference-llamacpp-managed (default: llama-server's; --inference-engine supports 1)")
+	flags.StringVar(&t.Device, FlagInferenceLlamaCppDevice, "", "Comma-separated offload devices on --inference-llamacpp-managed or --inference-engine, or none")
+	flags.IntVar(&t.ModelsMax, FlagInferenceLlamaCppModelsMax, 0, "Models kept loaded at once on --inference-llamacpp-managed or --inference-engine; 1 gives each model the whole device")
 }
 
 // LlamaCppTuningArgs returns the ztd argv that reproduces t: one flag per set

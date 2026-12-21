@@ -144,7 +144,7 @@ func (s *LlamaCppMaintenanceService) HandleStageRequest(ctx context.Context, msg
 	if err := llamacpp.ValidateStageRequest(&request); err != nil {
 		return s.fail(ctx, msg, executionID, err)
 	}
-	if s.server == nil || s.provider == nil {
+	if s.provider == nil || (!s.config.Inference.Engine && s.server == nil) {
 		return s.fail(ctx, msg, executionID, constants.ErrModelStageManagedRuntimeRequired)
 	}
 
@@ -331,6 +331,9 @@ func (s *LlamaCppMaintenanceService) refresh(ctx context.Context, modelID string
 	}
 	if listed {
 		return false, nil
+	}
+	if s.server == nil {
+		return false, fmt.Errorf("model stage: in-process engine does not list the staged model: %w", constants.ErrLlamaCppModelNotFound)
 	}
 	if err := s.server.Restart(ctx); err != nil {
 		return false, fmt.Errorf("model stage: restart router: %w", err)

@@ -9,6 +9,7 @@
 # Optional environment variables:
 #   LLAMACPP_DIR     llama.cpp checkout (default: .ztd/tmp/llama.cpp)
 #   LLAMACPP_COMMIT  llama.cpp commit (default: pinned below)
+#   ZTD_ENGINE_GPU   GPU backend: cpu (default), cuda, vulkan, or metal
 #   LLAMACPP_CMAKE   extra CMake flags, e.g. "-DGGML_CUDA=ON" or "-DGGML_METAL=ON"
 #   JOBS             parallel build jobs (default: nproc or 4)
 
@@ -19,12 +20,13 @@ cd "$ROOT_DIR"
 
 LLAMACPP_COMMIT="${LLAMACPP_COMMIT:-6a72ead8115d17ffe8d37bd32d49cd1135548f96}"
 LLAMACPP_DIR="${LLAMACPP_DIR:-$ROOT_DIR/.ztd/tmp/llama.cpp}"
+ZTD_ENGINE_GPU="${ZTD_ENGINE_GPU:-cpu}"
 BUILD_DIR="$LLAMACPP_DIR/build-ztd"
 STAMP_FILE="$BUILD_DIR/.ztd-stamp"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 TARGET_ID="$(go env GOOS)/$(go env GOARCH)"
-WANT_STAMP="${LLAMACPP_COMMIT}|${TARGET_ID}|openmp=off|${LLAMACPP_CMAKE:-}"
+WANT_STAMP="${LLAMACPP_COMMIT}|${TARGET_ID}|openmp=off|gpu=${ZTD_ENGINE_GPU}|${LLAMACPP_CMAKE:-}"
 
 REQUIRED_ARCHIVES=(
   "$BUILD_DIR/common/libllama-common.a"
@@ -35,6 +37,28 @@ REQUIRED_ARCHIVES=(
   "$BUILD_DIR/ggml/src/libggml-cpu.a"
   "$BUILD_DIR/ggml/src/libggml-base.a"
 )
+
+GPU_CMAKE=()
+case "$ZTD_ENGINE_GPU" in
+  cpu)
+    ;;
+  cuda)
+    GPU_CMAKE+=(-DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF)
+    REQUIRED_ARCHIVES+=("$BUILD_DIR/ggml/src/ggml-cuda/libggml-cuda.a")
+    ;;
+  vulkan)
+    GPU_CMAKE+=(-DGGML_VULKAN=ON)
+    REQUIRED_ARCHIVES+=("$BUILD_DIR/ggml/src/ggml-vulkan/libggml-vulkan.a")
+    ;;
+  metal)
+    GPU_CMAKE+=(-DGGML_METAL=ON)
+    REQUIRED_ARCHIVES+=("$BUILD_DIR/ggml/src/ggml-metal/libggml-metal.a")
+    ;;
+  *)
+    echo "error: unsupported ZTD_ENGINE_GPU='$ZTD_ENGINE_GPU' (expected cpu, cuda, vulkan, or metal)" >&2
+    exit 1
+    ;;
+esac
 
 cache_ready() {
   [[ -f "$STAMP_FILE" ]] || return 1
@@ -49,7 +73,7 @@ if cache_ready; then
   exit 0
 fi
 
-echo "Building static llama.cpp libraries ($LLAMACPP_COMMIT, $TARGET_ID)..."
+echo "Building static llama.cpp libraries ($LLAMACPP_COMMIT, $TARGET_ID, gpu=$ZTD_ENGINE_GPU)..."
 mkdir -p "$(dirname "$LLAMACPP_DIR")"
 if [[ ! -f "$LLAMACPP_DIR/CMakeLists.txt" ]]; then
   git clone --filter=blob:none https://github.com/ggml-org/llama.cpp "$LLAMACPP_DIR"
@@ -70,6 +94,11 @@ if [[ -n "${LLAMACPP_CMAKE:-}" ]]; then
   read -r -a CMAKE_EXTRA <<< "$LLAMACPP_CMAKE"
 fi
 
+# Clean CMake cache when backend configuration changes so stale GPU flags do not linger.
+if [[ -f "$BUILD_DIR/CMakeCache.txt" ]] && [[ ! -f "$STAMP_FILE" || "$(cat "$STAMP_FILE")" != "$WANT_STAMP" ]]; then
+  rm -rf "$BUILD_DIR"
+fi
+
 # GGML_OPENMP=OFF avoids a dynamic libgomp dependency; shim.cpp already
 # attaches ggml's native CPU threadpool (common_threadpools).
 cmake -S "$LLAMACPP_DIR" -B "$BUILD_DIR" \
@@ -80,6 +109,7 @@ cmake -S "$LLAMACPP_DIR" -B "$BUILD_DIR" \
   -DLLAMA_OPENSSL=OFF \
   -DLLAMA_BUILD_TESTS=OFF \
   -DLLAMA_BUILD_EXAMPLES=OFF \
+  "${GPU_CMAKE[@]}" \
   "${CMAKE_EXTRA[@]}"
 cmake --build "$BUILD_DIR" -j "$JOBS" --target llama llama-common
 

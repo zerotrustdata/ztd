@@ -68,6 +68,8 @@ PLATFORMS := $(shell go run ./internal/tools/ztdbinaries -list-targets 2>/dev/nu
 # single ztd binary on native host builds. Cross-compiled targets and
 # ZTD_ENGINE=0 builds fall back to CGO_ENABLED=0 with the engine stub.
 ZTD_ENGINE ?= 1
+ZTD_ENGINE_GPU ?= cpu
+CUDA_LIB_DIR ?= /usr/local/cuda/lib64
 LLAMACPP_DIR ?= $(CURDIR)/.ztd/tmp/llama.cpp
 LLAMACPP_BUILD_DIR := $(LLAMACPP_DIR)/build-ztd
 CGO_ENABLED := 0
@@ -77,6 +79,19 @@ BUILD_TAGS := netgo,osusergo
 
 ENGINE_CGO_CXXFLAGS := -I$(LLAMACPP_DIR)/include -I$(LLAMACPP_DIR)/ggml/include -I$(LLAMACPP_DIR)/common -I$(LLAMACPP_DIR)/vendor
 ENGINE_CGO_LDFLAGS_BASE := -L$(LLAMACPP_BUILD_DIR)/src -L$(LLAMACPP_BUILD_DIR)/common -L$(LLAMACPP_BUILD_DIR)/ggml/src -L$(LLAMACPP_BUILD_DIR)/vendor/cpp-httplib
+ifeq ($(ZTD_ENGINE_GPU),cuda)
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-cuda -lggml-cuda -lggml-base -L$(CUDA_LIB_DIR) -lcudart -lcublas -lcublasLt -lcuda
+else ifeq ($(ZTD_ENGINE_GPU),vulkan)
+ifeq ($(HOST_OS),windows)
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-vulkan -lggml-vulkan -lggml-base -lvulkan-1
+else
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-vulkan -lggml-vulkan -lggml-base -lvulkan
+endif
+else ifeq ($(ZTD_ENGINE_GPU),metal)
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-metal -lggml-metal -lggml-base -framework Metal -framework MetalKit
+else
+ENGINE_GPU_LDFLAGS :=
+endif
 ifeq ($(HOST_OS),linux)
 # Bake libstdc++ and libgcc into ./ztd so only universal libc/libm are needed at runtime.
 ENGINE_STATIC_CPP_LDFLAGS := -Wl,-Bstatic -lstdc++ -lgcc_eh -Wl,-Bdynamic
@@ -88,7 +103,7 @@ else
 ENGINE_STATIC_CPP_LDFLAGS :=
 ENGINE_GO_EXTLDFLAGS :=
 endif
-ENGINE_CGO_LDFLAGS := $(ENGINE_CGO_LDFLAGS_BASE) $(ENGINE_STATIC_CPP_LDFLAGS) $(ENGINE_EXTRA_LDFLAGS)
+ENGINE_CGO_LDFLAGS := $(ENGINE_CGO_LDFLAGS_BASE) $(ENGINE_GPU_LDFLAGS) $(ENGINE_STATIC_CPP_LDFLAGS) $(ENGINE_EXTRA_LDFLAGS)
 
 # FIPS 140-3 build configuration.
 # GOFIPS140 is a BUILD-TIME setting consumed by the go toolchain (not the
@@ -441,7 +456,7 @@ third-party-notices-check:
 .PHONY: build-llamacpp
 build-llamacpp: ## Build and cache static llama.cpp archives for the single ztd binary
 	@if [ "$(ZTD_ENGINE)" = "1" ]; then \
-		LLAMACPP_DIR="$(LLAMACPP_DIR)" scripts/build-llamacpp.sh; \
+		LLAMACPP_DIR="$(LLAMACPP_DIR)" ZTD_ENGINE_GPU="$(ZTD_ENGINE_GPU)" scripts/build-llamacpp.sh; \
 	fi
 
 .PHONY: website-build
@@ -635,7 +650,7 @@ BUILD_ONE = \
 	rm -f "$$ZTD_BINARY" "$$ZTD_BINARY.sha256"; \
 	if [ "$$GOOS" = "linux" ]; then FIPS_ENV="GOFIPS140=$(GOFIPS140_VERSION)"; else FIPS_ENV="-u GOFIPS140"; fi; \
 	if [ "$(ZTD_ENGINE)" = "1" ] && [ "$$GOOS" = "$(HOST_OS)" ] && [ "$$GOARCH" = "$(HOST_ARCH)" ]; then \
-		LLAMACPP_DIR="$(LLAMACPP_DIR)" scripts/build-llamacpp.sh; \
+		LLAMACPP_DIR="$(LLAMACPP_DIR)" ZTD_ENGINE_GPU="$(ZTD_ENGINE_GPU)" scripts/build-llamacpp.sh; \
 		echo "Building $$GOOS/$$GOARCH (in-process llama.cpp) -> $$ZTD_BINARY..."; \
 		env $$FIPS_ENV CGO_ENABLED=1 CGO_CXXFLAGS="$(ENGINE_CGO_CXXFLAGS)" CGO_LDFLAGS="$(ENGINE_CGO_LDFLAGS)" GOOS=$$GOOS GOARCH=$$GOARCH \
 			go build $(TRIMPATH) -tags "$(BUILD_TAGS),llamaengine" -ldflags "$(LDFLAGS) $(STRIP_FLAGS) $(ENGINE_GO_EXTLDFLAGS) -X main.platform=$$GOOS/$$GOARCH" -o "$$ZTD_BINARY" $(MAIN_PKG) || { echo "ERROR: build failed for $$GOOS/$$GOARCH"; exit 1; }; \

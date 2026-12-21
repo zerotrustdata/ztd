@@ -79,6 +79,7 @@ func TestOperatorStartCmdFlags(t *testing.T) {
 		// unset so config resolves PATH and the default port only when managed.
 		for name, def := range map[string]string{
 			"inference-llamacpp-managed":    "false",
+			"inference-engine":              "false",
 			"inference-llamacpp-server-bin": "",
 			"inference-llamacpp-port":       "0",
 			"inference-llamacpp-ctx-size":   "0",

@@ -58,6 +58,8 @@ type GenParams struct {
 	MinP              *float32
 	Seed              *uint32
 	EnableThinking    *bool
+	StopSequences     []string
+	JSONSchema        json.RawMessage
 	// LogitBias maps token IDs to additive logit biases (OpenAI logit_bias).
 	// Values are validated to [-100, 100] and applied before the grammar so
 	// biases cannot push sampling outside the policy grammar.
