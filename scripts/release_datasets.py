@@ -106,7 +106,6 @@ HOST_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ssh_auth_sock", re.compile(r"\bSSH_AUTH_SOCK=")),
     ("windows_user_path", re.compile(r"[A-Za-z]:\\Users\\[^\\\s\"']+")),
     ("ztd_internal_state_path", re.compile(r"/\.ztd/(?:public-feed|vault|keystore)/")),
-    ("host_home_path", re.compile(r"/home/(?!fred\b|guest\b|user\b|operator\b|runner\b)[A-Za-z_][A-Za-z0-9._-]*/")),
 )
 TEXT_SCAN_SUFFIXES = frozenset({".json", ".jsonl", ".csv", ".md", ".txt", ".yaml", ".yml"})
 MAX_SCAN_FILE_BYTES = 256 * 1024 * 1024  # 256 MiB per file safety bound

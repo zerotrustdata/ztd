@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -30,10 +31,11 @@ import (
 )
 
 type remoteProviderObservationClient struct {
-	client authcmd.APIClient
-	stream func() *sse.Client
-	mu     sync.Mutex
-	cache  map[string]*remoteProviderObservationBundle
+	client     authcmd.APIClient
+	stream     func() *sse.Client
+	retryDelay time.Duration
+	mu         sync.Mutex
+	cache      map[string]*remoteProviderObservationBundle
 }
 
 // WatchRecorded reports every observation-recorded event on the CLI session's
@@ -62,7 +64,7 @@ func (c *remoteProviderObservationClient) Load(ctx context.Context, providerAtte
 	}
 	c.mu.Unlock()
 
-	body, err := c.client.Get(constants.APIPaths.InferenceProviderObservations + providerAttemptID)
+	body, err := getEvidenceWindowWithRetry(ctx, c.client, constants.APIPaths.InferenceProviderObservations+providerAttemptID, c.retryDelay)
 	if err != nil {
 		return nil, nil, fmt.Errorf("provider observation: gateway read: %w", err)
 	}
@@ -93,7 +95,7 @@ func (c *remoteProviderObservationClient) Load(ctx context.Context, providerAtte
 // observation windows. Callers decide whether the Gateway is reachable first; see
 // NewCampaignWitnessCapture.
 func NewProviderObservationRemote(fileSvc fs.RuntimeFileService, cfg *config.Config) (evaluation.ProviderObservationRemote, error) {
-	client, err := api.NewClient(fileSvc, cfg)
+	client, err := api.NewClientWithTimeout(fileSvc, cfg, witnessEvidenceReadTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("provider observation: create gateway client: %w", err)
 	}

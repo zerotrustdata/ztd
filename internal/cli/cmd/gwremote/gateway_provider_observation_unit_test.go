@@ -5,15 +5,114 @@ package gwremote
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
+
+type sequencedGetClient struct {
+	cmdtest.MockAPIClient
+	outcomes []struct {
+		body []byte
+		err  error
+	}
+	calls int
+}
+
+func (s *sequencedGetClient) Get(_ string) ([]byte, error) {
+	idx := s.calls
+	s.calls++
+	if idx >= len(s.outcomes) {
+		idx = len(s.outcomes) - 1
+	}
+	return s.outcomes[idx].body, s.outcomes[idx].err
+}
+
+func TestRemoteProviderObservationClient_Load_RetriesTransientReadTimeout(t *testing.T) {
+	t.Parallel()
+	winJSON, err := evalv1.MarshalCanonical(&evalv1.ProviderBoundaryObservationWindow{
+		ProviderAttemptId: "attempt-retry",
+	})
+	require.NoError(t, err)
+	attJSON, err := protojson.Marshal(&operatorv1.InferenceProviderAttemptRecord{
+		ProviderAttemptId: "attempt-retry",
+	})
+	require.NoError(t, err)
+	respBody, err := json.Marshal(models.ProviderObservationResponse{
+		Window:          winJSON,
+		ProviderAttempt: attJSON,
+	})
+	require.NoError(t, err)
+
+	mock := &sequencedGetClient{
+		outcomes: []struct {
+			body []byte
+			err  error
+		}{
+			{err: fmt.Errorf("%w: %w", constants.ErrHTTPResponseReadFailed, context.DeadlineExceeded)},
+			{err: &httpclient.StatusError{StatusCode: http.StatusServiceUnavailable}},
+			{body: respBody},
+		},
+	}
+	client := &remoteProviderObservationClient{client: mock, retryDelay: time.Millisecond}
+
+	window, attempt, err := client.Load(context.Background(), "attempt-retry")
+	require.NoError(t, err)
+	assert.Equal(t, 3, mock.calls)
+	assert.Equal(t, "attempt-retry", window.GetProviderAttemptId())
+	assert.Equal(t, "attempt-retry", attempt.GetProviderAttemptId())
+}
+
+func TestRemoteProviderObservationClient_Load_DoesNotRetryNotFound(t *testing.T) {
+	t.Parallel()
+	mock := &sequencedGetClient{
+		outcomes: []struct {
+			body []byte
+			err  error
+		}{
+			{err: &httpclient.StatusError{StatusCode: http.StatusNotFound}},
+		},
+	}
+	client := &remoteProviderObservationClient{client: mock, retryDelay: time.Millisecond}
+
+	_, _, err := client.Load(context.Background(), "attempt-missing")
+	require.Error(t, err)
+	assert.Equal(t, 1, mock.calls)
+}
+
+func TestRemoteProviderObservationClient_Load_StopsOnCanceledContext(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	mock := &sequencedGetClient{
+		outcomes: []struct {
+			body []byte
+			err  error
+		}{
+			{err: fmt.Errorf("%w: %w", constants.ErrHTTPResponseReadFailed, context.DeadlineExceeded)},
+		},
+	}
+	client := &remoteProviderObservationClient{client: mock, retryDelay: time.Millisecond}
+
+	_, _, err := client.Load(ctx, "attempt-cancel")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 0, mock.calls)
+}
 
 func TestRemoteProviderObservationClient_Load_RejectsMissingInputs(t *testing.T) {
 	t.Parallel()

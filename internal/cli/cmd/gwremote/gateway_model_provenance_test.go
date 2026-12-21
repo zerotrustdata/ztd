@@ -5,14 +5,45 @@ package gwremote
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
+
+func TestRemoteModelProvenanceClient_Load_RetriesTransientReadTimeout(t *testing.T) {
+	t.Parallel()
+	winJSON, err := evalv1.MarshalCanonical(&evalv1.ModelProvenanceAttestationWindow{
+		ProviderAttemptId: "attempt-prov-retry",
+	})
+	require.NoError(t, err)
+	respBody, err := json.Marshal(models.ModelProvenanceResponse{Window: winJSON})
+	require.NoError(t, err)
+
+	mock := &sequencedGetClient{
+		outcomes: []struct {
+			body []byte
+			err  error
+		}{
+			{err: fmt.Errorf("%w: %w", constants.ErrHTTPResponseReadFailed, context.DeadlineExceeded)},
+			{body: respBody},
+		},
+	}
+	client := &remoteModelProvenanceClient{client: mock, retryDelay: time.Millisecond}
+
+	window, err := client.Load(context.Background(), "attempt-prov-retry")
+	require.NoError(t, err)
+	assert.Equal(t, 2, mock.calls)
+	assert.Equal(t, "attempt-prov-retry", window.GetProviderAttemptId())
+}
 
 func TestRemoteModelProvenanceClient_Load_RejectsMissingInputs(t *testing.T) {
 	t.Parallel()
