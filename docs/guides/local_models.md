@@ -3,8 +3,8 @@ doc_id: local_models
 title: Local Models Guide
 audience: new users running ztd with local open-weights models
 status: current
-version: v1.13.0
-last_updated: 2026-12-13
+version: v1.16.0
+last_updated: 2026-12-21
 owners:
   - docs/guides/local_models.md
   - internal/constants/inference.go
@@ -66,20 +66,28 @@ In both cases, the governed call itself goes through the L1–L5 pipeline and ge
 ## Prerequisites
 
 - The `ztd` binary, from the [Quick Start](getting_started.md#quick-start) script or a source build. Run every command below from the directory that holds it.
-- **For llama.cpp:** a `llama-server` build with router mode (`--models-dir`), on `PATH` or at a path you pass with `--inference-llamacpp-server-bin`. Use a CPU, CUDA, Metal, or Vulkan build to match your hardware.
+- **For llama.cpp:** either a native host `ztd` build (`ZTD_ENGINE=1`, default) using the built-in in-process engine (`--inference-engine`, no separate binary required; see [Single-Binary Build and Linkage](../architecture/engine.md#single-binary-build-and-linkage) for GPU backends), or a `llama-server` build with router mode (`--models-dir`) on `PATH` or at `--inference-llamacpp-server-bin` for `--inference-llamacpp-managed`.
 - **For Ollama:** a running Ollama server, by default at `http://127.0.0.1:11434`.
 - Disk space for the models you plan to stage. The small models in the examples are under 1 GB each.
 - No `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY` in your shell or in `.env`. Any one of them enables that hosted class on the Inference Operator that starts with it. See [Verify the deployment is local-only](#verify-the-deployment-is-local-only).
 
 ## Path A: managed llama.cpp (recommended)
 
-With `--inference-llamacpp-managed`, the Gateway's embedded Operator starts and supervises one `llama-server` router over a model directory you choose. The router listens on loopback only (port `11480` by default) and requires a key that ztd generates fresh for each router lifetime, so nothing else on the host or network can call it.
+You can run llama.cpp either **in-process** with `--inference-engine` (no separate `llama-server` process or loopback port; native host builds link `llama.cpp` directly into `ztd`) or via a supervised loopback `llama-server` router with `--inference-llamacpp-managed` (port `11480` by default, gated by a per-lifetime key). Both paths serve GGUF files under one model directory and use the same `llamacpp` provider class, weight provenance, and evaluation commands.
 
 ### 1. Pick a model directory
 
-Choose one directory for GGUF files, for example `~/models`. ztd stages models into it, `llama-server` serves from it, and the Provenance capability hashes the files in it. The same path is passed as both the llama.cpp model root and the model storage root.
+Choose one directory for GGUF files, for example `~/models`. ztd stages models into it, the in-process engine or `llama-server` serves from it, and the Provenance capability hashes the files in it. The same path is passed as both the llama.cpp model root and the model storage root.
 
 ### 2. Start the Gateway with local inference and provenance
+
+With the built-in in-process engine (`--inference-engine`):
+
+```bash
+./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+```
+
+Or with a supervised external `llama-server` router (`--inference-llamacpp-managed`):
 
 ```bash
 ./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
@@ -204,13 +212,17 @@ Goose's model calls go straight to Ollama, so they stay on your host but are not
 
 ## Move inference to its own host
 
-To run the model server on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with the same local-provider flags:
+To run the model server on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with either `--inference-engine` (native host GPU build; see [In-Process Inference Engine Architecture](../architecture/engine.md#start-a-governed-operator-with-the-native-engine)) or `--inference-llamacpp-managed`:
+
+```bash
+./ztd operator start -e <gateway-host> --capabilities inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+```
 
 ```bash
 ./ztd operator start -e <gateway-host> --capabilities inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
 ```
 
-Approve its enrollment on the Gateway host with `./ztd auth enroll approve`. The Operator connects outbound only; the managed router stays on the GPU host's loopback. The same local-only checks apply to that Operator's environment. Witness topologies with separate Observer and Provenance Operators are in [Unified Stack Guide](unified_stack.md).
+Approve its enrollment on the Gateway host with `./ztd auth enroll approve`. The Operator connects outbound only; the in-process engine opens no listener at all, and a managed router stays on the GPU host's loopback. The same local-only checks apply to that Operator's environment. Witness topologies with separate Observer and Provenance Operators are in [Unified Stack Guide](unified_stack.md).
 
 ## Hosted providers are a separate trust boundary
 

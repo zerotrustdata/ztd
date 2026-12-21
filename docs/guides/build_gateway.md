@@ -3,8 +3,8 @@ doc_id: build-gateway
 title: Build Gateway
 audience: developers and operators
 status: current
-version: v1.11.1
-last_updated: 2026-11-29
+version: v1.16.0
+last_updated: 2026-12-21
 owners:
   - docs/guides/build_gateway.md
   - Makefile
@@ -67,7 +67,7 @@ git clone https://github.com/zerotrustdata/ztd.git && cd ztd
 make build
 ```
 
-This produces the host binary as `./ztd` (`ztd.exe` on Windows) and a named platform binary with a neighboring SHA-256 checksum in `bin/`. Native host builds default to `ZTD_ENGINE=1`, linking static `llama.cpp`, `libstdc++`, and `libgcc` archives into the single binary (see [In-Process Inference Engine Architecture](../architecture/engine.md)); pass `ZTD_ENGINE=0` for a pure-Go `CGO_ENABLED=0` static build. The resulting binary does not require the Go toolchain or OpenSSL at runtime.
+This produces the host binary as `./ztd` (`ztd.exe` on Windows) and a named platform binary with a neighboring SHA-256 checksum in `bin/`. Native host builds default to `ZTD_ENGINE=1` (`ZTD_ENGINE_GPU=cpu|cuda|vulkan|metal`, default `cpu`), linking static `llama.cpp`, `libstdc++`, and `libgcc` archives into the single binary (see [In-Process Inference Engine Architecture](../architecture/engine.md)); pass `ZTD_ENGINE=0` for a pure-Go `CGO_ENABLED=0` static build. The resulting binary does not require the Go toolchain or OpenSSL at runtime.
 
 ### Build Targets
 
@@ -153,7 +153,7 @@ System One decision voting is an opt-in feature for evaluation. It requires `--v
 
 Posture, capabilities, provider endpoints, llama.cpp tuning, ports, listen host, and the other startup settings are fixed while the Gateway runs. Running `./ztd gw start` against a Gateway that is already running compares the startup flags you pass explicitly with the running Gateway's launch profile. If they differ, it reports that the startup configuration differs and returns an error without changing the running Gateway. Run `./ztd gw stop` first to apply different settings.
 
-To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`); hosted provider classes (`INV-OP-CAP-05`) join when their API keys are present in `.env` or the Gateway environment. Hosted classes are outside the trust boundary and carry no weight provenance; leave every hosted key unset for a local-only Gateway ([Local Models Guide](local_models.md)). See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
+To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-engine` with `--inference-llamacpp-model-root`, `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`); hosted provider classes (`INV-OP-CAP-05`) join when their API keys are present in `.env` or the Gateway environment. Hosted classes are outside the trust boundary and carry no weight provenance; leave every hosted key unset for a local-only Gateway ([Local Models Guide](local_models.md)). See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
 
 Use `./ztd gw start --help` for current startup flags and defaults. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
 

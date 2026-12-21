@@ -8,6 +8,7 @@ last_updated: 2026-12-21
 owners:
   - internal/services/engine/
   - internal/services/engine/llama/
+  - internal/services/inference/engine_backend.go
   - internal/cli/cmd/engine/
   - scripts/build-llamacpp.sh
   - examples/engine/
@@ -16,27 +17,31 @@ related:
   - docs/architecture/agents.md
   - docs/architecture/governance.md
   - docs/architecture/model-provenance.md
+  - docs/architecture/operator.md
   - docs/architecture/scripts.md
   - docs/devs/codemap.md
   - docs/devs/devs.md
   - docs/guides/local_models.md
   - docs/reference/fips140-3.md
-when_to_read: Working on ztd engine serve, grammar-enforced tool-call policy, decode-time aborts, Ed25519 tool-policy decision ledgers, or the single-binary static llama.cpp build.
+when_to_read: Working on ztd engine serve, the in-process Operator inference provider (--inference-engine), grammar-enforced tool-call policy, decode-time aborts, Ed25519 tool-policy decision ledgers, or the single-binary static llama.cpp build.
 do_not_use_for:
   - Gateway L1-L5 governance pipeline and Operator receipts (docs/architecture/governance.md)
-  - Gateway-managed external llama-server or Ollama Inference Operators (docs/guides/local_models.md)
-  - Full CLI flag inventories (use ./ztd engine --help and ./ztd engine serve --help)
+  - External llama-server or Ollama Inference Operators (docs/guides/local_models.md)
+  - Full CLI flag inventories (use ./ztd engine --help, ./ztd engine serve --help, and ./ztd operator start --help)
 ---
 
 # In-Process Inference Engine Architecture
 
 ## Purpose
 
-Defines the architecture, security invariants, wire contracts, cryptographic decision ledger, and single-binary `llama.cpp` build model of `ztd engine` (`internal/services/engine/`, `internal/services/engine/llama/`, and `internal/cli/cmd/engine/`).
+Defines the architecture, security invariants, wire contracts, cryptographic decision ledger, in-process Operator provider (`--inference-engine`), and single-binary `llama.cpp` build model of ztd's embedded inference engine (`internal/services/engine/`, `internal/services/engine/llama/`, `internal/services/inference/engine_backend.go`, and `internal/cli/cmd/engine/`).
 
-`ztd engine serve` loads a local GGUF model directly inside the `ztd` process and exposes a loopback-default OpenAI-compatible HTTP surface (`/v1/chat/completions`, `/v1/models`, `/health`) without a separate `llama-server` process. Tool calls proposed by the model are constrained during token sampling, checked incrementally during decoding, evaluated against ztd's deterministic CEL governance bundle and data-flow taint tracker at emission, and Ed25519-signed into a hash-chained JSON Lines ledger before any byte of a tool call leaves the process.
+The embedded `llama.cpp` runtime serves two distinct modes:
 
-**Governance boundary (`INV-BOUND-02` in [Developer Guidelines](../devs/devs.md)):** `ztd engine serve` governs which tool calls leave the inference server, and writes local Ed25519-signed decision records. It does NOT construct a protobuf `GovernanceEnvelope`, does NOT run Gateway L2 consensus or L3 human notary approval, and does NOT govern tool execution on the client. Downstream execution governance still requires routing tool calls through a ztd Gateway ingress (`POST /mcp`, `ztd mcp stdio`, or `ztd harness proxy`).
+1. **Governed Operator and Gateway provider (`--inference-engine`)**: `EngineBackend` (`internal/services/inference/engine_backend.go`) implements `inference.Provider` directly in-process for `ztd operator start` and `ztd gw start` under `constants.InferenceProviderLlamaCpp`, with no external `llama-server` binary or loopback port. Every inference request traverses the full Gateway L1–L5 governance pipeline, source-level egress scrubbing, SHA-256 weight verification, and signed L5 `EventReceipt` recording (`OperatorRuntimeConfig.inference_engine`).
+2. **Standalone HTTP server (`ztd engine serve`)**: Loads one local GGUF model directly inside the `ztd` process and exposes a loopback-default OpenAI-compatible HTTP surface (`/v1/chat/completions`, `/v1/models`, `/health`) without a separate `llama-server` process. Tool calls proposed by the model are constrained during token sampling, checked incrementally during decoding, evaluated against ztd's deterministic CEL governance bundle and data-flow taint tracker at emission, and Ed25519-signed into a hash-chained JSON Lines ledger before any byte of a tool call leaves the process.
+
+**Governance boundary (`INV-BOUND-02` in [Developer Guidelines](../devs/devs.md)):** Standalone `ztd engine serve` governs which tool calls leave the inference server and writes local Ed25519-signed decision records; it does NOT construct a protobuf `GovernanceEnvelope`, does NOT run Gateway L2 consensus or L3 human notary approval, and does NOT govern tool execution on the client. Downstream execution governance still requires routing tool calls through a ztd Gateway ingress (`POST /mcp`, `ztd mcp stdio`, or `ztd harness proxy`). By contrast, `--inference-engine` runs inside an enrolled Operator's L4/L5 boundary under the Gateway's active governance posture.
 
 ## Quick index
 
@@ -48,10 +53,12 @@ Defines the architecture, security invariants, wire contracts, cryptographic dec
   - [Decision Signing and Ledger (`INV-ENG-LEDGER`)](#decision-signing-and-ledger-inv-eng-ledger)
   - [HTTP Surface and Build (`INV-ENG-NET`)](#http-surface-and-build-inv-eng-net)
 - [Owned surfaces](#owned-surfaces)
+- [In-Process Operator Provider (`--inference-engine`)](#in-process-operator-provider---inference-engine)
 - [Four-Point Tool-Call Governance](#four-point-tool-call-governance)
 - [Decision Protocol and Ledger](#decision-protocol-and-ledger)
 - [Single-Binary Build and Linkage](#single-binary-build-and-linkage)
 - [Procedures](#procedures)
+  - [Start a Governed Operator with the Native Engine](#start-a-governed-operator-with-the-native-engine)
   - [Validate a Policy and Generate a Signing Key](#validate-a-policy-and-generate-a-signing-key)
   - [Serve a Local GGUF Model](#serve-a-local-gguf-model)
   - [Verify a Decision Ledger Offline](#verify-a-decision-ledger-offline)
@@ -93,7 +100,8 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | :--- | :--- |
 | INV-ENG-NET-01 | `ztd engine serve` MUST bind only to a loopback address (`127.0.0.1`, `::1`, or `localhost`) unless the operator explicitly passes `--allow-non-loopback` (`constants.ErrEngineListenAddress`). |
 | INV-ENG-NET-02 | Every HTTP request and response on `engine.Server` MUST use named Go structs (`INV-TYPE-05`) and reject trailing JSON tokens, out-of-range sampling options, out-of-range `logit_bias` values (`[-100, 100]`), and `tool_choice` values naming or requiring policy-withheld tools (`constants.ErrEngineToolCallDenied`). Logs MUST emit metadata only and MUST NOT record prompt text, tool arguments, or grammar bodies (`INV-STOR-LOG-01`). |
-| INV-ENG-NET-03 | Native host builds (`make build`, `make build-go`, `make fips-build`, and native host entries in `make build-all`) MUST link static `llama.cpp` archives directly into the single `ztd` binary when `ZTD_ENGINE=1` (the default). On Linux, `libstdc++` and `libgcc` MUST be statically linked and `GGML_OPENMP` MUST stay `OFF` so `make verify-static` confirms zero non-system shared library dependencies beyond universal kernel/glibc libraries. |
+| INV-ENG-NET-03 | Native host builds (`make build`, `make build-go`, `make fips-build`, and native host entries in `make build-all`) MUST link static `llama.cpp` archives directly into the single `ztd` binary when `ZTD_ENGINE=1` (the default). On Linux with `ZTD_ENGINE_GPU=cpu`, `libstdc++` and `libgcc` MUST be statically linked and `GGML_OPENMP` MUST stay `OFF` so `make verify-static` confirms zero non-system shared library dependencies beyond universal kernel/glibc libraries. |
+| INV-ENG-NET-04 | `EngineBackend` (`--inference-engine`) MUST fail closed with `constants.ErrInferenceEngineNotBuilt` on binaries built without `-tags llamaengine`, MUST require `inference` capability and `--inference-llamacpp-model-root`, MUST reject `--inference-llamacpp-server-bin`, `--inference-llamacpp-port`, and `--inference-llamacpp-parallel > 1`, and MUST evict and close least-recently-used resident models before loading a replacement whenever `ModelsMax` (default `1`) would be exceeded. |
 
 ## Owned surfaces
 
@@ -105,10 +113,20 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Taint, partial abort, and CEL emission guard | `internal/services/engine/guard.go`, `internal/services/engine/guard_server_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
 | OpenAI-compatible HTTP server | `internal/services/engine/server.go`, `internal/services/engine/guard_server_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
 | Static cgo `llama.cpp` runtime | `internal/services/engine/llama/shim.h`, `shim.cpp`, `llama.go` | `make build-go && make verify-static STATIC_BINARY=./ztd` |
+| In-process Operator `Provider` | `internal/services/inference/engine_backend.go`, `engine_loader_llama.go`, `engine_loader_stub.go`, `engine_backend_test.go` | `./ztd test unit --pkg ./internal/services/inference` |
 | CLI command group | `internal/cli/cmd/engine/engine.go`, `serve_llama.go`, `serve_stub.go`, `engine_test.go`, `serve_stub_test.go` | `./ztd test unit --pkg ./internal/cli/cmd/engine` |
 | Centralized engine sentinels | `internal/constants/errors.go` | `./ztd test lint` |
 | Cached static `llama.cpp` builder | `scripts/build-llamacpp.sh`, `Makefile` (`build-llamacpp`) | `make build-go` |
 | Reference policy and tool schema | `examples/engine/policy.yaml`, `examples/engine/tools.json` | `./ztd engine validate-policy examples/engine/policy.yaml` |
+
+## In-Process Operator Provider (`--inference-engine`)
+
+`EngineBackend` (`internal/services/inference/engine_backend.go`) wires `internal/services/engine/llama` directly into the Operator and Gateway `inference.Provider` interface under `constants.InferenceProviderLlamaCpp`:
+
+- **Zero external processes or sockets**: Loads GGUF weights directly from `--inference-llamacpp-model-root` using `internal/llamacpp` (`ListModels` and `ResolveModel`), with no `llama-server` subprocess and no loopback listener. Because models stay inside one Operator process, two distinct Operators never share an inference server when either runs `--inference-engine`.
+- **Residency and VRAM bounding**: Maintains an LRU table bounded by `--inference-llamacpp-models-max` (default `1`). When loading a new model would exceed the cap, `EngineBackend` drains active requests and closes the evicted model before loading the new weights. `keep_alive=0` unloads after each request, and `ReadResidency` / `ReleaseModels` inspect and evict in-process models directly.
+- **Provenance and evaluation parity**: Verifies pre- and post-generation GGUF SHA-256 digests (`llamaCppModelDigester`), serves `ListProviderModelInventory` under `llamacpp`, supports governed `LLAMACPP_MODEL_STAGE` (`ztd eval models pull --provider llamacpp`) with immediate directory visibility and no router restart, enforces repetition-loop stops (`constants.InferenceFinishReasonRepetition`) and `ContextLimit` overflow checks, and streams source-scrubbed output deltas.
+- **Tuning and hardware offload**: Accepts `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers` (`all`, `auto`, or layer count), `--inference-llamacpp-device` (comma-separated `ggml_backend_dev_by_name` list, or `none` for CPU), `--inference-llamacpp-models-max`, and `--inference-llamacpp-parallel` (`0` or `1`). System One decision calls fail closed with `constants.ErrInferenceDecisionUnsupported`.
 
 ## Four-Point Tool-Call Governance
 
@@ -136,11 +154,20 @@ Native host builds (`make build`, `make build-go`, `make fips-build`, and matchi
 - On Linux, `Makefile` links `-Wl,-Bstatic -lstdc++ -lgcc_eh -Wl,-Bdynamic` with `-extldflags '-static-libgcc'`. The resulting `./ztd` and `./ztd-fips` binaries carry zero third-party or compiler-runtime shared libraries (`ldd` reports only `linux-vdso.so.1`, `libc.so.6`, `libm.so.6`, and `ld-linux`).
 - Optional GPU acceleration flags pass through `ZTD_ENGINE_GPU=cpu|cuda|vulkan|metal` (default `cpu`) or raw `LLAMACPP_CMAKE` and `ENGINE_EXTRA_LDFLAGS`. For NVIDIA CUDA on Linux/WSL2 use `ZTD_ENGINE_GPU=cuda` (with optional `CUDA_LIB_DIR`); for Windows native MinGW/MSYS2 GPU builds use `ZTD_ENGINE_GPU=vulkan`; for macOS Apple Silicon use `ZTD_ENGINE_GPU=metal`.
 - Both `ztd operator start` and `ztd gw start` accept `--inference-engine` with `--inference-llamacpp-model-root` (plus `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-device`, and `--inference-llamacpp-models-max`) to serve local GGUF models directly in-process as a `llamacpp` Inference Operator with no external `llama-server` process or loopback port.
-- Cross-compiled targets (`GOOS != HOST_OS` or `GOARCH != HOST_ARCH`) and explicit `ZTD_ENGINE=0` builds compile pure Go (`CGO_ENABLED=0`) with `internal/cli/cmd/engine/serve_stub.go`, which returns `constants.ErrInferenceEngineNotBuilt` on `ztd engine serve` while keeping `validate-policy`, `keygen`, and `verify-log` operational.
+- Cross-compiled targets (`GOOS != HOST_OS` or `GOARCH != HOST_ARCH`) and explicit `ZTD_ENGINE=0` builds compile pure Go (`CGO_ENABLED=0`) with `internal/cli/cmd/engine/serve_stub.go` and `internal/services/inference/engine_loader_stub.go`, which return `constants.ErrInferenceEngineNotBuilt` on `ztd engine serve` and `--inference-engine` while keeping `validate-policy`, `keygen`, and `verify-log` operational.
 
 ## Procedures
 
-Confirm current subcommands and flags with `./ztd engine --help` and `./ztd engine <subcommand> --help` (`INV-DOC-AUTH-02`).
+Confirm current subcommands and flags with `./ztd engine --help`, `./ztd engine <subcommand> --help`, and `./ztd operator start --help` (`INV-DOC-AUTH-02`).
+
+### Start a Governed Operator with the Native Engine
+
+Build natively on the target host with the desired compute backend (`ZTD_ENGINE_GPU=cpu`, `cuda`, `vulkan`, or `metal`), then start the Operator with `--inference-engine`:
+
+```bash
+make build-go ZTD_ENGINE=1 ZTD_ENGINE_GPU=cuda
+./ztd operator start -e 127.0.0.1 --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp --inference-llamacpp-ctx-size 65536 --inference-llamacpp-gpu-layers all --inference-llamacpp-models-max 1 --inference-keep-alive -1
+```
 
 ### Validate a Policy and Generate a Signing Key
 
@@ -171,7 +198,8 @@ Confirm current subcommands and flags with `./ztd engine --help` and `./ztd engi
 
 ## Links out
 
-- [Local Models Guide](../guides/local_models.md): Primary Gateway-governed local inference with managed `llama-server` or Ollama.
+- [Local Models Guide](../guides/local_models.md): Primary Gateway-governed local inference with `--inference-engine`, managed `llama-server`, or Ollama.
+- [Operator Architecture](operator.md): Operator capabilities, local inference providers, and L4/L5 execution boundaries.
 - [Governance Architecture](governance.md): Five-layer L1–L5 governance pipeline and CEL `PolicyEngine` / `TaintTracker`.
 - [AI Agents and Governance Boundary](agents.md): Ingress boundaries, MCP governance, and `ztd harness proxy`.
 - [Automation Scripts](scripts.md): `scripts/build-llamacpp.sh` and contributor toolchain automation.

@@ -103,6 +103,7 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			InferenceLlamaCppEndpoint:            "http://localhost:8080",
 			InferenceLlamaCppModelRoot:           "/gguf",
 			InferenceLlamaCppManaged:             true,
+			InferenceEngine:                      true,
 			InferenceLlamaCppServerBin:           "/opt/llama/llama-server",
 			InferenceLlamaCppPort:                18080,
 			InferenceLlamaCppTuning:              coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0", ModelsMax: 1},

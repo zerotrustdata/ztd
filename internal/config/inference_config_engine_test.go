@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-package config
+package config_test
 
 import (
 	"testing"
@@ -9,19 +9,20 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 func TestLoadInferenceEngineConfig_ValidAndTuning(t *testing.T) {
 	workDir := testutil.TempDir(t)
-	cfg, err := Load(LoadOptions{
+	cfg, err := config.Load(config.LoadOptions{
 		OperatorEndpoint:           "gateway.local",
 		WorkDir:                    workDir,
 		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityInference},
 		InferenceEngine:            true,
 		InferenceLlamaCppModelRoot: "/models",
-		InferenceLlamaCppTuning: LlamaCppTuning{
+		InferenceLlamaCppTuning: config.LlamaCppTuning{
 			CtxSize:   65536,
 			GPULayers: "all",
 			Parallel:  1,
@@ -44,8 +45,8 @@ func TestLoadInferenceEngineConfig_ValidAndTuning(t *testing.T) {
 
 func TestLoadInferenceEngineConfig_RejectsInvalidCombinations(t *testing.T) {
 	workDir := testutil.TempDir(t)
-	base := func(mutate func(*LoadOptions)) LoadOptions {
-		opts := LoadOptions{
+	base := func(mutate func(*config.LoadOptions)) config.LoadOptions {
+		opts := config.LoadOptions{
 			OperatorEndpoint:           "gateway.local",
 			WorkDir:                    workDir,
 			OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityInference},
@@ -59,50 +60,52 @@ func TestLoadInferenceEngineConfig_RejectsInvalidCombinations(t *testing.T) {
 	}
 
 	cases := map[string]struct {
-		opts LoadOptions
+		opts config.LoadOptions
 		want error
 	}{
 		"missing inference capability": {
-			opts: base(func(o *LoadOptions) { o.OperatorCapabilities = constants.OperatorCapabilities{constants.OperatorCapabilityData} }),
+			opts: base(func(o *config.LoadOptions) {
+				o.OperatorCapabilities = constants.OperatorCapabilities{constants.OperatorCapabilityData}
+			}),
 			want: constants.ErrInferenceEngineRequiresInference,
 		},
 		"missing model root": {
-			opts: base(func(o *LoadOptions) { o.InferenceLlamaCppModelRoot = "" }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceLlamaCppModelRoot = "" }),
 			want: constants.ErrInferenceLlamaCppModelRootRequired,
 		},
 		"conflicts with managed llamacpp": {
-			opts: base(func(o *LoadOptions) { o.InferenceLlamaCppManaged = true }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceLlamaCppManaged = true }),
 			want: constants.ErrInferenceProviderConflict,
 		},
 		"conflicts with llamacpp endpoint": {
-			opts: base(func(o *LoadOptions) { o.InferenceLlamaCppEndpoint = "http://127.0.0.1:8080" }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceLlamaCppEndpoint = "http://127.0.0.1:8080" }),
 			want: constants.ErrInferenceProviderConflict,
 		},
 		"conflicts with ollama endpoint": {
-			opts: base(func(o *LoadOptions) { o.InferenceOllamaEndpoint = "http://127.0.0.1:11434" }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceOllamaEndpoint = "http://127.0.0.1:11434" }),
 			want: constants.ErrInferenceProviderConflict,
 		},
 		"rejects managed server-bin": {
-			opts: base(func(o *LoadOptions) { o.InferenceLlamaCppServerBin = "/usr/bin/llama-server" }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceLlamaCppServerBin = "/usr/bin/llama-server" }),
 			want: constants.ErrInferenceLlamaCppManagedFlagRequired,
 		},
 		"rejects managed port": {
-			opts: base(func(o *LoadOptions) { o.InferenceLlamaCppPort = 11480 }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceLlamaCppPort = 11480 }),
 			want: constants.ErrInferenceLlamaCppManagedFlagRequired,
 		},
 		"rejects parallel > 1": {
-			opts: base(func(o *LoadOptions) { o.InferenceLlamaCppTuning.Parallel = 2 }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceLlamaCppTuning.Parallel = 2 }),
 			want: constants.ErrInferenceLlamaCppTuningInvalid,
 		},
 		"rejects unsupported keep-alive": {
-			opts: base(func(o *LoadOptions) { o.InferenceKeepAlive = "5m" }),
+			opts: base(func(o *config.LoadOptions) { o.InferenceKeepAlive = "5m" }),
 			want: constants.ErrInferenceLlamaCppKeepAliveInvalid,
 		},
 	}
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, err := Load(tc.opts)
+			_, err := config.Load(tc.opts)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
@@ -110,12 +113,12 @@ func TestLoadInferenceEngineConfig_RejectsInvalidCombinations(t *testing.T) {
 
 func TestLoadGateway_InferenceEngine(t *testing.T) {
 	workDir := testutil.TempDir(t)
-	cfg, err := LoadGateway(GatewayOptions{
+	cfg, err := config.LoadGateway(config.GatewayOptions{
 		WorkDir:                    workDir,
 		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityInference},
 		InferenceEngine:            true,
 		InferenceLlamaCppModelRoot: "/models",
-		InferenceLlamaCppTuning:    LlamaCppTuning{CtxSize: 32768, GPULayers: "all", ModelsMax: 1},
+		InferenceLlamaCppTuning:    config.LlamaCppTuning{CtxSize: 32768, GPULayers: "all", ModelsMax: 1},
 		AllowTestPortZero:          true,
 	})
 	require.NoError(t, err)

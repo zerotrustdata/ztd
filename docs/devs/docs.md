@@ -198,7 +198,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Events Architecture](../architecture/events.md): Event taxonomy, delivery guarantees, and event bus lifecycle.
 - [Evaluation Architecture](../architecture/evals.md): Native evaluation framework, campaign specifications, scoring, and evidence capture.
 - [Encryption Architecture](../architecture/encryption.md): Cryptographic primitives, key derivation, envelope encryption, and key management.
-- [In-Process Inference Engine Architecture](../architecture/engine.md): In-process `llama.cpp` inference server (`ztd engine`), four-point tool-call governance, `tool-policy-v1` Ed25519 decision ledger, and single-binary build linkage.
+- [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in `llama.cpp` engine covering the in-process Operator provider (`--inference-engine`), standalone `ztd engine serve` four-point tool-call governance, `tool-policy-v1` Ed25519 decision ledger, and single-binary CPU/GPU build linkage.
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.

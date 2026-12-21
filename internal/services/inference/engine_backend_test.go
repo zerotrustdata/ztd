@@ -5,7 +5,6 @@ package inference
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +122,15 @@ func writeEngineTestGGUF(t *testing.T, root, name, arch string) string {
 	return models.SHA256Hex(body)
 }
 
+func engineUserMsg(text string) []*operatorv1.InferenceMessage {
+	return []*operatorv1.InferenceMessage{{
+		Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+		Parts: []*operatorv1.InferenceMessagePart{{
+			Part: &operatorv1.InferenceMessagePart_Text{Text: text},
+		}},
+	}}
+}
+
 func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 	root := testutil.TempDir(t)
 	digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
@@ -187,14 +195,11 @@ func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 	req := models.GenerateRequest{
 		Model:       "gemma4-e4b",
 		ModelDigest: digest,
-		Messages: []*operatorv1.InferenceMessage{{
-			Role:    operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
-			Content: "inspect config",
-		}},
+		Messages:    engineUserMsg("inspect config"),
 		Tools: []*operatorv1.InferenceToolDeclaration{{
-			Name:           "read_file",
-			Description:    "read a file",
-			ParametersJson: `{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}}}`,
+			Name:        "read_file",
+			Description: "read a file",
+			JsonSchema:  `{"properties":{"a":{"type":"integer"},"b":{"type":"integer"}},"type":"object"}`,
 		}},
 		Thinking: &operatorv1.InferenceThinkingControl{
 			Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true},
@@ -283,7 +288,7 @@ func TestEngineBackend_ModelsMaxEvictsAndReleaseUnloads(t *testing.T) {
 	defer func() { require.NoError(t, backend.Close()) }()
 
 	ctx := context.Background()
-	msg := []*operatorv1.InferenceMessage{{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Content: "hi"}}
+	msg := engineUserMsg("hi")
 
 	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-a", Messages: msg})
 	require.NoError(t, err)
@@ -342,7 +347,7 @@ func TestEngineBackend_KeepAliveZeroUnloadsAfterGeneration(t *testing.T) {
 	_, err = backend.Generate(ctx, models.GenerateRequest{
 		Model:     "model-a",
 		KeepAlive: constants.InferenceUnloadKeepAlive,
-		Messages:  []*operatorv1.InferenceMessage{{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Content: "hi"}},
+		Messages:  engineUserMsg("hi"),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, loaded)
@@ -386,14 +391,13 @@ func TestEngineBackend_GenerateRepetitionAndContextOverflow(t *testing.T) {
 	defer func() { require.NoError(t, backend.Close()) }()
 
 	ctx := context.Background()
-	msg := []*operatorv1.InferenceMessage{{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Content: "go"}}
+	msg := engineUserMsg("go")
 
 	resp, err := backend.Generate(ctx, models.GenerateRequest{Model: "loop", Messages: msg})
 	require.NoError(t, err)
 	assert.Equal(t, constants.InferenceFinishReasonRepetition, resp.FinishReason)
 
-	// Start error reporting context overflow maps to ErrInferenceContextOverflow.
-	model.startErr = json.Unmarshal([]byte("bad"), &struct{}{}) // unused placeholder replaced below
+	// Start backend error maps to ErrInferenceGenerateFailed.
 	model.startErr = constants.ErrEngineBackendFailed
 	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "loop", Messages: msg})
 	require.ErrorIs(t, err, constants.ErrInferenceGenerateFailed)
