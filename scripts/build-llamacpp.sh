@@ -27,7 +27,7 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 TARGET_OS="$(go env GOOS)"
 TARGET_ID="${TARGET_OS}/$(go env GOARCH)"
-WANT_STAMP="${LLAMACPP_COMMIT}|${TARGET_ID}|openmp=off|gpu=${ZTD_ENGINE_GPU}|${LLAMACPP_CMAKE:-}"
+WANT_STAMP="${LLAMACPP_COMMIT}|${TARGET_ID}|openmp=off|blas=off|gpu=${ZTD_ENGINE_GPU}|${LLAMACPP_CMAKE:-}"
 
 REQUIRED_ARCHIVES=(
   "$BUILD_DIR/common/libllama-common.a"
@@ -42,20 +42,21 @@ REQUIRED_ARCHIVES=(
 GPU_CMAKE=()
 case "$ZTD_ENGINE_GPU" in
   cpu)
+    GPU_CMAKE+=(-DGGML_METAL=OFF -DGGML_CUDA=OFF -DGGML_VULKAN=OFF)
     ;;
   cuda)
-    GPU_CMAKE+=(-DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF)
+    GPU_CMAKE+=(-DGGML_METAL=OFF -DGGML_CUDA=ON -DGGML_CUDA_NCCL=OFF -DGGML_VULKAN=OFF)
     REQUIRED_ARCHIVES+=("$BUILD_DIR/ggml/src/ggml-cuda/libggml-cuda.a")
     ;;
   vulkan)
-    GPU_CMAKE+=(-DGGML_VULKAN=ON)
+    GPU_CMAKE+=(-DGGML_METAL=OFF -DGGML_CUDA=OFF -DGGML_VULKAN=ON)
     REQUIRED_ARCHIVES+=(
       "$BUILD_DIR/ggml/src/ggml-vulkan/libggml-vulkan.a"
       "$BUILD_DIR/vk-shaderc/lib/Release/libshaderc_combined.a"
     )
     ;;
   metal)
-    GPU_CMAKE+=(-DGGML_METAL=ON)
+    GPU_CMAKE+=(-DGGML_METAL=ON -DGGML_CUDA=OFF -DGGML_VULKAN=OFF)
     REQUIRED_ARCHIVES+=("$BUILD_DIR/ggml/src/ggml-metal/libggml-metal.a")
     ;;
   *)
@@ -148,18 +149,21 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]] && [[ ! -f "$STAMP_FILE" || "$(cat "$STA
 fi
 
 # GGML_OPENMP=OFF avoids a dynamic libgomp dependency; shim.cpp already
-# attaches ggml's native CPU threadpool (common_threadpools).
+# attaches ggml's native CPU threadpool (common_threadpools). GGML_BLAS=OFF
+# prevents macOS CMake from enabling Apple BLAS (a separate libggml-blas.a
+# archive not linked by cgo).
 "$CMAKE_BIN" -S "$LLAMACPP_DIR" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_OPENMP=OFF \
+  -DGGML_BLAS=OFF \
   -DLLAMA_CURL=OFF \
   -DLLAMA_OPENSSL=OFF \
   -DLLAMA_BUILD_TESTS=OFF \
   -DLLAMA_BUILD_EXAMPLES=OFF \
-  "${PLATFORM_CMAKE[@]}" \
-  "${GPU_CMAKE[@]}" \
-  "${CMAKE_EXTRA[@]}"
+  ${PLATFORM_CMAKE[@]+"${PLATFORM_CMAKE[@]}"} \
+  ${GPU_CMAKE[@]+"${GPU_CMAKE[@]}"} \
+  ${CMAKE_EXTRA[@]+"${CMAKE_EXTRA[@]}"}
 "$CMAKE_BIN" --build "$BUILD_DIR" -j "$JOBS" --target llama llama-common
 
 # ggml/CMakeLists.txt clears CMAKE_STATIC_LIBRARY_PREFIX on WIN32, producing
