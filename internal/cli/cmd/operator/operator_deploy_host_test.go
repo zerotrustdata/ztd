@@ -248,10 +248,15 @@ func TestExecuteDeployHostStart(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, fmt.Sprintf("%d\n", pid), string(pidData))
 
-		// Verify start.log exists
+		// Verify start.log exists and wait until the detached worker finishes
+		// execve and writes its readiness line before stopping it. On Linux,
+		// exec.Cmd.Start returns when begin_new_exec closes the CLOEXEC pipe,
+		// before load_elf_binary populates /proc/<pid>/cmdline.
 		logPath := filepath.Join(workingDir, constants.DeployStartLogFilename)
-		_, err = os.Stat(logPath)
-		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			raw, readErr := os.ReadFile(logPath)
+			return readErr == nil && strings.Contains(string(raw), "ready")
+		}, 5*time.Second, 10*time.Millisecond, "first worker did not become ready in start.log")
 
 		// Calling start again in same workingDir stops previous worker first
 		pid2, err := operatordeploy.ExecuteDeployHostStart(ctx, workingDir, "ztd", args)
@@ -262,6 +267,11 @@ func TestExecuteDeployHostStart(t *testing.T) {
 		exitCtx, cancelExit := context.WithTimeout(ctx, 3*time.Second)
 		defer cancelExit()
 		require.NoError(t, platform.WaitForProcessExit(exitCtx, pid))
+
+		require.Eventually(t, func() bool {
+			raw, readErr := os.ReadFile(logPath)
+			return readErr == nil && strings.Contains(string(raw), "ready")
+		}, 5*time.Second, 10*time.Millisecond, "replacement worker did not become ready in start.log")
 	})
 
 	t.Run("missing working_dir", func(t *testing.T) {
