@@ -661,6 +661,24 @@ sys.exit(2)
         for expected_sub in ("validate-catalog", "check --check-staging", "build-tier1", "publish", "verify-public", "clean-rehearsal"):
             self.assertIn(expected_sub, wf_text)
 
+    def test_match_source_files_flat_globs_skip_subdirectories(self) -> None:
+        root = self._make_tempdir()
+        top_file = root / "catalog.json"
+        top_file.write_text("{}", encoding="utf-8")
+        nested_dir = root / "backups" / "deep"
+        nested_dir.mkdir(parents=True)
+        (nested_dir / "catalog.json").write_text("{}", encoding="utf-8")
+        (nested_dir / "other.json").write_text("{}", encoding="utf-8")
+
+        flat = self.mod._match_source_files(root, ("catalog.json", "*.json"))
+        self.assertEqual(flat, [top_file])
+
+        recursive = self.mod._match_source_files(root, ("**/*",))
+        self.assertEqual(
+            [p.relative_to(root).as_posix() for p in recursive],
+            ["backups/deep/catalog.json", "backups/deep/other.json", "catalog.json"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

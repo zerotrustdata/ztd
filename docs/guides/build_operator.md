@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.16.0
-last_updated: 2026-12-21
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/guides/
   - cmd/ztd

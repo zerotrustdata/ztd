@@ -117,8 +117,8 @@ func writeEngineTestGGUF(t *testing.T, root, name, arch string) string {
 	t.Helper()
 	body := inferencetest.GGUF(arch)
 	fullPath := filepath.Join(root, name)
-	require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
-	require.NoError(t, os.WriteFile(fullPath, body, 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), constants.PermDirPrivate))
+	require.NoError(t, os.WriteFile(fullPath, body, constants.PermFilePrivate))
 	return models.SHA256Hex(body)
 }
 
@@ -191,7 +191,7 @@ func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, backend.Close()) }()
 
-	ctx := context.Background()
+	ctx := testutil.Context(t)
 	req := models.GenerateRequest{
 		Model:       "gemma4-e4b",
 		ModelDigest: digest,
@@ -287,7 +287,7 @@ func TestEngineBackend_ModelsMaxEvictsAndReleaseUnloads(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, backend.Close()) }()
 
-	ctx := context.Background()
+	ctx := testutil.Context(t)
 	msg := engineUserMsg("hi")
 
 	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-a", Messages: msg})
@@ -343,7 +343,7 @@ func TestEngineBackend_KeepAliveZeroUnloadsAfterGeneration(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, backend.Close()) }()
 
-	ctx := context.Background()
+	ctx := testutil.Context(t)
 	_, err = backend.Generate(ctx, models.GenerateRequest{
 		Model:     "model-a",
 		KeepAlive: constants.InferenceUnloadKeepAlive,
@@ -390,7 +390,7 @@ func TestEngineBackend_GenerateRepetitionAndContextOverflow(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, backend.Close()) }()
 
-	ctx := context.Background()
+	ctx := testutil.Context(t)
 	msg := engineUserMsg("go")
 
 	resp, err := backend.Generate(ctx, models.GenerateRequest{Model: "loop", Messages: msg})
@@ -433,7 +433,7 @@ func TestEngineBackend_StatusInventoryAndUnsupportedOps(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, backend.Close()) }()
 
-	ctx := context.Background()
+	ctx := testutil.Context(t)
 	status, err := backend.Status(ctx)
 	require.NoError(t, err)
 	assert.True(t, status.Available)

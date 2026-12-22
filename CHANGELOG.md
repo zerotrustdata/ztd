@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.17.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.17.0 | 2026-12-22 | Relicense to Apache License, Version 2.0 across the repository and package manifests; native single-binary in-process `llama.cpp` inference engine (`ZTD_ENGINE=1` default with CPU/CUDA/Vulkan/Metal linkage, `ztd engine` standalone server with four-point grammar, decode-time, CEL, and Ed25519 `tool-policy-v1` decision-ledger governance, and `--inference-engine` Operator/Gateway provider with zero external `llama-server` processes or sockets); automated Apache 2.0 benchmark, proof, and post-training dataset publication to Hugging Face public buckets (`badoot/ztd-datasets`, `make datasets-check`, `release-datasets.yml`); authenticated single-port mTLS HTTPS public-feed bootstrap and snapshot API (`GET /api/v1/public-feed/bootstrap`, `NewCampaignMirrorProbe` Gateway default); bounded WAN retry resilience for witness observation and model provenance reads; `triage` persona `1.4.0` and updated built-in evaluation suites (`default-suite@1.44.0`, `full-suite@1.14.0`, `tool-arguments@1.2.0`, refreshed refusal suites and Explorer catalog); and tool-calling scenario/grader soundness fixes (JSON number/boolean argument matching, `ta-config-diff-mask-exact-baseline` L1 hygiene, `tool-select-*` and `sec-cors-wildcard-credential-leak` refinements). Requires Gateway, Operators, and CLIs to upgrade together for `--inference-engine`, single-port public-feed reads, and bumped suite versions. | [v1.17.0](docs/release_notes/v1.17.x/v1.17.0.md) |
+
 ## v1.16.x
 
 | Version | Date | Description | Notes |

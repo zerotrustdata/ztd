@@ -3,8 +3,8 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.16.0
-last_updated: 2026-12-20
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - VERSION
   - Makefile
@@ -98,8 +98,8 @@ On a release branch:
 
 1. Write `vX.Y.Z` to `VERSION`, then run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip).
 2. Rebuild embeds: `make explorer-embed`, then `make console-embed-check` (run `make console-embed` if it fails).
-3. Write `docs/release_notes/vX.Y.x/vX.Y.Z.md` (Overview, Added, Changed, Fixed, Compatibility) and add its `CHANGELOG.md` row.
-4. Build and smoke-test: `make build && ./ztd test release-smoke`.
+3. Write `docs/release_notes/vX.Y.x/vX.Y.Z.md` (Overview, Added, Changed, Fixed, Compatibility), add its `CHANGELOG.md` row, and add it to the Documentation Catalog in `docs/devs/docs.md` (`INV-DOC-STYLE-05`).
+4. Validate catalogs, build, and smoke-test: `make datasets-check && make py-test && make build && ./ztd test release-smoke`.
 5. Commit, open a PR, wait for CI to pass, and merge.
 
 ### Tag and publish

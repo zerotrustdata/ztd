@@ -61,9 +61,11 @@ cd "$REPO"
 git init -q --initial-branch=main
 git config user.name 'Release Fixture'
 git config user.email 'release-fixture@example.invalid'
+git config commit.gpgsign false
+git config tag.gpgsign false
 git add VERSION Makefile docs scripts go.mod go.sum internal vendor
 fixture_commit baseline
-git tag v1.0.0
+git -c tag.gpgsign=false tag v1.0.0
 HEAD_SHA="$(git rev-parse HEAD)"
 
 scripts/release-preflight.sh --event workflow_dispatch --ref refs/tags/v1.0.0 --sha "$HEAD_SHA" --publish true > "$SCRATCH/preflight-tag"

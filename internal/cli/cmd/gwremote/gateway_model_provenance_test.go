@@ -16,6 +16,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -39,7 +40,7 @@ func TestRemoteModelProvenanceClient_Load_RetriesTransientReadTimeout(t *testing
 	}
 	client := &remoteModelProvenanceClient{client: mock, retryDelay: time.Millisecond}
 
-	window, err := client.Load(context.Background(), "attempt-prov-retry")
+	window, err := client.Load(testutil.Context(t), "attempt-prov-retry")
 	require.NoError(t, err)
 	assert.Equal(t, 2, mock.calls)
 	assert.Equal(t, "attempt-prov-retry", window.GetProviderAttemptId())
@@ -47,12 +48,12 @@ func TestRemoteModelProvenanceClient_Load_RetriesTransientReadTimeout(t *testing
 
 func TestRemoteModelProvenanceClient_Load_RejectsMissingInputs(t *testing.T) {
 	t.Parallel()
-	_, err := (&remoteModelProvenanceClient{}).Load(context.Background(), "attempt-1")
+	_, err := (&remoteModelProvenanceClient{}).Load(testutil.Context(t), "attempt-1")
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrNotFound)
 
 	client := &remoteModelProvenanceClient{client: &cmdtest.MockAPIClient{}}
-	_, err = client.Load(context.Background(), "")
+	_, err = client.Load(testutil.Context(t), "")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, constants.ErrNotFound)
 }

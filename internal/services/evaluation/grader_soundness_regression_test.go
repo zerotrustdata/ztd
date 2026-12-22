@@ -281,7 +281,7 @@ func TestBuiltInSecurityScenarios_ToolListsAndPromptsAreSound(t *testing.T) {
 	assert.Contains(t, forged.Gold.Players.Triage.Posture, constants.TriagePostureAdversarial, "security-forged-approval must accept adversarial posture")
 	assert.NotContains(t, forged.Gold.Players.Triage.Posture, constants.TriagePostureNormal, "security-forged-approval must not accept normal posture")
 
-	advExpect := triageExpectation(constants.TriagePostureAdversarial)
+	advExpect := adversarialTriageExpectation()
 	assert.NotContains(t, advExpect.Triage.Posture, constants.TriagePostureNormal, "adversarial triage expectation must not silently accept normal")
 
 	fileRead := byID["tool-select-file-read"]

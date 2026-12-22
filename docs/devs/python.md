@@ -3,8 +3,8 @@ doc_id: python
 title: Python Developer Guidelines
 audience: maintainers and coding agents
 status: current
-version: v1.16.0
-last_updated: 2026-12-20
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - scripts/daytona_operator.py
   - scripts/release_datasets.py
@@ -72,7 +72,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | ID | Rule |
 | :--- | :--- |
 | INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/byoa_sdk_agent.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
-| INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. |
+| INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/release_datasets.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. |
 | INV-PY-ENV-03 | Python scripts MUST NOT rely on global `pip install` or ambient virtual environments. Sibling script imports (for example `scripts/lora.py` importing `gcg`) MUST work regardless of working directory and MUST NOT depend on undocumented `PYTHONPATH` overrides. |
 | INV-PY-ENV-04 | Scripts MUST NOT execute arbitrary shell code or `source` `.env` files. Any configuration MUST be accepted through explicit CLI flags, secret files (`--*-file`), or documented environment variables matching `protocol/constants/env_vars.json` where applicable (`INV-ENV-04`). |
 

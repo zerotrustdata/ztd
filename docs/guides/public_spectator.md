@@ -3,8 +3,8 @@ doc_id: public_spectator
 title: Public Spectator Operations Guide
 audience: platform operators, release managers, publication reviewers
 status: current
-version: v1.15.1
-last_updated: 2026-12-18
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/guides/public_spectator.md
   - internal/cli/cmd/public/
@@ -49,7 +49,7 @@ For an existing run, use verified catch-up after the verification report is pers
 ./ztd eval runs publish "$RUN_ID"
 ```
 
-During catch-up, the publication coordinator checks the Gateway-owned dataset with one server-filtered mirror history request; a withdrawn dataset reads as absent. If the dataset is absent while host publication idempotency still lists records, it clears stale state and republishes the canonical run. Use `--force` after a Gateway mirror volume wipe. It clears host publication idempotency and republishes all projections.
+During catch-up, the publication coordinator checks the Gateway-owned dataset with one authenticated single-port snapshot query (`GET /api/v1/public-feed/snapshot?dataset=...`, or `GET /snapshot?dataset=...` when `--mirror-origin` is set); a withdrawn dataset reads as absent. If the dataset is absent while host publication idempotency still lists records, it clears stale state and republishes the canonical run. Use `--force` after a Gateway mirror volume wipe. It clears host publication idempotency and republishes all projections.
 
 To republish every run that is not archived, run:
 

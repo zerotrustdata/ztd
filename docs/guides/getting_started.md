@@ -3,8 +3,8 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.16.0
-last_updated: 2026-12-21
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/guides/getting_started.md
   - Makefile

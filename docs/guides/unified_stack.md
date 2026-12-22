@@ -3,8 +3,8 @@ doc_id: unified_stack
 title: Unified Stack Guide
 audience: platform operators and evaluators
 status: current
-version: v1.16.0
-last_updated: 2026-12-21
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - Makefile
   - docs/guides/

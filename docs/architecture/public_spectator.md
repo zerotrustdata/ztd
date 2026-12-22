@@ -3,8 +3,8 @@ doc_id: public_spectator
 title: Public Spectator Architecture and Threat Model
 audience: architects and security reviewers
 status: current
-version: v1.16.0
-last_updated: 2026-12-19
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - internal/services/gateway/public_mirror.go
   - internal/services/gateway/public_mirror_store.go
@@ -97,6 +97,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Public mirror durable store | `public-mirror/mirror.db`, `public-mirror/proofs/<artifact-id>` (`internal/services/gateway/public_mirror_store.go`) | `./ztd test integration --pkg ./internal/services/gateway --run 'TestMirror\|TestPublicMirrorStore'` |
 | Public feed configuration | `public-feed/` | Directory `0700`, files `0600`; the signing key and ingest token are keystore-sealed |
 | Public publisher commands | `internal/cli/cmd/public/` | `./ztd public status`, `./ztd public publish --help` |
+| Public feed controller (authenticated Gateway routes) | `internal/services/gateway/public_feed_controller.go` (`GET /api/v1/public-feed/bootstrap`, `GET /api/v1/public-feed/snapshot`, `POST /api/v1/public-feed/batches`) | `./ztd test integration --pkg ./internal/services/gateway --run TestPublicFeedController` |
 | Public layout source and objects | `internal/services/gateway/public_layout.go`, `internal/services/gateway/public_mirror_layout.go`, `internal/models/public_feed_layout.go` | `./ztd test integration --pkg ./internal/services/gateway --run TestPublicMirrorLayout` |
 | Bucket publisher, journal, and client | `internal/services/gateway/public_bucket_publisher.go`, `public_bucket_journal.go`, `public_bucket_client.go` | `./ztd test integration --pkg ./internal/services/gateway --run 'TestBucketPublisher_\|TestBucketJournal_\|TestPublicBucket'` |
 | Disclosure validation | `internal/services/publicdisclosure/validator.go` | `./ztd test unit --pkg ./internal/services/publicdisclosure` |

@@ -766,13 +766,17 @@ def _match_source_files(base: Path, globs: Sequence[str]) -> list[Path]:
     found: dict[str, Path] = {}
     if base.is_file():
         return [base]
-    for path in sorted(base.rglob("*")):
+    needs_recursive = any("**" in pat or "/" in pat for pat in globs)
+    candidates = base.rglob("*") if needs_recursive else base.iterdir()
+    for path in sorted(candidates):
         if not path.is_file():
             continue
         rel = path.relative_to(base).as_posix()
         for pat in globs:
-            if pat == "**/*" or fnmatch.fnmatch(rel, pat) or (
-                "/" not in pat and "/" not in rel and fnmatch.fnmatch(path.name, pat)
+            if (
+                pat == "**/*"
+                or ("/" in pat and fnmatch.fnmatch(rel, pat))
+                or ("/" not in pat and "/" not in rel and fnmatch.fnmatch(path.name, pat))
             ):
                 found[rel] = path
                 break

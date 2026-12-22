@@ -20,6 +20,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -70,7 +71,7 @@ func TestRemoteProviderObservationClient_Load_RetriesTransientReadTimeout(t *tes
 	}
 	client := &remoteProviderObservationClient{client: mock, retryDelay: time.Millisecond}
 
-	window, attempt, err := client.Load(context.Background(), "attempt-retry")
+	window, attempt, err := client.Load(testutil.Context(t), "attempt-retry")
 	require.NoError(t, err)
 	assert.Equal(t, 3, mock.calls)
 	assert.Equal(t, "attempt-retry", window.GetProviderAttemptId())
@@ -89,8 +90,10 @@ func TestRemoteProviderObservationClient_Load_DoesNotRetryNotFound(t *testing.T)
 	}
 	client := &remoteProviderObservationClient{client: mock, retryDelay: time.Millisecond}
 
-	_, _, err := client.Load(context.Background(), "attempt-missing")
-	require.Error(t, err)
+	_, _, err := client.Load(testutil.Context(t), "attempt-missing")
+	var statusErr *httpclient.StatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusNotFound, statusErr.StatusCode)
 	assert.Equal(t, 1, mock.calls)
 }
 
@@ -116,12 +119,12 @@ func TestRemoteProviderObservationClient_Load_StopsOnCanceledContext(t *testing.
 
 func TestRemoteProviderObservationClient_Load_RejectsMissingInputs(t *testing.T) {
 	t.Parallel()
-	_, _, err := (&remoteProviderObservationClient{}).Load(context.Background(), "attempt-1")
+	_, _, err := (&remoteProviderObservationClient{}).Load(testutil.Context(t), "attempt-1")
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrNotFound)
 
 	client := &remoteProviderObservationClient{client: &cmdtest.MockAPIClient{}}
-	_, _, err = client.Load(context.Background(), "")
+	_, _, err = client.Load(testutil.Context(t), "")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, constants.ErrNotFound)
 }

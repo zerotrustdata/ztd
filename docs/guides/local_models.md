@@ -3,8 +3,8 @@ doc_id: local_models
 title: Local Models Guide
 audience: new users running ztd with local open-weights models
 status: current
-version: v1.16.0
-last_updated: 2026-12-21
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/guides/local_models.md
   - internal/constants/inference.go
@@ -96,7 +96,7 @@ Or with a supervised external `llama-server` router (`--inference-llamacpp-manag
 This one process runs the Gateway and an embedded Operator with four capabilities:
 
 - `data`: governed commands and file edits on this host.
-- `inference`: governed model calls to the managed `llama-server`.
+- `inference`: governed model calls to the in-process engine or managed `llama-server`.
 - `provenance`: hashes GGUF files in `~/models` around each scored call.
 - `observer`: records what crossed the provider boundary.
 

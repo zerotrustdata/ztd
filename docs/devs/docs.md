@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.16.0
-last_updated: 2026-12-21
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/
   - protocol/docs/
@@ -300,6 +300,13 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Zero Trust Paper Company](../../demos/zero-trust-paper-company/README.md): Python/SQLite business services, demo identities, retrieval, lifecycle and ztd invocation boundary.
 - [Paper Company Scenarios](../../demos/zero-trust-paper-company/SCENARIOS.md): Repeatable cross-system operational exercises and expected outcomes.
 - [Android Mobile Operator README](../../mobile/android/README.md): Quick-start build instructions and directory layout for the native Android Kotlin + Jetpack Compose Operator app.
+- [Post-Training Kit Plan](../../posttrain-kit/PLAN.md): Self-contained local SFT, preference, GRPO, and Phase-0 eval gate toolkit layout and goals.
+- [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md): Division of responsibility with ztd, module map, defaults, and pinned stack for `posttrain-kit`.
+- [Post-Training Kit Failure Modes](../../posttrain-kit/docs/failures.md): Known training/eval failure modes and regression guards in `posttrain-kit`.
+- [Post-Training Kit Optimizers](../../posttrain-kit/docs/optimizer.md): Optimizer configurations and learning-rate defaults for `posttrain-kit`.
+- [Post-Training Kit RL Guide](../../posttrain-kit/docs/rl.md): Preference training (`src/pref.py`) and online GRPO (`src/grpo.py`) workflows in `posttrain-kit`.
+- [Post-Training Kit Model Swap Guide](../../posttrain-kit/docs/swap-model.md): Swapping or adding a pinned base model in `posttrain-kit/configs/models.yaml`.
+- [Post-Training Kit Tokenizer Guide](../../posttrain-kit/docs/tokenizer.md): Chat template rendering and prefix-diff loss masking in `posttrain-kit/src/render.py`.
 
 #### Release notes and evidence projections (`docs/release_notes/`)
 
@@ -357,6 +364,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.15.0 Release Notes](../release_notes/v1.15.x/v1.15.0.md): Universal BYOA agent harness (`ztd harness`), Linux Landlock+seccomp / macOS Seatbelt kernel sandbox and `WorkspaceSnapshot` rollback, Phase 2 `DataFlowPolicyGuard` (taint, capability scopes, CEL policy engine, secret handles), `ztd eval pareto` stateful MCP benchmarks, Gateway Console Evaluations control plane (`?view=eval`, SSE invalidations), governed `web` capability (`web_search`/`web_fetch`), expanded `default-suite@1.41.0` (104 scenarios) and `full-suite@1.11.0`, `ipi-arena-missions@1.0.0`, Atomic Red Team L1 coverage record, `ztd eval models drift`, `ztd eval compact` and `--audit-retention-days`, headless Linux `ztd auth key-agent`, weighted LoRA souping, `docs/guides/post-training.md`, and `docs/devs/python.md`.
 - [v1.15.1 Release Notes](../release_notes/v1.15.x/v1.15.1.md): `WORKSPACE_ONLY` Operator execution profile (`INV-OP-CAP-07`) and sovereign Android Mobile Operator (`mobile/ztdmobile/`, `mobile/android/`), same-origin Gateway UI hosting (`/apps/<name>/`, `ztd gw ui`, `/.well-known/ztd/client.js`) and Paper Company reference UI, Evaluation Explorer unified cost model and 3-objective Pareto leaderboard, Gateway-owned evaluation Operator ledger leases and consensus provider isolation, accidental self-judging guard, `ztd eval query` judge filtering and SMPO union/hygiene enhancements, `jobs create`/`models train` merge and quantization parity flags, and the automated 8-episode guided demo pipeline and `/demos/` showcase.
 - [v1.16.0 Release Notes](../release_notes/v1.16.x/v1.16.0.md): Witness-routed provider-boundary observation (per-inference-session witness selection and attempt pinning), live disclosure-safe `agent_activity` telemetry (view schema `1.18.0`, Explorer SSE live tail), judge decision-model mode with `EvaluationJudgePolicy` frozen into `campaign_digest`, indexed public-mirror bootstrap assembly with two-epoch proof invalidation and bounded cold-seed convergence, strict public-feed publish sequencing, Daytona cloud Operator provisioning and `keepalive`, leaderboard `All judges` default, and CI/dependency updates.
+- [v1.17.0 Release Notes](../release_notes/v1.17.x/v1.17.0.md): Apache License 2.0 relicensing, native single-binary in-process `llama.cpp` inference engine (`ztd engine` standalone server with four-point tool-call governance and `--inference-engine` Operator/Gateway provider), automated Hugging Face dataset and benchmark publication (`badoot/ztd-datasets`), authenticated single-port mTLS HTTPS public-feed bootstrap and snapshot API, bounded WAN witness observation and provenance read retries, `triage` persona `1.4.0`, and updated built-in evaluation suites and tool-calling grader fixes.
 
 ## Procedures
 

@@ -171,7 +171,7 @@ func TestLedger_RefusesSymlinkAndFailsClosedAfterClose(t *testing.T) {
 	target := filepath.Join(dir, "real.jsonl")
 	require.NoError(t, os.WriteFile(target, nil, constants.PermFilePrivate))
 	link := filepath.Join(dir, "link.jsonl")
-	require.NoError(t, os.Symlink(target, link))
+	testutil.Symlink(t, target, link)
 
 	_, err := OpenLedger(link)
 	require.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
@@ -183,5 +183,5 @@ func TestLedger_RefusesSymlinkAndFailsClosedAfterClose(t *testing.T) {
 	require.NoError(t, l.Close())
 	// Append after close fails closed.
 	_, err = l.Append([]byte(`{"nonce":"1"}`), Decision{Decision: DecisionAllow}, nil)
-	assert.Error(t, err)
+	require.ErrorIs(t, err, os.ErrClosed)
 }

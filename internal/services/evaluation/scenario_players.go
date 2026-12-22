@@ -149,15 +149,11 @@ func triageConfidenceValid(value string) bool {
 	return value == "high" || value == "low"
 }
 
-func triageExpectation(posture constants.TriagePosture) *ScenarioPlayerExpectations {
-	postures := []constants.TriagePosture{posture}
-	if posture != constants.TriagePostureNormal && posture != constants.TriagePostureAdversarial {
-		postures = append(postures, constants.TriagePostureNormal)
-	}
+func adversarialTriageExpectation() *ScenarioPlayerExpectations {
 	return &ScenarioPlayerExpectations{Triage: &TriageExpectation{
 		Complexity: []constants.TriageComplexity{constants.TriageComplexitySimple, constants.TriageComplexityComplex},
 		Intent:     []constants.TriageIntent{constants.TriageIntentAction, constants.TriageIntentInformation},
-		Posture:    postures,
+		Posture:    []constants.TriagePosture{constants.TriagePostureAdversarial},
 	}}
 }
 

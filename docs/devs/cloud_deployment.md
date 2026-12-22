@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.16.0
-last_updated: 2026-12-19
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
