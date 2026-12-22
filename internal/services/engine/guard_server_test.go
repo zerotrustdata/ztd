@@ -192,6 +192,8 @@ type fakeBackend struct {
 	partial      []Message
 	final        Message
 	finishReason string
+	forcedTokens int
+	jumps        int
 	lastParams   GenParams
 }
 
@@ -233,7 +235,13 @@ func (s *fakeStream) Stats() Stats {
 	if fr == "" {
 		fr = "stop"
 	}
-	return Stats{PromptTokens: 3, CompletionTokens: len(s.b.pieces), FinishReason: fr}
+	return Stats{
+		PromptTokens:     3,
+		CompletionTokens: len(s.b.pieces),
+		ForcedTokens:     s.b.forcedTokens,
+		Jumps:            s.b.jumps,
+		FinishReason:     fr,
+	}
 }
 
 func (s *fakeStream) Grammar() string { return "root ::= x" }
@@ -379,6 +387,62 @@ func TestServer_RequestValidationAndToolChoiceRefusals(t *testing.T) {
 		rec := postChat(t, srv, `{"model":"other","messages":[{"role":"user","content":"hi"}]}`)
 		assert.Equal(t, http.StatusNotFound, rec.Code)
 	})
+}
+
+func TestServer_JumpForwardAndGrammarRewrite(t *testing.T) {
+	hello := "ok"
+	b := &fakeBackend{
+		pieces:       []string{"ok"},
+		final:        Message{Content: &hello},
+		forcedTokens: 12,
+		jumps:        2,
+	}
+	g, _ := newTestGuard(t)
+	srv, err := NewServer(ServerConfig{
+		Backend:     b,
+		Guard:       g,
+		Logger:      slog.New(slog.DiscardHandler),
+		JumpForward: true,
+	})
+	require.NoError(t, err)
+
+	toolsFragment := `"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}]`
+	grammar := sampleGrammar + "\ntool-calls ::= (tool-call space)+\n"
+
+	// Server default enables jump-forward, canonical grammar, and single-tool-call narrowing.
+	rec := postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],`+toolsFragment+`}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.True(t, b.lastParams.JumpForward)
+	require.NotNil(t, b.lastParams.RewriteGrammar)
+	rewritten := b.lastParams.RewriteGrammar(grammar)
+	assert.Contains(t, rewritten, `tool-calls ::= tool-call space`)
+	assert.Contains(t, rewritten, `tool-0-schema ::= "{" tool-0-schema-path-kv "}"`)
+
+	var resp ChatCompletionResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, 12, resp.Timings.ForcedN)
+	assert.Equal(t, 2, resp.Timings.Jumps)
+
+	// Per-request jump_forward=false and parallel_tool_calls=true skips grammar rewrite.
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"jump_forward":false,"parallel_tool_calls":true,`+toolsFragment+`}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.False(t, b.lastParams.JumpForward)
+	assert.Nil(t, b.lastParams.RewriteGrammar)
+
+	// Per-request canonical_grammar=false keeps SingleToolCall when parallel_tool_calls is false.
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"canonical_grammar":false,`+toolsFragment+`}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, b.lastParams.JumpForward)
+	require.NotNil(t, b.lastParams.RewriteGrammar)
+	rewritten = b.lastParams.RewriteGrammar(grammar)
+	assert.Contains(t, rewritten, `tool-calls ::= tool-call space`)
+	assert.Contains(t, rewritten, `tool-0-schema ::= "{" space tool-0-schema-path-kv space "}"`)
+
+	// Without tools, RewriteGrammar is nil even when jump_forward is true.
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, b.lastParams.JumpForward)
+	assert.Nil(t, b.lastParams.RewriteGrammar)
 }
 
 func ptrStr(s string) *string { return &s }

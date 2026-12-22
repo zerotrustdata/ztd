@@ -296,9 +296,36 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 	var serr error
 	m.do(func() {
 		var cerr *C.char
-		g = C.ztde_gen_start(m.m, &gp, &cerr)
+		g = C.ztde_gen_prepare(m.m, &gp, &cerr)
 		if g == nil {
 			serr = fmt.Errorf("llama: start: %w", takeErr(cerr))
+		}
+	})
+	if serr != nil {
+		<-m.sem
+		return nil, serr
+	}
+	var override *C.char
+	if p.RewriteGrammar != nil {
+		var grammar string
+		m.do(func() { grammar = takeStr(C.ztde_gen_grammar(g)) })
+		if grammar != "" {
+			if rewritten := p.RewriteGrammar(grammar); rewritten != grammar {
+				override = C.CString(rewritten)
+				defer C.free(unsafe.Pointer(override))
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		m.do(func() { C.ztde_gen_free(g) })
+		<-m.sem
+		return nil, fmt.Errorf("llama: start: %w", err)
+	}
+	m.do(func() {
+		var cerr *C.char
+		if C.ztde_gen_begin(g, override, boolInt(p.JumpForward), &cerr) != 0 {
+			serr = fmt.Errorf("llama: start: %w", takeErr(cerr))
+			C.ztde_gen_free(g)
 		}
 	})
 	if serr != nil {

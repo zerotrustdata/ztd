@@ -64,6 +64,11 @@ type GenParams struct {
 	// Values are validated to [-100, 100] and applied before the grammar so
 	// biases cannot push sampling outside the policy grammar.
 	LogitBias map[int32]float32
+	// JumpForward appends grammar-forced text without sampling it.
+	JumpForward bool
+	// RewriteGrammar, when set, receives the tool-call grammar the template
+	// produced and returns the grammar to enforce. It must only narrow it.
+	RewriteGrammar func(grammar string) string
 }
 
 // OpenAITool is a tool definition in OpenAI request shape.
@@ -107,6 +112,8 @@ type Stats struct {
 	PromptTokens     int     `json:"prompt_tokens"`
 	CachedTokens     int     `json:"cached_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
+	ForcedTokens     int     `json:"forced_tokens"`
+	Jumps            int     `json:"jumps"`
 	PrefillMS        float64 `json:"prefill_ms"`
 	SampleMS         float64 `json:"sample_ms"`
 	DecodeMS         float64 `json:"decode_ms"`

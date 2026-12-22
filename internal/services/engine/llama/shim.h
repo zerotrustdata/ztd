@@ -52,7 +52,11 @@ void         ztde_model_free(ztde_model * m);
 char *       ztde_model_info(ztde_model * m); // JSON
 
 // Generation. One generation per model at a time; the caller serializes.
-ztde_gen * ztde_gen_start(ztde_model * m, const ztde_gen_params * p, char ** err);
+// prepare renders the template and builds the tool-call grammar; begin
+// initializes the sampler (optionally with a narrowed grammar, which must
+// admit a subset of the prepared one) and prefills the prompt.
+ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** err);
+int32_t    ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump_forward, char ** err);
 
 // Samples, accepts, and decodes one token. Returns 0 to continue, 1 when the
 // generation ended (EOG, stop string, max_tokens, or context full), -1 on
@@ -64,8 +68,8 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err);
 char * ztde_gen_msg(ztde_gen * g, int32_t final, char ** err);
 
 // Generation facts as JSON: prompt_tokens, cached_tokens, completion_tokens,
-// prefill_ms, sample_ms, decode_ms, parse_ms, chat_format, grammar_lazy,
-// finish_reason.
+// forced_tokens, jumps, prefill_ms, sample_ms, decode_ms, parse_ms,
+// chat_format, grammar_lazy, finish_reason.
 char * ztde_gen_stats(ztde_gen * g);
 
 // The tool-call grammar compiled for this generation ("" if none).

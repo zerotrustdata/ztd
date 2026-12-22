@@ -2,26 +2,31 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Automated Apache 2.0 dataset & benchmark publication to Hugging Face Public
-# Storage Buckets (hf://buckets/badoot/ztd-datasets).
+# Storage Buckets (hf://buckets/badoot/ztd-datasets) and companion HF Dataset
+# Card repository (https://huggingface.co/datasets/badoot/ztd-datasets).
 #
 # Job order:
 #   validate        -> preflight: tag/VERSION/revision agreement, dispatch ref rules,
 #                      and eval/datasets-release.json catalog validation
 #   credentials     -> write/read/delete a probe under _preflight/ in the real HF
-#                      public bucket (and verify staging bucket read access) before
-#                      building anything
+#                      public bucket, verify staging bucket read access, and check
+#                      companion dataset repo access before building anything
 #   build-and-sign  -> build ztd binary, export deterministic Tier 1 benchmarks &
-#                      built-in suites, assemble releases/v<VERSION>/ztd-datasets.json
-#                      and checksums-sha256.txt, keyless cosign OIDC signing, upload
-#                      compact release-set artifact
+#                      built-in suites, assemble releases/v<VERSION>/ztd-datasets.json,
+#                      checksums-sha256.txt, and DATASET_CARD.md, keyless cosign OIDC
+#                      signing, upload compact release-set artifact
 #   verify-publish  -> rehearse streaming verification & publication against an
 #                      isolated _rehearsal/<run>-<attempt>/ prefix in the real HF
-#                      bucket, verify anonymous read-back + cosign, and clean up
+#                      bucket, validate Dataset Card without mutating the public
+#                      dataset repo, verify anonymous read-back + cosign, and clean up
 #   publish         -> (publish=true only) stream-verify and upload immutable objects,
-#                      write BOM + cosign bundle last in releases/v<VERSION>/, then
-#                      atomically promote root LICENSE/NOTICE/README/catalog/latest.json
+#                      write BOM + cosign bundle last in releases/v<VERSION>/,
+#                      atomically promote root LICENSE/NOTICE/README/catalog/latest.json,
+#                      and sync the Apache 2.0 Dataset Card + signed manifests to
+#                      https://huggingface.co/datasets/badoot/ztd-datasets
 #   verify-public   -> POSTPUBLICATION gate: anonymous (no HF_TOKEN) verification of
-#                      latest.json, cosign OIDC signature, Apache 2.0 LICENSE, and data
+#                      bucket latest.json, cosign OIDC signature, Apache 2.0 LICENSE,
+#                      sample data, and public Dataset Card repo consistency
 #
 # workflow_dispatch: a run from a release tag (refs/tags/v<VERSION>) may publish.
 # A run from a branch is a rehearsal and must keep publish=false.
@@ -101,10 +106,10 @@ jobs:
       # Repository-level secret (same one publish reads): the release environment
       # admits only v* tags, so an environment-scoped copy would be invisible to
       # rehearsals and could drift from what rehearsals verified.
-      - name: Check HF bucket publish and staging credentials
+      - name: Check HF bucket publish, staging, and dataset repo credentials
         env:
           HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
-        run: uv run --script scripts/release_datasets.py check --check-staging
+        run: uv run --script scripts/release_datasets.py check --check-staging --check-dataset-repo
 
   build-and-sign:
     name: Build Tier 1 Benchmarks, Assemble BOM, and Sign
@@ -250,7 +255,7 @@ jobs:
             echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Stream-verify, publish immutable release set, and promote latest.json
+      - name: Stream-verify, publish immutable release set, promote latest.json, and sync Dataset Card
         env:
           HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
         run: |
@@ -288,7 +293,7 @@ jobs:
             echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Verify anonymous consumer download, cosign bundle, and Apache 2.0 LICENSE
+      - name: Verify anonymous bucket download, cosign bundle, Apache 2.0 LICENSE, and Dataset Card repo
         run: |
           set -euo pipefail
           uv run --script scripts/release_datasets.py verify-public \

@@ -33,6 +33,7 @@ type serveOptions struct {
 	threads          int
 	gpuLayers        int
 	verbose          bool
+	jump             bool
 }
 
 type verifyLogResult struct {
@@ -98,6 +99,7 @@ process.`,
 	f.IntVar(&o.threads, "threads", 0, "CPU threads (0 = llama.cpp default)")
 	f.IntVar(&o.gpuLayers, "gpu-layers", -1, "layers to offload (-1 = all)")
 	f.BoolVar(&o.verbose, "verbose", false, "show llama.cpp logs")
+	f.BoolVar(&o.jump, "jump-forward", true, "append grammar-forced tool-call text without sampling it (per request: jump_forward)")
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("policy")
 	return cmd

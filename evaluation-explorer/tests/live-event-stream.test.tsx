@@ -1581,4 +1581,41 @@ describe('LiveEventStream run bundles', () => {
     expect(items[1]).toHaveTextContent('Deterministic · 2/2 passed');
     expect(items[1]).not.toHaveTextContent('failed');
   });
+
+  it('displays thinking and cache token counts in Event stream view for model turns and scored stages', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-turn', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z', feed_sequence: 30,
+        agent_activity: {
+          step: 'model_turn_completed', turn: 1, purpose: 'turn', outcome: 'succeeded',
+          has_thinking: true, tool_call_count: 0, finish_reason: 'stop',
+          usage_reported: true, prompt_tokens: 450, completion_tokens: 100, thinking_tokens: 30, cache_tokens: 240,
+          generation_duration_ns: 2_000_000_000, elapsed_ms: 2100,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-scored', kind: 'stage_updated', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:02Z', feed_sequence: 31,
+        stage_label: 'model role invoked · primary · variant-a · tool-select-file-read',
+        metric_delta: {
+          input_tokens: { value: 900 },
+          output_tokens: { value: 210 },
+          thinking_tokens: { value: 85 },
+          cache_tokens: { value: 640 },
+          tokens_per_second: { value: 52.5 },
+          latency_ms: { value: 4000 },
+        },
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const items = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('210 out tok · 85 think tok · 640 cache tok · 52.5 tok/s · 4,000 ms');
+    expect(items[1]).toHaveTextContent('100 out tok · 30 think tok · 240 cache tok · 50.0 tok/s · 2,100 ms');
+  });
 });

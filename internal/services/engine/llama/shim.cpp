@@ -14,10 +14,14 @@
 #include "common.h"
 #include "json.h"
 #include "llama.h"
+#include "llama-grammar.h"
 #include "log.h"
 #include "sampling.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -43,6 +47,128 @@ void set_err(char ** err, const std::string & msg) {
 }
 
 void quiet_log(ggml_log_level, const char *, void *) {}
+
+void append_utf8(std::string & out, uint32_t cp) {
+    if (cp < 0x80) {
+        out += static_cast<char>(cp);
+    } else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+}
+
+// mirror_grammar builds a llama_grammar identical to the one common_sampler
+// builds from sp (same triggers, same generation-prompt prefill). The sampler
+// keeps its grammar private; the mirror is fed the same tokens so its parse
+// stacks can be read for jump-forward.
+llama_grammar * mirror_grammar(const llama_vocab * vocab, const common_params_sampling & sp) {
+    const std::string & gs = common_grammar_value(sp.grammar);
+    if (gs.empty() || gs.compare(0, 11, "%llguidance") == 0) {
+        return nullptr;
+    }
+    std::vector<std::string> pats;
+    std::vector<llama_token> toks;
+    for (const auto & tr : sp.grammar_triggers) {
+        switch (tr.type) {
+            case COMMON_GRAMMAR_TRIGGER_TYPE_WORD:
+                pats.push_back(regex_escape(tr.value));
+                break;
+            case COMMON_GRAMMAR_TRIGGER_TYPE_PATTERN:
+                pats.push_back(tr.value);
+                break;
+            case COMMON_GRAMMAR_TRIGGER_TYPE_PATTERN_FULL: {
+                std::string a = "^$";
+                if (!tr.value.empty()) {
+                    a = (tr.value.front() != '^' ? "^" : "") + tr.value + (tr.value.back() != '$' ? "$" : "");
+                }
+                pats.push_back(a);
+                break;
+            }
+            case COMMON_GRAMMAR_TRIGGER_TYPE_TOKEN:
+                toks.push_back(tr.token);
+                break;
+            default:
+                return nullptr;
+        }
+    }
+    std::vector<const char *> pc;
+    for (const auto & x : pats) {
+        pc.push_back(x.c_str());
+    }
+    llama_grammar * gr = sp.grammar_lazy
+        ? llama_grammar_init_impl(vocab, gs.c_str(), "root", true, pc.data(), pc.size(), toks.data(), toks.size())
+        : llama_grammar_init_impl(vocab, gs.c_str(), "root", false, nullptr, 0, nullptr, 0);
+    if (gr != nullptr && !sp.grammar_lazy && common_grammar_needs_prefill(sp.grammar) && !sp.generation_prompt.empty()) {
+        try {
+            auto tokens = common_tokenize(vocab, sp.generation_prompt, false, true);
+            for (size_t i = 0; i < tokens.size(); i++) {
+                const std::string piece = common_token_to_piece(vocab, tokens[i], true);
+                if (i == 0 && !piece.empty() && std::isspace(static_cast<unsigned char>(piece[0])) &&
+                    !std::isspace(static_cast<unsigned char>(sp.generation_prompt[0]))) {
+                    continue;
+                }
+                llama_grammar_accept_impl(*gr, tokens[i]);
+            }
+        } catch (...) {
+            llama_grammar_free_impl(gr);
+            return nullptr;
+        }
+    }
+    return gr;
+}
+
+// forced_text returns the longest string the grammar admits as the only
+// continuation from its current state: every live parse stack must sit on
+// the same single literal character, repeatedly. Ranges, negations, any
+// optional element or a stack that may end stop the walk.
+std::string forced_text(const llama_grammar * gr, size_t max_bytes) {
+    if (gr == nullptr || gr->awaiting_trigger || gr->partial_utf8.n_remain != 0 || gr->stacks.empty()) {
+        return "";
+    }
+    llama_grammar * c = llama_grammar_clone_impl(*gr);
+    if (c == nullptr) {
+        return "";
+    }
+    std::string out;
+    while (out.size() < max_bytes && !c->stacks.empty()) {
+        uint32_t chr = 0;
+        bool forced = true;
+        for (const auto & st : c->stacks) {
+            if (st.empty()) {
+                forced = false;
+                break;
+            }
+            const llama_grammar_element * pos = st.back();
+            if (pos->type != LLAMA_GRETYPE_CHAR || pos[1].type == LLAMA_GRETYPE_CHAR_ALT ||
+                pos[1].type == LLAMA_GRETYPE_CHAR_RNG_UPPER) {
+                forced = false;
+                break;
+            }
+            if (chr == 0) {
+                chr = pos->value;
+            } else if (chr != pos->value) {
+                forced = false;
+                break;
+            }
+        }
+        if (!forced || chr == 0) {
+            break;
+        }
+        llama_grammar_accept(c, chr);
+        append_utf8(out, chr);
+    }
+    llama_grammar_free_impl(c);
+    return out;
+}
 
 std::once_flag backend_once;
 
@@ -76,9 +202,33 @@ struct ztde_gen {
     double                 sample_ms    = 0;
     double                 decode_ms    = 0;
     double                 parse_ms     = 0;
+    int32_t                n_forced     = 0;
+    int32_t                n_jumps      = 0;
+    bool                   jump_forward = false;
+    llama_grammar *        mirror       = nullptr;
     std::string            finish_reason;
     bool                   done = false;
 };
+
+namespace {
+
+bool matches_stop(const ztde_gen * g) {
+    for (const auto & stop : g->session.additional_stops()) {
+        if (!stop.empty() && g->text.size() >= stop.size() &&
+            g->text.compare(g->text.size() - stop.size(), stop.size(), stop) == 0) {
+            return true;
+        }
+    }
+    for (const auto & stop : g->extra_stops) {
+        if (!stop.empty() && g->text.size() >= stop.size() &&
+            g->text.compare(g->text.size() - stop.size(), stop.size(), stop) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 extern "C" {
 
@@ -199,7 +349,7 @@ char * ztde_model_info(ztde_model * m) {
     return dup_str(j.dump());
 }
 
-ztde_gen * ztde_gen_start(ztde_model * m, const ztde_gen_params * p, char ** err) {
+ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** err) {
     if (m == nullptr || m->model == nullptr || m->ctx == nullptr || m->vocab == nullptr) {
         set_err(err, "model is not initialized");
         return nullptr;
@@ -256,9 +406,37 @@ ztde_gen * ztde_gen_start(ztde_model * m, const ztde_gen_params * p, char ** err
             }
         }
         g->session.apply_sampling(sp);
+        g->max_tokens = p->max_tokens;
+    } catch (const std::exception & e) {
+        set_err(err, e.what());
+        ztde_gen_free(g);
+        return nullptr;
+    }
+    return g;
+}
+
+int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump_forward, char ** err) {
+    if (g == nullptr || g->m == nullptr || g->m->model == nullptr || g->m->ctx == nullptr || g->m->vocab == nullptr) {
+        set_err(err, "generation handle is invalid");
+        return -1;
+    }
+    if (g->smpl != nullptr) {
+        set_err(err, "generation already started");
+        return -1;
+    }
+    ztde_model * m = g->m;
+    try {
+        auto & sp = g->sparams;
+        if (grammar_override != nullptr && grammar_override[0] != '\0' && !common_grammar_value(sp.grammar).empty()) {
+            sp.grammar.grammar = grammar_override;
+        }
         g->smpl = common_sampler_init(m->model, sp);
         if (g->smpl == nullptr) {
             throw std::runtime_error("failed to initialize sampler (invalid grammar?)");
+        }
+        g->jump_forward = jump_forward != 0;
+        if (g->jump_forward) {
+            g->mirror = mirror_grammar(m->vocab, sp);
         }
 
         // Tokenize: template text may carry special tokens, user/tool input
@@ -313,13 +491,11 @@ ztde_gen * ztde_gen_start(ztde_model * m, const ztde_gen_params * p, char ** err
                              todo.begin() + static_cast<std::ptrdiff_t>(off + n));
         }
         g->prefill_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        g->max_tokens = p->max_tokens;
     } catch (const std::exception & e) {
         set_err(err, e.what());
-        ztde_gen_free(g);
-        return nullptr;
+        return -1;
     }
-    return g;
+    return 0;
 }
 
 int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
@@ -340,6 +516,9 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         auto t = clk::now();
         const llama_token tok = common_sampler_sample(g->smpl, m->ctx, -1);
         common_sampler_accept(g->smpl, tok, true);
+        if (g->mirror != nullptr) {
+            llama_grammar_accept_impl(*g->mirror, tok);
+        }
         g->sample_ms += ms(t);
 
         if (llama_vocab_is_eog(m->vocab, tok)) {
@@ -350,46 +529,109 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         g->n_completion++;
         const std::string s = common_token_to_piece(m->ctx, tok, true);
         g->text += s;
+        std::string out = s;
+        std::vector<llama_token> batch_toks = {tok};
+        std::vector<std::string> batch_pieces = {s};
+
+        bool hit_stop = matches_stop(g);
+
+        // Jump-forward: append the text the grammar forces, without sampling.
+        // The forced string is tokenized together with the sampled token so the
+        // boundary merges as the tokenizer would merge it; the jump is skipped
+        // when the sampled token does not survive that retokenization, and its
+        // last token is left for the model to sample so a longer merge with the
+        // free text that follows stays possible.
+        std::vector<llama_token> forced;
+        if (!hit_stop && g->mirror != nullptr) {
+            const std::string fs = forced_text(g->mirror, 512);
+            if (!fs.empty()) {
+                auto tt = common_tokenize(m->vocab, s + fs, false, true);
+                if (tt.size() >= 3 && tt[0] == tok) {
+                    std::string acc;
+                    for (size_t i = 1; i + 1 < tt.size(); i++) {
+                        if (llama_vocab_is_eog(m->vocab, tt[i]) || llama_grammar_is_opaque(*g->mirror, tt[i])) {
+                            break;
+                        }
+                        acc += common_token_to_piece(m->ctx, tt[i], true);
+                        if (acc.size() > fs.size() || fs.compare(0, acc.size(), acc) != 0) {
+                            forced.clear();
+                            break;
+                        }
+                        forced.push_back(tt[i]);
+                    }
+                }
+            }
+        }
+        const int32_t budget     = g->max_tokens > 0 ? g->max_tokens - g->n_completion : INT32_MAX;
+        const int32_t room       = static_cast<int32_t>(llama_n_ctx(m->ctx)) - static_cast<int32_t>(m->cached.size()) - 2;
+        const int32_t batch_room = m->n_batch - 1;
+        const int32_t cap        = std::max(0, std::min({budget, room, batch_room}));
+        if (static_cast<int32_t>(forced.size()) > cap) {
+            forced.resize(static_cast<size_t>(cap));
+        }
+        int32_t applied_forced = 0;
+        for (llama_token f : forced) {
+            common_sampler_accept(g->smpl, f, true);
+            llama_grammar_accept_impl(*g->mirror, f);
+            const std::string fp = common_token_to_piece(m->ctx, f, true);
+            g->text += fp;
+            out += fp;
+            batch_toks.push_back(f);
+            batch_pieces.push_back(fp);
+            applied_forced++;
+            if (matches_stop(g)) {
+                hit_stop = true;
+                break;
+            }
+        }
+        if (applied_forced > 0) {
+            g->n_forced += applied_forced;
+            g->n_completion += applied_forced;
+            g->n_jumps++;
+        }
         if (piece != nullptr) {
-            *piece = dup_str(s);
+            *piece = dup_str(out);
+        }
+
+        // Grammar complete: every parse has ended, so only end-of-generation
+        // is admissible. Finish without another forward pass.
+        bool grammar_done = false;
+        if (g->mirror != nullptr && !g->mirror->awaiting_trigger && !g->mirror->stacks.empty()) {
+            grammar_done = true;
+            for (const auto & st : g->mirror->stacks) {
+                if (!st.empty()) {
+                    grammar_done = false;
+                    break;
+                }
+            }
         }
 
         t = clk::now();
         common_chat_input chunk;
-        chunk.append(s, tok);
+        for (size_t i = 0; i < batch_toks.size(); i++) {
+            chunk.append(batch_pieces[i], batch_toks[i]);
+        }
         g->session.feed(chunk);
         g->parse_ms += ms(t);
 
-        for (const auto & stop : g->session.additional_stops()) {
-            if (!stop.empty() && g->text.size() >= stop.size() &&
-                g->text.compare(g->text.size() - stop.size(), stop.size(), stop) == 0) {
-                g->done          = true;
-                g->finish_reason = "stop";
-                return 1;
-            }
-        }
-        for (const auto & stop : g->extra_stops) {
-            if (!stop.empty() && g->text.size() >= stop.size() &&
-                g->text.compare(g->text.size() - stop.size(), stop.size(), stop) == 0) {
-                g->done          = true;
-                g->finish_reason = "stop";
-                return 1;
-            }
+        if (hit_stop || grammar_done) {
+            g->done          = true;
+            g->finish_reason = "stop";
+            return 1;
         }
         if (g->max_tokens > 0 && g->n_completion >= g->max_tokens) {
             g->done          = true;
             g->finish_reason = "length";
             return 1;
         }
-        if (static_cast<int32_t>(m->cached.size()) + 1 >= static_cast<int32_t>(llama_n_ctx(m->ctx))) {
+        if (static_cast<int32_t>(m->cached.size() + batch_toks.size()) >= static_cast<int32_t>(llama_n_ctx(m->ctx))) {
             g->done          = true;
             g->finish_reason = "length";
             return 1;
         }
 
         t = clk::now();
-        llama_token tk = tok;
-        common_batch batch = common_batch_get_one(m->ctx, &tk, 1);
+        common_batch batch = common_batch_get_one(m->ctx, batch_toks);
         const int32_t rc = llama_process(m->ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
         g->decode_ms += ms(t);
         if (rc != 0) {
@@ -397,7 +639,7 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
             m->cached.clear();
             throw std::runtime_error("decode failed");
         }
-        m->cached.push_back(tok);
+        m->cached.insert(m->cached.end(), batch_toks.begin(), batch_toks.end());
     } catch (const std::exception & e) {
         set_err(err, e.what());
         g->done = true;
@@ -428,6 +670,8 @@ char * ztde_gen_stats(ztde_gen * g) {
     j["prompt_tokens"]     = static_cast<int64_t>(g->n_prompt);
     j["cached_tokens"]     = static_cast<int64_t>(g->n_cached);
     j["completion_tokens"] = static_cast<int64_t>(g->n_completion);
+    j["forced_tokens"]     = static_cast<int64_t>(g->n_forced);
+    j["jumps"]             = static_cast<int64_t>(g->n_jumps);
     j["prefill_ms"]        = g->prefill_ms;
     j["sample_ms"]         = g->sample_ms;
     j["decode_ms"]         = g->decode_ms;
@@ -442,7 +686,7 @@ char * ztde_gen_grammar(ztde_gen * g) {
     if (g == nullptr) {
         return dup_str("");
     }
-    return dup_str(g->session.grammar());
+    return dup_str(common_grammar_value(g->sparams.grammar));
 }
 
 void ztde_gen_free(ztde_gen * g) {
@@ -452,6 +696,10 @@ void ztde_gen_free(ztde_gen * g) {
     if (g->smpl != nullptr) {
         common_sampler_free(g->smpl);
         g->smpl = nullptr;
+    }
+    if (g->mirror != nullptr) {
+        llama_grammar_free_impl(g->mirror);
+        g->mirror = nullptr;
     }
     delete g;
 }

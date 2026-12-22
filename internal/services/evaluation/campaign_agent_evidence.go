@@ -798,13 +798,27 @@ func verifyV7ModelCallTranscript(call AgentModelCall, result *operatorv1.Inferen
 		generation = uint64(*result.GenerationDurationNs)
 	}
 	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 ||
+		(result.ThinkingTokens != nil && *result.ThinkingTokens < 0) ||
+		(result.CacheTokens != nil && *result.CacheTokens < 0) ||
 		call.PromptTokens != uint32(result.GetPromptTokens()) || call.CompletionTokens != uint32(result.GetCompletionTokens()) ||
+		!optionalTokenCountMatches(call.ThinkingTokens, result.ThinkingTokens, result.GetUsageReported()) ||
+		!optionalTokenCountMatches(call.CacheTokens, result.CacheTokens, result.GetUsageReported()) ||
 		call.UsageReported != result.GetUsageReported() || call.FinishReason != result.GetFinishReason() ||
 		call.LoadState != operatorLoadStateToEvaluation(result.GetLoadState()).String() || call.RetryCount != result.GetRetryCount() ||
 		call.TTFTNanos != ttft || call.GenerationDurationNanos != generation {
 		return fmt.Errorf("model telemetry differs from the signed inference result: %w", constants.ErrEvaluationEvidenceTraceMismatch)
 	}
 	return nil
+}
+
+// optionalTokenCountMatches proves a recorded optional token count against the
+// signed inference result. A nil recorded count stays valid so traces sealed
+// before ThinkingTokens/CacheTokens were captured continue to verify.
+func optionalTokenCountMatches(recorded *uint32, reported *int32, usageReported bool) bool {
+	if recorded == nil {
+		return true
+	}
+	return usageReported && reported != nil && *reported >= 0 && *recorded == uint32(*reported)
 }
 
 // verifyToolCallEvidence checks one tool call against its receipt. A call the

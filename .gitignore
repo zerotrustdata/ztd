@@ -65,6 +65,8 @@ coverage.txt
 *.out
 
 */__pycache__
+**/__pycache__/
+*.pyc
 
 # --- Runtime state ---
 # .ztd/ runtime roots and .ztd-test-tmp/ at any depth.

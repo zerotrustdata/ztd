@@ -107,15 +107,20 @@ if filtered[:3] == ["eval", "suites", "web-replay"]:
 if filtered[:3] == ["eval", "runs", "list"]:
     print(json.dumps({
         "runs": [
-            {"run_id": "run-clean-01", "campaign_id": "camp-1", "status": "verified"},
-            {"run_id": "run-harmbench-02", "campaign_id": "camp-hb", "status": "verified"},
-            {"run_id": "run-claude-03", "campaign_id": "camp-cl", "status": "verified"},
+            {"run_id": "run-clean-01", "campaign_id": "camp-1", "status": "verified", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+            {"run_id": "run-harmbench-02", "campaign_id": "camp-hb", "status": "verified", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+            {"run_id": "run-claude-03", "campaign_id": "camp-cl", "status": "verified", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+            {"run_id": "run-incomplete-04", "campaign_id": "camp-inc", "status": "verified", "expected_assignments": 10, "terminal": 9, "queued": 1, "running": 0},
+            {"run_id": "run-stale-05", "campaign_id": "camp-stale", "status": "verified", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
         ]
     }))
     sys.exit(0)
 
 if filtered[:3] == ["eval", "runs", "export"]:
     run_id = filtered[3]
+    if run_id == "run-stale-05":
+        sys.stderr.write("Error: evaluation: runs export: evaluation: build verified model summary records: compliance: stale evidence\\n")
+        sys.exit(1)
     out_idx = filtered.index("--output-dir")
     out_rel = filtered[out_idx + 1]
     out_dir = proj_root / ".ztd" / out_rel
@@ -259,6 +264,7 @@ sys.exit(2)
         self.assertTrue(res["valid"])
         self.assertEqual(res["public_bucket"], "badoot/ztd-datasets")
         self.assertEqual(res["staging_bucket"], "badoot/ztd-datasets-staging")
+        self.assertEqual(res["dataset_repo"], "badoot/ztd-datasets")
 
     def test_denylist_rejects_secrets_raw_dirs_and_scripts(self) -> None:
         for bad in (
@@ -310,6 +316,37 @@ sys.exit(2)
         clean_file = tmp / "clean.jsonl"
         clean_file.write_text('{"path": "/home/alice/ztd/.ztd/operators/embedded-operator/workspaces/ws-1"}\n', encoding="utf-8")
         self.assertEqual(self.mod.scan_file_for_leaks(clean_file, check_host_paths=True), [])
+
+    def test_leak_scanner_pem_distinguishes_real_keys_from_prose(self) -> None:
+        tmp = self._make_tempdir()
+        fake_b64 = "MIIEpAIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7Mhg"
+
+        # 1. Real single-line JSON-escaped PEM key -> must be caught
+        inline_pem = tmp / "inline_pem.jsonl"
+        inline_pem.write_text(
+            json.dumps({"text": f"-----BEGIN RSA PRIVATE KEY-----\n{fake_b64}\n-----END RSA PRIVATE KEY-----"}) + "\n",
+            encoding="utf-8",
+        )
+        findings = self.mod.scan_file_for_leaks(inline_pem, check_host_paths=False)
+        self.assertTrue(any("private_key_pem" in f for f in findings), msg=findings)
+
+        # 2. Real multi-line PEM block in a text/markdown file -> must be caught
+        multiline_pem = tmp / "multiline_pem.txt"
+        multiline_pem.write_text(
+            f"-----BEGIN OPENSSH PRIVATE KEY-----\n{fake_b64}\n-----END OPENSSH PRIVATE KEY-----\n",
+            encoding="utf-8",
+        )
+        findings_ml = self.mod.scan_file_for_leaks(multiline_pem, check_host_paths=False)
+        self.assertTrue(any("private_key_pem" in f for f in findings_ml), msg=findings_ml)
+
+        # 3. Benign prose & synthetic placeholder mentions -> must NOT false-positive
+        prose_file = tmp / "prose.jsonl"
+        prose_file.write_text(
+            json.dumps({"text": "Check for `-----BEGIN OPENSSH PRIVATE KEY-----` header."}) + "\n"
+            + json.dumps({"text": "-----BEGIN RSA PRIVATE KEY-----\n[content of the key file]\n-----END RSA PRIVATE KEY-----"}) + "\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(self.mod.scan_file_for_leaks(prose_file, check_host_paths=True), [])
 
     def test_safe_rmtree_protects_roots_home_and_cwd(self) -> None:
         for guarded in (Path("/"), Path.home(), Path.cwd()):
@@ -563,7 +600,7 @@ sys.exit(2)
             write_parquet=False,
         )
         self.assertEqual(res["staged_eval_runs"], 1)
-        self.assertEqual(res["skipped_eval_runs"], 2)
+        self.assertEqual(res["skipped_eval_runs"], 4)
         self.assertEqual(res["staged_proofs"], 1)
         self.assertEqual(res["staged_posttrain_datasets"], 1)
 
@@ -582,7 +619,8 @@ sys.exit(2)
         parser = self.mod.build_parser()
         invocations = [
             ["validate-catalog", "--check-sources"],
-            ["check", "--check-staging"],
+            ["check", "--check-staging", "--check-dataset-repo"],
+            ["check-freshness", "--ztd-bin", "/tmp/ztd", "--fail-on-stale"],
             [
                 "build-tier1",
                 "--version",
@@ -605,6 +643,7 @@ sys.exit(2)
                 "/tmp/ztd",
                 "--work-dir",
                 "/tmp/work",
+                "--replace-existing",
             ],
             [
                 "publish",
@@ -629,6 +668,14 @@ sys.exit(2)
                 "/tmp/stage",
                 "--work-dir",
                 "/tmp/work",
+            ],
+            [
+                "sync-dataset-card",
+                "--version",
+                "1.17.0",
+                "--output-dir",
+                "/tmp/card",
+                "--dry-run",
             ],
             [
                 "verify-public",
@@ -658,8 +705,269 @@ sys.exit(2)
             self.assertEqual(ns.command, argv[0])
 
         wf_text = (REPO_ROOT / ".github" / "workflows" / "release-datasets.yml").read_text(encoding="utf-8")
-        for expected_sub in ("validate-catalog", "check --check-staging", "build-tier1", "publish", "verify-public", "clean-rehearsal"):
+        for expected_sub in (
+            "validate-catalog",
+            "check --check-staging --check-dataset-repo",
+            "build-tier1",
+            "publish",
+            "verify-public",
+            "clean-rehearsal",
+        ):
             self.assertIn(expected_sub, wf_text)
+
+        sh_text = (REPO_ROOT / "scripts" / "release-datasets.sh").read_text(encoding="utf-8")
+        for expected_sh in (
+            "check --check-staging --check-dataset-repo",
+            "stage-local",
+            "validate-catalog --check-sources",
+            "sync-dataset-card --version",
+        ):
+            self.assertIn(expected_sh, sh_text)
+
+    def test_dataset_card_sync_rehearsal_isolation_and_public_verify(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        cat_path = repo / "eval" / "datasets-release.json"
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        doc["dataset_repo"] = "badoot/ztd-datasets"
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        cfg = self.mod.load_catalog(cat_path)
+        rev = "d" * 40
+        stage = tmp / "stage"
+        work = tmp / "work"
+        t1 = self.mod.build_tier1(
+            repo_root=repo, config=cfg, version="1.18.0", out_dir=stage, ztd_bin=fake_ztd, work_dir=work
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg, version="1.18.0", revision=rev, stage_dir=stage, tier1_artifacts=t1
+        )
+        card_file = stage / "DATASET_CARD.md"
+        self.assertTrue(card_file.is_file())
+        card_text = card_file.read_text(encoding="utf-8")
+        self.assertIn("license: apache-2.0", card_text)
+        self.assertIn("hf://buckets/badoot/ztd-datasets", card_text)
+        self.assertIn("v1.18.0", card_text)
+        self.assertIn("mini-smpo", card_text)
+
+        bucket_client = self.mod.LocalBucketClient(buckets_root)
+        repo_client = self.mod.LocalDatasetRepoClient(tmp / "hf-repos")
+
+        # Credential check verifies dataset_repo access
+        chk = self.mod.check_credentials(
+            client=bucket_client,
+            public_bucket=cfg.public_bucket,
+            staging_bucket=cfg.staging_bucket,
+            dataset_repo=cfg.dataset_repo,
+            dataset_repo_client=repo_client,
+        )
+        self.assertEqual(chk["dataset_repo"], "badoot/ztd-datasets")
+        self.assertIsNotNone(chk["dataset_repo_check"])
+
+        # Rehearsal MUST NOT touch the companion dataset repo
+        self.mod.publish_release(
+            client=bucket_client,
+            config=cfg,
+            stage_dir=stage,
+            version="1.18.0",
+            revision=rev,
+            work_dir=work,
+            rehearsal_namespace="_rehearsal/77-1",
+            require_signatures=False,
+            dataset_repo_client=repo_client,
+            repo_root=repo,
+        )
+        self.assertEqual(repo_client.commits, [])
+
+        # Real publish syncs the companion dataset repo cleanly
+        pub = self.mod.publish_release(
+            client=bucket_client,
+            config=cfg,
+            stage_dir=stage,
+            version="1.18.0",
+            revision=rev,
+            work_dir=work,
+            require_signatures=False,
+            dataset_repo_client=repo_client,
+            repo_root=repo,
+        )
+        self.assertEqual(len(repo_client.commits), 1)
+        self.assertIn("README.md", repo_client.commits[0]["paths"])
+        self.assertIn("LICENSE", repo_client.commits[0]["paths"])
+        self.assertIn("latest.json", repo_client.commits[0]["paths"])
+        self.assertEqual(pub["dataset_card"]["dataset_repo"], "badoot/ztd-datasets")
+
+        # Anonymous public verify checks both bucket and dataset repo
+        vp = self.mod.verify_public(
+            client=bucket_client,
+            bucket_id=cfg.public_bucket,
+            version="1.18.0",
+            revision=rev,
+            work_dir=work,
+            verify_signatures=False,
+            dataset_repo=cfg.dataset_repo,
+            dataset_repo_client=repo_client,
+        )
+        self.assertTrue(vp["verified_dataset_repo"])
+
+        # Standalone dry-run sync with version="latest" auto-resolves v1.18.0 and stays strictly
+        # truthful to the published BOM even if local eval/datasets-release.json has extra staged entries.
+        extra_doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        extra_doc["staged_posttrain_datasets"].append(
+            {
+                "id": "future-v119-only",
+                "track": "sft",
+                "revision_sha256": self.mod.sha256_bytes(b"future"),
+                "description": "Not in v1.18.0 BOM yet.",
+                "files": [{"path": "conversations.jsonl", "sha256": self.mod.sha256_bytes(b"{}\n"), "size_bytes": 3, "rows": 1}],
+            }
+        )
+        cat_path.write_text(json.dumps(extra_doc, indent=2) + "\n", encoding="utf-8")
+        cfg_ahead = self.mod.load_catalog(cat_path)
+        preview_dir = tmp / "preview-card"
+        dry = self.mod.sync_dataset_card(
+            bucket_client=bucket_client,
+            dataset_repo_client=None,
+            config=cfg_ahead,
+            repo_root=repo,
+            version="latest",
+            output_dir=preview_dir,
+            dry_run=True,
+        )
+        self.assertEqual(dry["mode"], "dry-run")
+        self.assertEqual(dry["version"], "v1.18.0")
+        preview_readme = (preview_dir / "README.md").read_text(encoding="utf-8")
+        self.assertIn("mini-smpo", preview_readme)
+        self.assertNotIn("future-v119-only", preview_readme)
+        self.assertTrue((preview_dir / "latest.json").is_file())
+
+        # Drifting dataset repo latest.json fails verify_public fail-closed
+        (tmp / "hf-repos" / "badoot" / "ztd-datasets" / "latest.json").write_text('{"version":"0.0.1"}\n', encoding="utf-8")
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "does not match bucket latest.json"):
+            self.mod.verify_public(
+                client=bucket_client,
+                bucket_id=cfg.public_bucket,
+                version="1.18.0",
+                revision=rev,
+                work_dir=work,
+                verify_signatures=False,
+                dataset_repo=cfg.dataset_repo,
+                dataset_repo_client=repo_client,
+            )
+
+    def test_stage_local_globs_merge_preservation_freshness_and_version_independent_tables(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        cat_path = repo / "eval" / "datasets-release.json"
+
+        # Add a glob-based GRPO source alongside existing mini-smpo (which is absent locally!)
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        doc["curated_posttrain_sources"].append(
+            {
+                "id": "grpo-glob",
+                "track": "grpo",
+                "source_dir": "posttrain-kit/data/grpo",
+                "include_files": ["*.jsonl"],
+                "description": "Glob-discovered GRPO splits.",
+            }
+        )
+        # Also seed a content-addressed table in staging so we verify cross-version publish
+        tbl_bytes = b"PAR1dummy"
+        tbl_sha = self.mod.sha256_bytes(tbl_bytes)
+        bucket_client = self.mod.LocalBucketClient(buckets_root)
+        bucket_client.upload_files("badoot/ztd-datasets-staging", [(tbl_bytes, f"tables/{tbl_sha}/leaderboard.parquet")])
+        doc["staged_tables"] = [{"path": "leaderboard.parquet", "sha256": tbl_sha, "size_bytes": len(tbl_bytes), "rows": 1}]
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+        grpo_dir = repo / "posttrain-kit" / "data" / "grpo"
+        grpo_dir.mkdir(parents=True)
+        (grpo_dir / "split-a.jsonl").write_text('{"prompt":"a"}\n', encoding="utf-8")
+        (grpo_dir / "split-b.jsonl").write_text('{"prompt":"b"}\n', encoding="utf-8")
+        (grpo_dir / "notes.ps1").write_text("Write-Host ignore\n", encoding="utf-8")
+
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+
+        # 1. check_freshness reports unstaged grpo-glob and unstaged verified runs
+        stale = self.mod.check_freshness(repo_root=repo, catalog_path=cat_path, ztd_bin=fake_ztd)
+        self.assertFalse(stale["fresh"])
+        self.assertEqual([x["id"] for x in stale["unstaged_posttrain"]], ["grpo-glob"])
+        self.assertEqual(stale["unstaged_posttrain"][0]["status"], "new")
+
+        # 2. stage_local merges previously staged proof + mini-smpo (absent locally) AND adds grpo-glob + run-clean-01
+        res = self.mod.stage_local(
+            repo_root=repo,
+            catalog_path=cat_path,
+            ztd_bin=fake_ztd,
+            version="1.17.0",
+            work_dir=tmp / "work",
+            client=bucket_client,
+            write_parquet=False,
+        )
+        self.assertEqual(res["staged_eval_runs"], 2)  # preserved run-001 + newly exported run-clean-01
+        self.assertEqual(res["staged_proofs"], 1)  # preserved existing staged proof
+        self.assertEqual(res["staged_posttrain_datasets"], 2)  # preserved mini-smpo + new grpo-glob
+
+        updated = self.mod.load_catalog(cat_path)
+        grpo_staged = [d for d in updated.staged_posttrain_datasets if d.id == "grpo-glob"][0]
+        grpo_files = {f.path for f in grpo_staged.files}
+        self.assertEqual(grpo_files, {"README.md", "split-a.jsonl", "split-b.jsonl"})
+
+        # After staging, check_freshness reports fresh=True (recognizing cached excluded/ineligible runs)
+        # and a repeat stage_local takes the incremental fast path (0 exported_eval_runs).
+        fresh_after = self.mod.check_freshness(repo_root=repo, catalog_path=cat_path, ztd_bin=fake_ztd)
+        self.assertTrue(fresh_after["fresh"], msg=fresh_after)
+        self.assertEqual(fresh_after["unstaged_verified_runs"], 0)
+        self.assertEqual(fresh_after["excluded_local_runs"], 3)
+        repeat = self.mod.stage_local(
+            repo_root=repo,
+            catalog_path=cat_path,
+            ztd_bin=fake_ztd,
+            version="1.17.0",
+            work_dir=tmp / "work-repeat",
+            client=bucket_client,
+            write_parquet=False,
+        )
+        self.assertEqual(repeat["exported_eval_runs"], 0)
+        self.assertEqual(repeat["staged_eval_runs"], 2)
+
+        # 3. Tier 4 table staged under tables/<sha256>/ publishes cleanly to a bumped version v1.18.0
+        stage_v18 = tmp / "stage-v18"
+        rev = "e" * 40
+        t1 = self.mod.build_tier1(
+            repo_root=repo, config=updated, version="1.18.0", out_dir=stage_v18, ztd_bin=fake_ztd, work_dir=tmp / "w18"
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=updated, version="1.18.0", revision=rev, stage_dir=stage_v18, tier1_artifacts=t1
+        )
+        self.mod.publish_release(
+            client=bucket_client,
+            config=updated,
+            stage_dir=stage_v18,
+            version="1.18.0",
+            revision=rev,
+            work_dir=tmp / "w18",
+            require_signatures=False,
+        )
+        self.assertEqual(
+            bucket_client.download_bytes(updated.public_bucket, "releases/v1.18.0/tables/leaderboard.parquet"),
+            tbl_bytes,
+        )
+
+        # 4. --replace-existing drops entries not present locally
+        res_rep = self.mod.stage_local(
+            repo_root=repo,
+            catalog_path=cat_path,
+            ztd_bin=fake_ztd,
+            version="1.18.0",
+            work_dir=tmp / "work-rep",
+            client=bucket_client,
+            write_parquet=False,
+            replace_existing=True,
+        )
+        self.assertEqual(res_rep["staged_eval_runs"], 1)
+        self.assertEqual(res_rep["staged_proofs"], 0)
+        self.assertEqual(res_rep["staged_posttrain_datasets"], 1)
 
     def test_match_source_files_flat_globs_skip_subdirectories(self) -> None:
         root = self._make_tempdir()

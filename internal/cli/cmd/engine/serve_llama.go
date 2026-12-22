@@ -94,9 +94,10 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 		return fmt.Errorf("engine serve: %w", err)
 	}
 	srv, err := eng.NewServer(eng.ServerConfig{
-		Backend: model,
-		Guard:   guard,
-		Logger:  logger,
+		Backend:     model,
+		Guard:       guard,
+		Logger:      logger,
+		JumpForward: o.jump,
 	})
 	if err != nil {
 		return fmt.Errorf("engine serve: %w", err)

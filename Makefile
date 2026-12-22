@@ -77,7 +77,7 @@ STRIP_FLAGS := -s -w
 TRIMPATH := -trimpath
 BUILD_TAGS := netgo,osusergo
 
-ENGINE_CGO_CXXFLAGS := -I$(LLAMACPP_DIR)/include -I$(LLAMACPP_DIR)/ggml/include -I$(LLAMACPP_DIR)/common -I$(LLAMACPP_DIR)/vendor
+ENGINE_CGO_CXXFLAGS := -I$(LLAMACPP_DIR)/src -I$(LLAMACPP_DIR)/include -I$(LLAMACPP_DIR)/ggml/include -I$(LLAMACPP_DIR)/common -I$(LLAMACPP_DIR)/vendor
 ENGINE_CGO_LDFLAGS_BASE := -L$(LLAMACPP_BUILD_DIR)/src -L$(LLAMACPP_BUILD_DIR)/common -L$(LLAMACPP_BUILD_DIR)/ggml/src -L$(LLAMACPP_BUILD_DIR)/vendor/cpp-httplib
 ifeq ($(ZTD_ENGINE_GPU),cuda)
 ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-cuda -lggml-cuda -lggml-base -L$(CUDA_LIB_DIR) -lcudart -lcublas -lcublasLt -lcuda
@@ -1481,6 +1481,7 @@ release:
 	if [ ! -f "$$NOTES_FILE" ]; then \
 		echo "Error: release notes file $$NOTES_FILE not found."; exit 1; \
 	fi; \
+	$(MAKE) datasets-check || exit 1; \
 	if git rev-parse -q --verify "refs/tags/$$TAG" >/dev/null; then \
 		echo "Error: tag $$TAG already exists."; exit 1; \
 	fi; \
@@ -1500,10 +1501,19 @@ release:
 release-rehearse:
 	@bash scripts/release-rehearse.sh
 
-# Apache 2.0 dataset & benchmark release tooling (Hugging Face Public Buckets).
-.PHONY: datasets-check datasets-build-tier1 datasets-stage-local release-datasets-rehearse
+# Apache 2.0 dataset & benchmark release tooling (Hugging Face Public Buckets + Dataset Card).
+.PHONY: datasets-release datasets-check datasets-status datasets-build-tier1 datasets-stage-local datasets-card-preview datasets-sync-card release-datasets-rehearse
+datasets-release: build-go
+	@bash scripts/release-datasets.sh
+
 datasets-check:
 	@python3 -B scripts/release_datasets.py validate-catalog --check-sources
+
+# Inspect whether local curated datasets, proofs, or verified runs have unstaged updates.
+datasets-status:
+	@ZTD_ARG=""; \
+	if [ -x "$$PWD/ztd" ]; then ZTD_ARG="--ztd-bin $$PWD/ztd"; fi; \
+	python3 -B scripts/release_datasets.py check-freshness $$ZTD_ARG
 
 datasets-build-tier1: build-go
 	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
@@ -1518,12 +1528,27 @@ datasets-build-tier1: build-go
 # Campaign-host command: export all verified publishable runs, proofs, and
 # curated post-training datasets, upload incrementally to the private HF staging
 # bucket, and update eval/datasets-release.json with pinned SHA-256 digests.
+# Preserves previously staged entries by default so host subsets never drop data.
 datasets-stage-local: build-go
 	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
 	uv run --script scripts/release_datasets.py stage-local \
 		--version "$$VERSION" \
 		--ztd-bin "$$PWD/ztd" \
 		--work-dir .ztd/tmp/datasets-stage-local
+
+# Render and validate the Hugging Face Dataset Card bundle locally from a published bucket version.
+datasets-card-preview:
+	@VERSION=$${DATASET_VERSION:-latest}; \
+	uv run --script scripts/release_datasets.py sync-dataset-card \
+		--version "$$VERSION" \
+		--output-dir .ztd/tmp/dataset-card-"$$VERSION" \
+		--dry-run
+
+# Sync the Apache 2.0 Dataset Card + signed manifests to the HF Dataset repo (badoot/ztd-datasets).
+datasets-sync-card:
+	@VERSION=$${DATASET_VERSION:-latest}; \
+	uv run --script scripts/release_datasets.py sync-dataset-card \
+		--version "$$VERSION"
 
 release-datasets-rehearse:
 	@bash scripts/release-datasets-rehearse.sh

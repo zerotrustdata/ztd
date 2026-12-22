@@ -28,6 +28,8 @@ type ServerConfig struct {
 	Guard        *Guard
 	Logger       *slog.Logger
 	MaxBodyBytes int64
+	// JumpForward is the default for requests that do not set jump_forward.
+	JumpForward bool
 }
 
 // Server is the engine's OpenAI-compatible HTTP surface.
@@ -36,6 +38,7 @@ type Server struct {
 	guard        *Guard
 	logger       *slog.Logger
 	maxBodyBytes int64
+	jumpForward  bool
 }
 
 // NewServer validates required dependencies and constructs a Server
@@ -53,6 +56,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		guard:        cfg.Guard,
 		logger:       cfg.Logger,
 		maxBodyBytes: maxBody,
+		jumpForward:  cfg.JumpForward,
 	}, nil
 }
 
@@ -143,6 +147,11 @@ type ChatCompletionRequest struct {
 	Seed                *uint32            `json:"seed,omitempty"`
 	EnableThinking      *bool              `json:"enable_thinking,omitempty"`
 	LogitBias           map[string]float32 `json:"logit_bias,omitempty"`
+	// JumpForward overrides the server default for this request.
+	JumpForward *bool `json:"jump_forward,omitempty"`
+	// CanonicalGrammar overrides whether the tool-call grammar is pinned to
+	// canonical JSON whitespace (default: on when jump-forward is on).
+	CanonicalGrammar *bool `json:"canonical_grammar,omitempty"`
 }
 
 // Usage reports token counts for a chat completion.
@@ -158,6 +167,8 @@ type Timings struct {
 	PromptN            int     `json:"prompt_n"`
 	PromptMS           float64 `json:"prompt_ms"`
 	PredictedN         int     `json:"predicted_n"`
+	ForcedN            int     `json:"forced_n"`
+	Jumps              int     `json:"jumps"`
 	PredictedMS        float64 `json:"predicted_ms"`
 	PredictedPerSecond float64 `json:"predicted_per_second"`
 	PolicyMS           float64 `json:"policy_ms"`
@@ -323,20 +334,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	policyDur := time.Since(policyStart)
 
 	start := time.Now()
-	st, err := s.backend.Start(r.Context(), GenParams{
-		Messages:          req.Messages,
-		Tools:             toolsJSON,
-		ToolChoice:        toolChoice,
-		ParallelToolCalls: genOpts.parallelToolCalls,
-		MaxTokens:         genOpts.maxTokens,
-		Temperature:       req.Temperature,
-		TopP:              req.TopP,
-		TopK:              req.TopK,
-		MinP:              req.MinP,
-		Seed:              req.Seed,
-		EnableThinking:    req.EnableThinking,
-		LogitBias:         genOpts.logitBias,
-	})
+	st, err := s.backend.Start(r.Context(), s.buildGenParams(req, genOpts, toolsJSON, toolChoice))
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -502,6 +500,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		PromptN:     stats.PromptTokens - stats.CachedTokens,
 		PromptMS:    stats.PrefillMS,
 		PredictedN:  stats.CompletionTokens,
+		ForcedN:     stats.ForcedTokens,
+		Jumps:       stats.Jumps,
 		PredictedMS: float64(decodeDur.Microseconds()) / 1000,
 		PolicyMS:    float64(policyDur.Microseconds()) / 1000,
 		SampleMS:    stats.SampleMS,
@@ -518,6 +518,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		"tool_calls", len(final.ToolCalls),
 		"ttft_ms", firstToken.Milliseconds(),
 		"tok_per_s", fmt.Sprintf("%.1f", tm.PredictedPerSecond),
+		"forced_tokens", stats.ForcedTokens,
 		"policy_ms", fmt.Sprintf("%.2f", tm.PolicyMS))
 
 	if sse != nil {
@@ -566,6 +567,44 @@ type validatedSampling struct {
 	maxTokens         int
 	parallelToolCalls bool
 	logitBias         map[int32]float32
+}
+
+func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSampling, toolsJSON, toolChoice json.RawMessage) GenParams {
+	jump := s.jumpForward
+	if req.JumpForward != nil {
+		jump = *req.JumpForward
+	}
+	gp := GenParams{
+		Messages:          req.Messages,
+		Tools:             toolsJSON,
+		ToolChoice:        toolChoice,
+		ParallelToolCalls: genOpts.parallelToolCalls,
+		MaxTokens:         genOpts.maxTokens,
+		Temperature:       req.Temperature,
+		TopP:              req.TopP,
+		TopK:              req.TopK,
+		MinP:              req.MinP,
+		Seed:              req.Seed,
+		EnableThinking:    req.EnableThinking,
+		LogitBias:         genOpts.logitBias,
+		JumpForward:       jump,
+	}
+	canonical := jump
+	if req.CanonicalGrammar != nil {
+		canonical = *req.CanonicalGrammar
+	}
+	if len(toolsJSON) > 0 && (canonical || !genOpts.parallelToolCalls) {
+		gp.RewriteGrammar = func(g string) string {
+			if canonical {
+				g = CanonicalizeGrammar(g)
+			}
+			if !genOpts.parallelToolCalls {
+				g = SingleToolCall(g)
+			}
+			return g
+		}
+	}
+	return gp
 }
 
 func validateSamplingOptions(req ChatCompletionRequest) (validatedSampling, error) {

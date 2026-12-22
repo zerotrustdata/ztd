@@ -1142,3 +1142,58 @@ func TestVerifyAgentTraceEvidence_ClaimsEmbeddedDeployEnrollments(t *testing.T) 
 		requireEvidenceError(t, trace, constants.ErrHarnessRosterMismatch)
 	})
 }
+
+func TestVerifyV7ModelCallTranscript_ThinkingAndCacheTokens(t *testing.T) {
+	baseResult := func(usageReported bool, thinking, cache *int32) *operatorv1.InferenceResult {
+		return &operatorv1.InferenceResult{
+			UsageReported:    usageReported,
+			PromptTokens:     10,
+			CompletionTokens: 20,
+			ThinkingTokens:   thinking,
+			CacheTokens:      cache,
+			FinishReason:     "stop",
+			Parts: []*operatorv1.InferenceResponsePart{{
+				Part: &operatorv1.InferenceResponsePart_Text{Text: "ok"},
+			}},
+		}
+	}
+	baseCall := func(usageReported bool, thinking, cache *uint32) AgentModelCall {
+		return AgentModelCall{
+			UsageReported:    usageReported,
+			PromptTokens:     10,
+			CompletionTokens: 20,
+			ThinkingTokens:   thinking,
+			CacheTokens:      cache,
+			FinishReason:     "stop",
+			LoadState:        operatorLoadStateToEvaluation(operatorv1.InferenceLoadState_INFERENCE_LOAD_STATE_UNSPECIFIED).String(),
+			Text:             "ok",
+		}
+	}
+
+	require.NoError(t, verifyV7ModelCallTranscript(
+		baseCall(true, proto.Uint32(12), proto.Uint32(0)),
+		baseResult(true, proto.Int32(12), proto.Int32(0)),
+	))
+	// Historical traces without ThinkingTokens/CacheTokens fields stay verifiable.
+	require.NoError(t, verifyV7ModelCallTranscript(
+		baseCall(true, nil, nil),
+		baseResult(true, proto.Int32(12), proto.Int32(40)),
+	))
+	// Mismatched or fabricated thinking/cache tokens fail closed.
+	require.ErrorIs(t, verifyV7ModelCallTranscript(
+		baseCall(true, proto.Uint32(13), proto.Uint32(0)),
+		baseResult(true, proto.Int32(12), proto.Int32(0)),
+	), constants.ErrEvaluationEvidenceTraceMismatch)
+	require.ErrorIs(t, verifyV7ModelCallTranscript(
+		baseCall(true, proto.Uint32(12), proto.Uint32(5)),
+		baseResult(true, proto.Int32(12), nil),
+	), constants.ErrEvaluationEvidenceTraceMismatch)
+	require.ErrorIs(t, verifyV7ModelCallTranscript(
+		baseCall(false, proto.Uint32(0), nil),
+		baseResult(false, proto.Int32(0), nil),
+	), constants.ErrEvaluationEvidenceTraceMismatch)
+	require.ErrorIs(t, verifyV7ModelCallTranscript(
+		baseCall(true, nil, nil),
+		baseResult(true, proto.Int32(-1), nil),
+	), constants.ErrEvaluationEvidenceTraceMismatch)
+}
