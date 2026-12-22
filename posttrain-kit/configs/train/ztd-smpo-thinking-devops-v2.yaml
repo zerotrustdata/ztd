@@ -21,7 +21,7 @@ lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
 optim: adamw
 backend: hf
 load_in_4bit: true
-cuda_mem_fraction: 0.85
+cuda_mem_fraction: 0.86
 report_to: none
 
 train:

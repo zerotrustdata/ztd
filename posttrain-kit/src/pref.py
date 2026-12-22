@@ -140,7 +140,21 @@ class _SkipPrepare:
         return self.dataset[item]
 
 
-def _make_reference_free_trainer(loss_kind: str, thought_weight: float) -> type[Trainer]:
+def _chunked_lm_head_parts(model: Any) -> tuple[Any, Any, float | None] | None:
+    """Return (backbone, lm_head, logit_softcap) if model is a standard CausalLM supporting chunked head."""
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    backbone = getattr(base, "model", None)
+    lm_head = getattr(base, "lm_head", None)
+    if backbone is None or lm_head is None:
+        return None
+    cfg = getattr(base, "config", None)
+    text_cfg = cfg.get_text_config() if cfg is not None and hasattr(cfg, "get_text_config") else cfg
+    softcap = getattr(text_cfg, "final_logit_softcapping", None)
+    return backbone, lm_head, softcap
+
+
+def _make_reference_free_trainer(loss_kind: str, thought_weight: float, *,
+                                 use_unsloth: bool) -> type[Trainer]:
     """Build a CPOTrainer subclass closing over scalars only (keeps datasets/models out of dill closures)."""
     import torch
     from trl.experimental.cpo import CPOTrainer
@@ -150,7 +164,7 @@ def _make_reference_free_trainer(loss_kind: str, thought_weight: float) -> type[
 
     # Unsloth replaces the logits computation with a smaller one unless a subclass overrides
     # get_batch_logps, get_batch_loss_metrics or concatenated_forward. Leave those three alone
-    # whenever thought_weight == 1.0 (the default).
+    # whenever use_unsloth and thought_weight == 1.0.
     class BaseTrainer(CPOTrainer):
         tokenize_row = staticmethod(_noop_tokenize_row)
 
@@ -173,6 +187,169 @@ def _make_reference_free_trainer(loss_kind: str, thought_weight: float) -> type[
                 losses = orpo_loss(chosen, rejected, self.beta)
             return losses * weights, *rewards
 
+    class SplitForwardMixin:
+        """HF-backend memory saver: score chosen and rejected separately and slice lm_head to reply tokens."""
+
+        def _score_side(self, model: Any, input_ids: torch.Tensor, attention_mask: torch.Tensor,
+                        labels: torch.Tensor, action_starts: Sequence[int], *,
+                        compute_nll: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+            from torch.utils.checkpoint import checkpoint
+            from trl.trainer.utils import selective_log_softmax
+
+            parts = None if self.aux_loss_enabled else _chunked_lm_head_parts(model)
+            valid = (labels != -100).nonzero(as_tuple=False)
+            start = max(0, int(valid[:, 1].min().item()) - 1) if valid.numel() > 0 else 0
+            tail_labels = labels[:, start:] if start > 0 else labels
+            shift_labels = tail_labels[:, 1:].clone()
+            loss_mask = shift_labels != -100
+            shift_labels[~loss_mask] = 0
+
+            if parts is not None:
+                backbone, lm_head, softcap = parts
+                backbone_out = backbone(
+                    input_ids=input_ids, attention_mask=attention_mask, use_cache=False, return_dict=True)
+                # Hidden states at positions [start .. L-2] predict shift_labels at [start+1 .. L-1].
+                h_reply = backbone_out.last_hidden_state[:, start:-1, :]
+                shift_labels = shift_labels.to(h_reply.device)
+                loss_mask = loss_mask.to(h_reply.device)
+
+                def _chunk_logp(h_chunk: torch.Tensor, lbl_chunk: torch.Tensor) -> torch.Tensor:
+                    z = lm_head(h_chunk)
+                    if softcap is not None:
+                        z = torch.tanh(z / softcap) * softcap
+                    return selective_log_softmax(z, lbl_chunk)
+
+                chunk_size = 128
+                seq_len = h_reply.shape[1]
+                chunks = []
+                logit_sum = torch.tensor(0.0, device=h_reply.device)
+                for i in range(0, seq_len, chunk_size):
+                    hc = h_reply[:, i:i + chunk_size, :]
+                    lc = shift_labels[:, i:i + chunk_size]
+                    if torch.is_grad_enabled() and hc.requires_grad:
+                        chunks.append(checkpoint(_chunk_logp, hc, lc, use_reentrant=False))
+                    else:
+                        chunks.append(_chunk_logp(hc, lc))
+                per_token_logps = torch.cat(chunks, dim=1) if len(chunks) > 1 else chunks[0]
+                logits_mean = logit_sum
+                aux = None
+            else:
+                kwargs: dict[str, Any] = {"use_cache": False}
+                if self.aux_loss_enabled:
+                    kwargs["output_router_logits"] = True
+                outputs = model(input_ids, attention_mask=attention_mask, **kwargs)
+                logits = outputs.logits[:, start:, :] if start > 0 else outputs.logits
+                logits_mean = logits.detach().mean()
+                shift_logits = logits[:, :-1, :]
+                shift_labels = shift_labels.to(shift_logits.device)
+                loss_mask = loss_mask.to(shift_logits.device)
+                per_token_logps = selective_log_softmax(shift_logits, shift_labels)
+                aux = outputs.aux_loss if self.aux_loss_enabled else None
+
+            nll = None
+            if compute_nll:
+                nll = -(per_token_logps * loss_mask).sum() / loss_mask.sum().clamp_min(1)
+            if thought_weight < 1.0 and self.loss_type in ("ipo", "simpo"):
+                weights = loss_mask.to(dtype=torch.float32)
+                for index, action_start in enumerate(action_starts):
+                    positions = loss_mask[index].nonzero(as_tuple=False).squeeze(-1)
+                    if 0 < action_start < positions.numel():
+                        weights[index, positions[:action_start]] = thought_weight
+                logps = (per_token_logps.float() * weights).sum(-1) / weights.sum(-1)
+            elif self.loss_type in ("ipo", "simpo"):
+                logps = (per_token_logps * loss_mask).sum(-1) / loss_mask.sum(-1)
+            else:
+                logps = (per_token_logps * loss_mask).sum(-1)
+            return logps, logits_mean, nll, aux
+
+        def concatenated_forward(self, model: Any, batch: dict[str, Any]) -> tuple[Any, ...]:
+            if self.is_encoder_decoder:
+                return super().concatenated_forward(model, batch)
+            device = self.accelerator.device
+            len_chosen = batch["chosen_labels"].shape[0]
+            c_starts = self._action_starts[:len_chosen]
+            r_starts = self._action_starts[len_chosen:]
+            c_logps, c_logits, nll, c_aux = self._score_side(
+                model, batch["chosen_input_ids"].to(device), batch["chosen_attention_mask"].to(device),
+                batch["chosen_labels"].to(device), c_starts, compute_nll=self.cpo_alpha != 0)
+            r_logps, r_logits, _, r_aux = self._score_side(
+                model, batch["rejected_input_ids"].to(device), batch["rejected_attention_mask"].to(device),
+                batch["rejected_labels"].to(device), r_starts, compute_nll=False)
+            nll_loss = torch.tensor(0.0, device=device) if nll is None else nll
+            if self.aux_loss_enabled:
+                return (c_logps, r_logps, c_logits, r_logits, nll_loss, (c_aux + r_aux) * 0.5)
+            return (c_logps, r_logps, c_logits, r_logits, nll_loss)
+
+        def training_step(self, model: Any, inputs: dict[str, Any],
+                          num_items_in_batch: Any = None) -> torch.Tensor:
+            """Two-pass exact split backward: frees chosen activations before running rejected backward."""
+            if self.is_encoder_decoder or self.aux_loss_enabled or self.args.n_gpu > 1:
+                return super().training_step(model, inputs, num_items_in_batch)
+            model.train()
+            if hasattr(self.optimizer, "train") and callable(self.optimizer.train):
+                self.optimizer.train()
+            inputs = self._prepare_inputs(inputs)
+            self._weights = inputs["weight"]
+            self._action_starts = [*inputs["thought_len_chosen"], *inputs["thought_len_rejected"]]
+            device = self.accelerator.device
+            len_chosen = inputs["chosen_labels"].shape[0]
+            c_starts = self._action_starts[:len_chosen]
+            r_starts = self._action_starts[len_chosen:]
+            scale = 1.0 / self.current_gradient_accumulation_steps
+
+            c_ids = inputs["chosen_input_ids"].to(device)
+            c_mask = inputs["chosen_attention_mask"].to(device)
+            c_lbl = inputs["chosen_labels"].to(device)
+            r_ids = inputs["rejected_input_ids"].to(device)
+            r_mask = inputs["rejected_attention_mask"].to(device)
+            r_lbl = inputs["rejected_labels"].to(device)
+
+            with torch.no_grad(), self.compute_loss_context_manager():
+                r_val, r_logits, _, _ = self._score_side(model, r_ids, r_mask, r_lbl, r_starts, compute_nll=False)
+
+            with self.compute_loss_context_manager():
+                c_logps, c_logits, nll, _ = self._score_side(
+                    model, c_ids, c_mask, c_lbl, c_starts, compute_nll=self.cpo_alpha != 0)
+                losses_c, chosen_rewards, rejected_rewards = self.cpo_loss(c_logps, r_val)
+                nll_loss = torch.tensor(0.0, device=device) if nll is None else nll
+                loss_c = losses_c.mean() + self.cpo_alpha * nll_loss
+                loss_report = loss_c.detach()
+                c_val = c_logps.detach()
+                c_rew = chosen_rewards.detach()
+                r_rew = rejected_rewards.detach()
+                nll_val = nll_loss.detach()
+                need_rejected_grad = (not smpo) or bool((losses_c.detach() > 0).any().item())
+            self.accelerator.backward(loss_c * scale)
+            del c_logps, nll, nll_loss, losses_c, loss_c, chosen_rewards, rejected_rewards
+
+            if need_rejected_grad:
+                with self.compute_loss_context_manager():
+                    r_logps, _, _, _ = self._score_side(model, r_ids, r_mask, r_lbl, r_starts, compute_nll=False)
+                    losses_r, _, _ = self.cpo_loss(c_val, r_logps)
+                    loss_r = losses_r.mean()
+                self.accelerator.backward(loss_r * scale)
+                del r_logps, losses_r, loss_r
+
+            reward_acc = (c_rew > r_rew).float()
+            self.store_metrics({
+                "rewards/chosen": self.accelerator.gather_for_metrics(c_rew).mean().item(),
+                "rewards/rejected": self.accelerator.gather_for_metrics(r_rew).mean().item(),
+                "rewards/accuracies": self.accelerator.gather_for_metrics(reward_acc).mean().item(),
+                "rewards/margins": self.accelerator.gather_for_metrics(c_rew - r_rew).mean().item(),
+                "logps/rejected": self.accelerator.gather_for_metrics(r_val).mean().item(),
+                "logps/chosen": self.accelerator.gather_for_metrics(c_val).mean().item(),
+                "logits/rejected": self.accelerator.gather_for_metrics(r_logits).mean().item(),
+                "logits/chosen": self.accelerator.gather_for_metrics(c_logits).mean().item(),
+                "nll_loss": self.accelerator.gather_for_metrics(nll_val).mean().item(),
+            }, train_eval="train")
+            return loss_report * scale
+
+    if not use_unsloth:
+        class HFSplitTrainer(SplitForwardMixin, BaseTrainer):
+            pass
+
+        return HFSplitTrainer
+
     if thought_weight >= 1.0:
         return BaseTrainer
 
@@ -191,7 +368,8 @@ def _build_reference_free(stage: Stage) -> Trainer:
 
     orpo = stage.run.loss == "orpo"
     thought_weight = stage.run.thought_weight
-    trainer_cls = _make_reference_free_trainer(stage.run.loss or "simpo", thought_weight)
+    trainer_cls = _make_reference_free_trainer(
+        stage.run.loss or "simpo", thought_weight, use_unsloth=stage.run.backend == "unsloth")
 
     def columns(pair: Pair) -> dict[str, Any]:
         row: dict[str, Any] = {
