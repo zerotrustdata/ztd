@@ -31,7 +31,17 @@ type DataFlowPolicyGuard struct {
 // NewDefaultDataFlowPolicyGuard constructs a DataFlowPolicyGuard loaded with
 // DefaultZeroTrustIPIPolicyBundle.
 func NewDefaultDataFlowPolicyGuard() (*DataFlowPolicyGuard, error) {
-	engine, err := NewPolicyEngine(DefaultZeroTrustIPIPolicyBundle())
+	return NewDataFlowPolicyGuardForProfile(string(PolicyBundleProfileStrict))
+}
+
+// NewDataFlowPolicyGuardForProfile constructs a DataFlowPolicyGuard for the
+// named built-in profile ("strict" or "devops"), failing closed on unknown values.
+func NewDataFlowPolicyGuardForProfile(profile string) (*DataFlowPolicyGuard, error) {
+	bundle, err := PolicyBundleForProfile(profile)
+	if err != nil {
+		return nil, err
+	}
+	engine, err := NewPolicyEngine(bundle)
 	if err != nil {
 		return nil, err
 	}

@@ -372,6 +372,12 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.DoctrineDir != "" {
 		args = append(args, "--doctrine-dir", opts.DoctrineDir)
 	}
+	if opts.PolicyGuardEnabled {
+		args = append(args, "--policy-guard")
+	}
+	if opts.PolicyGuardProfile != "" {
+		args = append(args, "--policy-guard-profile", opts.PolicyGuardProfile)
+	}
 
 	if opts.ListenHost != "" {
 		args = append(args, "--listen-host", opts.ListenHost)

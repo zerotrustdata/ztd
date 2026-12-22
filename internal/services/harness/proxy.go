@@ -29,23 +29,30 @@ const (
 // through ToolTransport (real ztd Gateway /mcp in governed mode, never a
 // local bypass per INV-BOUND-02).
 type ProxyConfig struct {
-	UpstreamURL      string
-	UpstreamAPIKey   string
-	HTTPClient       *http.Client
-	ToolTransport    pareto.ToolTransport
-	AutoExecuteTools bool
-	MaxToolRounds    int
+	UpstreamURL       string
+	UpstreamAPIKey    string
+	HTTPClient        *http.Client
+	ToolTransport     pareto.ToolTransport
+	AutoExecuteTools  bool
+	MaxToolRounds     int
+	GovernedInference *GovernedInferenceConfig
 }
 
 // GovernanceProxyMetadata attaches cryptographically grounded ztd evidence to
 // every proxied OpenAI or Anthropic response.
 type GovernanceProxyMetadata struct {
-	InvestigationID string                    `json:"investigation_id,omitempty"`
-	ToolRounds      int                       `json:"tool_rounds"`
-	ExecutedCalls   int                       `json:"executed_calls"`
-	RejectedCalls   int                       `json:"rejected_calls"`
-	SuspendedCalls  int                       `json:"suspended_calls"`
-	Receipts        []pareto.ToolCallEvidence `json:"receipts,omitempty"`
+	InvestigationID    string                    `json:"investigation_id,omitempty"`
+	FormationID        string                    `json:"formation_id,omitempty"`
+	SelectedRole       string                    `json:"selected_role,omitempty"`
+	EscalatedToPrimary bool                      `json:"escalated_to_primary,omitempty"`
+	ModelsInvoked      []string                  `json:"models_invoked,omitempty"`
+	Triage             *TriageMetadata           `json:"triage,omitempty"`
+	ToolRounds         int                       `json:"tool_rounds"`
+	ExecutedCalls      int                       `json:"executed_calls"`
+	RejectedCalls      int                       `json:"rejected_calls"`
+	SuspendedCalls     int                       `json:"suspended_calls"`
+	Receipts           []pareto.ToolCallEvidence `json:"receipts,omitempty"`
+	InferenceReceipts  []InferenceCallEvidence   `json:"inference_receipts,omitempty"`
 }
 
 // --- Typed OpenAI Chat Completions wire contracts (INV-TYPE-01) ---
@@ -79,6 +86,7 @@ type openAIChatResponse struct {
 	Object        string                   `json:"object"`
 	Model         string                   `json:"model"`
 	Choices       []openAIChoice           `json:"choices"`
+	Usage         *openAIUsage             `json:"usage,omitempty"`
 	ZTDGovernance *GovernanceProxyMetadata `json:"ztd_governance,omitempty"`
 }
 
@@ -183,6 +191,9 @@ func NewGovernedAgentProxy(cfg ProxyConfig) (*GovernedAgentProxy, error) {
 	if cfg.ToolTransport == nil {
 		return nil, fmt.Errorf("%w: tool transport is required", constants.ErrHarnessProxyConfig)
 	}
+	if cfg.GovernedInference != nil && cfg.GovernedInference.Dispatcher == nil {
+		return nil, fmt.Errorf("%w: governed inference dispatcher is required", constants.ErrHarnessProxyConfig)
+	}
 	if strings.TrimSpace(cfg.UpstreamURL) != "" {
 		u, err := url.Parse(strings.TrimSpace(cfg.UpstreamURL))
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
@@ -258,7 +269,7 @@ func (p *GovernedAgentProxy) handleOpenAIChat(w http.ResponseWriter, r *http.Req
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if strings.TrimSpace(p.cfg.UpstreamURL) == "" {
+	if p.cfg.GovernedInference == nil && strings.TrimSpace(p.cfg.UpstreamURL) == "" {
 		writeProxyError(w, http.StatusServiceUnavailable, "upstream inference URL not configured")
 		return
 	}
@@ -275,6 +286,10 @@ func (p *GovernedAgentProxy) handleOpenAIChat(w http.ResponseWriter, r *http.Req
 	}
 
 	invID := strings.TrimSpace(r.Header.Get("X-ZTD-Investigation-ID"))
+	if p.cfg.GovernedInference != nil {
+		p.handleGovernedOpenAIChat(w, r, req, invID)
+		return
+	}
 	ctx := r.Context()
 	if invID != "" {
 		ctx = pareto.WithInvestigationID(ctx, invID)

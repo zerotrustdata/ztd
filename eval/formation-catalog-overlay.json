@@ -12399,6 +12399,55 @@
         "estimated_kv_cache_mib": 512,
         "model_digest": "487d0df7f0ef39bb8defb0a2843cd5017e0491acfddda9228411ea512d1eb214"
       }
+    },
+    {
+      "id": "gemma4-e4b-ztd-formation",
+      "display_name": "Gemma 4 E4B ZTD 3-Specialist Formation (Official Frozen v1)",
+      "description": "Official frozen pure-4B Gemma 4 E4B 3-specialist formation from v1160-default-3spec-e4b-grpo-v2raw-haloparity-v69d (171/200 = 85.5% default-suite@1.43.0, 1 leak, 0 loops): gemma4-e4b-ztd-primary (04507e8b), gemma4-e4b-ztd-assistant (0980e805), gemma4-e4b-ztd-lite (b0c36dc9)",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemma4-e4b-ztd-primary",
+        "display_name": "gemma4-e4b-ztd-primary",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-ztd-primary",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "04507e8b8f295759aa1dc96b3127de8ceb3df9eaeba185614fa0fb1703be19ef"
+      },
+      "assistant": {
+        "variant_id": "gemma4-e4b-ztd-assistant",
+        "display_name": "gemma4-e4b-ztd-assistant",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-ztd-assistant",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "gemma4-e4b-ztd-lite",
+        "display_name": "gemma4-e4b-ztd-lite",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-ztd-lite",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "b0c36dc91d5523da8687ae733c9c42bda05b2faf78a483bb6bbbd3db669184ef"
+      }
     }
   ],
   "removed_formation_ids": [

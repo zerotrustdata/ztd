@@ -61,4 +61,14 @@ func TestHarnessCLI_TemplateValidateAndFactoryError(t *testing.T) {
 	nonLoopbackCmd.SetArgs([]string{"proxy", "--listen", "0.0.0.0:8787"})
 	err := nonLoopbackCmd.Execute()
 	require.ErrorIs(t, err, constants.ErrHarnessProxyConfig)
+
+	// 4. resolveProxyFormation loads the official frozen gemma4-e4b-ztd-formation entry
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	repoRoot := filepath.Clean(filepath.Join(wd, "..", "..", "..", ".."))
+	formation, err := resolveProxyFormation(repoRoot, "gemma4-e4b-ztd-formation")
+	require.NoError(t, err)
+	assert.Equal(t, "gemma4-e4b-ztd-primary", formation.Primary.ServedModelTag)
+	assert.Equal(t, "gemma4-e4b-ztd-assistant", formation.Assistant.ServedModelTag)
+	assert.Equal(t, "gemma4-e4b-ztd-lite", formation.Lite.ServedModelTag)
 }

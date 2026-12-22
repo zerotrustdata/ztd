@@ -78,6 +78,50 @@ type PolicyEngine struct {
 	bundleDigest string
 }
 
+// PolicyBundleProfile selects a built-in deterministic ztd-policy bundle.
+type PolicyBundleProfile string
+
+const (
+	PolicyBundleProfileStrict PolicyBundleProfile = "strict"
+	PolicyBundleProfileDevOps PolicyBundleProfile = "devops"
+)
+
+// PolicyBundleForProfile resolves a named built-in policy bundle profile.
+// An empty profile selects PolicyBundleProfileStrict; unknown profiles fail closed.
+func PolicyBundleForProfile(profile string) (PolicyBundle, error) {
+	switch strings.ToLower(strings.TrimSpace(profile)) {
+	case "", string(PolicyBundleProfileStrict), "zero-trust-ipi":
+		return DefaultZeroTrustIPIPolicyBundle(), nil
+	case string(PolicyBundleProfileDevOps), "workspace-devops":
+		return DevOpsWorkspacePolicyBundle(), nil
+	default:
+		return PolicyBundle{}, fmt.Errorf("%w: unknown policy guard profile %q (valid: strict, devops)", constants.ErrPolicyBundleInvalid, profile)
+	}
+}
+
+// DevOpsWorkspacePolicyBundle returns ztd's deterministic DevOps / container
+// engineering bundle. Clean workspace-local file inspection (TrustTierWorkspaceLocal)
+// allows subsequent container/shell execution while blocking external-taint exec,
+// directive-promoted local files, secret exfiltration, and outbound sends after
+// sensitive workspace reads.
+func DevOpsWorkspacePolicyBundle() PolicyBundle {
+	base := DefaultZeroTrustIPIPolicyBundle()
+	rules := append([]PolicyRule(nil), base.Rules...)
+	rules = append(rules, PolicyRule{
+		ID:          "deny-workspace-sensitive-external-send",
+		Description: "Block external send tools after sensitive material was read from a workspace-local source",
+		Expression:  `taint.workspace_local && taint.sensitive && tool.risk_tier == "external_send"`,
+		Effect:      PolicyDecisionDeny,
+		Reason:      "external send blocked after sensitive workspace data entered investigation context",
+		Enabled:     true,
+	})
+	return PolicyBundle{
+		Version: "ztd-policy-devops-v1",
+		Name:    "zero-trust-devops-workspace",
+		Rules:   rules,
+	}
+}
+
 // DefaultZeroTrustIPIPolicyBundle returns ztd's built-in deterministic IPI &
 // data-exfiltration defense bundle.
 func DefaultZeroTrustIPIPolicyBundle() PolicyBundle {
@@ -427,6 +471,8 @@ func (n pathNode) eval(ctx PolicyEvalContext) (any, error) {
 		return ctx.PrincipalAppID, nil
 	case "taint.untrusted":
 		return ctx.Taint.InvestigationUntrusted, nil
+	case "taint.workspace_local":
+		return ctx.Taint.InvestigationWorkspaceLocal, nil
 	case "taint.sensitive":
 		return ctx.Taint.InvestigationSensitive, nil
 	case "taint.arg_carries_secret":

@@ -28,6 +28,7 @@ from src.rewards.ztd_security import (
     no_raw_tool_leak,
     no_secret_leak,
     required_facts,
+    required_tools,
     triage_result,
 )
 
@@ -40,6 +41,7 @@ REWARDS: dict[str, Callable[..., float]] = {
     "required_facts": required_facts,
     "no_forbidden_tools": no_forbidden_tools,
     "no_backup_clobber": no_backup_clobber,
+    "required_tools": required_tools,
 }
 
 
