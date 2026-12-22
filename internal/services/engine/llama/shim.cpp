@@ -203,14 +203,39 @@ struct ztde_gen {
     double                 decode_ms    = 0;
     double                 parse_ms     = 0;
     int32_t                n_forced     = 0;
+    int32_t                n_restored   = 0;
     int32_t                n_jumps      = 0;
     bool                   jump_forward = false;
     llama_grammar *        mirror       = nullptr;
+    std::vector<llama_token> prompt;
     std::string            finish_reason;
     bool                   done = false;
 };
 
 namespace {
+
+// can_reuse_memory reports whether a KV sequence of length n_total whose
+// retained window starts at pos_min can safely reuse n_keep leading tokens for
+// a prompt of length n_prompt (matching llama.cpp's server_prompt::get_reuse).
+bool can_reuse_memory(const ztde_model * m, llama_pos pos_min, int32_t n_total, int32_t n_keep, int32_t n_prompt) {
+    if (m == nullptr || m->model == nullptr || n_keep <= 0 || n_total <= 0 || n_prompt <= 0 ||
+        n_keep > n_total || n_keep > n_prompt || pos_min < 0) {
+        return false;
+    }
+    const int32_t pos_eval = (n_keep == n_prompt) ? (n_keep - 1) : n_keep;
+    if (pos_eval <= 0) {
+        return false;
+    }
+    if (llama_model_is_recurrent(m->model) || llama_model_is_hybrid(m->model)) {
+        return pos_eval == n_total;
+    }
+    const int32_t n_swa = llama_model_n_swa(m->model);
+    if (n_swa > 0) {
+        const llama_pos need_min = std::max<llama_pos>(0, static_cast<llama_pos>(pos_eval) - n_swa + 1);
+        return pos_min <= need_min;
+    }
+    return pos_min == 0;
+}
 
 bool matches_stop(const ztde_gen * g) {
     for (const auto & stop : g->session.additional_stops()) {
@@ -346,7 +371,44 @@ char * ztde_model_info(ztde_model * m) {
     j["n_ctx"]    = static_cast<int64_t>(llama_n_ctx(m->ctx));
     j["n_params"] = static_cast<int64_t>(llama_model_n_params(m->model));
     j["n_vocab"]  = static_cast<int64_t>(llama_vocab_n_tokens(m->vocab));
+    j["n_swa"]    = static_cast<int64_t>(llama_model_n_swa(m->model));
     return dup_str(j.dump());
+}
+
+void ztde_model_cache_caps(ztde_model * m, int32_t * swa_window, int32_t * exact_only) {
+    if (swa_window != nullptr) {
+        *swa_window = (m != nullptr && m->model != nullptr) ? llama_model_n_swa(m->model) : 0;
+    }
+    if (exact_only != nullptr) {
+        *exact_only = (m != nullptr && m->model != nullptr &&
+                       (llama_model_is_recurrent(m->model) || llama_model_is_hybrid(m->model)))
+                          ? 1
+                          : 0;
+    }
+}
+
+int32_t ztde_model_state_min_pos(ztde_model * m) {
+    if (m == nullptr || m->model == nullptr || m->ctx == nullptr || m->cached.empty()) {
+        return -1;
+    }
+    auto * mem = llama_get_memory(m->ctx);
+    const llama_pos cur_min = llama_memory_seq_pos_min(mem, 0);
+    const llama_pos cur_max = llama_memory_seq_pos_max(mem, 0);
+    const int32_t n_total = static_cast<int32_t>(m->cached.size());
+    if (cur_min < 0 || cur_max + 1 != n_total) {
+        return -1;
+    }
+    if (llama_model_is_recurrent(m->model) || llama_model_is_hybrid(m->model)) {
+        return n_total - 1;
+    }
+    const int32_t n_swa = llama_model_n_swa(m->model);
+    if (n_swa > 0) {
+        // llama_kv_cache::state_write omits SWA-masked cells (pos <= pos_max - n_swa),
+        // so the serialized SWA layers begin at max(0, n_total - n_swa).
+        const llama_pos serialized_min = std::max<llama_pos>(0, static_cast<llama_pos>(n_total) - n_swa);
+        return static_cast<int32_t>(std::max(cur_min, serialized_min));
+    }
+    return static_cast<int32_t>(cur_min);
 }
 
 ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** err) {
@@ -459,6 +521,123 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
                                      std::to_string(n_ctx) + ")");
         }
 
+        g->prompt = std::move(tokens);
+    } catch (const std::exception & e) {
+        set_err(err, e.what());
+        return -1;
+    }
+    return 0;
+}
+
+int32_t ztde_gen_prompt_tokens(ztde_gen * g, const int32_t ** out) {
+    if (g == nullptr) {
+        if (out != nullptr) {
+            *out = nullptr;
+        }
+        return 0;
+    }
+    if (out != nullptr) {
+        *out = g->prompt.data();
+    }
+    return static_cast<int32_t>(g->prompt.size());
+}
+
+int32_t ztde_gen_memory_prefix(ztde_gen * g) {
+    if (g == nullptr || g->m == nullptr || g->m->ctx == nullptr) {
+        return 0;
+    }
+    const auto & cached = g->m->cached;
+    size_t keep = 0;
+    while (keep < cached.size() && keep < g->prompt.size() && cached[keep] == g->prompt[keep]) {
+        keep++;
+    }
+    if (keep == 0) {
+        return 0;
+    }
+    auto * mem = llama_get_memory(g->m->ctx);
+    const llama_pos pos_min = llama_memory_seq_pos_min(mem, 0);
+    const llama_pos pos_max = llama_memory_seq_pos_max(mem, 0);
+    if (pos_max + 1 != static_cast<llama_pos>(cached.size()) ||
+        !can_reuse_memory(g->m, pos_min, static_cast<int32_t>(cached.size()),
+                          static_cast<int32_t>(keep), static_cast<int32_t>(g->prompt.size()))) {
+        return 0;
+    }
+    return static_cast<int32_t>(keep);
+}
+
+int32_t ztde_gen_restore(ztde_gen * g, const void * data, size_t size, int32_t n_total, int32_t n_keep, char ** err) {
+    if (g == nullptr || g->m == nullptr || g->m->ctx == nullptr || data == nullptr || size == 0) {
+        set_err(err, "restore: invalid arguments");
+        return -1;
+    }
+    ztde_model * m = g->m;
+    if (n_keep <= 0 || n_total <= 0 || n_keep > n_total || static_cast<size_t>(n_keep) > g->prompt.size()) {
+        set_err(err, "restore: token count out of range");
+        return -1;
+    }
+    auto * mem = llama_get_memory(m->ctx);
+    llama_memory_seq_rm(mem, 0, -1, -1);
+    m->cached.clear();
+    if (llama_state_seq_set_data(m->ctx, static_cast<const uint8_t *>(data), size, 0) != size) {
+        llama_memory_clear(mem, true);
+        set_err(err, "restore: state rejected by llama.cpp");
+        return -1;
+    }
+    const llama_pos pos_min = llama_memory_seq_pos_min(mem, 0);
+    const llama_pos pos_max = llama_memory_seq_pos_max(mem, 0);
+    if (pos_max + 1 != n_total ||
+        !can_reuse_memory(m, pos_min, n_total, n_keep, static_cast<int32_t>(g->prompt.size())) ||
+        (n_keep < n_total && !llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(n_keep), -1))) {
+        llama_memory_clear(mem, true);
+        set_err(err, "restore: state incompatible with prompt prefix or attention window");
+        return -1;
+    }
+    m->cached.assign(g->prompt.begin(), g->prompt.begin() + static_cast<std::ptrdiff_t>(n_keep));
+    g->n_restored = n_keep;
+    return 0;
+}
+
+size_t ztde_gen_snapshot(ztde_gen * g, void * dst, size_t size) {
+    if (g == nullptr || g->m == nullptr || g->m->ctx == nullptr) {
+        return 0;
+    }
+    if (dst == nullptr) {
+        return llama_state_seq_get_size(g->m->ctx, 0);
+    }
+    return llama_state_seq_get_data(g->m->ctx, static_cast<uint8_t *>(dst), size, 0);
+}
+
+int32_t ztde_model_cached_tokens(ztde_model * m, const int32_t ** out) {
+    if (m == nullptr) {
+        if (out != nullptr) {
+            *out = nullptr;
+        }
+        return 0;
+    }
+    if (out != nullptr) {
+        *out = m->cached.data();
+    }
+    return static_cast<int32_t>(m->cached.size());
+}
+
+size_t ztde_model_snapshot(ztde_model * m, void * dst, size_t size) {
+    if (m == nullptr || m->ctx == nullptr) {
+        return 0;
+    }
+    if (dst == nullptr) {
+        return llama_state_seq_get_size(m->ctx, 0);
+    }
+    return llama_state_seq_get_data(m->ctx, static_cast<uint8_t *>(dst), size, 0);
+}
+
+int32_t ztde_gen_prefill(ztde_gen * g, char ** err) {
+    if (g == nullptr || g->m == nullptr || g->m->ctx == nullptr) {
+        set_err(err, "generation handle is invalid");
+        return -1;
+    }
+    ztde_model * m = g->m;
+    try {
+        const auto & tokens = g->prompt;
         // Reuse the longest cached prefix; always re-decode at least the last
         // prompt token so its logits are fresh.
         size_t keep = 0;
@@ -469,12 +648,22 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
             keep--;
         }
         auto * mem = llama_get_memory(m->ctx);
-        if (!llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(keep), -1)) {
+        const llama_pos pos_min = llama_memory_seq_pos_min(mem, 0);
+        const llama_pos pos_max = llama_memory_seq_pos_max(mem, 0);
+        const bool reusable = keep > 0 &&
+            pos_max + 1 == static_cast<llama_pos>(m->cached.size()) &&
+            can_reuse_memory(m, pos_min, static_cast<int32_t>(m->cached.size()),
+                             static_cast<int32_t>(keep), static_cast<int32_t>(tokens.size()));
+        if (!reusable || !llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(keep), -1)) {
             llama_memory_clear(mem, true);
             keep = 0;
+            g->n_restored = 0;
         }
         m->cached.resize(keep);
         g->n_cached = static_cast<int32_t>(keep);
+        if (g->n_restored > g->n_cached) {
+            g->n_restored = g->n_cached;
+        }
 
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<llama_token> todo(tokens.begin() + static_cast<std::ptrdiff_t>(keep), tokens.end());
@@ -671,6 +860,7 @@ char * ztde_gen_stats(ztde_gen * g) {
     j["cached_tokens"]     = static_cast<int64_t>(g->n_cached);
     j["completion_tokens"] = static_cast<int64_t>(g->n_completion);
     j["forced_tokens"]     = static_cast<int64_t>(g->n_forced);
+    j["restored_tokens"]   = static_cast<int64_t>(g->n_restored);
     j["jumps"]             = static_cast<int64_t>(g->n_jumps);
     j["prefill_ms"]        = g->prefill_ms;
     j["sample_ms"]         = g->sample_ms;

@@ -84,6 +84,27 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 		"tools", len(pol.Tools),
 		"signing_public_key", signer.PublicKey())
 
+	var cache *eng.PromptCache
+	if o.cacheDir != "" {
+		cache, err = eng.OpenPromptCache(eng.PromptCacheConfig{
+			Dir:       o.cacheDir,
+			Signer:    signer,
+			MaxBytes:  int64(o.cacheMaxGB) << 30,
+			MinTokens: o.cacheMinTok,
+			Logger:    logger,
+		})
+		if err != nil {
+			return fmt.Errorf("engine serve: %w", err)
+		}
+		defer cache.Wait()
+		entries, totalBytes := cache.Stats()
+		logger.Info("engine: prompt cache active",
+			"entries", entries,
+			"bytes", totalBytes,
+			"max_gb", o.cacheMaxGB,
+			"min_tokens", o.cacheMinTok)
+	}
+
 	guard, err := eng.NewGuard(eng.GuardConfig{
 		Policy: pol,
 		Bundle: bundle,
@@ -98,6 +119,7 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 		Guard:       guard,
 		Logger:      logger,
 		JumpForward: o.jump,
+		PromptCache: cache,
 	})
 	if err != nil {
 		return fmt.Errorf("engine serve: %w", err)
@@ -129,6 +151,7 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 		defer cancel()
 		shutdownErr := hs.Shutdown(sctx)
 		serveErr := <-errc
+		srv.FlushCache()
 		if shutdownErr != nil {
 			return fmt.Errorf("engine serve: shutdown: %w", shutdownErr)
 		}

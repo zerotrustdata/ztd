@@ -28,6 +28,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -51,15 +52,17 @@ type Params struct {
 // Model is a GGUF model loaded in-process. It serves one generation at a time;
 // Start waits for the previous Stream to close or for ctx cancellation.
 type Model struct {
-	sem    chan struct{}
-	mu     sync.Mutex
-	m      *C.ztde_model
-	name   string
-	digest string
-	info   string
-	nCtx   int
-	calls  chan func()
-	wg     sync.WaitGroup
+	sem       chan struct{}
+	mu        sync.Mutex
+	m         *C.ztde_model
+	name      string
+	digest    string
+	info      string
+	nCtx      int
+	swaWindow int
+	exactOnly bool
+	calls     chan func()
+	wg        sync.WaitGroup
 }
 
 // startPinnedWorker runs every llama.cpp call on one locked OS thread and
@@ -89,7 +92,10 @@ func (m *Model) do(f func()) {
 	<-done
 }
 
-var _ engine.Backend = (*Model)(nil)
+var (
+	_ engine.Backend = (*Model)(nil)
+	_ engine.Flusher = (*Model)(nil)
+)
 
 func takeErr(cerr *C.char) error {
 	if cerr == nil {
@@ -156,6 +162,10 @@ func Load(p Params) (*Model, error) {
 		if json.Unmarshal([]byte(model.info), &meta) == nil && meta.NCtx > 0 {
 			model.nCtx = meta.NCtx
 		}
+		var swa, exact C.int32_t
+		C.ztde_model_cache_caps(cm, &swa, &exact)
+		model.swaWindow = int(swa)
+		model.exactOnly = exact != 0
 	})
 	if lerr != nil {
 		close(model.calls)
@@ -321,25 +331,171 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 		<-m.sem
 		return nil, fmt.Errorf("llama: start: %w", err)
 	}
+	st := &stream{m: m, g: g}
+	var tokens []int32
 	m.do(func() {
 		var cerr *C.char
 		if C.ztde_gen_begin(g, override, boolInt(p.JumpForward), &cerr) != 0 {
 			serr = fmt.Errorf("llama: start: %w", takeErr(cerr))
-			C.ztde_gen_free(g)
+			return
+		}
+		if p.Cache != nil {
+			m.saveCurrent(p.Cache, g)
+			var ptr *C.int32_t
+			n := int(C.ztde_gen_prompt_tokens(g, &ptr))
+			if n > 0 && ptr != nil {
+				tokens = append([]int32(nil), unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
+			}
+			st.memPrefix = int(C.ztde_gen_memory_prefix(g))
 		}
 	})
 	if serr != nil {
+		m.do(func() { C.ztde_gen_free(g) })
 		<-m.sem
 		return nil, serr
 	}
-	return &stream{m: m, g: g}, nil
+
+	var restoreMatch, restoreTotal int
+	var restoreState []byte
+	var restoreOK bool
+	var restoreStart time.Time
+	if p.Cache != nil && len(tokens) >= p.Cache.MinTokens() {
+		if err := ctx.Err(); err != nil {
+			m.do(func() { C.ztde_gen_free(g) })
+			<-m.sem
+			return nil, fmt.Errorf("llama: start: %w", err)
+		}
+		restoreStart = time.Now()
+		constraint := engine.CacheConstraint{
+			SWAWindow: m.swaWindow,
+			ExactOnly: m.exactOnly,
+			MaxTokens: m.nCtx,
+			MinMatch:  st.memPrefix,
+		}
+		restoreMatch, restoreTotal, restoreState, restoreOK = p.Cache.Lookup(tokens, constraint)
+	}
+
+	if err := ctx.Err(); err != nil {
+		m.do(func() { C.ztde_gen_free(g) })
+		<-m.sem
+		return nil, fmt.Errorf("llama: start: %w", err)
+	}
+
+	m.do(func() {
+		var cerr *C.char
+		if restoreOK && restoreMatch > st.memPrefix && len(restoreState) > 0 {
+			if C.ztde_gen_restore(g, unsafe.Pointer(&restoreState[0]), C.size_t(len(restoreState)),
+				C.int32_t(restoreTotal), C.int32_t(restoreMatch), &cerr) != 0 {
+				_ = takeErr(cerr) // a rejected state is a cache miss; prefill recomputes
+			} else {
+				st.restoreMS = float64(time.Since(restoreStart).Microseconds()) / 1000
+			}
+		}
+		if C.ztde_gen_prefill(g, &cerr) != 0 {
+			serr = fmt.Errorf("llama: prefill: %w", takeErr(cerr))
+			return
+		}
+		if p.Cache != nil && len(tokens) >= p.Cache.MinTokens() && st.shouldSnapshot(len(tokens)) {
+			st.snapshot(p.Cache, tokens)
+		}
+	})
+	if serr != nil {
+		m.do(func() { C.ztde_gen_free(g) })
+		<-m.sem
+		return nil, serr
+	}
+	return st, nil
+}
+
+// Flush implements engine.Flusher: it waits for any running generation to
+// finish and saves the conversation currently held in the KV cache.
+func (m *Model) Flush(cache engine.PrefixCache) {
+	if cache == nil {
+		return
+	}
+	m.sem <- struct{}{}
+	defer func() { <-m.sem }()
+
+	m.mu.Lock()
+	active := m.m != nil
+	m.mu.Unlock()
+	if !active {
+		return
+	}
+	m.do(func() { m.saveCurrent(cache, nil) })
+}
+
+// saveCurrent saves the conversation in the KV cache (prompt plus generated
+// tokens) when the next request will replace most of it and it is not saved
+// yet. Runs on the pinned OS thread.
+func (m *Model) saveCurrent(cache engine.PrefixCache, g *C.ztde_gen) {
+	var ptr *C.int32_t
+	n := int(C.ztde_model_cached_tokens(m.m, &ptr))
+	if n < cache.MinTokens() || ptr == nil {
+		return
+	}
+	if g != nil && int(C.ztde_gen_memory_prefix(g)) >= n-cache.MinTokens()/4 {
+		return // the new request keeps most of it in memory
+	}
+	minPos := int(C.ztde_model_state_min_pos(m.m))
+	if minPos < 0 || minPos >= n {
+		return
+	}
+	cached := append([]int32(nil), unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
+	if cache.Has(cached) {
+		return
+	}
+	size := C.ztde_model_snapshot(m.m, nil, 0)
+	if size == 0 {
+		return
+	}
+	buf := make([]byte, int(size))
+	if C.ztde_model_snapshot(m.m, unsafe.Pointer(&buf[0]), size) == size {
+		cache.Store(cached, minPos, buf)
+	}
 }
 
 type stream struct {
-	mu     sync.Mutex
-	m      *Model
-	g      *C.ztde_gen
-	closed bool
+	mu         sync.Mutex
+	m          *Model
+	g          *C.ztde_gen
+	closed     bool
+	memPrefix  int
+	restoreMS  float64
+	snapshotMS float64
+}
+
+// shouldSnapshot reports whether this prompt added enough newly prefilled
+// tokens beyond memory or disk restore to be worth writing to disk.
+// Runs on the pinned OS thread.
+func (s *stream) shouldSnapshot(n int) bool {
+	var st engine.Stats
+	_ = json.Unmarshal([]byte(takeStr(C.ztde_gen_stats(s.g))), &st)
+	covered := s.memPrefix
+	if st.RestoredTokens > covered {
+		covered = st.RestoredTokens
+	}
+	return n-covered >= 256
+}
+
+// snapshot copies the sequence state after prefill and hands it to the cache
+// for asynchronous signing and persistence. Runs on the pinned OS thread.
+func (s *stream) snapshot(cache engine.PrefixCache, tokens []int32) {
+	minPos := int(C.ztde_model_state_min_pos(s.m.m))
+	if minPos < 0 || minPos >= len(tokens) {
+		return
+	}
+	t0 := time.Now()
+	size := C.ztde_gen_snapshot(s.g, nil, 0)
+	if size == 0 {
+		return
+	}
+	buf := make([]byte, int(size))
+	if C.ztde_gen_snapshot(s.g, unsafe.Pointer(&buf[0]), size) != size {
+		return
+	}
+	cache.Store(tokens, minPos, buf)
+	s.snapshotMS = float64(time.Since(t0).Microseconds()) / 1000
 }
 
 func (s *stream) Step(ctx context.Context) (string, bool, error) {
@@ -403,6 +559,8 @@ func (s *stream) Stats() engine.Stats {
 	s.m.do(func() { raw = takeStr(C.ztde_gen_stats(s.g)) })
 	var st engine.Stats
 	_ = json.Unmarshal([]byte(raw), &st)
+	st.CacheRestoreMS = s.restoreMS
+	st.CacheSnapshotMS = s.snapshotMS
 	return st
 }
 

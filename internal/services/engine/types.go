@@ -19,6 +19,12 @@ import (
 	"encoding/json"
 )
 
+// Flusher is implemented by backends that can save the conversation held
+// in their KV cache, e.g. at shutdown.
+type Flusher interface {
+	Flush(cache PrefixCache)
+}
+
 // Backend is a loaded model that serves one generation at a time.
 type Backend interface {
 	// ModelName is the name clients address the model by.
@@ -69,6 +75,45 @@ type GenParams struct {
 	// RewriteGrammar, when set, receives the tool-call grammar the template
 	// produced and returns the grammar to enforce. It must only narrow it.
 	RewriteGrammar func(grammar string) string
+	// Cache, when set, restores the longest valid saved prompt prefix before
+	// prefill and saves the prompt state after it.
+	Cache PrefixCache
+}
+
+// CacheConstraint describes the loaded model's KV-cache reuse rules for a
+// prompt-cache lookup: dense attention, sliding-window attention (such as
+// Gemma 4), or recurrent/hybrid state.
+type CacheConstraint struct {
+	// SWAWindow is the sliding-window span (e.g. 512 for Gemma 4 E2B/E4B,
+	// 1024 for Gemma 4 26B/31B), or 0 for non-SWA models.
+	SWAWindow int
+	// ExactOnly is true for recurrent or hybrid models whose state cannot be
+	// rolled back to a shorter prefix.
+	ExactOnly bool
+	// MaxTokens is the loaded context window (n_ctx); entries with
+	// NTokens >= MaxTokens cannot fit in the current context. Zero disables
+	// the context-window check.
+	MaxTokens int
+	// MinMatch skips entries that do not cover strictly more prompt tokens
+	// than MinMatch (for example, the prefix already resident in memory).
+	MinMatch int
+}
+
+// PrefixCache stores prompt states (KV cache snapshots) keyed by an exact
+// token prefix. Implementations bind entries to the model and policy.
+type PrefixCache interface {
+	// Lookup finds the saved sequence sharing the longest reusable prefix with
+	// tokens under constraint. match is that prefix length, total is the saved
+	// sequence's length; state covers all total tokens and the caller trims it.
+	Lookup(tokens []int32, constraint CacheConstraint) (match, total int, state []byte, ok bool)
+	// Store saves the state of the whole token sequence whose serialized KV
+	// memory covers positions [minPos, len(tokens)-1]. It takes ownership of
+	// state and may write it asynchronously.
+	Store(tokens []int32, minPos int, state []byte)
+	// MinTokens is the shortest prompt worth saving or restoring.
+	MinTokens() int
+	// Has reports whether exactly this token sequence is already saved.
+	Has(tokens []int32) bool
 }
 
 // OpenAITool is a tool definition in OpenAI request shape.
@@ -114,6 +159,9 @@ type Stats struct {
 	CompletionTokens int     `json:"completion_tokens"`
 	ForcedTokens     int     `json:"forced_tokens"`
 	Jumps            int     `json:"jumps"`
+	RestoredTokens   int     `json:"restored_tokens"`
+	CacheRestoreMS   float64 `json:"cache_restore_ms"`
+	CacheSnapshotMS  float64 `json:"cache_snapshot_ms"`
 	PrefillMS        float64 `json:"prefill_ms"`
 	SampleMS         float64 `json:"sample_ms"`
 	DecodeMS         float64 `json:"decode_ms"`

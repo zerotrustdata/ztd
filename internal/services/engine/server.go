@@ -30,6 +30,8 @@ type ServerConfig struct {
 	MaxBodyBytes int64
 	// JumpForward is the default for requests that do not set jump_forward.
 	JumpForward bool
+	// PromptCache, when set, restores and saves signed prompt KV states on disk.
+	PromptCache *PromptCache
 }
 
 // Server is the engine's OpenAI-compatible HTTP surface.
@@ -39,6 +41,7 @@ type Server struct {
 	logger       *slog.Logger
 	maxBodyBytes int64
 	jumpForward  bool
+	promptCache  *PromptCache
 }
 
 // NewServer validates required dependencies and constructs a Server
@@ -57,7 +60,20 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		logger:       cfg.Logger,
 		maxBodyBytes: maxBody,
 		jumpForward:  cfg.JumpForward,
+		promptCache:  cfg.PromptCache,
 	}, nil
+}
+
+// FlushCache saves the conversation held in the backend's KV cache to the
+// prompt cache and waits for pending writes to finish. Call it at shutdown.
+func (s *Server) FlushCache() {
+	if s.promptCache == nil {
+		return
+	}
+	if f, ok := s.backend.(Flusher); ok {
+		f.Flush(s.promptCache.Scope(s.backend.ModelDigest(), s.guard.Policy().Digest()))
+	}
+	s.promptCache.Wait()
 }
 
 // ValidateListenAddr verifies that addr is a valid host:port and, unless
@@ -152,6 +168,8 @@ type ChatCompletionRequest struct {
 	// CanonicalGrammar overrides whether the tool-call grammar is pinned to
 	// canonical JSON whitespace (default: on when jump-forward is on).
 	CanonicalGrammar *bool `json:"canonical_grammar,omitempty"`
+	// PromptCache set to false skips the on-disk prompt cache for this request.
+	PromptCache *bool `json:"prompt_cache,omitempty"`
 }
 
 // Usage reports token counts for a chat completion.
@@ -169,6 +187,9 @@ type Timings struct {
 	PredictedN         int     `json:"predicted_n"`
 	ForcedN            int     `json:"forced_n"`
 	Jumps              int     `json:"jumps"`
+	RestoredN          int     `json:"restored_n"`
+	CacheRestoreMS     float64 `json:"cache_restore_ms"`
+	CacheSnapshotMS    float64 `json:"cache_snapshot_ms"`
 	PredictedMS        float64 `json:"predicted_ms"`
 	PredictedPerSecond float64 `json:"predicted_per_second"`
 	PolicyMS           float64 `json:"policy_ms"`
@@ -496,17 +517,20 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		TotalTokens:      stats.PromptTokens + stats.CompletionTokens,
 	}
 	tm := Timings{
-		CacheN:      stats.CachedTokens,
-		PromptN:     stats.PromptTokens - stats.CachedTokens,
-		PromptMS:    stats.PrefillMS,
-		PredictedN:  stats.CompletionTokens,
-		ForcedN:     stats.ForcedTokens,
-		Jumps:       stats.Jumps,
-		PredictedMS: float64(decodeDur.Microseconds()) / 1000,
-		PolicyMS:    float64(policyDur.Microseconds()) / 1000,
-		SampleMS:    stats.SampleMS,
-		ForwardMS:   stats.DecodeMS,
-		ParseMS:     stats.ParseMS,
+		CacheN:          stats.CachedTokens,
+		PromptN:         stats.PromptTokens - stats.CachedTokens,
+		PromptMS:        stats.PrefillMS,
+		PredictedN:      stats.CompletionTokens,
+		ForcedN:         stats.ForcedTokens,
+		Jumps:           stats.Jumps,
+		RestoredN:       stats.RestoredTokens,
+		CacheRestoreMS:  stats.CacheRestoreMS,
+		CacheSnapshotMS: stats.CacheSnapshotMS,
+		PredictedMS:     float64(decodeDur.Microseconds()) / 1000,
+		PolicyMS:        float64(policyDur.Microseconds()) / 1000,
+		SampleMS:        stats.SampleMS,
+		ForwardMS:       stats.DecodeMS,
+		ParseMS:         stats.ParseMS,
 	}
 	if decodeDur > 0 {
 		tm.PredictedPerSecond = float64(stats.CompletionTokens) / decodeDur.Seconds()
@@ -519,6 +543,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		"ttft_ms", firstToken.Milliseconds(),
 		"tok_per_s", fmt.Sprintf("%.1f", tm.PredictedPerSecond),
 		"forced_tokens", stats.ForcedTokens,
+		"restored_tokens", stats.RestoredTokens,
 		"policy_ms", fmt.Sprintf("%.2f", tm.PolicyMS))
 
 	if sse != nil {
@@ -588,6 +613,9 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 		EnableThinking:    req.EnableThinking,
 		LogitBias:         genOpts.logitBias,
 		JumpForward:       jump,
+	}
+	if s.promptCache != nil && (req.PromptCache == nil || *req.PromptCache) {
+		gp.Cache = s.promptCache.Scope(s.backend.ModelDigest(), s.guard.Policy().Digest())
 	}
 	canonical := jump
 	if req.CanonicalGrammar != nil {

@@ -55,6 +55,7 @@ The embedded `llama.cpp` runtime serves two distinct modes:
 - [Owned surfaces](#owned-surfaces)
 - [In-Process Operator Provider (`--inference-engine`)](#in-process-operator-provider---inference-engine)
 - [Four-Point Tool-Call Governance](#four-point-tool-call-governance)
+- [Signed On-Disk Prompt Cache](#signed-on-disk-prompt-cache)
 - [Decision Protocol and Ledger](#decision-protocol-and-ledger)
 - [Single-Binary Build and Linkage](#single-binary-build-and-linkage)
 - [Procedures](#procedures)
@@ -93,6 +94,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | INV-ENG-LEDGER-01 | Decision signatures MUST sign the domain-separated `tool-policy-v1` payload (`tool-policy-v1\n<hex sha256 of compact request body>\n<decision>\n<reason>`) with Ed25519. Each request MUST include a fresh cryptographic random nonce from `crypto/rand`; entropy failure MUST fail closed. |
 | INV-ENG-LEDGER-02 | Key creation and loading MUST stay separate (`INV-CODE-12`): `LoadSigner` MUST be strictly read-only and refuse symlinks or non-regular files; `CreateSignerFile` MUST create owner-only (`constants.PermFilePrivate`) key files atomically with `O_CREATE|O_EXCL` and MUST NOT overwrite an existing key. |
 | INV-ENG-LEDGER-03 | `OpenLedger` MUST refuse symlinks, non-regular files, empty lines, sequence gaps, broken `prev` links, hash mismatches, or request SHA-256 mismatches (`constants.ErrEngineLedgerBroken`). Every decision MUST be written and `fsync`ed before the tool call is released; a ledger write or sync failure MUST block release. |
+| INV-ENG-LEDGER-04 | Signed prompt-cache entries (`PromptCache`) MUST bind `model_sha256`, `policy_sha256`, `n_tokens`, `min_pos`, `prefix_sha256`, `state_sha256`, `state_bytes`, and `created` under the engine's Ed25519 key (`ztd-kv-cache-v1`), refuse symlinks or non-regular files (`OpenPromptCache` and `load`), verify signature, header continuity, exact file length, and state SHA-256 on every restore (deleting and recomputing on any mismatch), and enforce sliding-window (SWA, e.g. Gemma 4) and recurrent/hybrid `min_pos` coverage before trimming or reusing KV memory. |
 
 ### HTTP Surface and Build (`INV-ENG-NET`)
 
@@ -109,6 +111,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | :--- | :--- | :--- |
 | Engine domain contracts | `internal/services/engine/types.go` | `./ztd test unit --pkg ./internal/services/engine` |
 | Grammar jump-forward rewrites | `internal/services/engine/jumpforward.go`, `internal/services/engine/jumpforward_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
+| Signed on-disk prompt cache | `internal/services/engine/promptcache.go`, `internal/services/engine/promptcache_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
 | Policy compiler and Go validator | `internal/services/engine/policy.go`, `internal/services/engine/policy_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
 | Ed25519 signer and hash-chained ledger | `internal/services/engine/decision.go`, `internal/services/engine/decision_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
 | Taint, partial abort, and CEL emission guard | `internal/services/engine/guard.go`, `internal/services/engine/guard_server_test.go` | `./ztd test unit --pkg ./internal/services/engine` |
@@ -137,6 +140,14 @@ Each `POST /v1/chat/completions` request passes through four independent enforce
 2. **Sampler grammar compilation and jump-forward decoding (`llama/shim.cpp`, `jumpforward.go`)**: Passes only the narrowed, closed (`additionalProperties: false`) tool JSON schemas into `llama.cpp`'s `common_chat_session`, which compiles them into the sampler GBNF grammar. Disallowed tools and undeclared or out-of-pattern argument shapes cannot be sampled. User and tool message parts are tokenized with special-token parsing disabled so untrusted text cannot forge control tokens. When `--jump-forward` is enabled (the default for `ztd engine serve`; per-request `jump_forward` and `canonical_grammar` overrides), `CanonicalizeGrammar` pins tool-call JSON whitespace to canonical form and `SingleToolCall` narrows `(tool-call space)+` when `parallel_tool_calls` is false (both strictly narrowing the grammar); a mirror `llama_grammar` detects forced literal runs and decodes them in one batch without sampling, ending generation immediately once all parse stacks complete.
 3. **Decode-time early abort (`Guard.CheckPartial`)**: After each non-empty token step, incremental parsing inspects partial tool calls. Any disallowed tool prefix or `deny_patterns` match aborts generation immediately, signs and fsyncs a `stage: "decode"` denial record, and returns HTTP `403` (or an SSE error frame followed by `[DONE]`) without leaking tool-call chunks.
 4. **Emission gate (`Guard.Decide`)**: Before releasing any completed tool call, `Decide` rejects truncated calls (`finish_reason: "length"` with invalid JSON), re-validates arguments independently in Go (`Policy.CheckArgs`), evaluates ztd's CEL governance bundle (`governance.PolicyEngine`, defaulting to `governance.DefaultZeroTrustIPIPolicyBundle()`), signs the canonical verdict with Ed25519, and fsyncs the record to the hash-chained ledger. A single denial or ledger error withholds every tool call in the response.
+
+## Signed On-Disk Prompt Cache
+
+Optional on `ztd engine serve` via `--prompt-cache-dir` (bounded by `--prompt-cache-max-gb`, default `16`, and `--prompt-cache-min-tokens`, default `1024`; per-request `"prompt_cache": false` opts out):
+
+- **Cryptographic integrity (`INV-ENG-LEDGER-04`)**: Because a KV snapshot is trusted model state below the text layer, every `.kvc` entry signs `ztd-kv-cache-v1` over `model_sha256`, `policy_sha256`, `n_tokens`, `min_pos`, `prefix_sha256`, `state_sha256`, `state_bytes`, and `created` with the engine's Ed25519 key. On every restore, `PromptCache` refuses symlinks or TOCTOU swaps and verifies the header, signature, exact file size, token digest, and state SHA-256 before passing bytes to `llama.cpp`; any failure removes the file and falls back to clean prefill.
+- **Gemma 4 SWA and recurrent/hybrid prefix safety**: `llama.cpp`'s `llama_kv_cache::state_write` drops SWA-masked cells on sliding-window architectures such as Gemma 4 (`n_swa = 512` on E2B/E4B, `1024` on 26B/31B), so a serialized snapshot of `n_total` tokens only retains SWA positions `[max(0, n_total - n_swa), n_total - 1]`. Both `PromptCache.Lookup` (using the signed `min_pos`) and `llama/shim.cpp` (`ztde_gen_memory_prefix`, `ztde_gen_restore`, `ztde_gen_prefill`) verify that `min_pos <= max(0, pos_eval - n_swa + 1)` before trimming or reusing KV memory—preventing silent SWA window corruption when multi-turn thinking templates strip prior reasoning blocks—and restrict recurrent/hybrid models to strict continuations (`pos_eval == n_total`).
+- **Persistence and observability**: Snapshots are written asynchronously (`O_CREATE|O_EXCL`, `0600`, `fsync`, atomic rename) after prefill when at least 256 new prompt tokens are decoded, when switching conversations, and on graceful shutdown (`Server.FlushCache`), with LRU eviction enforced on writes and on startup. Response `timings` report `restored_n`, `cache_restore_ms`, and `cache_snapshot_ms`. Cache files are owner-only (`0600`) but unencrypted on disk and contain derived conversation state.
 
 ## Decision Protocol and Ledger
 

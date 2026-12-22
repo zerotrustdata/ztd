@@ -129,3 +129,20 @@ func TestEngineCLI_ServeRejectsNonLoopback(t *testing.T) {
 	err := root.Execute()
 	require.ErrorIs(t, err, constants.ErrEngineListenAddress)
 }
+
+func TestEngineCLI_ServeValidatesPromptCacheFlags(t *testing.T) {
+	dir := testutil.TempDir(t)
+	policyPath := filepath.Join(dir, "policy.yaml")
+	modelPath := filepath.Join(dir, "model.gguf")
+	cacheDir := filepath.Join(dir, "kvcache")
+
+	root := wrapWithJSONFlag(Cmd())
+	root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--prompt-cache-dir", cacheDir, "--prompt-cache-max-gb", "0"})
+	err := root.Execute()
+	require.ErrorIs(t, err, constants.ErrEnginePromptCacheConfig)
+
+	root = wrapWithJSONFlag(Cmd())
+	root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--prompt-cache-dir", cacheDir, "--prompt-cache-min-tokens", "0"})
+	err = root.Execute()
+	require.ErrorIs(t, err, constants.ErrEnginePromptCacheConfig)
+}

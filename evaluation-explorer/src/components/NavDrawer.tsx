@@ -19,7 +19,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { to: '/models', label: 'Models', description: 'Evaluated models & scorecards' },
   { to: '/methodology', label: 'Docs', description: 'Methodology & governance specifications' },
   { to: '/about', label: 'About', description: 'Evaluation goals, project & builder' },
-  { to: '/datasets', label: 'Datasets', description: 'Evaluation evidence bundles for research & training' },
+  { to: '/datasets', label: 'Datasets', description: 'Apache 2.0 benchmarks, proofs, and post-training datasets' },
 ];
 
 interface NavDrawerProps {

@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zerotrustdata/ztd/internal/cli/output"
+	"github.com/zerotrustdata/ztd/internal/constants"
 	eng "github.com/zerotrustdata/ztd/internal/services/engine"
 )
 
@@ -34,6 +35,9 @@ type serveOptions struct {
 	gpuLayers        int
 	verbose          bool
 	jump             bool
+	cacheDir         string
+	cacheMaxGB       int
+	cacheMinTok      int
 }
 
 type verifyLogResult struct {
@@ -82,6 +86,14 @@ process.`,
 			if err := eng.ValidateListenAddr(o.listen, o.allowNonLoopback); err != nil {
 				return fmt.Errorf("engine serve: %w", err)
 			}
+			if o.cacheDir != "" {
+				if o.cacheMaxGB <= 0 || o.cacheMaxGB > 1<<20 {
+					return fmt.Errorf("engine serve: --prompt-cache-max-gb must be between 1 and %d: %w", 1<<20, constants.ErrEnginePromptCacheConfig)
+				}
+				if o.cacheMinTok <= 0 {
+					return fmt.Errorf("engine serve: --prompt-cache-min-tokens must be positive: %w", constants.ErrEnginePromptCacheConfig)
+				}
+			}
 			return runServe(cmd, o)
 		},
 	}
@@ -100,6 +112,9 @@ process.`,
 	f.IntVar(&o.gpuLayers, "gpu-layers", -1, "layers to offload (-1 = all)")
 	f.BoolVar(&o.verbose, "verbose", false, "show llama.cpp logs")
 	f.BoolVar(&o.jump, "jump-forward", true, "append grammar-forced tool-call text without sampling it (per request: jump_forward)")
+	f.StringVar(&o.cacheDir, "prompt-cache-dir", "", "signed on-disk prompt (KV) cache directory, e.g. on NVMe (empty = off)")
+	f.IntVar(&o.cacheMaxGB, "prompt-cache-max-gb", 16, "prompt cache size limit in GiB (least recently used entries are evicted)")
+	f.IntVar(&o.cacheMinTok, "prompt-cache-min-tokens", 1024, "shortest prompt saved or restored")
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("policy")
 	return cmd

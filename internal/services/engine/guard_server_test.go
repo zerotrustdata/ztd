@@ -188,13 +188,21 @@ func TestGuard_TaintTrackingAndSpoofingDefenses(t *testing.T) {
 
 // fakeBackend replays a deterministic decode sequence for server tests.
 type fakeBackend struct {
-	pieces       []string
-	partial      []Message
-	final        Message
-	finishReason string
-	forcedTokens int
-	jumps        int
-	lastParams   GenParams
+	pieces          []string
+	partial         []Message
+	final           Message
+	finishReason    string
+	forcedTokens    int
+	jumps           int
+	restoredTokens  int
+	cacheRestoreMS  float64
+	cacheSnapshotMS float64
+	lastParams      GenParams
+	flushedCache    PrefixCache
+}
+
+func (f *fakeBackend) Flush(cache PrefixCache) {
+	f.flushedCache = cache
 }
 
 func (f *fakeBackend) ModelName() string   { return "fake-model" }
@@ -240,6 +248,9 @@ func (s *fakeStream) Stats() Stats {
 		CompletionTokens: len(s.b.pieces),
 		ForcedTokens:     s.b.forcedTokens,
 		Jumps:            s.b.jumps,
+		RestoredTokens:   s.b.restoredTokens,
+		CacheRestoreMS:   s.b.cacheRestoreMS,
+		CacheSnapshotMS:  s.b.cacheSnapshotMS,
 		FinishReason:     fr,
 	}
 }
@@ -443,6 +454,52 @@ func TestServer_JumpForwardAndGrammarRewrite(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.True(t, b.lastParams.JumpForward)
 	assert.Nil(t, b.lastParams.RewriteGrammar)
+}
+
+func TestServer_PromptCacheScopingOptOutTimingsAndFlush(t *testing.T) {
+	hello := "ok"
+	b := &fakeBackend{
+		pieces:          []string{"ok"},
+		final:           Message{Content: &hello},
+		restoredTokens:  2048,
+		cacheRestoreMS:  34.5,
+		cacheSnapshotMS: 12.25,
+	}
+	g, _ := newTestGuard(t)
+	cache := openTestPromptCache(t, filepath.Join(testutil.TempDir(t), "cache"), g.Signer(), 1<<20, 4)
+	srv, err := NewServer(ServerConfig{
+		Backend:     b,
+		Guard:       g,
+		Logger:      slog.New(slog.DiscardHandler),
+		PromptCache: cache,
+	})
+	require.NoError(t, err)
+
+	// Prompt cache is attached by default and timings surface restored stats.
+	rec := postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.Cache)
+	assert.Equal(t, 4, b.lastParams.Cache.MinTokens())
+
+	var resp ChatCompletionResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, 2048, resp.Timings.RestoredN)
+	assert.InDelta(t, 34.5, resp.Timings.CacheRestoreMS, 1e-6)
+	assert.InDelta(t, 12.25, resp.Timings.CacheSnapshotMS, 1e-6)
+
+	// Per-request prompt_cache=false disables the cache for that request.
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"prompt_cache":false}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Nil(t, b.lastParams.Cache)
+
+	// FlushCache invokes Flusher.Flush with the scoped cache and drains writes.
+	srv.FlushCache()
+	require.NotNil(t, b.flushedCache)
+	b.flushedCache.Store(testTokenSeq(8), 0, []byte("flushed-state"))
+	cache.Wait()
+	_, _, st, ok := cache.Scope(b.ModelDigest(), g.Policy().Digest()).Lookup(testTokenSeq(8), CacheConstraint{})
+	require.True(t, ok)
+	assert.Equal(t, "flushed-state", string(st))
 }
 
 func ptrStr(s string) *string { return &s }
