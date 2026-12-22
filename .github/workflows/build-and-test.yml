@@ -37,6 +37,11 @@ jobs:
       - name: Test release procedure and injected failures offline
         run: make test-release-scripts
 
+      - name: Validate dataset release catalog and Python tooling
+        run: |
+          make datasets-check
+          make py-test
+
   demos:
     name: Fictional organization simulations
     runs-on: ubuntu-latest
@@ -336,22 +341,16 @@ jobs:
 
       - name: Check for forbidden licenses
         run: |
-          # ztd itself is licensed under BSL 1.1 (BUSL-1.1); allow it for our own module.
           # Forbid copyleft licenses (GPL/AGPL/LGPL/SSPL) and BUSL in dependencies.
-          if grep -iE 'GPL|AGPL|LGPL|SSPL' licenses.csv; then
-            echo "ERROR: Forbidden copyleft license detected"
-            cat licenses.csv
-            exit 1
-          fi
-          if grep -i 'BUSL' licenses.csv | grep -v 'github.com/zerotrustdata/ztd'; then
-            echo "ERROR: Forbidden BUSL license in dependency"
+          if grep -iE 'GPL|AGPL|LGPL|SSPL|BUSL' licenses.csv; then
+            echo "ERROR: Forbidden license detected"
             cat licenses.csv
             exit 1
           fi
           echo "License compliance OK"
 
-      - name: Check BSL 1.1 source headers
-        run: make bsl-headers-check
+      - name: Check Apache 2.0 source headers
+        run: make license-headers-check
 
   console-tests:
     name: Console Tests

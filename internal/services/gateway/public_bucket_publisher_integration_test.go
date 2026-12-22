@@ -1,7 +1,7 @@
 //go:build integration
 
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License.
+// SPDX-License-Identifier: Apache-2.0
 
 package gateway
 

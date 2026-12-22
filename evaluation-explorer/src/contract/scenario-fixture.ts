@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // The campaign-frozen scenario fixture published as `scenario_input_fixture`
 // and `scenario_gold_criteria` proof artifacts: the Go `ScenarioInputFixture`

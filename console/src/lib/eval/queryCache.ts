@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Evaluation reads held in memory. A screen shows the last answer while a newer
 // one loads, two screens showing the same thing share one request, and nothing

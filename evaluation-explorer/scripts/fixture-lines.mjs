@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Load the TypeScript fixture publish lines in-process through Vite's module
 // runner, shared by seed.mjs and replay.mjs.

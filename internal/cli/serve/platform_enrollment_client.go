@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package serve
 
@@ -451,6 +447,7 @@ func operatorRuntimeConfig(cfg *config.Config) (json.RawMessage, error) {
 		InferenceLlamacppEndpoint:            cfg.Inference.LlamaCppEndpoint,
 		InferenceLlamacppModelRoot:           cfg.Inference.LlamaCppModelRoot,
 		InferenceLlamacppManaged:             cfg.Inference.LlamaCppManaged,
+		InferenceEngine:                      cfg.Inference.Engine,
 		InferenceLlamacppTuning:              models.LlamaCppTuningToProto(cfg.Inference.LlamaCppTuning),
 		InferenceKeepAlive:                   cfg.Inference.KeepAlive,
 		InferenceAllowHostedDecision:         cfg.Inference.AllowHostedDecision,

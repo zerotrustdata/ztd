@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Operator inventory and this web session's bindings. The Gateway registry is
 // the source of truth: the console re-lists after every mutation and on

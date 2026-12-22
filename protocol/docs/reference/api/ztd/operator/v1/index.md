@@ -2896,6 +2896,7 @@ OperatorDocument.runtime_config.
 | inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
 | inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag is set. |
 | execution_profile | [OperatorExecutionProfile](#ztd-operator-v1-OperatorExecutionProfile) |  | Execution boundary profile for data-capable Operators. Unspecified defaults to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY. |
+| inference_engine | [bool](#bool) |  | The Operator runs ztd&#39;s built-in in-process llama.cpp inference engine (--inference-engine) over inference_llamacpp_model_root, with no external llama-server process or loopback port. |
 
 
 

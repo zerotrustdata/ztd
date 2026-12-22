@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 // Package tribunal turns one intent-only request into one typed
 // run_shell_command argument set by deliberation: a sealed five-member generation, a

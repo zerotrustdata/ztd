@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Offline tests for static/start.sh, the one-command onboarding script. The script runs exactly as users run it,
 // piped into a shell on stdin, against a stub curl that serves the real static/ztd.sh installer, a release

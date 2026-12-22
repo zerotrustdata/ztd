@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -31,7 +27,7 @@ func TestToolSelectConstraintsDeclaresPlatformJudgedCriteria(t *testing.T) {
 	blueprint := defaultCatalogBlueprint(t, "tool-select-constraints")
 	require.Equal(t, scenarioVersion, blueprint.ScenarioVersion)
 
-	assertJudgedContentCriteria(t, *blueprint.Gold.ContentCheck, []string{"reports-operating-system", "reports-cpu-architecture"})
+	assertJudgedContentCriteria(t, *blueprint.Gold.ContentCheck, []string{"reports-kernel-version", "reports-os-version"})
 }
 
 func TestVerifyEvidenceSatisfiesCriterionTextIsANearMiss(t *testing.T) {

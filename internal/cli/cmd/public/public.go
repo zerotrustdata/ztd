@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package public
 
@@ -960,7 +956,7 @@ func publicStatusCmdWithConfig(configLoader publicConfigLoader, fileSvcFactory p
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", fmt.Sprintf("Override the feed read origin (default: the public mirror of a remote --endpoint, else the local evaluation explorer http://127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
+	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", "Override the feed read origin (default: the Gateway's authenticated HTTPS API)")
 	return cmd
 }
 

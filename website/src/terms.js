@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 import { readFile } from 'node:fs/promises';
 import { renderMarkdownBody } from './journal.js';
@@ -11,14 +11,14 @@ export const TERMS_PAGES = [
   {
     path: TERMS_PATH,
     source: new URL('../content/terms.md', import.meta.url),
-    title: 'Commercial License and Services Terms',
-    description: 'Terms for ztd commercial license plans and services engagements purchased from Lateralus Labs, LLC.'
+    title: 'Commercial Support and Services Terms',
+    description: 'Terms for ztd commercial support plans and services engagements purchased from Lateralus Labs, LLC.'
   },
   {
     path: OEM_TERMS_PATH,
     source: new URL('../../legal/oem-license-agreement.md', import.meta.url),
-    title: 'ztd Commercial OEM License Agreement',
-    description: 'The agreement template OEM buyers sign after checkout to embed and redistribute ztd in their products.'
+    title: 'ztd Commercial OEM Support Agreement',
+    description: 'The agreement template OEM partners sign after checkout for commercial support when embedding ztd in their products.'
   }
 ];
 

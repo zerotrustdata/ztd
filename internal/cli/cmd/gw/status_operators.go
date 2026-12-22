@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gw
 
@@ -47,6 +43,7 @@ const (
 	flagLlamaCppEndpoint   = "--inference-llamacpp-endpoint"
 	flagLlamaCppModelRoot  = "--inference-llamacpp-model-root"
 	flagLlamaCppManaged    = "--inference-llamacpp-managed"
+	flagInferenceEngine    = "--inference-engine"
 	flagLlamaCppPort       = "--inference-llamacpp-port"
 	flagLlamaCppCtxSize    = "--" + config.FlagInferenceLlamaCppCtxSize
 	flagLlamaCppGPULayers  = "--" + config.FlagInferenceLlamaCppGPULayers
@@ -71,7 +68,7 @@ var capabilityFlags = []struct {
 	capability constants.OperatorCapability
 	flags      []string
 }{
-	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagLlamaCppModelRoot, flagLlamaCppPort, flagLlamaCppCtxSize, flagLlamaCppGPULayers, flagLlamaCppParallel, flagLlamaCppDevice, flagLlamaCppModelsMax, flagInferenceKeepAlive, rowHostedProviders}},
+	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagInferenceEngine, flagLlamaCppModelRoot, flagLlamaCppPort, flagLlamaCppCtxSize, flagLlamaCppGPULayers, flagLlamaCppParallel, flagLlamaCppDevice, flagLlamaCppModelsMax, flagInferenceKeepAlive, rowHostedProviders}},
 	{constants.OperatorCapabilityProvenance, []string{flagModelStorageRoot, flagModelStorageFormat, flagProvenanceID}},
 	{constants.OperatorCapabilityObserver, []string{flagObserverID}},
 }
@@ -121,6 +118,9 @@ func operatorStatusFromDocument(op *operatorv1.OperatorDocument) operatorStatus 
 	// managed runtime's endpoint is its own loopback router, so it shows the
 	// flags it was started with, never a synthesized endpoint flag.
 	switch {
+	case rc.InferenceEngine:
+		row.reportEngine(rc.InferenceLlamacppModelRoot)
+		row.reportLlamaCppTuning(llamaCppTuningFromProto(rc.InferenceLlamacppTuning))
 	case rc.InferenceLlamacppManaged:
 		row.reportManagedLlamaCpp(rc.InferenceLlamacppModelRoot, managedLlamaCppPort(rc.InferenceLlamacppEndpoint))
 		row.reportLlamaCppTuning(llamaCppTuningFromProto(rc.InferenceLlamacppTuning))
@@ -154,6 +154,12 @@ func (o *operatorStatus) reportManagedLlamaCpp(modelRoot, port string) {
 	o.reported[flagLlamaCppManaged] = strconv.FormatBool(true)
 	o.reported[flagLlamaCppModelRoot] = modelRoot
 	o.reported[flagLlamaCppPort] = port
+}
+
+// reportEngine records an in-process native engine runtime's start flags.
+func (o *operatorStatus) reportEngine(modelRoot string) {
+	o.reported[flagInferenceEngine] = strconv.FormatBool(true)
+	o.reported[flagLlamaCppModelRoot] = modelRoot
 }
 
 // reportLlamaCppTuning records each tuning flag a managed runtime set.
@@ -218,10 +224,19 @@ func (o *operatorStatus) fillFromProfile(cfg serve.GatewayConfig) {
 		flagProvenanceID:       cfg.ProvenanceOperatorID,
 		flagObserverID:         cfg.ProviderBoundaryObserverID,
 	}
-	// A managed runtime has no endpoint flag of either provider; its own
-	// router port and selector replace them.
+	// A managed or in-process native engine runtime has no endpoint flag of
+	// either provider; its selector replaces them.
+	registryEngine := o.reported[flagInferenceEngine] == strconv.FormatBool(true)
 	registryManaged := o.reported[flagLlamaCppManaged] == strconv.FormatBool(true)
-	if cfg.InferenceLlamaCppManaged || registryManaged {
+	switch {
+	case cfg.InferenceEngine || registryEngine:
+		delete(profile, flagInferenceEndpoint)
+		delete(profile, flagLlamaCppEndpoint)
+		profile[flagInferenceEngine] = strconv.FormatBool(true)
+		if !registryEngine {
+			o.reportLlamaCppTuning(cfg.InferenceLlamaCppTuning)
+		}
+	case cfg.InferenceLlamaCppManaged || registryManaged:
 		delete(profile, flagInferenceEndpoint)
 		delete(profile, flagLlamaCppEndpoint)
 		profile[flagLlamaCppManaged] = strconv.FormatBool(true)

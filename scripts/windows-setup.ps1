@@ -1,9 +1,5 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 
 # ztd Windows dev setup: install the toolchain, make build, and offer to add the
 # repository root to PATH. The full contributor flow also builds

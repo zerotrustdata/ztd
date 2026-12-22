@@ -253,7 +253,7 @@ The network and Kubernetes tools encode their typed JSON text results through `m
 | :--- | :--- |
 | INV-CONTRIB-01 | Documentation changes MUST follow `docs/devs/docs.md`. Front matter `last_updated` and `version` MUST change only after completing the full audit workflow. `version` MUST match `VERSION`. |
 | INV-CONTRIB-02 | A contribution MUST be one coherent change and MUST include tests for a fix or feature. |
-| INV-CONTRIB-03 | Contribution guidelines and issue processes reside in `.github/CONTRIBUTING.md`. Distribution terms are governed by the Business Source License 1.1 in `LICENSE`. |
+| INV-CONTRIB-03 | Contribution guidelines and issue processes reside in `.github/CONTRIBUTING.md`. Distribution terms are governed by the Apache License, Version 2.0 in `LICENSE`. |
 
 ## Owned surfaces
 

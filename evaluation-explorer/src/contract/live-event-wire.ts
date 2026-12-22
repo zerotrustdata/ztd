@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Wire decoder for live events, which the Gateway encodes from the protobuf
 // message ztd.eval.v1.PublicLiveEvent with canonical protojson. This is the one

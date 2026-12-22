@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Gateway SSE consumer (docs/architecture/sse.md, docs/guides/build_frontend.md).
 // The stream URL carries no routing identity — the Gateway derives user and web

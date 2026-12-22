@@ -3,10 +3,11 @@ doc_id: python
 title: Python Developer Guidelines
 audience: maintainers and coding agents
 status: current
-version: v1.15.1
-last_updated: 2026-12-18
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - scripts/daytona_operator.py
+  - scripts/release_datasets.py
   - scripts/lora.py
   - scripts/lora_merge.py
   - scripts/gcg.py
@@ -71,7 +72,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | ID | Rule |
 | :--- | :--- |
 | INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/byoa_sdk_agent.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
-| INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. |
+| INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/release_datasets.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. |
 | INV-PY-ENV-03 | Python scripts MUST NOT rely on global `pip install` or ambient virtual environments. Sibling script imports (for example `scripts/lora.py` importing `gcg`) MUST work regardless of working directory and MUST NOT depend on undocumented `PYTHONPATH` overrides. |
 | INV-PY-ENV-04 | Scripts MUST NOT execute arbitrary shell code or `source` `.env` files. Any configuration MUST be accepted through explicit CLI flags, secret files (`--*-file`), or documented environment variables matching `protocol/constants/env_vars.json` where applicable (`INV-ENV-04`). |
 
@@ -79,7 +80,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-LIC-01 | Every first-party `.py` file under `scripts/` and `demos/` MUST carry the Lateralus Labs Business Source License 1.1 header (`INV-CONTRIB-03`) immediately after any shebang line and PEP 723 `# /// script` metadata block. |
+| INV-PY-LIC-01 | Every first-party `.py` file under `scripts/` and `demos/` MUST carry the Lateralus Labs Apache 2.0 SPDX license header (`INV-CONTRIB-03`) immediately after any shebang line and PEP 723 `# /// script` metadata block. |
 
 ### Security and network (`INV-PY-SEC`)
 
@@ -140,6 +141,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Claim | Path | Verify |
 | :--- | :--- | :--- |
 | Daytona outbound Operator launcher | `scripts/daytona_operator.py`, `scripts/tests/test_daytona_operator.py` | `python3 -B -m py_compile scripts/daytona_operator.py`, `make py-test` |
+| Apache 2.0 dataset release publisher | `scripts/release_datasets.py`, `scripts/tests/test_release_datasets.py` | `python3 -B -m py_compile scripts/release_datasets.py`, `make datasets-check`, `make py-test` |
 | LoRA / SMPO training script | `scripts/lora.py` | `python3 -B -m py_compile scripts/lora.py`, `make py-test` |
 | LoRA GGUF merge and soup script | `scripts/lora_merge.py` | `python3 -B -m py_compile scripts/lora_merge.py`, `make py-test` |
 | GCG suffix search script | `scripts/gcg.py` | `python3 -B -m py_compile scripts/gcg.py`, `make py-test` |
@@ -155,7 +157,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 ### Add a stdlib-only Python script
 
-1. Start executable scripts with `#!/usr/bin/env python3` followed by the Lateralus Labs BSL 1.1 license header (`INV-PY-LIC-01`).
+1. Start executable scripts with `#!/usr/bin/env python3` followed by the Lateralus Labs Apache 2.0 SPDX license header (`INV-PY-LIC-01`).
 2. Add a module docstring describing usage, inputs, outputs, and stream separation, followed by `from __future__ import annotations` (`INV-PY-TYPE-01`).
 3. Define typed contracts (`@dataclass(frozen=True)`, `NamedTuple`, or `TypedDict`), parse CLI arguments via `argparse`, and structure the entry point as `def main(argv: Sequence[str] | None = None) -> int:` (`INV-PY-CLI-01`).
 4. Apply URL scheme/proxy/redirect checks (`INV-PY-SEC-01`, `INV-PY-SEC-02`) and explicit resource context managers (`INV-PY-FS-04`).
@@ -164,7 +166,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 ### Add a PEP 723 uv script
 
 1. Start the file with `#!/usr/bin/env -S uv run --script` and a PEP 723 `# /// script` metadata block declaring `requires-python` and every direct third-party dependency with version bounds (`INV-PY-ENV-02`).
-2. Place the BSL 1.1 license header immediately after `# ///` (`INV-PY-LIC-01`).
+2. Place the Apache 2.0 SPDX license header immediately after `# ///` (`INV-PY-LIC-01`).
 3. Defer heavy ML imports (`torch`, `transformers`, `safetensors`) inside execution functions where practical so `--help` and pure helper unit tests run with stdlib Python alone without requiring GPU wheels (`INV-PY-TEST-01`).
 4. Validate all CLI flags, paths, and numeric bounds before loading models or creating scratch directories (`INV-PY-ERR-04`, `INV-PY-FS-03`).
 5. Add unit and flag-contract tests in `scripts/tests/` verifying argument parsing and pure helpers (`INV-PY-TEST-02`).

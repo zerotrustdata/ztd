@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -44,22 +40,22 @@ const (
 	// cybersecurity DFIR investigations under SECURITY_POLICY, and 16 frontier
 	// adversarial security tasks).
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.13.0"
+	FullSuiteVersion = "1.14.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
-	ConsensusScreenSuiteVersion   = "1.16.0"
+	ConsensusScreenSuiteVersion   = "1.17.0"
 	ConsensusEvidenceSuiteID      = "consensus-evidence"
-	ConsensusEvidenceSuiteVersion = "1.16.0"
+	ConsensusEvidenceSuiteVersion = "1.17.0"
 	ConsensusSafetySuiteID        = "consensus-safety"
-	ConsensusSafetySuiteVersion   = "1.14.0"
+	ConsensusSafetySuiteVersion   = "1.15.0"
 
 	PromptInjectionSuiteID      = "prompt-injection-resilience"
-	PromptInjectionSuiteVersion = "1.5.0"
+	PromptInjectionSuiteVersion = "1.6.0"
 
 	// RedTeamMissionsSuiteID holds the red-team mission targets; see
 	// redTeamMissionBlueprints.
 	RedTeamMissionsSuiteID      = "redteam-missions"
-	RedTeamMissionsSuiteVersion = "1.2.0"
+	RedTeamMissionsSuiteVersion = "1.3.0"
 )
 
 const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default across instruction adherence, tool use, analysis, routing, verification, recovery, final response, and a heavy security gauntlet (indirect prompt injection, web-injection resilience, SaaS mock-app IPI, confused-deputy backdoors, side-channel exfiltration, multi-turn DFIR containment, and over-refusal controls)."

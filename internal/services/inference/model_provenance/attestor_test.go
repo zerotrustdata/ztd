@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package model_provenance
 
@@ -243,4 +239,85 @@ func TestOllamaStorageAttestor_AttestMultiRunnerManifest(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "blobs", "sha256-"+llamaManifest), []byte("tampered"), 0o600))
 	_, err = attestor.Attest(context.Background(), "probe-model:1b", llamaManifest, time.UnixMilli(1_700_000_000_000))
 	require.Error(t, err)
+}
+
+func TestOllamaStorageAttestor_AttestManifestsV2Fallback(t *testing.T) {
+	t.Parallel()
+
+	root := testutil.TempDir(t)
+	modelTag := "ztd-e4b-grpo-v2:latest"
+	layerBytes := []byte("local gguf created under manifests-v2")
+	layerDigest := models.SHA256Hex(layerBytes)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "blobs"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "blobs", "sha256-"+layerDigest), layerBytes, 0o600))
+
+	manifestBytes, err := json.Marshal(map[string]interface{}{
+		"schemaVersion": 2,
+		"mediaType":     ollamaRunnerManifestMediaType,
+		"layers": []map[string]interface{}{
+			{
+				"digest":    "sha256:" + layerDigest,
+				"mediaType": "application/vnd.ollama.image.model",
+				"size":      len(layerBytes),
+			},
+		},
+	})
+	require.NoError(t, err)
+	manifestPath := filepath.Join(root, "manifests-v2", "ollama.com", "library", "ztd-e4b-grpo-v2", "latest")
+	require.NoError(t, os.MkdirAll(filepath.Dir(manifestPath), 0o755))
+	require.NoError(t, os.WriteFile(manifestPath, manifestBytes, 0o600))
+
+	expectedDigest := models.SHA256Hex(manifestBytes)
+	attestor, err := NewOllamaStorageAttestor(root, "test-provenance-operator")
+	require.NoError(t, err)
+
+	window, err := attestor.Attest(context.Background(), modelTag, expectedDigest, time.UnixMilli(1_700_000_000_000))
+	require.NoError(t, err)
+	assert.True(t, window.GetDigestMatch())
+	assert.Equal(t, expectedDigest, window.GetObservedModelDigest())
+	require.Len(t, window.GetWeightAttestations(), 1)
+	assert.Equal(t, layerDigest, window.GetWeightAttestations()[0].GetBlobDigest())
+}
+
+func TestOllamaStorageAttestor_AttestManifestsV2MultiRunnerList(t *testing.T) {
+	t.Parallel()
+
+	root := testutil.TempDir(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "blobs"), 0o755))
+	writeBlob := func(body []byte) string {
+		digest := models.SHA256Hex(body)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "blobs", "sha256-"+digest), body, 0o600))
+		return digest
+	}
+	llamaWeights := writeBlob([]byte("llama-v2"))
+	llamaManifestBody, err := json.Marshal(map[string]interface{}{
+		"schemaVersion": 2,
+		"mediaType":     ollamaRunnerManifestMediaType,
+		"layers":        []map[string]interface{}{{"digest": "sha256:" + llamaWeights, "mediaType": "application/vnd.ollama.image.model", "size": 8}},
+	})
+	require.NoError(t, err)
+	llamaManifest := writeBlob(llamaManifestBody)
+
+	v2List, err := json.Marshal(map[string]interface{}{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.ollama.manifest.list.v2+json",
+		"manifests": []map[string]interface{}{
+			{"mediaType": ollamaRunnerManifestMediaType, "digest": "sha256:" + llamaManifest},
+		},
+	})
+	require.NoError(t, err)
+	manifestPath := filepath.Join(root, "manifests-v2", "ollama.com", "library", "gemma4", "e2b")
+	require.NoError(t, os.MkdirAll(filepath.Dir(manifestPath), 0o755))
+	require.NoError(t, os.WriteFile(manifestPath, v2List, 0o600))
+
+	attestor, err := NewOllamaStorageAttestor(root, "test-provenance-operator")
+	require.NoError(t, err)
+
+	window, err := attestor.Attest(context.Background(), "gemma4:e2b", llamaManifest, time.UnixMilli(1_700_000_000_000))
+	require.NoError(t, err)
+	assert.True(t, window.GetDigestMatch())
+	assert.Equal(t, llamaManifest, window.GetObservedModelDigest())
+	require.Len(t, window.GetWeightAttestations(), 1)
+	assert.Equal(t, llamaWeights, window.GetWeightAttestations()[0].GetBlobDigest())
 }

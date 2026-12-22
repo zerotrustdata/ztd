@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package operatorcmd
 
@@ -260,7 +256,7 @@ func printOperatorShow(cmd *cobra.Command, op *operatorv1.OperatorDocument) {
 		if op.RuntimeConfig.InferenceOllamaEndpoint != "" {
 			cmd.Printf("  Ollama endpoint:   %s\n", op.RuntimeConfig.InferenceOllamaEndpoint)
 		}
-		if op.RuntimeConfig.InferenceLlamacppEndpoint != "" {
+		if op.RuntimeConfig.InferenceLlamacppEndpoint != "" || op.RuntimeConfig.InferenceEngine {
 			cmd.Printf("  llama.cpp endpoint: %s\n", clioperator.LlamaCppEndpointDisplay(op.RuntimeConfig))
 			cmd.Printf("  llama.cpp models:   %s\n", op.RuntimeConfig.InferenceLlamacppModelRoot)
 		}

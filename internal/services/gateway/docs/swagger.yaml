@@ -2569,12 +2569,43 @@ definitions:
       scenario_input_sha256:
         type: string
     type: object
+  models.PublicFeedBootstrap:
+    properties:
+      detail_release_series:
+        items:
+          type: string
+        type: array
+      generated_at:
+        type: string
+      protocol_version:
+        type: string
+      recent_projections:
+        items:
+          $ref: '#/definitions/models.PublicFeedObject'
+        type: array
+      schema_version:
+        type: string
+      snapshot:
+        $ref: '#/definitions/models.PublicFeedSnapshot'
+      source_freshness:
+        $ref: '#/definitions/models.CampaignFreshness'
+      task_index:
+        items:
+          $ref: '#/definitions/models.PublicTaskIndexEntry'
+        type: array
+    type: object
   models.PublicFeedExportBatchResponse:
     properties:
       feed_chain_hash:
         type: string
       high_water_sequence:
         type: integer
+    type: object
+  models.PublicFeedObject:
+    additionalProperties:
+      items:
+        type: integer
+      type: array
     type: object
   models.PublicFeedRecord:
     properties:
@@ -2654,6 +2685,30 @@ definitions:
       record_count:
         type: integer
       run_id:
+        type: string
+    type: object
+  models.PublicTaskIndexEntry:
+    properties:
+      results:
+        items:
+          $ref: '#/definitions/models.PublicTaskResult'
+        type: array
+      task_id:
+        type: string
+    type: object
+  models.PublicTaskResult:
+    properties:
+      assignment_id:
+        type: string
+      completed_at:
+        type: string
+      lifecycle_status:
+        type: string
+      run_id:
+        type: string
+      summary_status:
+        type: string
+      verification_status:
         type: string
     type: object
   models.ReputationSignRequest:
@@ -6884,9 +6939,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: |-
-        Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).
-        Returns the gateway publisher high-water sequence and feed-chain hash (mTLS owner CLI only).
+      description: Accepts campaign projection records and signs/publishes them through
+        the gateway-owned public spectator stack (mTLS owner CLI only).
       parameters:
       - description: Ordered public feed records
         in: body
@@ -6898,18 +6952,13 @@ paths:
           type: array
       produces:
       - application/json
-      - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/models.PublicFeedSnapshot'
+            $ref: '#/definitions/models.PublicFeedExportBatchResponse'
         "400":
           description: Bad Request
-          schema:
-            type: string
-        "404":
-          description: Snapshot not found
           schema:
             type: string
         "405":
@@ -6920,9 +6969,35 @@ paths:
           description: Public spectator unavailable
           schema:
             type: string
-      summary: Get public feed snapshot
+      summary: Export public feed batch
       tags:
       - public-feed
+  /api/v1/public-feed/bootstrap:
+    get:
+      description: Returns the coherent current read model from the gateway-owned
+        mirror over single-port mTLS HTTPS (mTLS owner CLI only).
+      parameters:
+      - description: Optional source ID
+        in: query
+        name: source
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.PublicFeedBootstrap'
+        "405":
+          description: Method Not Allowed
+          schema:
+            type: string
+        "503":
+          description: Public spectator unavailable
+          schema:
+            type: string
+      summary: Get public feed bootstrap
+      tags:
       - public-feed
   /api/v1/public-feed/proofs:
     post:
@@ -7061,32 +7136,25 @@ paths:
       - public-feed
   /api/v1/public-feed/snapshot:
     get:
-      consumes:
-      - application/json
-      description: |-
-        Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).
-        Returns the gateway publisher high-water sequence and feed-chain hash (mTLS owner CLI only).
+      description: Returns the gateway publisher high-water sequence and feed-chain
+        hash, or checks dataset presence in the colocated mirror read model when dataset
+        is provided (mTLS owner CLI only).
       parameters:
-      - description: Ordered public feed records
-        in: body
-        name: records
-        required: true
-        schema:
-          items:
-            $ref: '#/definitions/models.PublicFeedRecord'
-          type: array
+      - description: Dataset ID to verify presence in the colocated mirror read model
+        in: query
+        name: dataset
+        type: string
+      - description: Optional source ID for mirror dataset lookups
+        in: query
+        name: source
+        type: string
       produces:
-      - application/json
       - application/json
       responses:
         "200":
           description: OK
           schema:
             $ref: '#/definitions/models.PublicFeedSnapshot'
-        "400":
-          description: Bad Request
-          schema:
-            type: string
         "404":
           description: Snapshot not found
           schema:
@@ -7101,7 +7169,6 @@ paths:
             type: string
       summary: Get public feed snapshot
       tags:
-      - public-feed
       - public-feed
   /api/v1/sse/events:
     get:

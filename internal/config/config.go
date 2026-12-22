@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package config
 
@@ -72,6 +68,7 @@ type LoadOptions struct {
 	InferenceLlamaCppEndpoint    string
 	InferenceLlamaCppModelRoot   string
 	InferenceLlamaCppManaged     bool
+	InferenceEngine              bool
 	InferenceLlamaCppServerBin   string
 	InferenceLlamaCppPort        int
 	InferenceLlamaCppTuning      LlamaCppTuning
@@ -231,6 +228,10 @@ type InferenceConfig struct {
 	// llama-server router (--inference-llamacpp-managed). LlamaCppEndpoint is
 	// then that router's loopback URL on LlamaCppPort.
 	LlamaCppManaged bool
+	// Engine means the Operator runs ztd's built-in in-process llama.cpp
+	// engine (--inference-engine) over LlamaCppModelRoot with no external
+	// llama-server process or loopback port.
+	Engine bool
 	// LlamaCppServerBin is the absolute path of the llama-server executable,
 	// resolved once at load. Set only when LlamaCppManaged.
 	LlamaCppServerBin string
@@ -398,6 +399,7 @@ type GatewayOptions struct {
 	InferenceLlamaCppEndpoint            string
 	InferenceLlamaCppModelRoot           string
 	InferenceLlamaCppManaged             bool
+	InferenceEngine                      bool
 	InferenceLlamaCppServerBin           string
 	InferenceLlamaCppPort                int
 	InferenceLlamaCppTuning              LlamaCppTuning
@@ -524,7 +526,7 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceLlamaCppTuning: opts.InferenceLlamaCppTuning, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPSPort: opts.HTTPSPort})
+	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceEngine: opts.InferenceEngine, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceLlamaCppTuning: opts.InferenceLlamaCppTuning, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPSPort: opts.HTTPSPort})
 	if err != nil {
 		return nil, err
 	}
@@ -829,12 +831,15 @@ func newInferenceConfig(enabled bool, opts LoadOptions) (InferenceConfig, error)
 		}
 		cfg.HostedProviders = hosted
 	}
-	// The managed selectors are validated whether or not inference is enabled:
-	// a managed flag on an Operator without the capability is a mistake, not a
-	// no-op.
+	// The managed and native-engine selectors are validated whether or not
+	// inference is enabled: a local runtime flag on an Operator without the
+	// capability is a mistake, not a no-op.
 	serverBin := strings.TrimSpace(opts.InferenceLlamaCppServerBin)
-	if !opts.InferenceLlamaCppManaged && (serverBin != "" || opts.InferenceLlamaCppPort != 0 || !opts.InferenceLlamaCppTuning.IsZero()) {
+	if !opts.InferenceLlamaCppManaged && !opts.InferenceEngine && (serverBin != "" || opts.InferenceLlamaCppPort != 0 || !opts.InferenceLlamaCppTuning.IsZero()) {
 		return InferenceConfig{}, constants.ErrInferenceLlamaCppManagedFlagRequired
+	}
+	if opts.InferenceEngine {
+		return newEngineInferenceConfig(cfg, enabled, serverBin, opts)
 	}
 	if opts.InferenceLlamaCppManaged {
 		return newManagedLlamaCppConfig(cfg, enabled, serverBin, opts)
@@ -895,6 +900,37 @@ func newManagedLlamaCppConfig(cfg InferenceConfig, enabled bool, serverBin strin
 	cfg.LlamaCppPort = port
 	cfg.LlamaCppTuning = opts.InferenceLlamaCppTuning
 	cfg.LlamaCppEndpoint = "http://" + net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(port))
+	return cfg, nil
+}
+
+// newEngineInferenceConfig completes cfg for --inference-engine: the Operator
+// runs ztd's statically linked in-process llama.cpp engine directly over
+// LlamaCppModelRoot with no external llama-server binary or loopback port.
+func newEngineInferenceConfig(cfg InferenceConfig, enabled bool, serverBin string, opts LoadOptions) (InferenceConfig, error) {
+	if !enabled {
+		return InferenceConfig{}, constants.ErrInferenceEngineRequiresInference
+	}
+	if opts.InferenceLlamaCppManaged || cfg.LlamaCppEndpoint != "" || cfg.OllamaEndpoint != "" {
+		return InferenceConfig{}, constants.ErrInferenceProviderConflict
+	}
+	if serverBin != "" || opts.InferenceLlamaCppPort != 0 {
+		return InferenceConfig{}, constants.ErrInferenceLlamaCppManagedFlagRequired
+	}
+	if cfg.LlamaCppModelRoot == "" {
+		return InferenceConfig{}, constants.ErrInferenceLlamaCppModelRootRequired
+	}
+	if cfg.KeepAlive != constants.InferenceDefaultKeepAlive && cfg.KeepAlive != constants.InferenceUnloadKeepAlive {
+		return InferenceConfig{}, fmt.Errorf("config: inference keep-alive %q: %w", cfg.KeepAlive, constants.ErrInferenceLlamaCppKeepAliveInvalid)
+	}
+	if err := opts.InferenceLlamaCppTuning.Validate(); err != nil {
+		return InferenceConfig{}, err
+	}
+	if opts.InferenceLlamaCppTuning.Parallel > 1 {
+		return InferenceConfig{}, fmt.Errorf("config: --inference-llamacpp-parallel %d (native engine supports 1 slot per model): %w", opts.InferenceLlamaCppTuning.Parallel, constants.ErrInferenceLlamaCppTuningInvalid)
+	}
+	cfg.Provider = constants.InferenceProviderLlamaCpp
+	cfg.Engine = true
+	cfg.LlamaCppTuning = opts.InferenceLlamaCppTuning
 	return cfg, nil
 }
 

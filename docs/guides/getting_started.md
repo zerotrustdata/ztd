@@ -3,8 +3,8 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.15.0
-last_updated: 2026-12-16
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/guides/getting_started.md
   - Makefile
@@ -130,7 +130,7 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 
 | Key | Set it when |
 | :--- | :--- |
-| `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when neither `--inference-llamacpp-endpoint` nor `--inference-llamacpp-managed` selects llama.cpp. |
+| `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when none of `--inference-llamacpp-endpoint`, `--inference-llamacpp-managed`, or `--inference-engine` selects llama.cpp. |
 | `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` ([Cloudflare Tunnel](cloudflare_tunnel.md)). |
 | `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance ([Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary)). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
 
@@ -240,7 +240,7 @@ This builds the `ztd` binary for the current platform and places it at:
 - Repository root: `./ztd`
 - Platform-specific: `bin/ztd-<os>-<arch>`
 
-The binary is built with `CGO_ENABLED=0` and `-trimpath`.
+Native host builds link static `llama.cpp` directly into the single `./ztd` binary (`ZTD_ENGINE=1` default, `-trimpath`; see [In-Process Inference Engine Architecture](../architecture/engine.md)). Cross-compiled targets and `ZTD_ENGINE=0` builds compile pure Go (`CGO_ENABLED=0`).
 
 Additional build targets:
 
@@ -338,6 +338,10 @@ To start the Gateway directly with `./ztd gw start` and embedded local inference
 - **Ollama** (uses `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` by default; pass `--inference-ollama-endpoint` to override):
   ```bash
   ./ztd gw start --capabilities data,inference,provenance,observer --model-storage-root ~/.ollama/models
+  ```
+- **llama.cpp (built-in in-process engine, no external `llama-server`)**:
+  ```bash
+  ./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
   ```
 - **llama.cpp (managed `llama-server` router on loopback port `11480` by default)**:
   ```bash

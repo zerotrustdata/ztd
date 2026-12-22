@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -197,7 +193,8 @@ func ModelPullProvider(operators []*operatorv1.OperatorDocument, inferenceSessio
 		return selected.Provider, nil
 	case constants.InferenceProviderLlamaCpp:
 		for _, op := range operators {
-			if op.GetOperatorSessionId() == inferenceSessionID && op.GetRuntimeConfig().GetInferenceLlamacppManaged() {
+			rc := op.GetRuntimeConfig()
+			if op.GetOperatorSessionId() == inferenceSessionID && (rc.GetInferenceLlamacppManaged() || rc.GetInferenceEngine()) {
 				return selected.Provider, nil
 			}
 		}

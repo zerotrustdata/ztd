@@ -1,4 +1,5 @@
-// Copyright (c) 2026 Lateralus Labs, LLC. Licensed under BSL 1.1.
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// SPDX-License-Identifier: Apache-2.0
 const tools = document.querySelector('.journal-tools');
 if (tools) {
   tools.hidden = false;

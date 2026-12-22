@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Long-running evaluation work as the Activity page shows it: a title, the
 // record it concerns and what it changes once it ends. The Gateway reports work

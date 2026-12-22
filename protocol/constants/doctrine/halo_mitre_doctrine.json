@@ -2,7 +2,7 @@
   "source": "halo_mitre",
   "version": "1.0.0",
   "last_updated": "2026-12-03",
-  "license": "Proprietary",
+  "license": "Apache-2.0",
   "doctrines": [
     {
       "id": "halo_secret_dir_access",

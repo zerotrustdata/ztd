@@ -1,0 +1,297 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Automated Apache 2.0 dataset & benchmark publication to Hugging Face Public
+# Storage Buckets (hf://buckets/badoot/ztd-datasets).
+#
+# Job order:
+#   validate        -> preflight: tag/VERSION/revision agreement, dispatch ref rules,
+#                      and eval/datasets-release.json catalog validation
+#   credentials     -> write/read/delete a probe under _preflight/ in the real HF
+#                      public bucket (and verify staging bucket read access) before
+#                      building anything
+#   build-and-sign  -> build ztd binary, export deterministic Tier 1 benchmarks &
+#                      built-in suites, assemble releases/v<VERSION>/ztd-datasets.json
+#                      and checksums-sha256.txt, keyless cosign OIDC signing, upload
+#                      compact release-set artifact
+#   verify-publish  -> rehearse streaming verification & publication against an
+#                      isolated _rehearsal/<run>-<attempt>/ prefix in the real HF
+#                      bucket, verify anonymous read-back + cosign, and clean up
+#   publish         -> (publish=true only) stream-verify and upload immutable objects,
+#                      write BOM + cosign bundle last in releases/v<VERSION>/, then
+#                      atomically promote root LICENSE/NOTICE/README/catalog/latest.json
+#   verify-public   -> POSTPUBLICATION gate: anonymous (no HF_TOKEN) verification of
+#                      latest.json, cosign OIDC signature, Apache 2.0 LICENSE, and data
+#
+# workflow_dispatch: a run from a release tag (refs/tags/v<VERSION>) may publish.
+# A run from a branch is a rehearsal and must keep publish=false.
+
+name: Release Datasets
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish Apache 2.0 datasets and release BOM to the public Hugging Face bucket. Requires a release tag ref. Leave false to build, sign, and rehearse only.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-datasets-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate Dataset Release Inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.preflight.outputs.version }}
+      publish: ${{ steps.preflight.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Preflight
+        id: preflight
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          PUBLISH_INPUT: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          scripts/release-preflight.sh \
+            --event "$EVENT_NAME" \
+            --ref "$REF" \
+            --sha "$SHA" \
+            --publish "${PUBLISH_INPUT:-false}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate dataset release catalog and Tier 1 sources
+        run: python3 -B scripts/release_datasets.py validate-catalog --check-sources
+
+  credentials:
+    name: Verify Hugging Face Bucket Credentials
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Ensure uv is available
+        run: |
+          set -euo pipefail
+          if ! command -v uv >/dev/null 2>&1; then
+            python3 -m venv "$RUNNER_TEMP/uv-venv"
+            "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
+            echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+          fi
+
+      # Repository-level secret (same one publish reads): the release environment
+      # admits only v* tags, so an environment-scoped copy would be invisible to
+      # rehearsals and could drift from what rehearsals verified.
+      - name: Check HF bucket publish and staging credentials
+        env:
+          HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
+        run: uv run --script scripts/release_datasets.py check --check-staging
+
+  build-and-sign:
+    name: Build Tier 1 Benchmarks, Assemble BOM, and Sign
+    needs: [validate, credentials]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build ztd binary for suite exports
+        run: make build-go
+
+      - name: Verify benchmark suites match vendored sources
+        run: make benchmark-suites-check
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Build Tier 1 benchmarks, assemble BOM, and sign keylessly
+        run: |
+          set -euo pipefail
+          python3 -B scripts/release_datasets.py build-tier1 \
+            --version "$VERSION" \
+            --revision "$(git rev-parse HEAD)" \
+            --stage-dir "$RUNNER_TEMP/datasets-release" \
+            --work-dir "$RUNNER_TEMP/datasets-work" \
+            --ztd-bin "$PWD/ztd" \
+            --sign
+
+      - name: Upload staged Tier 1 and signed BOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: datasets-release-set
+          path: ${{ runner.temp }}/datasets-release/
+          if-no-files-found: error
+
+  verify-publish:
+    name: Rehearse Dataset Publication
+    needs: [validate, build-and-sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      REHEARSAL_NS: _rehearsal/${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download staged release set
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: datasets-release-set
+          path: ${{ runner.temp }}/datasets-release
+
+      - name: Ensure uv is available
+        run: |
+          set -euo pipefail
+          if ! command -v uv >/dev/null 2>&1; then
+            python3 -m venv "$RUNNER_TEMP/uv-venv"
+            "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
+            echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Rehearse upload and promotion in isolated namespace
+        env:
+          HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          uv run --script scripts/release_datasets.py publish \
+            --version "$VERSION" \
+            --revision "$(git rev-parse HEAD)" \
+            --stage-dir "$RUNNER_TEMP/datasets-release" \
+            --work-dir "$RUNNER_TEMP/datasets-rehearse-work" \
+            --rehearsal-namespace "$REHEARSAL_NS"
+
+      - name: Verify anonymous public read-back of rehearsal namespace
+        run: |
+          set -euo pipefail
+          uv run --script scripts/release_datasets.py verify-public \
+            --version "$VERSION" \
+            --revision "$(git rev-parse HEAD)" \
+            --work-dir "$RUNNER_TEMP/datasets-rehearse-verify" \
+            --rehearsal-namespace "$REHEARSAL_NS"
+
+      - name: Clean up isolated rehearsal namespace
+        if: always()
+        env:
+          HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          uv run --script scripts/release_datasets.py clean-rehearsal \
+            --rehearsal-namespace "$REHEARSAL_NS"
+
+  publish:
+    name: Publish Datasets to Hugging Face Public Bucket
+    needs: [validate, build-and-sign, verify-publish]
+    if: needs.validate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download staged release set
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: datasets-release-set
+          path: ${{ runner.temp }}/datasets-release
+
+      - name: Ensure uv is available
+        run: |
+          set -euo pipefail
+          if ! command -v uv >/dev/null 2>&1; then
+            python3 -m venv "$RUNNER_TEMP/uv-venv"
+            "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
+            echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Stream-verify, publish immutable release set, and promote latest.json
+        env:
+          HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          uv run --script scripts/release_datasets.py publish \
+            --version "$VERSION" \
+            --revision "$(git rev-parse HEAD)" \
+            --stage-dir "$RUNNER_TEMP/datasets-release" \
+            --work-dir "$RUNNER_TEMP/datasets-publish-work"
+
+  verify-public:
+    # POSTPUBLICATION gate: runs only after latest.json is promoted, with NO HF_TOKEN.
+    name: Verify Public Anonymous Bucket Access
+    needs: [validate, publish]
+    if: needs.validate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Ensure uv is available
+        run: |
+          set -euo pipefail
+          if ! command -v uv >/dev/null 2>&1; then
+            python3 -m venv "$RUNNER_TEMP/uv-venv"
+            "$RUNNER_TEMP/uv-venv/bin/pip" install --quiet uv
+            echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Verify anonymous consumer download, cosign bundle, and Apache 2.0 LICENSE
+        run: |
+          set -euo pipefail
+          uv run --script scripts/release_datasets.py verify-public \
+            --version "$VERSION" \
+            --revision "$(git rev-parse HEAD)" \
+            --work-dir "$RUNNER_TEMP/datasets-public-verify"

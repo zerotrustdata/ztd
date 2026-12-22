@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package platform
 
@@ -306,6 +302,9 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	}
 	if opts.InferenceLlamaCppManaged {
 		args = append(args, "--inference-llamacpp-managed")
+	}
+	if opts.InferenceEngine {
+		args = append(args, "--inference-engine")
 	}
 	if opts.InferenceLlamaCppServerBin != "" {
 		args = append(args, "--inference-llamacpp-server-bin", opts.InferenceLlamaCppServerBin)

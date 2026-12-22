@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gateway
 
@@ -196,6 +192,7 @@ func (h *HTTPHandler) buildPublicRouter() http.Handler {
 	mux.HandleFunc(constants.APIPaths.AuditReport, h.auditController.handleAuditReport)
 	mux.HandleFunc(constants.APIPaths.AuditVerify, h.auditController.handleAuditVerify)
 	mux.HandleFunc(constants.APIPaths.PublicFeedBatches, h.publicFeedController.handlePublicFeedBatches)
+	mux.HandleFunc(constants.APIPaths.PublicFeedBootstrap, h.publicFeedController.handlePublicFeedBootstrap)
 	mux.HandleFunc(constants.APIPaths.PublicFeedSnapshot, h.publicFeedController.handlePublicFeedSnapshot)
 	mux.HandleFunc(constants.APIPaths.PublicFeedProofs, h.publicFeedController.handlePublicFeedProofs)
 	mux.HandleFunc(constants.APIPaths.PublicFeedProofsBatch, h.publicFeedController.handlePublicFeedProofsBatch)

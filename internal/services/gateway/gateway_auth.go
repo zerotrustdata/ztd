@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gateway
 
@@ -89,6 +85,7 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	// so the route is RouteAuthNone and the handler enforces mTLS directly
 	// (requires a client certificate and extracts the user ID from it).
 	r.addExact(constants.APIPaths.PublicFeedBatches, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.PublicFeedBootstrap, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedSnapshot, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedProofs, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedProofsBatch, RouteAuthMTLS)

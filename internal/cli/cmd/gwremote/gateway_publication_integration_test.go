@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 //go:build integration
 
@@ -570,4 +566,30 @@ func TestCampaignFeedExporter_CachedHighWaterIsNotLoweredByGatewaySnapshot(t *te
 	highWater, err := cached.fetchGatewayHighWater()
 	require.NoError(t, err)
 	assert.Equal(t, int64(5), highWater)
+}
+
+func TestGatewaySinglePortHTTPS_MirrorProbeAndStatusWorkWithoutPlainHTTPMirrorOrigin(t *testing.T) {
+	_, fileSvc, cfg := newOwnerGateway(t, "gwremote-mtls-mirror", true)
+	setPublicMirrorOrigin(t, "")
+	publishCatalogSnapshots(t, fileSvc, cfg, "eval-run-mtls-1")
+
+	probe, err := NewCampaignMirrorProbe(fileSvc, cfg, "")
+	require.NoError(t, err)
+
+	present, err := probe.DatasetPresent(t.Context(), "eval-run-mtls-1")
+	require.NoError(t, err)
+	assert.True(t, present)
+
+	absent, err := probe.DatasetPresent(t.Context(), "eval-run-mtls-absent")
+	require.NoError(t, err)
+	assert.False(t, absent)
+
+	status, err := GatewayPublisherStatusWithOrigin(t.Context(), fileSvc, cfg, "")
+	require.NoError(t, err)
+	assert.True(t, status.Enabled)
+	assert.Equal(t, cfg.OperatorPublicURL(), status.MirrorOrigin)
+	assert.Equal(t, int64(1), status.HighWaterSequence)
+	assert.Equal(t, 1, status.BatchCount)
+	assert.True(t, status.FeedDriftChecked)
+	assert.Empty(t, status.FeedDriftError)
 }

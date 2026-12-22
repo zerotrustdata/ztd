@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // The campaign-frozen scenario fixture behind an assignment, fetched from its
 // content-addressed proof artifacts and verified in the browser before any of

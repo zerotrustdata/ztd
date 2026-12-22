@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 #
 # Exercise the release gates offline in disposable repositories. Git commits
 # and tags, synthetic binaries, and placeholder signature files stay under .ztd/tmp.
@@ -65,9 +61,11 @@ cd "$REPO"
 git init -q --initial-branch=main
 git config user.name 'Release Fixture'
 git config user.email 'release-fixture@example.invalid'
+git config commit.gpgsign false
+git config tag.gpgsign false
 git add VERSION Makefile docs scripts go.mod go.sum internal vendor
 fixture_commit baseline
-git tag v1.0.0
+git -c tag.gpgsign=false tag v1.0.0
 HEAD_SHA="$(git rev-parse HEAD)"
 
 scripts/release-preflight.sh --event workflow_dispatch --ref refs/tags/v1.0.0 --sha "$HEAD_SHA" --publish true > "$SCRATCH/preflight-tag"

@@ -1,9 +1,9 @@
 {
   "name": "@ztd/console",
   "private": true,
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "ztd Console — the Gateway-embedded browser frontend: passkey authentication, approvals, Operator inventory, binding, deploy, and stop, and the native API reference.",
-  "license": "BUSL-1.1",
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5174 --strictPort",

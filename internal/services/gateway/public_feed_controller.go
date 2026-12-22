@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gateway
 
@@ -14,6 +10,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
@@ -42,22 +40,12 @@ func newPublicFeedController(d PublicFeedControllerDeps) *PublicFeedController {
 	}
 }
 
-// @Summary		Export public feed batch
-// @Description	Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).
-// @Tags			public-feed
-// @Accept			json
-// @Produce		json
-// @Param			records	body	[]models.PublicFeedRecord	true	"Ordered public feed records"
-// @Success		200	{object}	models.PublicFeedExportBatchResponse
-// @Failure		400	{string}	string	"Bad Request"
-// @Failure		405	{string}	string	"Method Not Allowed"
-// @Failure		503	{string}	string	"Public spectator unavailable"
-// @Router			/api/v1/public-feed/batches [post]
-//
 // @Summary		Get public feed snapshot
-// @Description	Returns the gateway publisher high-water sequence and feed-chain hash (mTLS owner CLI only).
+// @Description	Returns the gateway publisher high-water sequence and feed-chain hash, or checks dataset presence in the colocated mirror read model when dataset is provided (mTLS owner CLI only).
 // @Tags			public-feed
 // @Produce		json
+// @Param			dataset	query	string	false	"Dataset ID to verify presence in the colocated mirror read model"
+// @Param			source	query	string	false	"Optional source ID for mirror dataset lookups"
 // @Success		200	{object}	models.PublicFeedSnapshot
 // @Failure		404	{string}	string	"Snapshot not found"
 // @Failure		405	{string}	string	"Method Not Allowed"
@@ -66,6 +54,25 @@ func newPublicFeedController(d PublicFeedControllerDeps) *PublicFeedController {
 func (c *PublicFeedController) handlePublicFeedSnapshot(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
+		return
+	}
+
+	if datasetID := strings.TrimSpace(r.URL.Query().Get("dataset")); datasetID != "" {
+		mirror, err := c.mirror()
+		if err != nil {
+			c.responder.Error(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		snapshot, err := mirror.DatasetSnapshot(r.Context(), r.URL.Query().Get("source"), datasetID)
+		if err != nil {
+			if errors.Is(err, constants.ErrPublicFeedSnapshotNotFound) {
+				c.responder.Error(w, http.StatusNotFound, err.Error())
+				return
+			}
+			c.responder.Error(w, http.StatusInternalServerError, fmt.Errorf("public-feed: snapshot: %w", err).Error())
+			return
+		}
+		c.responder.JSON(w, http.StatusOK, snapshot)
 		return
 	}
 
@@ -88,6 +95,53 @@ func (c *PublicFeedController) handlePublicFeedSnapshot(w http.ResponseWriter, r
 	c.responder.JSON(w, http.StatusOK, snapshot)
 }
 
+// @Summary		Get public feed bootstrap
+// @Description	Returns the coherent current read model from the gateway-owned mirror over single-port mTLS HTTPS (mTLS owner CLI only).
+// @Tags			public-feed
+// @Produce		json
+// @Param			source	query	string	false	"Optional source ID"
+// @Success		200	{object}	models.PublicFeedBootstrap
+// @Failure		405	{string}	string	"Method Not Allowed"
+// @Failure		503	{string}	string	"Public spectator unavailable"
+// @Router			/api/v1/public-feed/bootstrap [get]
+func (c *PublicFeedController) handlePublicFeedBootstrap(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
+		return
+	}
+
+	mirror, err := c.mirror()
+	if err != nil {
+		c.responder.Error(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	cached, err := mirror.currentBootstrapCached(r.Context(), r.URL.Query().Get("source"))
+	if err != nil {
+		c.responder.Error(w, http.StatusInternalServerError, fmt.Errorf("public-feed: bootstrap: %w", err).Error())
+		return
+	}
+
+	w.Header().Set(constants.HeaderContentType, constants.HeaderValueApplicationJSON)
+	w.Header().Set(constants.HeaderCacheControl, constants.HeaderValueNoCache)
+	w.Header().Set("Content-Length", strconv.Itoa(len(cached.jsonBytes)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(cached.jsonBytes); err != nil {
+		c.logger.Warn("public-feed: write bootstrap response failed", "error", err)
+	}
+}
+
+// @Summary		Export public feed batch
+// @Description	Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).
+// @Tags			public-feed
+// @Accept			json
+// @Produce		json
+// @Param			records	body	[]models.PublicFeedRecord	true	"Ordered public feed records"
+// @Success		200	{object}	models.PublicFeedExportBatchResponse
+// @Failure		400	{string}	string	"Bad Request"
+// @Failure		405	{string}	string	"Method Not Allowed"
+// @Failure		503	{string}	string	"Public spectator unavailable"
+// @Router			/api/v1/public-feed/batches [post]
 func (c *PublicFeedController) handlePublicFeedBatches(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
@@ -362,6 +416,21 @@ func (c *PublicFeedController) publisher() (*PublicPublisherService, error) {
 		return nil, constants.ErrPublicFeedDisabled
 	}
 	return publisher, nil
+}
+
+func (c *PublicFeedController) mirror() (*PublicMirrorServer, error) {
+	if c.spectator == nil {
+		return nil, constants.ErrPublicFeedDisabled
+	}
+	runtime := c.spectator()
+	if runtime == nil || !runtime.Running() {
+		return nil, constants.ErrPublicFeedDisabled
+	}
+	mirror := runtime.Mirror()
+	if mirror == nil {
+		return nil, constants.ErrPublicFeedDisabled
+	}
+	return mirror, nil
 }
 
 func publicFeedExportBatchErrorStatus(err error) (int, string) {

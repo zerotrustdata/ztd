@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gateway
 
@@ -72,6 +68,25 @@ func TestPublicFeedControllerHandlePublicFeedBatches_RejectsNonPost(t *testing.T
 	controller.handlePublicFeedBatches(rr, req)
 
 	assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
+}
+
+func TestPublicFeedControllerHandlePublicFeedBootstrap_RejectsUnavailableAndNonGet(t *testing.T) {
+	logger := testutil.NewTestLogger()
+	controller := newPublicFeedController(PublicFeedControllerDeps{
+		Logger:    logger,
+		Responder: response.NewWriter(logger),
+		Spectator: func() *PublicSpectatorRuntime { return nil },
+	})
+
+	postReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.PublicFeedBootstrap, nil)
+	postRR := httptest.NewRecorder()
+	controller.handlePublicFeedBootstrap(postRR, postReq)
+	assert.Equal(t, http.StatusMethodNotAllowed, postRR.Code)
+
+	getReq := httptest.NewRequest(http.MethodGet, constants.APIPaths.PublicFeedBootstrap, nil)
+	getRR := httptest.NewRecorder()
+	controller.handlePublicFeedBootstrap(getRR, getReq)
+	assert.Equal(t, http.StatusServiceUnavailable, getRR.Code)
 }
 
 func TestAssignOrValidateBatchSequences(t *testing.T) {

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Operator liveness, read the way the Gateway reads it. The Gateway never
 // stores or announces staleness: it stamps stale_at (last sign of life plus

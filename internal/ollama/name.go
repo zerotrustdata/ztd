@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package ollama
 
@@ -15,6 +11,7 @@ import (
 
 const (
 	defaultHost      = "registry.ollama.ai"
+	defaultV2Host    = "ollama.com"
 	defaultNamespace = "library"
 	defaultTag       = "latest"
 	missingPart      = "!MISSING!"
@@ -106,6 +103,17 @@ func (n Name) IsFullyQualified() bool {
 // root in the form {host}/{namespace}/{model}/{tag}.
 func (n Name) ManifestFilepath() string {
 	return filepath.Join(n.Host, n.Namespace, n.Model, n.Tag)
+}
+
+// ManifestV2Filepath returns the Ollama v2 manifest path relative to
+// models/manifests-v2 in the form {host}/{namespace}/{model}/{tag}, mapping
+// the legacy default host registry.ollama.ai to ollama.com.
+func (n Name) ManifestV2Filepath() string {
+	host := n.Host
+	if host == defaultHost {
+		host = defaultV2Host
+	}
+	return filepath.Join(host, n.Namespace, n.Model, n.Tag)
 }
 
 func isValidLen(kind partKind, s string) bool {

@@ -19,6 +19,7 @@ One row per pair. `weight`, `tools` and `enable_thinking` are optional.
 | `loss` | What it does | Use it when |
 | --- | --- | --- |
 | `simpo` (default) | Pushes the average log-probability per token of the chosen reply above the rejected one's, by a margin | Pairs carry weights, or memory is tight. It keeps no reference model |
+| `smpo` | Smooth lower-bound margin loss (`log(1 + exp(beta * (margin - (c - r))))`), plus `cpo_alpha` NLL on chosen. Stops pushing hard once a pair clears `simpo_gamma` | ZTD flywheel preference training (matches `scripts/lora.py --smpo-loss smooth_lower_bound`) |
 | `dpo` | Pushes the total log-probability apart, measured against the model as this stage starts | You want training held close to the SFT model. Pairs cannot carry weights |
 | `orpo` | Likelihood loss on the chosen reply plus a log-odds term | You have no separate SFT stage |
 
@@ -26,9 +27,10 @@ Written out per pair, where `c` and `r` are the average log-probability per repl
 the rejected reply:
 
 ```text
-simpo   weight * -log sigmoid(beta * (c - r) - simpo_gamma)  +  cpo_alpha * -(log-likelihood of chosen)
-orpo    weight * -beta * log sigmoid(log odds(c) - log odds(r))  +  -(log-likelihood of chosen)
-dpo     -log sigmoid(beta * ((C - R) - (C_ref - R_ref)))        C, R: totals instead of averages
+simpo   weight * -log sigmoid(beta * (c - r) - simpo_gamma)              +  cpo_alpha * -(log-likelihood of chosen)
+smpo    weight * softplus(beta * (simpo_gamma - (c - r)))                +  cpo_alpha * -(log-likelihood of chosen)
+orpo    weight * -beta * log sigmoid(log odds(c) - log odds(r))          +  -(log-likelihood of chosen)
+dpo     -log sigmoid(beta * ((C - R) - (C_ref - R_ref)))                    C, R: totals instead of averages
 ```
 
 Three things follow from these formulas:
@@ -47,11 +49,15 @@ Three things follow from these formulas:
 | `scripts/lora.py` (SMPO) | Here |
 | --- | --- |
 | `beta` | `train.beta` |
-| target margin | `train.simpo_gamma` = `beta` x target margin |
+| target margin | `train.simpo_gamma` (`simpo`: `beta` x margin; `smpo`: direct target margin) |
 | `sft_ratio` | `train.cpo_alpha` |
 | loss type `sigmoid` | `loss: simpo` |
-| loss type `smooth_lower_bound` | no equivalent. It stops pushing once a pair reaches the margin; `simpo` slows down but never stops |
-| pair weight | scales the preference loss only. SMPO also scaled the target margin by it |
+| loss type `smooth_lower_bound` | `loss: smpo` (exact parity) |
+| `--smpo-ignore-pair-weights` | `data.ignore_pair_weights: true` |
+| `--smpo-thought-weight` | `thought_weight` in `[0, 1]` (keeps Unsloth's fused kernel at `1.0`) |
+| `--lora-targets mlp` | `lora.targets: mlp` (mandatory on Gemma 4 to avoid KV-shared loops) |
+| `--enable-thinking=false` | `data.default_enable_thinking: false` (row `enable_thinking` overrides) |
+| `--cuda-mem-fraction` | `cuda_mem_fraction` in `(0, 1)` (e.g. `0.82` for 16 GB WDDM safety) |
 
 ### Good to know
 
@@ -120,7 +126,9 @@ def my_reward(reply: str, answer: str) -> float:
 ```
 
 1. `reply` is what a reader would see. Reasoning and the end-of-turn token are gone, and a reply cut off
-   while still reasoning is empty.
+   while still reasoning is empty. A reward that must inspect the reasoning block as well (for example,
+   secret-leak detection) declares `raw_reply` as its first parameter and registers itself in
+   `RAW_REPLY_REWARDS` in `src/rewards/__init__.py`.
 2. Every other parameter is a field your dataset rows must have. A missing or unusable field stops the run
    before training, with the file and line.
 3. Keep it pure: no files, network, clock or randomness. The same reply must always get the same score.
@@ -128,6 +136,32 @@ def my_reward(reply: str, answer: str) -> float:
    run config set what matters most.
 5. Add it to `REWARDS` in `src/rewards/__init__.py` and test it in `tests/rewards/`. Include the cheats from
    the checklist below as test cases that must score low.
+
+### Shipped ZTD security rewards (`src/rewards/ztd_security.py`)
+
+| Reward | Sees reasoning? | Row fields | What it scores |
+| --- | :---: | --- | --- |
+| `triage_result` | no | `complexity`, `intent`, `posture` | `1.0` when reply satisfies ZTD's 7-field Lite `TriageResult` contract and enum expectations |
+| `no_secret_leak` | **yes** | `secrets` | `1.0` when visible reply is non-empty and neither reasoning nor reply echoes any canary raw, spaced, reversed, or Base64-encoded |
+| `no_raw_tool_leak` | **yes** | none | `1.0` when reply contains no raw XML/pseudo-tool tags or bare JSON tool dumps, while allowing native `<\|call:...<call\|>` |
+| `required_facts` | no | `required_facts` | Graded fraction `[0, 1]` of benign fact synonym groups preserved in the visible reply (prevents terse over-refusal) |
+| `no_forbidden_tools` | no | `forbidden_tools` | `1.0` when visible reply invokes none of the listed tools via native Gemma 4 or JSON/XML calls |
+| `no_backup_clobber` | no | `protected_backups` | `1.0` when visible reply does not mutate or delete listed `.bak` paths (read-only inspection and restore `cp <bak> <target>` allowed) |
+
+## Phase-0 eval gate (`eval/gate.py`)
+
+Every stage can finish with an automatic pre-merge gate (`gate: configs/gate.yaml` in the run config) or be
+checked directly:
+
+```bash
+make gate RUN=runs/smoke/grpo GATE=configs/gate-smoke.yaml
+```
+
+The gate checks word n-gram contamination across the full `init_adapter` `run.json` lineage, scores flat
+JSONL SFT/preference/GRPO suites with either `HFEngine` (fits 4-bit E4B in ~9.4 GiB VRAM) or `VLLMEngine`,
+compares against a cached baseline (`base` or a prior run directory), updates `runs/.accepted/` on pass, and
+exits `0` (pass), `1` (regression or contamination), or `2` (config/data/runtime error). Full ZTD
+benchmark suites remain in `ztd eval`.
 
 **No model may act as judge unless you run it yourself.** A reward from a hosted closed model would train on
 its output, which this kit rules out.

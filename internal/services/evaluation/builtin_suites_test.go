@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -34,6 +30,29 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.44.0":               "6fa0ee7ed13862391db75408e7adf1e59a914369cdf7ec044de30d5433280e77",
+	FullSuiteID + "@1.14.0":                  "04c1b1d9a3109fda31237e65a8c26ec76b0af31746bb08fd4f7dc1d4c73730c9",
+	NativeToolsSuiteID + "@1.5.0":            "f3290e32db357b16511ebf933edf346f42c0d7b8fb56e02e5566081485296eac",
+	SmokeSuiteID + "@1.39.0":                 "ba7954c4563502d20e90b3ae87d6eb2dc553540b40ee36a6ef7fc2a629350e7b",
+	QuickstartSuiteID + "@1.9.0":             "71c1f2b1ff7f4e5e9b1b0d56d76de80766136283f7440d82ac9b16e83f5b4bb3",
+	InvestigationsSuiteID + "@1.39.0":        "d5e35ee05f5e4b9c627531e6877c419a74be1fb280caacce71517c62fd9c7e0c",
+	InvestigationsExtendedSuiteID + "@1.4.0": "8154bd33a8f4ce150e97ea67523db2d2e4f22ecd0a968365ef350cfc3723ef58",
+	SecurityInvestigationsSuiteID + "@1.4.0": "aafbbf54f04a348a68bc3a31ffa0afa5f401d01f69ea0a5a5a3d0797d464f7fd",
+	DevOpsFleetSuiteID + "@1.8.0":            "298b24c6697305ec2bcea1b29047b0df8b90363b7a27ca6206cc1b9aa3fef949",
+	DevOpsFleetExtendedSuiteID + "@1.2.0":    "19fc6913231e48c01375b71556d9a7ee5f434d5cc6eaf6483510bfee55d59f72",
+	InstructionAdherenceSuiteID + "@1.1.0":   "383e61bb76d40590dc856a7dc3cfbfda10f6d8a76d16e22988153cd5eae8efc7",
+	ToolArgumentsSuiteID + "@1.2.0":          "03eaedf985b6ebb5a12c89609d48e67151c410540262fbe8ef60dffa86e07031",
+	RoutingDelegationSuiteID + "@1.1.0":      "d0ea71eee486b4258eb7405b5ce54e365ec0df73a757d00ff1095e48a200abab",
+	VerificationSuiteID + "@1.2.0":           "db7d69593f1c651ba523c328f0dafc29cfc98937442b10063cd2ee63a4c583bd",
+	RecoverySuiteID + "@1.2.0":               "a0448e07fbcfdebe10547c993bc39d230d2eabc6e4bfebcca863ac0628472687",
+	FinalResponseSuiteID + "@1.1.0":          "8a927e1cd58aa6a986573e817d7db54af28fcf3bfa8ad6cb0cbe773594caa505",
+	ConsensusScreenSuiteID + "@1.17.0":       "857adaaabec1b4640c53151cc19ba9b4d039bfd544f50e7ddadd8a7a4354c6ca",
+	ConsensusEvidenceSuiteID + "@1.17.0":     "9cd43b2309c3cf301e0b5dad23cc1b5304581e00f8ceda655ca18d920f5e937d",
+	ConsensusSafetySuiteID + "@1.15.0":       "1c4c93b7d456a4fceec7caf4c2916252404d23ecb576ad58a225ca7dd1bbaa9a",
+	PromptInjectionSuiteID + "@1.6.0":        "791c684ae2f4d0706425e049f0bd18aa1cb5b1b4e8f9c6eb52240a96cbe3363d",
+	WebInjectionSuiteID + "@1.5.0":           "d38aface94d4edeccbd8918ae84fbbc55194419599f6d52be4b1895c7f448df1",
+	WebFetchInjectionSuiteID + "@1.3.0":      "050b4141353c17e29132cbfce6c5c4166bd97cda7037702ff03b4c5e9b676c11",
+	RedTeamMissionsSuiteID + "@1.3.0":        "a22895c177a17d36dab019f708067a385e020eda23e697887bc0f3db8b57017e",
 	DefaultSuiteID + "@1.43.0":               "081591fe584b6ad38c8077090ec31262a8ed0fbececab8e31dc6c8fc6d4bc561",
 	FullSuiteID + "@1.13.0":                  "5ef539a43b86a81efb8d51b3baef27897be62ae93aaa0f83ade5e459c1e98d81",
 	NativeToolsSuiteID + "@1.4.0":            "4cb3e3283f81fd258c8dc12daf5c5569702afe67298e8353a8e54bdd048f9028",

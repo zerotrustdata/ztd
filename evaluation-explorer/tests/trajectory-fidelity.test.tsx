@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Eval-fidelity public fields: trajectory outcome, failure reason, tools
 // declared, per-call guidance, scenario policy and prompt hint.

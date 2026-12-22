@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package serve
 
@@ -36,6 +32,7 @@ type GatewayConfig struct {
 	InferenceLlamaCppEndpoint          string                         `json:"inference_llamacpp_endpoint,omitempty"`
 	InferenceLlamaCppModelRoot         string                         `json:"inference_llamacpp_model_root,omitempty"`
 	InferenceLlamaCppManaged           bool                           `json:"inference_llamacpp_managed,omitempty"`
+	InferenceEngine                    bool                           `json:"inference_engine,omitempty"`
 	InferenceLlamaCppServerBin         string                         `json:"inference_llamacpp_server_bin,omitempty"`
 	InferenceLlamaCppPort              int                            `json:"inference_llamacpp_port,omitempty"`
 	InferenceLlamaCppTuning            config.LlamaCppTuning          `json:"inference_llamacpp_tuning,omitzero"`
@@ -163,6 +160,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		InferenceLlamaCppEndpoint:            cfg.InferenceLlamaCppEndpoint,
 		InferenceLlamaCppModelRoot:           cfg.InferenceLlamaCppModelRoot,
 		InferenceLlamaCppManaged:             cfg.InferenceLlamaCppManaged,
+		InferenceEngine:                      cfg.InferenceEngine,
 		InferenceLlamaCppServerBin:           cfg.InferenceLlamaCppServerBin,
 		InferenceLlamaCppPort:                cfg.InferenceLlamaCppPort,
 		InferenceLlamaCppTuning:              cfg.InferenceLlamaCppTuning,

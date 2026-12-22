@@ -111,7 +111,7 @@ Each executing runtime (Gateway, each Operator) is strictly authoritative for it
 ```text
 cmd/ztd/              Binary entry point
 internal/cli/cmd/     Cobra CLI command groups (gw, auth, consensus, mcp, operator, autochthon, vault,
-                      test, audit, report, public, swagger, tui, version, compliance, eval, harness)
+                      test, audit, report, public, swagger, tui, version, compliance, eval, harness, engine)
 internal/services/    Gateway, outbound Operator, governance (L1–L5), consensus, storage, network,
                       vault, SSE, pubsub, MCP native tools, evaluation, compliance
 protocol/             Canonical Protobuf contracts, constants registries, generated Go/TypeScript bindings
@@ -135,7 +135,7 @@ docs/                 Full platform documentation and developer invariant specif
 - **`docs/devs/tests.md`** — Four-tier test model, test isolation rules, fixture lifecycle (`t.Cleanup`, banning `t.Parallel()` in Tier 2/3, avoiding double teardown of `NewGatewayFixture`), and `testutil` helpers.
 - **`docs/architecture/console.md`** — Console frontend architecture, routing, API client, and embed lifecycle.
 - **`docs/devs/docs.md`** — Documentation formatting, catalogs, and audit rules for edits under `docs/`.
-- **`docs/architecture/`** — Subsystem architecture documents (`gateway.md`, `operator.md`, `governance.md`, `consensus.md`, `auth.md`, `network.md`, `encryption.md`, `storage.md`, `agents.md`, `console.md`, `protocol.md`, `evals.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`).
+- **`docs/architecture/`** — Subsystem architecture documents (`gateway.md`, `operator.md`, `governance.md`, `consensus.md`, `auth.md`, `network.md`, `encryption.md`, `storage.md`, `agents.md`, `console.md`, `protocol.md`, `evals.md`, `engine.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`).
 - **CLI Flags & Defaults** — Always confirm via `./ztd <command> --help`; do not rely on static memory or older text documentation for flag inventories.
 
 ---

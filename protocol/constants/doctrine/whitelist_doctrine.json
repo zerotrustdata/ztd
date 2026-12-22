@@ -2,7 +2,7 @@
   "source": "ztd_whitelist",
   "version": "1.0.0",
   "last_updated": "2026-06-25",
-  "license": "Proprietary",
+  "license": "Apache-2.0",
   "enabled": false,
   "description": "Command whitelist for Operator execution - DISABLED BY DEFAULT. Enable via config when ready for per-operator assignment.",
   "enforcement_policy": {

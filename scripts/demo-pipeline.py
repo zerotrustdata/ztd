@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """Automated guided demo video pipeline for Zero Trust Paper Company and ztd.
 
 Generates smooth, release-ready HD (1600x960 @ 30fps) demonstration videos for

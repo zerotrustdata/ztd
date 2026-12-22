@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gwremote
 
@@ -219,21 +215,14 @@ func IsGatewayHealthy() bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func isLoopbackHost(host string) bool {
-	switch strings.ToLower(host) {
-	case "localhost", "127.0.0.1", "::1":
-		return true
-	default:
-		return strings.HasPrefix(strings.ToLower(host), "127.")
-	}
+type gatewayRequestClient interface {
+	DoRequestContext(ctx context.Context, method, path string, body any) ([]byte, error)
 }
 
-// ResolvePublicMirrorOrigin returns the feed read origin based on explicit
-// override, test override, or active gateway endpoint. A remote Gateway is read
-// through its public mirror listener; a local one through its evaluation
-// explorer listener, which serves the feed whether or not the public mirror
-// runs.
-func ResolvePublicMirrorOrigin(cfg *config.Config, mirrorOriginOverride string) (string, error) {
+// ResolvePublicMirrorOrigin returns an explicit public mirror origin override
+// or test override when configured, or an empty string to select the Gateway's
+// authenticated single-port HTTPS/mTLS public-feed API.
+func ResolvePublicMirrorOrigin(_ *config.Config, mirrorOriginOverride string) (string, error) {
 	if trimmed := strings.TrimSpace(mirrorOriginOverride); trimmed != "" {
 		trimmed = strings.TrimRight(trimmed, "/")
 		if err := gateway.ValidatePublicMirrorOrigin(trimmed); err != nil {
@@ -244,17 +233,7 @@ func ResolvePublicMirrorOrigin(cfg *config.Config, mirrorOriginOverride string) 
 	if PublicMirrorOrigin != "" {
 		return PublicMirrorOrigin, nil
 	}
-	if cfg != nil {
-		if rawURL := cfg.OperatorPublicURL(); rawURL != "" {
-			if parsed, err := url.Parse(rawURL); err == nil && parsed.Hostname() != "" {
-				host := parsed.Hostname()
-				if !isLoopbackHost(host) {
-					return fmt.Sprintf("http://%s:%d", host, constants.PublicSpectatorPublicPort), nil
-				}
-			}
-		}
-	}
-	return publicMirrorOrigin(), nil
+	return "", nil
 }
 
 // PublicMirrorOrigin overrides the default feed read origin in tests.
@@ -277,6 +256,48 @@ var GatewayHealthCheck func() bool
 type httpCampaignMirrorProbe struct {
 	origin string
 	client *http.Client
+}
+
+type gatewayCampaignMirrorProbe struct {
+	client gatewayRequestClient
+}
+
+// NewCampaignMirrorProbe returns a probe targeting an explicit mirror origin
+// when configured, or the Gateway's authenticated single-port HTTPS/mTLS
+// /api/v1/public-feed/snapshot endpoint otherwise.
+func NewCampaignMirrorProbe(fileSvc fs.RuntimeFileService, cfg *config.Config, mirrorOriginOverride string) (evaluation.CampaignMirrorProbe, error) {
+	origin, err := ResolvePublicMirrorOrigin(cfg, mirrorOriginOverride)
+	if err != nil {
+		return nil, fmt.Errorf("campaign mirror probe: %w", err)
+	}
+	if origin != "" {
+		return NewHTTPCampaignMirrorProbeWithOrigin(origin)
+	}
+	client, err := api.NewClientWithTimeout(fileSvc, cfg, 5*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("campaign mirror probe: create gateway client: %w", err)
+	}
+	return &gatewayCampaignMirrorProbe{client: client}, nil
+}
+
+func (p *gatewayCampaignMirrorProbe) DatasetPresent(ctx context.Context, datasetID string) (bool, error) {
+	if p == nil || p.client == nil || datasetID == "" {
+		return false, fmt.Errorf("campaign mirror probe: dataset id: %w", constants.ErrMissingRequiredField)
+	}
+	query := url.Values{}
+	query.Set("dataset", datasetID)
+	body, err := p.client.DoRequestContext(ctx, http.MethodGet, constants.APIPaths.PublicFeedSnapshot+"?"+query.Encode(), nil)
+	if err != nil {
+		if isPublicFeedSnapshotNotFound(err) || errors.Is(err, constants.ErrNotFound) {
+			return false, nil
+		}
+		return false, fmt.Errorf("campaign mirror probe: %w", err)
+	}
+	var snapshot models.PublicFeedSnapshot
+	if err := json.Unmarshal(body, &snapshot); err != nil {
+		return false, fmt.Errorf("campaign mirror probe: %w: %w", constants.ErrInvalidJSONResponse, err)
+	}
+	return snapshot.DatasetID == datasetID, nil
 }
 
 func NewHTTPCampaignMirrorProbe(ctx context.Context) evaluation.CampaignMirrorProbe {
@@ -385,6 +406,28 @@ func fetchPublicMirrorHistoryWithOrigin(ctx context.Context, client *http.Client
 
 func FetchPublicMirrorBootstrap(ctx context.Context) (models.PublicFeedBootstrap, error) {
 	return FetchPublicMirrorBootstrapWithOrigin(ctx, publicMirrorOrigin())
+}
+
+// FetchGatewayPublicMirrorBootstrap reads the coherent current read model from
+// the Gateway over its authenticated single-port HTTPS/mTLS API.
+func FetchGatewayPublicMirrorBootstrap(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, timeout time.Duration) (models.PublicFeedBootstrap, error) {
+	client, err := api.NewClientWithTimeout(fileSvc, cfg, timeout)
+	if err != nil {
+		return models.PublicFeedBootstrap{}, fmt.Errorf("public mirror bootstrap: create gateway client: %w", err)
+	}
+	return fetchGatewayPublicMirrorBootstrapWithClient(ctx, client)
+}
+
+func fetchGatewayPublicMirrorBootstrapWithClient(ctx context.Context, client gatewayRequestClient) (models.PublicFeedBootstrap, error) {
+	body, err := client.DoRequestContext(ctx, http.MethodGet, constants.APIPaths.PublicFeedBootstrap, nil)
+	if err != nil {
+		return models.PublicFeedBootstrap{}, fmt.Errorf("public mirror bootstrap: %w", err)
+	}
+	var bootstrap models.PublicFeedBootstrap
+	if err := json.Unmarshal(body, &bootstrap); err != nil {
+		return models.PublicFeedBootstrap{}, fmt.Errorf("%w: %w", constants.ErrInvalidJSONResponse, err)
+	}
+	return bootstrap, nil
 }
 
 func FetchPublicMirrorBootstrapWithOrigin(ctx context.Context, origin string) (models.PublicFeedBootstrap, error) {
@@ -658,7 +701,16 @@ func GatewayPublisherStatusWithOrigin(ctx context.Context, fileSvc fs.RuntimeFil
 	if err != nil {
 		return models.PublicPublisherStatus{}, err
 	}
-	bootstrap, err := FetchPublicMirrorBootstrapWithOrigin(ctx, resolvedOrigin)
+	var bootstrap models.PublicFeedBootstrap
+	displayOrigin := resolvedOrigin
+	if resolvedOrigin != "" {
+		bootstrap, err = FetchPublicMirrorBootstrapWithOrigin(ctx, resolvedOrigin)
+	} else {
+		if cfg != nil {
+			displayOrigin = cfg.OperatorPublicURL()
+		}
+		bootstrap, err = FetchGatewayPublicMirrorBootstrap(ctx, fileSvc, cfg, time.Minute)
+	}
 	if err != nil {
 		return models.PublicPublisherStatus{}, err
 	}
@@ -668,7 +720,7 @@ func GatewayPublisherStatusWithOrigin(ctx context.Context, fileSvc fs.RuntimeFil
 	}
 	status := models.PublicPublisherStatus{
 		Enabled:           true,
-		MirrorOrigin:      resolvedOrigin,
+		MirrorOrigin:      displayOrigin,
 		SourceID:          bootstrap.Snapshot.SourceID,
 		HighWaterSequence: highWater,
 		FeedChainHash:     bootstrap.Snapshot.FeedChainHash,
@@ -686,7 +738,12 @@ func PublicMirrorFeedDrift(ctx context.Context, fileSvc fs.RuntimeFileService, c
 	if err != nil {
 		return nil, err
 	}
-	bootstrap, err := fetchPublicMirrorBootstrapWithClientAndOrigin(ctx, newMirrorHTTPClient(time.Minute), resolvedOrigin)
+	var bootstrap models.PublicFeedBootstrap
+	if resolvedOrigin != "" {
+		bootstrap, err = fetchPublicMirrorBootstrapWithClientAndOrigin(ctx, newMirrorHTTPClient(time.Minute), resolvedOrigin)
+	} else {
+		bootstrap, err = FetchGatewayPublicMirrorBootstrap(ctx, fileSvc, cfg, time.Minute)
+	}
 	if err != nil {
 		return nil, err
 	}

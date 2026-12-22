@@ -1,51 +1,47 @@
-# Commercial License and Services Terms
+# Commercial Support and Services Terms
 
 Effective October 15, 2026.
 
-These terms apply when you buy a ztd license plan or a services engagement from Lateralus Labs, LLC ("we", "us")
+These terms apply when you buy a ztd support plan or a services engagement from Lateralus Labs, LLC ("we", "us")
 on zerotrustdata.io. "You" means the person or organization that completes checkout. Accepting these terms at
 checkout makes them a binding agreement between you and us.
 
-## What ztd's license already allows
+## Open-source license
 
-ztd is published under the [Business Source License 1.1](https://github.com/zerotrustdata/ztd/blob/main/LICENSE).
-Anyone may copy, modify, build, and run ztd for **non-production** use at no cost. Production use requires a
-commercial license, which is what the plans below sell. Each version converts to the Apache License 2.0 on its
-Change Date, as stated in the license.
+ztd is published under the [Apache License, Version 2.0](https://github.com/zerotrustdata/ztd/blob/main/LICENSE).
+Anyone may use, copy, modify, build, redistribute, and run ztd for any purpose—including production and commercial
+deployments—at no cost under the Apache License 2.0.
 
-## License plans
+Paid plans below cover commercial support, deployment assistance, and engineering services. They are not required to
+use or redistribute ztd in production.
 
-A paid plan grants you a non-exclusive, non-transferable right to use ztd in production within the plan's limits,
-for as long as the plan is paid and active.
+## Support plans
 
-| Plan | Production limit | Billing |
+A paid support plan grants you access to engineering support and advisory coverage within the plan's scope, for as
+long as the plan is paid and active.
+
+| Plan | Support scope | Billing |
 | --- | --- | --- |
 | Compliance CLI Pack | Up to 10 enrolled Operators | Monthly |
 | 50-Host Fleet Pack | Up to 50 enrolled Operators and Gateways combined | Yearly |
 | 250-Host Sovereign Pack | Up to 250 enrolled Operators; unlimited Gateways | Yearly |
 | Principal Architect Retainer | Includes the 50-Host Fleet Pack while the retainer is active | Monthly |
 
-"Enrolled" means an Operator or Gateway identity that is enrolled and running in a production environment at the
-same time as others. Non-production environments do not count.
+"Enrolled" means an Operator or Gateway identity that is enrolled and running in a supported production environment
+at the same time as others. Non-production environments do not count toward support scope.
 
-**Counting is on the honor system.** ztd has no license keys and no enforcement in the software. You agree to stay
-within your plan's limit and to move to a larger plan before you exceed it. Once a year, we may ask you to confirm
-your enrolled count in writing.
+**Counting is on the honor system.** ztd has no license keys and no enforcement in the software.
 
-You may not resell, sublicense, or redistribute ztd, or offer it to third parties as part of a product or managed
-service. That use requires the OEM license.
+## OEM support
 
-## OEM license
-
-The OEM license is governed by the [ztd Commercial OEM License Agreement](/terms/oem/), which we sign with you after
-checkout. Until it is signed, these terms apply, and the OEM rights described on the website start on the date of
-signature.
+The OEM support tier is governed by the [ztd Commercial OEM Support Agreement](/terms/oem/), which we sign with you
+after checkout. Until it is signed, these terms apply, and the OEM support terms start on the date of signature.
 
 ## Delivery
 
-Within one business day of payment, we email you a **License Certificate**. It records your organization, plan,
-production limit, and term. It is a record of your license. It is not an audit opinion, a security
-certification, or an attestation about your own systems.
+Within one business day of payment, we email you a **Support Confirmation**. It records your organization, plan,
+support scope, and term. It is not an audit opinion, a security certification, or an attestation about your own
+systems.
 
 Stripe emails your receipt and invoice when you pay. Billing questions, purchase orders, and invoice requests go to
 [danny@zerotrustdata.io](mailto:danny@zerotrustdata.io).
@@ -54,9 +50,9 @@ Stripe emails your receipt and invoice when you pay. Billing questions, purchase
 
 Plans renew automatically at the end of each monthly or yearly period until you cancel. You can cancel at any
 time from the billing link in your Stripe receipt or by emailing us. Cancellation takes effect at the end of the
-current paid period. Your production rights end then, and we do not issue refunds for partial periods.
+current paid period. Your support coverage ends then, and we do not issue refunds for partial periods.
 
-**Refunds:** If you ask within 14 days of your first payment for a license plan, we refund that payment in full.
+**Refunds:** If you ask within 14 days of your first payment for a support plan, we refund that payment in full.
 
 ## Support
 

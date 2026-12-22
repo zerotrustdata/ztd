@@ -1,16 +1,12 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
-// bslheaders verifies that first-party source files carry the BSL 1.1
+// licenseheaders verifies that first-party source files carry the Apache 2.0
 // license header. Generated protobuf output, vendored code, build output, and
 // minified bundles are skipped.
 //
-//	go run ./internal/tools/bslheaders
-//	go run ./internal/tools/bslheaders -root /path/to/repo
+//	go run ./internal/tools/licenseheaders
+//	go run ./internal/tools/licenseheaders -root /path/to/repo
 package main
 
 import (
@@ -78,7 +74,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("bslheaders", flag.ContinueOnError)
+	flags := flag.NewFlagSet("licenseheaders", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	root := flags.String("root", "", "repository root to scan (default: nearest go.mod above the working directory)")
 	if err := flags.Parse(args); err != nil {
@@ -88,34 +84,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if scanRoot == "" {
 		found, err := findRepoRoot()
 		if err != nil {
-			fmt.Fprintf(stderr, "bslheaders: %v\n", err)
+			fmt.Fprintf(stderr, "licenseheaders: %v\n", err)
 			return 1
 		}
 		scanRoot = found
 	}
 	abs, err := filepath.Abs(scanRoot)
 	if err != nil {
-		fmt.Fprintf(stderr, "bslheaders: resolve root: %v\n", err)
+		fmt.Fprintf(stderr, "licenseheaders: resolve root: %v\n", err)
 		return 1
 	}
 	missing, err := findMissing(abs)
 	if err != nil {
-		fmt.Fprintf(stderr, "bslheaders: %v\n", err)
+		fmt.Fprintf(stderr, "licenseheaders: %v\n", err)
 		return 1
 	}
 	if len(missing) > 0 {
-		fmt.Fprintln(stderr, "ERROR: first-party source files missing BSL 1.1 headers:")
+		fmt.Fprintln(stderr, "ERROR: first-party source files missing Apache 2.0 headers:")
 		for _, rel := range missing {
 			fmt.Fprintf(stderr, "  %s\n", rel)
 		}
 		return 1
 	}
-	fmt.Fprintln(stdout, "BSL header check OK")
+	fmt.Fprintln(stdout, "License header check OK")
 	return 0
 }
 
 // findMissing returns slash-separated paths, relative to root and sorted, of
-// checked source files that lack a BSL header.
+// checked source files that lack an Apache 2.0 license header.
 func findMissing(root string) ([]string, error) {
 	var missing []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -143,7 +139,7 @@ func findMissing(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if isGenerated(head) || hasBSLHeader(head) {
+		if isGenerated(head) || hasLicenseHeader(head) {
 			return nil
 		}
 		missing = append(missing, rel)
@@ -205,9 +201,9 @@ func isGenerated(head []string) bool {
 	return false
 }
 
-func hasBSLHeader(head []string) bool {
+func hasLicenseHeader(head []string) bool {
 	text := strings.Join(head[:min(len(head), headerHeadLines)], "\n")
-	return strings.Contains(text, "Business Source License") || strings.Contains(text, "BSL 1.1")
+	return strings.Contains(text, "SPDX-License-Identifier: Apache-2.0") || strings.Contains(text, "Apache License, Version 2.0")
 }
 
 func findRepoRoot() (string, error) {

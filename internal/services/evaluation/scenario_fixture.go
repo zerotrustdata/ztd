@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -29,10 +25,10 @@ const (
 	// DefaultSuiteID and DefaultSuiteVersion identify the built-in suite every
 	// campaign freezes unless it names another one.
 	DefaultSuiteID             = "default-suite"
-	DefaultSuiteVersion        = "1.43.0"
-	SmokeSuiteVersion          = "1.38.0"
-	InvestigationsSuiteVersion = "1.38.0"
-	QuickstartSuiteVersion     = "1.8.0"
+	DefaultSuiteVersion        = "1.44.0"
+	SmokeSuiteVersion          = "1.39.0"
+	InvestigationsSuiteVersion = "1.39.0"
+	QuickstartSuiteVersion     = "1.9.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
 	// it was renamed. Campaigns frozen under it (north-star-25@1.0.0) exist on

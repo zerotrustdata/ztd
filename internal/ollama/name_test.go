@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package ollama
 
@@ -173,6 +169,14 @@ func TestName_ManifestFilepath_JoinsPartsHostFirst(t *testing.T) {
 	got := ParseName("myorg/llama3:q4").ManifestFilepath()
 
 	assert.Equal(t, filepath.Join("registry.ollama.ai", "myorg", "llama3", "q4"), got)
+}
+
+func TestName_ManifestV2Filepath_MapsDefaultHostToOllamaCom(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, filepath.Join("ollama.com", "library", "ztd-e4b-grpo-v2", "latest"), ParseName("ztd-e4b-grpo-v2:latest").ManifestV2Filepath())
+	assert.Equal(t, filepath.Join("ollama.com", "myorg", "llama3", "q4"), ParseName("myorg/llama3:q4").ManifestV2Filepath())
+	assert.Equal(t, filepath.Join("hf.co", "LiquidAI", "LFM3-1.7B-GGUF", "Q4_K_M"), ParseName("hf.co/LiquidAI/LFM3-1.7B-GGUF:Q4_K_M").ManifestV2Filepath())
 }
 
 func TestIsValidPart_AppliesPerKindCharacterRules(t *testing.T) {

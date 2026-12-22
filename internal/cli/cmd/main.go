@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package cmd
 
@@ -23,6 +19,7 @@ import (
 	autochthoncmd "github.com/zerotrustdata/ztd/internal/cli/cmd/autochthon"
 	compliancecmd "github.com/zerotrustdata/ztd/internal/cli/cmd/compliance"
 	consensuscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/consensus"
+	enginecmd "github.com/zerotrustdata/ztd/internal/cli/cmd/engine"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/eval"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gw"
 	harnesscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/harness"
@@ -152,6 +149,7 @@ ztd tui`,
 		shared.DeclareNoCLIRenewal(compliancecmd.Cmd()),
 		eval.Cmd(),
 		harnesscmd.Cmd(),
+		shared.DeclareNoCLIRenewal(enginecmd.Cmd()),
 	)
 	wrapCLIRenewal(rootCmd)
 	wrapSSHAgentUnlock(rootCmd)

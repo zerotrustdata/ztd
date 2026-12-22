@@ -1,8 +1,8 @@
 # ztd (Zero Trust Data)
 
-[![License](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.16.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.17.0-green.svg)](CHANGELOG.md)
 
 ## Verify, then execute.
 
@@ -393,8 +393,6 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 ## License
 
-ztd is licensed under the **Business Source License 1.1** ([LICENSE](LICENSE)), by Lateralus Labs, LLC.
-
-You may copy, modify, test, and run ztd for development, evaluation, and non-production use. Production deployments require a commercial license from Lateralus Labs, LLC (see [Commercial Terms](https://zerotrustdata.io/terms/)). Each release automatically converts to **Apache License 2.0** four years after its release date (and no later than 2030-08-18).
+ztd is licensed under the **Apache License, Version 2.0** ([LICENSE](LICENSE)), by Lateralus Labs, LLC.
 
 Third-party licenses and notices are maintained in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

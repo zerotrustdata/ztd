@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 
 # Preflight for `make ci`: reports every missing or mismatched tool in one pass
 # instead of letting the pipeline die on the first one. Run via `make dev-check`;

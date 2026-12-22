@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gwremote
 
@@ -12,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/zerotrustdata/ztd/internal/cli/api"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
@@ -25,10 +22,11 @@ import (
 )
 
 type remoteModelProvenanceClient struct {
-	client authcmd.APIClient
-	stream func() *sse.Client
-	mu     sync.Mutex
-	cache  map[string]*evalv1.ModelProvenanceAttestationWindow
+	client     authcmd.APIClient
+	stream     func() *sse.Client
+	retryDelay time.Duration
+	mu         sync.Mutex
+	cache      map[string]*evalv1.ModelProvenanceAttestationWindow
 }
 
 // WatchRecorded reports every attestation-recorded event on the CLI session's
@@ -52,7 +50,7 @@ func (c *remoteModelProvenanceClient) Load(ctx context.Context, providerAttemptI
 	}
 	c.mu.Unlock()
 
-	body, err := c.client.Get(constants.APIPaths.InferenceModelProvenanceAttestations + providerAttemptID)
+	body, err := getEvidenceWindowWithRetry(ctx, c.client, constants.APIPaths.InferenceModelProvenanceAttestations+providerAttemptID, c.retryDelay)
 	if err != nil {
 		return nil, fmt.Errorf("model provenance: gateway read: %w", err)
 	}
@@ -78,7 +76,7 @@ func (c *remoteModelProvenanceClient) Load(ctx context.Context, providerAttemptI
 // attestation windows. Callers decide whether the Gateway is reachable first; see
 // NewCampaignWitnessCapture.
 func newModelProvenanceRemote(fileSvc fs.RuntimeFileService, cfg *config.Config) (evaluation.ModelProvenanceRemote, error) {
-	client, err := api.NewClient(fileSvc, cfg)
+	client, err := api.NewClientWithTimeout(fileSvc, cfg, witnessEvidenceReadTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("model provenance: create gateway client: %w", err)
 	}

@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package operatorcmd
 
@@ -83,6 +79,7 @@ func TestOperatorStartCmdFlags(t *testing.T) {
 		// unset so config resolves PATH and the default port only when managed.
 		for name, def := range map[string]string{
 			"inference-llamacpp-managed":    "false",
+			"inference-engine":              "false",
 			"inference-llamacpp-server-bin": "",
 			"inference-llamacpp-port":       "0",
 			"inference-llamacpp-ctx-size":   "0",

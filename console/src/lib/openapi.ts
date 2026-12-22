@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Reads the Gateway's swag-generated OpenAPI 2.0 document (GET /swagger/doc.json)
 // into a flat, searchable shape for the API view. Only the subset swag emits is

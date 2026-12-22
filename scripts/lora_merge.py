@@ -19,11 +19,7 @@
 # explicit = true
 # ///
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """Build one quantized GGUF of a ztd training job from a Hugging Face checkpoint.
 
 `ztd eval jobs` runs this for a --base-weights job, once for the m0 baseline (no

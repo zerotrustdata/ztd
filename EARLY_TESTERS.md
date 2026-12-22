@@ -34,6 +34,6 @@ Report the following categories:
 
 ## License
 
-ztd is licensed under the Business Source License 1.1 (BUSL-1.1). The license restricts production use and use as a competing commercial service. Each version converts to Apache-2.0 on 2030-08-18.
+ztd is licensed under the Apache License, Version 2.0 (Apache-2.0).
 
-By contributing, you grant Lateralus Labs, LLC a license to use your work under those terms. See [CONTRIBUTING](.github/CONTRIBUTING.md).
+Contributions are submitted under the Apache License, Version 2.0. See [CONTRIBUTING](.github/CONTRIBUTING.md).

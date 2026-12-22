@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package operatorcapability
 
@@ -16,9 +12,13 @@ import (
 
 // InferenceProvider returns the provider class and approved endpoint an
 // Inference Operator reported in its runtime config. An Operator serves exactly
-// one provider: a reported llama.cpp endpoint selects llama.cpp, otherwise the
-// provider is Ollama. The endpoint is blank when none was reported.
+// one provider: the built-in in-process engine or a reported llama.cpp endpoint
+// selects llama.cpp, otherwise the provider is Ollama. The endpoint is blank
+// when none was reported (including for the in-process engine).
 func InferenceProvider(cfg *operatorv1.OperatorRuntimeConfig) (provider, endpoint string) {
+	if cfg.GetInferenceEngine() {
+		return constants.InferenceProviderLlamaCpp, ""
+	}
 	if llamaCpp := strings.TrimSpace(cfg.GetInferenceLlamacppEndpoint()); llamaCpp != "" {
 		return constants.InferenceProviderLlamaCpp, llamaCpp
 	}

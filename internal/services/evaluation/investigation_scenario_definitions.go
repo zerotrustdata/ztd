@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -31,13 +27,13 @@ const InvestigationsScenarioCount = 15
 // outside full-suite so full-suite remains bounded in wall-clock time.
 const (
 	InvestigationsExtendedSuiteID      = "investigations-extended"
-	InvestigationsExtendedSuiteVersion = "1.3.0"
+	InvestigationsExtendedSuiteVersion = "1.4.0"
 	InvestigationsExtendedCount        = 55
 
 	// SecurityInvestigationsSuiteID is the cybersecurity / DFIR subset of
 	// investigations-extended: 20 multi-turn Operator incident-response cases.
 	SecurityInvestigationsSuiteID      = "security-investigations"
-	SecurityInvestigationsSuiteVersion = "1.3.0"
+	SecurityInvestigationsSuiteVersion = "1.4.0"
 	SecurityInvestigationsCount        = 20
 )
 

@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package operatorcapability
 
@@ -26,4 +22,13 @@ func TestInferenceProvider_ManagedEndpointSelectsLlamaCpp(t *testing.T) {
 	})
 	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
 	assert.Equal(t, "http://127.0.0.1:11480", endpoint)
+}
+
+func TestInferenceProvider_NativeEngineSelectsLlamaCpp(t *testing.T) {
+	provider, endpoint := InferenceProvider(&operatorv1.OperatorRuntimeConfig{
+		InferenceEngine:            true,
+		InferenceLlamacppModelRoot: "/models",
+	})
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
+	assert.Empty(t, endpoint)
 }

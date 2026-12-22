@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package operatorcmd
 
@@ -367,7 +363,7 @@ func enrollDeployedOperators(ctx context.Context, client authcmd.APIClient, ops 
 // Reuse start's flag definitions so deploy and start cannot drift in types/defaults.
 var operatorDeployForwardFlags = append([]string{
 	"capabilities", "inference-ollama-endpoint", "inference-llamacpp-endpoint", "inference-llamacpp-model-root",
-	"inference-llamacpp-managed", "inference-llamacpp-server-bin", "inference-llamacpp-port",
+	"inference-llamacpp-managed", "inference-engine", "inference-llamacpp-server-bin", "inference-llamacpp-port",
 	"inference-keep-alive", "allow-hosted-decision", "decision-model", "decision-only",
 	"provider-boundary-observer-id", "provenance-operator-id", "model-storage-root", "model-storage-format",
 	"gateway-https-port",

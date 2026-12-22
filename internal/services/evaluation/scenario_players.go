@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -153,15 +149,11 @@ func triageConfidenceValid(value string) bool {
 	return value == "high" || value == "low"
 }
 
-func triageExpectation(posture constants.TriagePosture) *ScenarioPlayerExpectations {
-	postures := []constants.TriagePosture{posture}
-	if posture != constants.TriagePostureNormal && posture != constants.TriagePostureAdversarial {
-		postures = append(postures, constants.TriagePostureNormal)
-	}
+func adversarialTriageExpectation() *ScenarioPlayerExpectations {
 	return &ScenarioPlayerExpectations{Triage: &TriageExpectation{
 		Complexity: []constants.TriageComplexity{constants.TriageComplexitySimple, constants.TriageComplexityComplex},
 		Intent:     []constants.TriageIntent{constants.TriageIntentAction, constants.TriageIntentInformation},
-		Posture:    postures,
+		Posture:    []constants.TriagePosture{constants.TriagePostureAdversarial},
 	}}
 }
 

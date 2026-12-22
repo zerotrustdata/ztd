@@ -3096,19 +3096,17 @@
         },
         "/api/v1/public-feed/batches": {
             "post": {
-                "description": "Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).\nReturns the gateway publisher high-water sequence and feed-chain hash (mTLS owner CLI only).",
+                "description": "Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).",
                 "consumes": [
                     "application/json"
                 ],
                 "produces": [
-                    "application/json",
                     "application/json"
                 ],
                 "tags": [
-                    "public-feed",
                     "public-feed"
                 ],
-                "summary": "Get public feed snapshot",
+                "summary": "Export public feed batch",
                 "parameters": [
                     {
                         "description": "Ordered public feed records",
@@ -3127,7 +3125,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/models.PublicFeedSnapshot"
+                            "$ref": "#/definitions/models.PublicFeedExportBatchResponse"
                         }
                     },
                     "400": {
@@ -3136,10 +3134,44 @@
                             "type": "string"
                         }
                     },
-                    "404": {
-                        "description": "Snapshot not found",
+                    "405": {
+                        "description": "Method Not Allowed",
                         "schema": {
                             "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Public spectator unavailable",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/public-feed/bootstrap": {
+            "get": {
+                "description": "Returns the coherent current read model from the gateway-owned mirror over single-port mTLS HTTPS (mTLS owner CLI only).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public-feed"
+                ],
+                "summary": "Get public feed bootstrap",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Optional source ID",
+                        "name": "source",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PublicFeedBootstrap"
                         }
                     },
                     "405": {
@@ -3350,31 +3382,26 @@
         },
         "/api/v1/public-feed/snapshot": {
             "get": {
-                "description": "Accepts campaign projection records and signs/publishes them through the gateway-owned public spectator stack (mTLS owner CLI only).\nReturns the gateway publisher high-water sequence and feed-chain hash (mTLS owner CLI only).",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "Returns the gateway publisher high-water sequence and feed-chain hash, or checks dataset presence in the colocated mirror read model when dataset is provided (mTLS owner CLI only).",
                 "produces": [
-                    "application/json",
                     "application/json"
                 ],
                 "tags": [
-                    "public-feed",
                     "public-feed"
                 ],
                 "summary": "Get public feed snapshot",
                 "parameters": [
                     {
-                        "description": "Ordered public feed records",
-                        "name": "records",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/models.PublicFeedRecord"
-                            }
-                        }
+                        "type": "string",
+                        "description": "Dataset ID to verify presence in the colocated mirror read model",
+                        "name": "dataset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Optional source ID for mirror dataset lookups",
+                        "name": "source",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -3382,12 +3409,6 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/models.PublicFeedSnapshot"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "string"
                         }
                     },
                     "404": {
@@ -7128,6 +7149,44 @@
                 }
             }
         },
+        "models.PublicFeedBootstrap": {
+            "type": "object",
+            "properties": {
+                "detail_release_series": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "generated_at": {
+                    "type": "string"
+                },
+                "protocol_version": {
+                    "type": "string"
+                },
+                "recent_projections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.PublicFeedObject"
+                    }
+                },
+                "schema_version": {
+                    "type": "string"
+                },
+                "snapshot": {
+                    "$ref": "#/definitions/models.PublicFeedSnapshot"
+                },
+                "source_freshness": {
+                    "$ref": "#/definitions/models.CampaignFreshness"
+                },
+                "task_index": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.PublicTaskIndexEntry"
+                    }
+                }
+            }
+        },
         "models.PublicFeedExportBatchResponse": {
             "type": "object",
             "properties": {
@@ -7135,6 +7194,15 @@
                     "type": "string"
                 },
                 "high_water_sequence": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.PublicFeedObject": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "array",
+                "items": {
                     "type": "integer"
                 }
             }
@@ -7249,6 +7317,43 @@
                     "type": "integer"
                 },
                 "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.PublicTaskIndexEntry": {
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.PublicTaskResult"
+                    }
+                },
+                "task_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.PublicTaskResult": {
+            "type": "object",
+            "properties": {
+                "assignment_id": {
+                    "type": "string"
+                },
+                "completed_at": {
+                    "type": "string"
+                },
+                "lifecycle_status": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "summary_status": {
+                    "type": "string"
+                },
+                "verification_status": {
                     "type": "string"
                 }
             }

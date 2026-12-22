@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package constants
 
@@ -26,10 +22,11 @@ var (
 	ErrOperatorActuatorKeyInUse                  = errors.New("operator actuator key is already assigned to another runtime")
 	ErrProvenanceModelStorageRootRequired        = errors.New("provenance capability requires --model-storage-root")
 	ErrProvenanceModelStorageFormatInvalid       = errors.New("provenance capability: --model-storage-format must be ollama or llamacpp")
-	ErrInferenceProviderConflict                 = errors.New("inference capability: select one provider: --inference-ollama-endpoint, --inference-llamacpp-endpoint, or --inference-llamacpp-managed")
-	ErrInferenceLlamaCppModelRootRequired        = errors.New("inference capability: --inference-llamacpp-endpoint and --inference-llamacpp-managed require --inference-llamacpp-model-root")
+	ErrInferenceProviderConflict                 = errors.New("inference capability: select one provider: --inference-ollama-endpoint, --inference-llamacpp-endpoint, --inference-llamacpp-managed, or --inference-engine")
+	ErrInferenceLlamaCppModelRootRequired        = errors.New("inference capability: --inference-llamacpp-endpoint, --inference-llamacpp-managed, and --inference-engine require --inference-llamacpp-model-root")
 	ErrInferenceLlamaCppManagedRequiresInference = errors.New("--inference-llamacpp-managed requires the inference capability")
-	ErrInferenceLlamaCppManagedFlagRequired      = errors.New("--inference-llamacpp-server-bin, --inference-llamacpp-port, and the --inference-llamacpp-ctx-size, -gpu-layers, -parallel, and -device tuning flags require --inference-llamacpp-managed")
+	ErrInferenceEngineRequiresInference          = errors.New("--inference-engine requires the inference capability")
+	ErrInferenceLlamaCppManagedFlagRequired      = errors.New("--inference-llamacpp-server-bin, --inference-llamacpp-port, and the --inference-llamacpp-ctx-size, -gpu-layers, -parallel, and -device tuning flags require --inference-llamacpp-managed (tuning flags are also accepted with --inference-engine)")
 	ErrInferenceLlamaCppTuningInvalid            = errors.New("inference capability: llama.cpp tuning: --inference-llamacpp-ctx-size, --inference-llamacpp-parallel, and --inference-llamacpp-models-max must be non-negative, --inference-llamacpp-gpu-layers must be auto, all, or a non-negative count, and --inference-llamacpp-device must be a comma-separated list of device names")
 	ErrInferenceLlamaCppServerBinNotFound        = errors.New("inference capability: llama-server executable not found; install llama.cpp or set --inference-llamacpp-server-bin")
 	ErrInferenceLlamaCppPortInvalid              = errors.New("inference capability: --inference-llamacpp-port must be 1-65535 and must not collide with a Gateway or auxiliary port")
@@ -1797,4 +1794,16 @@ var (
 	ErrOperatorWorkspacePathEscaped      = errors.New("path escapes operator workspace boundary")
 	ErrAndroidKeyringRequired            = errors.New("android runtime requires an injected host keyring backed by Android Keystore")
 	ErrMobileDeviceIDRequired            = errors.New("mobile operator requires a non-empty stable device identifier")
+
+	// In-process inference engine (internal/services/engine) errors.
+	ErrEnginePolicyInvalid     = errors.New("inference engine: invalid engine tool policy")
+	ErrEngineToolCallDenied    = errors.New("inference engine: tool call denied by policy")
+	ErrEngineLedgerBroken      = errors.New("inference engine: decision log hash chain does not verify")
+	ErrEngineSigningKey        = errors.New("inference engine: invalid decision signing key")
+	ErrEngineSignatureInvalid  = errors.New("inference engine: decision signature does not verify")
+	ErrEngineListenAddress     = errors.New("inference engine: invalid or disallowed listen address")
+	ErrEngineRequestInvalid    = errors.New("inference engine: invalid chat completion request")
+	ErrEngineBackendFailed     = errors.New("inference engine: backend execution failed")
+	ErrEngineModelClosed       = errors.New("inference engine: model is closed")
+	ErrInferenceEngineNotBuilt = errors.New("inference engine: llama.cpp not linked into this binary")
 )

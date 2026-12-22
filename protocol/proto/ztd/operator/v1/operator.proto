@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 syntax = "proto3";
 
@@ -474,6 +470,10 @@ message OperatorRuntimeConfig {
   // Execution boundary profile for data-capable Operators. Unspecified defaults
   // to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
   OperatorExecutionProfile execution_profile = 30;
+  // The Operator runs ztd's built-in in-process llama.cpp inference engine
+  // (--inference-engine) over inference_llamacpp_model_root, with no external
+  // llama-server process or loopback port.
+  bool inference_engine = 31;
 }
 
 // LlamaCppTuning is the typed llama-server tuning a managed router passes to

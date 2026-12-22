@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 //
 // Zero-dependency Node 22 headless Chromium CDP WebAuthn virtual-authenticator
 // recorder for live ztd browser UI demos.

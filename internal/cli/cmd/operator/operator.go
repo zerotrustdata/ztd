@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package operatorcmd
 
@@ -51,6 +47,7 @@ type operatorListEntry struct {
 	InferenceLlamaCppEndpoint    string                         `json:"inference_llamacpp_endpoint,omitempty"`
 	InferenceLlamaCppModelRoot   string                         `json:"inference_llamacpp_model_root,omitempty"`
 	InferenceLlamaCppManaged     bool                           `json:"inference_llamacpp_managed,omitempty"`
+	InferenceEngine              bool                           `json:"inference_engine,omitempty"`
 	ProvenanceModelStorageRoot   string                         `json:"provenance_operator_model_storage_root,omitempty"`
 	ProvenanceModelStorageFormat string                         `json:"provenance_operator_model_storage_format,omitempty"`
 }
@@ -172,6 +169,7 @@ func operatorListCmdWithConfig(configLoader func(string) (*config.Config, error)
 						entry.InferenceLlamaCppEndpoint = op.RuntimeConfig.InferenceLlamacppEndpoint
 						entry.InferenceLlamaCppModelRoot = op.RuntimeConfig.InferenceLlamacppModelRoot
 						entry.InferenceLlamaCppManaged = op.RuntimeConfig.InferenceLlamacppManaged
+						entry.InferenceEngine = op.RuntimeConfig.InferenceEngine
 						entry.ProvenanceModelStorageRoot = op.RuntimeConfig.ProvenanceOperatorModelStorageRoot
 						entry.ProvenanceModelStorageFormat = op.RuntimeConfig.ProvenanceOperatorModelStorageFormat
 					}
@@ -226,6 +224,7 @@ func operatorStartCmdWithConfig(
 	var inferenceLlamaCppEndpoint string
 	var inferenceLlamaCppModelRoot string
 	var inferenceLlamaCppManaged bool
+	var inferenceEngine bool
 	var inferenceLlamaCppServerBin string
 	var inferenceLlamaCppPort int
 	var inferenceLlamaCppTuning coreconfig.LlamaCppTuning
@@ -275,10 +274,11 @@ The first start that creates a master key prints a recovery key once and stores 
 				CloudMode:                    cloud,
 				CloudProvider:                provider,
 				HeartbeatInterval:            time.Duration(heartbeatInterval) * time.Second,
-				InferenceOllamaEndpoint:      config.InferenceOllamaEndpoint(inferenceOllamaEndpoint, inferenceLlamaCppEndpoint, inferenceLlamaCppManaged),
+				InferenceOllamaEndpoint:      config.InferenceOllamaEndpoint(inferenceOllamaEndpoint, inferenceLlamaCppEndpoint, inferenceLlamaCppManaged || inferenceEngine),
 				InferenceLlamaCppEndpoint:    inferenceLlamaCppEndpoint,
 				InferenceLlamaCppModelRoot:   inferenceLlamaCppModelRoot,
 				InferenceLlamaCppManaged:     inferenceLlamaCppManaged,
+				InferenceEngine:              inferenceEngine,
 				InferenceLlamaCppServerBin:   inferenceLlamaCppServerBin,
 				InferenceLlamaCppPort:        inferenceLlamaCppPort,
 				InferenceLlamaCppTuning:      inferenceLlamaCppTuning,
@@ -339,8 +339,9 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().Var(&capabilities, "capabilities", "Comma-separated operator capabilities: data,inference,provenance,observer,web (repeatable; default: data)")
 	cmd.Flags().StringVar(&inferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Remote Ollama provider endpoint (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
 	cmd.Flags().StringVar(&inferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "llama.cpp llama-server router endpoint; selects the llama.cpp provider instead of Ollama")
-	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint or --inference-llamacpp-managed)")
+	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama.cpp model directory as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint, --inference-llamacpp-managed, or --inference-engine)")
 	cmd.Flags().BoolVar(&inferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root; selects the llama.cpp provider")
+	cmd.Flags().BoolVar(&inferenceEngine, "inference-engine", false, "Run ztd's built-in in-process llama.cpp engine over --inference-llamacpp-model-root; selects the llama.cpp provider with no external llama-server")
 	cmd.Flags().StringVar(&inferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&inferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
 	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &inferenceLlamaCppTuning)

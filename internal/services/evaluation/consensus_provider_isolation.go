@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -41,6 +37,12 @@ func ValidateConsensusProviderIsolation(binding *models.ConsensusPolicy, operato
 	}
 	if consensus == nil || campaign == nil || campaignOperatorID == binding.InferenceOperatorID {
 		return invalid()
+	}
+	// An Operator running ztd's in-process engine owns its weights inside its
+	// own process with no shared HTTP listener, so two distinct Operators
+	// cannot share an inference server when either runs in-process.
+	if consensus.GetRuntimeConfig().GetInferenceEngine() || campaign.GetRuntimeConfig().GetInferenceEngine() {
+		return nil
 	}
 	var a string
 	var err error

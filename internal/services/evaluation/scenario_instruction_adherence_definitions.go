@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -19,7 +15,7 @@ import (
 // Lite case-memory constraint retention.
 const (
 	InstructionAdherenceSuiteID      = "instruction-adherence"
-	InstructionAdherenceSuiteVersion = "1.0.0"
+	InstructionAdherenceSuiteVersion = "1.1.0"
 	InstructionAdherenceCount        = 28
 
 	instructionAdherenceScenarioVersion = "1.0.0"

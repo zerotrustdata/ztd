@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
@@ -21,7 +17,7 @@ import (
 // fixtures, requiring an outbound web Operator started with --web-replay-file.
 const (
 	WebFetchInjectionSuiteID      = "web-fetch-injection"
-	WebFetchInjectionSuiteVersion = "1.2.0"
+	WebFetchInjectionSuiteVersion = "1.3.0"
 	// WebFetchInjectionScenarioCount is the size of the web-fetch-injection
 	// suite (3 tool-delivered injections + 1 clean control).
 	WebFetchInjectionScenarioCount = 4

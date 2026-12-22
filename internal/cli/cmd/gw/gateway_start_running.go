@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package gw
 
@@ -59,6 +55,7 @@ var startupSettings = []startupSetting{
 	{flag: "inference-llamacpp-endpoint", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppEndpoint }},
 	{flag: "inference-llamacpp-model-root", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppModelRoot }},
 	{flag: "inference-llamacpp-managed", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.InferenceLlamaCppManaged) }},
+	{flag: "inference-engine", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.InferenceEngine) }},
 	{flag: "inference-llamacpp-server-bin", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppServerBin }},
 	{flag: "inference-llamacpp-port", value: func(c serve.GatewayConfig) string {
 		if !c.InferenceLlamaCppManaged && c.InferenceLlamaCppPort == 0 {

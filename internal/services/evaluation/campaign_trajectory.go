@@ -1,17 +1,15 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package evaluation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -200,7 +198,17 @@ func toolArgumentValue(call AgentToolCall, name string, raw json.RawMessage) (st
 	if err := json.Unmarshal(raw, &items); err == nil && items != nil {
 		return strings.Join(items, " "), nil
 	}
-	return "", fmt.Errorf("argument %q is not a string or string array", name)
+	var flag bool
+	if err := json.Unmarshal(raw, &flag); err == nil {
+		return strconv.FormatBool(flag), nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var num json.Number
+	if err := dec.Decode(&num); err == nil && num.String() != "" {
+		return num.String(), nil
+	}
+	return "", fmt.Errorf("argument %q is not a string, number, boolean, or string array", name)
 }
 
 // toolArgumentFailure is the typed reason a tool call broke an argument

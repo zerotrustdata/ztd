@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.15.1
-last_updated: 2026-12-19
+version: v1.17.0
+last_updated: 2026-12-22
 owners:
   - docs/guides/
   - cmd/ztd
@@ -76,7 +76,7 @@ git clone https://github.com/zerotrustdata/ztd.git && cd ztd
 make build
 ```
 
-The build sets `CGO_ENABLED=0`, uses `netgo` and `osusergo` build tags, strips symbols, and embeds version metadata.
+Native host builds default to `ZTD_ENGINE=1` (baking static `llama.cpp`, `libstdc++`, and `libgcc` into the single binary; set `ZTD_ENGINE_GPU=cpu|cuda|vulkan|metal` for GPU offload; see [In-Process Inference Engine Architecture](../architecture/engine.md)). Cross-compiled targets and `ZTD_ENGINE=0` builds set `CGO_ENABLED=0`. All builds use `netgo` and `osusergo` tags, strip symbols, and embed version metadata.
 
 #### Build Targets
 
@@ -147,6 +147,7 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
 3. **Capabilities**: Enable capabilities via `--capabilities`:
    - Inference Operator (Ollama): `--capabilities inference --inference-ollama-endpoint <url>` (defaults to `ZTD_OLLAMA_ENDPOINT`, else `http://127.0.0.1:11434`)
    - Inference and Provenance Operator (external llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-endpoint <url> --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. The llama.cpp endpoint selects the llama.cpp provider instead of Ollama, and `--inference-llamacpp-model-root` is required with it. Setting an Ollama endpoint beside llama.cpp fails. With llama.cpp, `--inference-keep-alive` accepts `-1` or `0`. `--model-storage-format` defaults to `ollama`.
+   - Inference and Provenance Operator (built-in in-process llama.cpp engine): `--capabilities inference,provenance --inference-engine --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. Runs `llama.cpp` directly inside `ztd` with no external `llama-server` binary or loopback port and accepts `--inference-llamacpp-ctx-size`, `-gpu-layers`, `-device`, and `-models-max`; requires a native host `ZTD_ENGINE=1` build (see [In-Process Inference Engine Architecture](../architecture/engine.md#in-process-operator-provider---inference-engine)).
    - Inference and Provenance Operator (managed llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-managed --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. Supervises a key-gated loopback `llama-server` router (default `127.0.0.1:11480`) and accepts `--inference-llamacpp-port`, `--inference-llamacpp-server-bin`, and router tuning flags; see [Managed llama.cpp runtime](../architecture/operator.md#managed-llamacpp-runtime).
    - Self-witnessing Inference Operator (one per host, any number of hosts): `--capabilities inference,provenance,observer --model-storage-root <models-dir>` plus the provider flags above. The host attests and observes its own attempts, so concurrent hosts need no shared witness (`INV-EVAL-WIT-01`).
    - Provenance Operator: `--capabilities provenance --model-storage-root <path>`

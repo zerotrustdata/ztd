@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package constants
 
@@ -101,6 +97,7 @@ var APIPaths = struct {
 	AuditStream              string `json:"audit_stream"`
 	// Public feed routes
 	PublicFeedBatches     string `json:"public_feed_batches"`
+	PublicFeedBootstrap   string `json:"public_feed_bootstrap"`
 	PublicFeedSnapshot    string `json:"public_feed_snapshot"`
 	PublicFeedProofs      string `json:"public_feed_proofs"`
 	PublicFeedProofsBatch string `json:"public_feed_proofs_batch"`
@@ -291,6 +288,7 @@ var APIPaths = struct {
 	AuditStream:              "/api/v1/audit/stream",
 	// Public feed routes
 	PublicFeedBatches:         "/api/v1/public-feed/batches",
+	PublicFeedBootstrap:       "/api/v1/public-feed/bootstrap",
 	PublicFeedSnapshot:        "/api/v1/public-feed/snapshot",
 	PublicFeedProofs:          "/api/v1/public-feed/proofs",
 	PublicFeedProofsBatch:     "/api/v1/public-feed/proofs/batch",
