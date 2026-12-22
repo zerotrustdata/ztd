@@ -262,31 +262,38 @@ func TestGovernedFormationChat_AssistantDeferralToSageEscalatesToPrimary(t *test
 	assert.True(t, resp.ZTDGovernance.EscalatedToPrimary)
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestGatewayInferenceDispatcher_RoundTripAndFailureDecode(t *testing.T) {
 	t.Parallel()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, constants.APIPaths.InferenceDispatch, r.URL.Path)
-		var req operatorv1.InferenceDispatchRequest
-		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(r.Body)
-		assert.NoError(t, (protojson.UnmarshalOptions{}).Unmarshal(buf.Bytes(), &req))
-		if req.GetModel() == "fail-model" {
-			raw, _ := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(&operatorv1.InferenceDispatchFailure{
-				Error: "model not found",
-				Code:  operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_NOT_FOUND,
-			})
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write(raw)
-			return
-		}
-		raw, _ := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(makeTextDispatchResponse(req.GetModel(), "ok", "tx-1"))
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(raw)
-	}))
-	t.Cleanup(srv.Close)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			assert.Equal(t, constants.APIPaths.InferenceDispatch, r.URL.Path)
+			var req operatorv1.InferenceDispatchRequest
+			buf := new(bytes.Buffer)
+			_, _ = buf.ReadFrom(r.Body)
+			assert.NoError(t, (protojson.UnmarshalOptions{}).Unmarshal(buf.Bytes(), &req))
+			rr := httptest.NewRecorder()
+			if req.GetModel() == "fail-model" {
+				raw, _ := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(&operatorv1.InferenceDispatchFailure{
+					Error: "model not found",
+					Code:  operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_NOT_FOUND,
+				})
+				rr.WriteHeader(http.StatusNotFound)
+				_, _ = rr.Write(raw)
+				return rr.Result(), nil
+			}
+			raw, _ := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(makeTextDispatchResponse(req.GetModel(), "ok", "tx-1"))
+			rr.WriteHeader(http.StatusOK)
+			_, _ = rr.Write(raw)
+			return rr.Result(), nil
+		}),
+	}
 
-	disp, err := NewGatewayInferenceDispatcher(srv.URL, srv.Client())
+	disp, err := NewGatewayInferenceDispatcher("http://gateway.test", client)
 	require.NoError(t, err)
 
 	resp, err := disp.DispatchInference(t.Context(), &operatorv1.InferenceDispatchRequest{

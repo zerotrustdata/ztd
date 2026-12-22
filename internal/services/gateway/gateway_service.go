@@ -448,7 +448,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 					return nil, fmt.Errorf("gateway: embedded managed llama-server: %w", err)
 				}
 			}
-			inferenceProvider, err = inference.NewProvider(cfg.Inference, llamaCppServer, embeddedOperatorLogger)
+			inferenceProvider, err = inference.NewProvider(cfg.Inference, llamaCppServer, b.fileSvc, embeddedOperatorLogger)
 			if err != nil {
 				return nil, fmt.Errorf("gateway: embedded inference provider: %w", err)
 			}

@@ -154,7 +154,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
 			}
 			baseVariant := matched[0]
-			if baseVariant.GetProviderClass() != constants.InferenceProviderLlamaCpp && baseVariant.GetProviderClass() != constants.InferenceProviderOllama {
+			if !constants.IsLocalInferenceProvider(baseVariant.GetProviderClass()) {
 				return fmt.Errorf("evaluation: jobs create: %w: %s runs on %q", constants.ErrEvaluationTrainingModelUnsupported, baseVariant.GetServedModelTag(), baseVariant.GetProviderClass())
 			}
 			if _, err := evaluation.ResolveCampaignJudgeForSubjects(variants, flags.judgeTag, cmd.Flags().Changed("judge"), []*evalv1.ModelVariant{baseVariant}); err != nil {
@@ -674,7 +674,13 @@ func productionTrainingStepRunner(deps nativeEvalDeps, files fs.RuntimeFileServi
 			}
 			return runTrainingMergeStep(cmd, files, projectRoot, job, step)
 		case evaluation.TrainingJobStepFreeze:
-			_, err := runModelsFreeze(cmd, deps, constants.InferenceProviderLlamaCpp, job.InferenceSession, false, true)
+			freezeProvider := constants.InferenceProviderLlamaCpp
+			if existing, readErr := newModelInventories(files, projectRoot).variants(cmd.Context(), modelScopeRegistry); readErr == nil {
+				if matched, selErr := selectVariantsByID(existing, []string{job.BaseModel}); selErr == nil && len(matched) > 0 && constants.IsLocalInferenceProvider(matched[0].GetProviderClass()) {
+					freezeProvider = matched[0].GetProviderClass()
+				}
+			}
+			_, err := runModelsFreeze(cmd, deps, freezeProvider, job.InferenceSession, false, true)
 			if err != nil {
 				return err
 			}

@@ -22,9 +22,9 @@ import (
 // "space" with one of its own alternatives ("" or " "), so the canonical
 // grammar admits a subset of what the original admits and stays inside policy.
 
-// canonicalRewrites are applied in order to every rule except the space rule.
-// "space" must stand alone (after a blank, "(" or "|"), never inside a rule
-// name such as "x-space".
+// canonicalRewrites are applied in order to every rule except the space rule
+// for JSON-formatted tool-call grammars. "space" must stand alone (after a
+// blank, "(" or "|"), never inside a rule name such as "x-space".
 var canonicalRewrites = []struct {
 	re *regexp.Regexp
 	to string
@@ -38,17 +38,43 @@ var canonicalRewrites = []struct {
 	{regexp.MustCompile(`(^|[ (|])space "\]"`), `$1"]"`},
 }
 
-// CanonicalizeGrammar rewrites a llama.cpp tool-call grammar to the
-// canonical JSON whitespace layout. Rules it does not recognise are left as
-// they are, so the result is never wider than the input.
+// gemma4CanonicalRewrites pin whitespace inside Gemma 4's native tool-call
+// syntax (<|tool_call>call:fn{a:<|"|>x<|"|>,b:1}<tool_call|>) to zero spaces,
+// matching Gemma 4's training distribution while still strictly narrowing each
+// optional "space" to its empty alternative.
+var gemma4CanonicalRewrites = []struct {
+	re *regexp.Regexp
+	to string
+}{
+	{regexp.MustCompile(`":" space( |$)`), `":"$1`},
+	{regexp.MustCompile(`gemma4-dict-key space( |$)`), `gemma4-dict-key$1`},
+	{regexp.MustCompile(`"," space( |$)`), `","$1`},
+	{regexp.MustCompile(`"\{" space( |$)`), `"{"$1`},
+	{regexp.MustCompile(`(^|[ (|])space "\}"`), `$1"}"`},
+	{regexp.MustCompile(`"\[" space( |$)`), `"["$1`},
+	{regexp.MustCompile(`(^|[ (|])space "\]"`), `$1"]"`},
+}
+
+func isGemma4Grammar(grammar string) bool {
+	return strings.Contains(grammar, "gemma4-dict ::=") || strings.Contains(grammar, "gemma4-string ::=")
+}
+
+// CanonicalizeGrammar rewrites a llama.cpp tool-call grammar to its canonical
+// whitespace layout (standard JSON spacing, or zero-space for Gemma 4 native
+// dicts). Rules it does not recognise are left as they are, so the result is
+// never wider than the input.
 func CanonicalizeGrammar(grammar string) string {
+	rewrites := canonicalRewrites
+	if isGemma4Grammar(grammar) {
+		rewrites = gemma4CanonicalRewrites
+	}
 	lines := strings.Split(grammar, "\n")
 	for i, line := range lines {
 		name, body, ok := strings.Cut(line, " ::= ")
 		if !ok || name == "space" {
 			continue
 		}
-		for _, r := range canonicalRewrites {
+		for _, r := range rewrites {
 			body = r.re.ReplaceAllString(body, r.to)
 		}
 		lines[i] = name + " ::= " + body

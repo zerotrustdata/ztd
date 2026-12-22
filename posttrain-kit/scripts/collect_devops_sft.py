@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Collect rejection-sampled multi-turn Linux DevOps SFT trajectories from real Docker tasks.
 
-Runs a teacher model (`gpt-6-luna` via OpenAI `/v1/responses` or `muse-ember-1.1` via Meta
-`/v1/chat/completions`) inside real Docker task containers over the exact `container_exec`,
-`container_read_file`, and `container_write_file` tool contract, verifies every completed run
-with the task's unmodified `tests/test.sh` verifier, and writes ONLY verified passing
-(`reward >= 1.0`) multi-turn trajectories in `posttrain-kit` `SFTRow` JSONL format
-(`{"messages": [...], "tools": [...], "enable_thinking": false}`).
+Runs a teacher model (`nebius` open-weight reasoning models such as
+`deepseek-ai/DeepSeek-V4.1-Flash-1017` or `zai-org/GLM-5.3-Flash`, `gpt-6-luna` via OpenAI
+`/v1/responses`, or `muse-ember-1.1` via Meta `/v1/chat/completions`) inside real Docker task
+containers over the exact `container_exec`, `container_read_file`, and `container_write_file`
+tool contract, verifies every completed run with the task's unmodified `tests/test.sh` verifier,
+and writes ONLY verified passing (`reward >= 1.0`) multi-turn trajectories in `posttrain-kit`
+`SFTRow` JSONL format.
 
 Strictly excludes held-out evaluation tasks so train and eval sets remain 100% disjoint.
 """
@@ -70,6 +71,8 @@ SFT_SYSTEM_PROMPT = (
 PRICING_USD_PER_1M: dict[str, tuple[float, float]] = {
     "gpt-6-luna": (0.50, 2.00),
     "muse-ember-1.1": (0.15, 0.60),
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": (0.30, 1.20),
+    "zai-org/GLM-5.3-Flash": (0.15, 0.50),
 }
 
 SFT_TOOLS: list[dict[str, Any]] = [
@@ -339,23 +342,36 @@ def collect_openai_responses(
     return messages, pt, ct
 
 
-def collect_meta_chat(
+def collect_openai_compat_chat(
+    endpoint: str,
     cid: str,
     api_key: str,
     model: str,
     instruction: str,
     max_rounds: int,
+    *,
+    capture_reasoning: bool = False,
 ) -> tuple[list[dict[str, Any]], int, int]:
-    endpoint = "https://api.meta.ai/v1/chat/completions"
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SFT_SYSTEM_PROMPT},
         {"role": "user", "content": instruction},
     ]
     pt = ct = 0
     for r in range(max_rounds + 1):
+        # Send API-clean history (strip non-standard fields if needed; keep content/tool_calls).
+        api_msgs: list[dict[str, Any]] = []
+        for m in messages:
+            am: dict[str, Any] = {"role": m["role"], "content": m.get("content", "")}
+            if m.get("tool_calls"):
+                am["tool_calls"] = m["tool_calls"]
+            if m.get("tool_call_id"):
+                am["tool_call_id"] = m["tool_call_id"]
+            if m.get("name"):
+                am["name"] = m["name"]
+            api_msgs.append(am)
         data = http_post_json(
             endpoint,
-            {"model": model, "messages": messages, "tools": SFT_TOOLS},
+            {"model": model, "messages": api_msgs, "tools": SFT_TOOLS},
             headers={"Authorization": f"Bearer {api_key}"},
         )
         u = data.get("usage") or {}
@@ -367,9 +383,13 @@ def collect_meta_chat(
         msg = choices[0].get("message") or {}
         tcs = msg.get("tool_calls") or []
         content = str(msg.get("content") or "").strip()
+        reasoning = str(msg.get("reasoning_content") or msg.get("reasoning") or "").strip() if capture_reasoning else ""
         if not tcs or r == max_rounds:
-            if content:
-                messages.append({"role": "assistant", "content": content})
+            if content or reasoning:
+                entry: dict[str, Any] = {"role": "assistant", "content": content}
+                if reasoning:
+                    entry["reasoning"] = reasoning
+                messages.append(entry)
             break
 
         clean_tcs: list[dict[str, Any]] = []
@@ -396,16 +416,58 @@ def collect_meta_chat(
             out = exec_container_tool(cid, name, parsed_args)
             tool_msgs.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": out})
 
-        messages.append({"role": "assistant", "content": content, "tool_calls": clean_tcs})
+        asst_entry: dict[str, Any] = {"role": "assistant", "content": content, "tool_calls": clean_tcs}
+        if reasoning:
+            asst_entry["reasoning"] = reasoning
+        messages.append(asst_entry)
         messages.extend(tool_msgs)
     return messages, pt, ct
 
 
-def normalize_sft_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def collect_meta_chat(
+    cid: str,
+    api_key: str,
+    model: str,
+    instruction: str,
+    max_rounds: int,
+) -> tuple[list[dict[str, Any]], int, int]:
+    return collect_openai_compat_chat(
+        "https://api.meta.ai/v1/chat/completions",
+        cid,
+        api_key,
+        model,
+        instruction,
+        max_rounds,
+        capture_reasoning=False,
+    )
+
+
+def _trim_reasoning(text: str, max_chars: int) -> str:
+    text = text.strip()
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    for sep in ("\n\n", "\n", ". "):
+        pos = cut.rfind(sep)
+        if pos >= max_chars // 2:
+            return cut[: pos + (1 if sep == ". " else 0)].strip()
+    return cut.strip()
+
+
+def normalize_sft_messages(
+    messages: list[dict[str, Any]],
+    *,
+    enable_thinking: bool = False,
+    max_reasoning_chars: int = 1500,
+) -> list[dict[str, Any]]:
     """Ensure every trajectory ends with an assistant turn and valid tool_call dicts for Gemma 4 SFT."""
     clean: list[dict[str, Any]] = []
     for m in messages:
         role = m.get("role")
+        reasoning = ""
+        if enable_thinking and role == "assistant":
+            raw_r = str(m.get("reasoning") or m.get("reasoning_content") or "").strip()
+            reasoning = _trim_reasoning(raw_r, max_reasoning_chars)
         if role == "assistant" and m.get("tool_calls"):
             clean_tcs = []
             for tc in m["tool_calls"]:
@@ -422,7 +484,10 @@ def normalize_sft_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any
                         "function": {"name": fn.get("name", ""), "arguments": args if isinstance(args, dict) else {}},
                     }
                 )
-            clean.append({"role": "assistant", "content": "", "tool_calls": clean_tcs})
+            entry: dict[str, Any] = {"role": "assistant", "content": "", "tool_calls": clean_tcs}
+            if reasoning:
+                entry["reasoning"] = reasoning
+            clean.append(entry)
         elif role == "tool":
             clean.append(
                 {
@@ -432,7 +497,10 @@ def normalize_sft_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any
                 }
             )
         else:
-            clean.append({"role": str(role), "content": str(m.get("content") or "")})
+            entry = {"role": str(role), "content": str(m.get("content") or "")}
+            if reasoning:
+                entry["reasoning"] = reasoning
+            clean.append(entry)
 
     # Ensure conversation ends on an assistant message.
     while clean and clean[-1].get("role") != "assistant":
@@ -442,12 +510,18 @@ def normalize_sft_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Collect verified multi-turn DevOps SFT trajectories")
-    p.add_argument("--provider", required=True, choices=["openai", "meta"])
+    p.add_argument("--provider", required=True, choices=["openai", "meta", "nebius"])
     p.add_argument("--model", required=True)
-    p.add_argument("--tasks-root", default=DEFAULT_TASKS_ROOT, help="Directory containing Terminal-Bench task folders (or set TB21_TASKS_ROOT)")
+    p.add_argument(
+        "--tasks-root",
+        default=DEFAULT_TASKS_ROOT,
+        help="Directory containing Terminal-Bench task folders (or set TB21_TASKS_ROOT)",
+    )
     p.add_argument("--tasks", default=",".join(DEFAULT_DISJOINT_TRAIN_TASKS))
     p.add_argument("--max-rounds", type=int, default=14)
     p.add_argument("--max-usd", type=float, default=0.50)
+    p.add_argument("--enable-thinking", action="store_true", help="Capture concise per-turn reasoning traces")
+    p.add_argument("--max-reasoning-chars", type=int, default=1500, help="Concise Law-4 cap per thinking turn")
     p.add_argument("--env-file", default=str(REPO_ROOT / ".env.external"))
     p.add_argument("--output-jsonl", required=True)
     return p.parse_args(argv)
@@ -461,7 +535,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"error: refusing contaminated held-out eval tasks: {sorted(overlap)}\n")
         return 2
 
-    key_name = "OPENAI_API_KEY" if args.provider == "openai" else "MUSE_API_KEY"
+    key_map = {
+        "openai": "OPENAI_API_KEY",
+        "meta": "MUSE_API_KEY",
+        "nebius": "NEBIUS_TOKEN_FACTOR_API_KEY",
+    }
+    key_name = key_map[args.provider]
     api_key = load_secret(Path(args.env_file), key_name)
     if not api_key:
         sys.stderr.write(f"error: missing {key_name}\n")
@@ -469,7 +548,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     tasks_root = Path(args.tasks_root).expanduser() if args.tasks_root else None
     if tasks_root is None or not tasks_root.is_dir():
-        sys.stderr.write("error: --tasks-root (or TB21_TASKS_ROOT) must point to an existing Terminal-Bench tasks directory\n")
+        sys.stderr.write(
+            "error: --tasks-root (or TB21_TASKS_ROOT) must point to an existing Terminal-Bench tasks directory\n"
+        )
         return 2
 
     in_rate, out_rate = PRICING_USD_PER_1M.get(args.model, (1.0, 4.0))
@@ -482,7 +563,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     with out_path.open("a", encoding="utf-8") as fh:
         for task_id in tasks:
             if args.max_usd > 0 and spent_usd >= args.max_usd:
-                sys.stderr.write(f"[{args.model}] BUDGET HALT before {task_id} (${spent_usd:.4f} >= ${args.max_usd:.2f})\n")
+                sys.stderr.write(
+                    f"[{args.model}] BUDGET HALT before {task_id} (${spent_usd:.4f} >= ${args.max_usd:.2f})\n"
+                )
                 break
             # Skip tasks whose image failed to build.
             img_check = subprocess.run(
@@ -509,6 +592,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 if args.provider == "openai":
                     msgs, pt, ct = collect_openai_responses(cid, api_key, args.model, instruction, args.max_rounds)
+                elif args.provider == "nebius":
+                    msgs, pt, ct = collect_openai_compat_chat(
+                        "https://api.tokenfactory.nebius.com/v1/chat/completions",
+                        cid,
+                        api_key,
+                        args.model,
+                        instruction,
+                        args.max_rounds,
+                        capture_reasoning=args.enable_thinking,
+                    )
                 else:
                     msgs, pt, ct = collect_meta_chat(cid, api_key, args.model, instruction, args.max_rounds)
                 passed, _ = verify_task(task_dir, cid)
@@ -522,16 +615,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             dt = time.monotonic() - t0
 
             if passed:
-                norm_msgs = normalize_sft_messages(msgs)
-                if len(norm_msgs) >= 3:
+                norm_msgs = normalize_sft_messages(
+                    msgs,
+                    enable_thinking=args.enable_thinking,
+                    max_reasoning_chars=args.max_reasoning_chars,
+                )
+                asst_turns = [m for m in norm_msgs if m.get("role") == "assistant"]
+                n_reason = sum(1 for m in asst_turns if m.get("reasoning"))
+                # Gemma 4's Renderer handles occasional empty-thought turns natively
+                # (<|channel>thought<channel|>), so require majority reasoning coverage
+                # rather than discarding a verified 15-turn solve for one brief turn.
+                has_reasoning = (n_reason * 2 >= len(asst_turns) and n_reason > 0) if args.enable_thinking else True
+                if len(norm_msgs) >= 3 and has_reasoning:
                     row = {
                         "messages": norm_msgs,
                         "tools": SFT_TOOLS,
-                        "enable_thinking": False,
+                        "enable_thinking": bool(args.enable_thinking),
                     }
                     fh.write(json.dumps(row, ensure_ascii=False) + "\n")
                     fh.flush()
                     saved += 1
+                elif args.enable_thinking and not has_reasoning:
+                    err_msg = (err_msg + " " if err_msg else "") + f"low_reasoning_turns({n_reason}/{len(asst_turns)})"
             sys.stderr.write(
                 f"[{args.model}] {task_id:30s}: PASS={str(passed):5s} turns={len(msgs):2d} "
                 f"cost=${cost:.4f} cum=${spent_usd:.4f} {dt:5.1f}s"

@@ -215,7 +215,8 @@ type InferenceConfig struct {
 	Enabled             bool
 
 	// Provider is the provider class the Inference Operator calls:
-	// constants.InferenceProviderOllama or constants.InferenceProviderLlamaCpp.
+	// constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp,
+	// or constants.InferenceProviderZTDEngine.
 	Provider string
 
 	// OllamaEndpoint is the HTTP endpoint of the configured Ollama provider
@@ -938,7 +939,7 @@ func newEngineInferenceConfig(cfg InferenceConfig, enabled bool, serverBin strin
 	if opts.InferenceLlamaCppTuning.Parallel > 1 {
 		return InferenceConfig{}, fmt.Errorf("config: --inference-llamacpp-parallel %d (native engine supports 1 slot per model): %w", opts.InferenceLlamaCppTuning.Parallel, constants.ErrInferenceLlamaCppTuningInvalid)
 	}
-	cfg.Provider = constants.InferenceProviderLlamaCpp
+	cfg.Provider = constants.InferenceProviderZTDEngine
 	cfg.Engine = true
 	cfg.LlamaCppTuning = opts.InferenceLlamaCppTuning
 	return cfg, nil

@@ -117,3 +117,43 @@ func TestSingleToolCall(t *testing.T) {
 	assert.Equal(t, "root ::= tool-calls\ntool-calls ::= tool-call space\n", SingleToolCall(g))
 	assert.Equal(t, "root ::= x\n", SingleToolCall("root ::= x\n"))
 }
+
+const sampleGemma4Grammar = `space ::= [ \t\n\r]*
+gemma4-string ::= "<|\"|>" [^<]* "<|\"|>"
+gemma4-dict-key ::= ("path" | "limit") ":"
+gemma4-dict-kv ::= gemma4-dict-key space gemma4-value
+gemma4-dict ::= "{" space ("}" | gemma4-dict-kv ("," space gemma4-dict-kv)* space "}")
+gemma4-array ::= "[" space ("]" | gemma4-value ("," space gemma4-value)* space "]")
+tool-0-args ::= "{" space "path" ":" space gemma4-string "," space "limit" ":" space gemma4-number space "}"`
+
+func TestCanonicalizeGrammar_Gemma4ZeroSpace(t *testing.T) {
+	out := CanonicalizeGrammar(sampleGemma4Grammar)
+	lines := strings.Split(out, "\n")
+	byRule := map[string]string{}
+	for _, l := range lines {
+		if i := strings.Index(l, " ::= "); i > 0 {
+			byRule[l[:i]] = l[i+5:]
+		}
+	}
+	wantRules := map[string]string{
+		"space":          `[ \t\n\r]*`,
+		"gemma4-dict-kv": `gemma4-dict-key gemma4-value`,
+		"gemma4-dict":    `"{" ("}" | gemma4-dict-kv ("," gemma4-dict-kv)* "}")`,
+		"gemma4-array":   `"[" ("]" | gemma4-value ("," gemma4-value)* "]")`,
+		"tool-0-args":    `"{" "path" ":" gemma4-string "," "limit" ":" gemma4-number "}"`,
+	}
+	for name, want := range wantRules {
+		assert.Equal(t, want, byRule[name], name)
+	}
+	assert.Equal(t, out, CanonicalizeGrammar(out), "idempotent")
+
+	inLines := strings.Split(sampleGemma4Grammar, "\n")
+	for i := range inLines {
+		if strings.HasPrefix(inLines[i], "space ::=") {
+			continue
+		}
+		_, ib, _ := strings.Cut(inLines[i], " ::= ")
+		_, ob, _ := strings.Cut(lines[i], " ::= ")
+		assert.True(t, narrows(gbnfElements(ib), gbnfElements(ob)), "%s\n=> %s", inLines[i], lines[i])
+	}
+}

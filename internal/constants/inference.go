@@ -110,13 +110,14 @@ const (
 
 // Inference provider classes. The class names the provider API an Inference
 // Operator calls; it is recorded on provider inventory entries, formation
-// models, and governed inference requests. Ollama and llama.cpp are local
-// providers serving weights the deployment holds. Gemini, Anthropic, and
-// OpenAI are hosted providers: the Operator calls the vendor's API with the
-// vendor's API key, and the weights stay with the vendor.
+// models, and governed inference requests. Ollama, llama.cpp, and ztd-engine
+// are local providers serving weights the deployment holds. Gemini, Anthropic,
+// and OpenAI are hosted providers: the Operator calls the vendor's API with
+// the vendor's API key, and the weights stay with the vendor.
 const (
 	InferenceProviderOllama     = "ollama"
 	InferenceProviderLlamaCpp   = "llamacpp"
+	InferenceProviderZTDEngine  = "ztd-engine"
 	InferenceProviderGemini     = "gemini"
 	InferenceProviderAnthropic  = "anthropic"
 	InferenceProviderOpenAI     = "openai"
@@ -142,12 +143,12 @@ var HostedInferenceProviders = []string{
 
 // LocalInferenceProviders lists every local provider class in canonical
 // order.
-var LocalInferenceProviders = []string{InferenceProviderOllama, InferenceProviderLlamaCpp}
+var LocalInferenceProviders = []string{InferenceProviderOllama, InferenceProviderLlamaCpp, InferenceProviderZTDEngine}
 
 // IsLocalInferenceProvider reports whether class names a provider serving
 // weights the deployment holds.
 func IsLocalInferenceProvider(class string) bool {
-	return class == InferenceProviderOllama || class == InferenceProviderLlamaCpp
+	return class == InferenceProviderOllama || class == InferenceProviderLlamaCpp || class == InferenceProviderZTDEngine
 }
 
 // IsHostedInferenceProvider reports whether class names a hosted provider.

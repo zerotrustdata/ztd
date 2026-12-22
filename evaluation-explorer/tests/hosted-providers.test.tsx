@@ -182,16 +182,21 @@ describe('hosted provider helpers', () => {
       'mistral',
       'meta',
     ]);
-    expect(LOCAL_PROVIDER_CLASSES).toEqual(['ollama', 'llamacpp']);
+    expect(LOCAL_PROVIDER_CLASSES).toEqual(['ollama', 'llamacpp', 'ztd-engine']);
     for (const hosted of HOSTED_PROVIDER_CLASSES) {
       expect(isHostedProviderClass(hosted)).toBe(true);
       expect(isLocalProviderClass(hosted)).toBe(false);
       expect(formatProviderClassLabel(hosted)).toBe(`${hosted} (hosted)`);
     }
+    const expectedLocalLabels: Record<string, string> = {
+      ollama: 'ollama',
+      llamacpp: 'llamacpp',
+      'ztd-engine': 'ZTD Engine',
+    };
     for (const local of LOCAL_PROVIDER_CLASSES) {
       expect(isHostedProviderClass(local)).toBe(false);
       expect(isLocalProviderClass(local)).toBe(true);
-      expect(formatProviderClassLabel(local)).toBe(local);
+      expect(formatProviderClassLabel(local)).toBe(expectedLocalLabels[local]);
     }
   });
 
@@ -254,7 +259,16 @@ describe('hosted provider UI surfacing', () => {
       backend_provider_class: 'ollama',
       parameter_count: 4_000_000_000,
     });
-    evalStore.loadFixtures([gemini, local], []);
+    const ztdEngine = makeHostedModel({
+      variant_id: 'gemma4-e4b-ztd',
+      display_name: 'Gemma 4 E4B ZTD',
+      served_model_tag: 'gemma4-e4b-ztd-primary',
+      model_family: 'gemma4',
+      model_format: 'gguf',
+      backend_provider_class: 'ztd-engine',
+      parameter_count: 7_520_000_000,
+    });
+    evalStore.loadFixtures([gemini, local, ztdEngine], []);
 
     render(
       <MemoryRouter initialEntries={['/models?release=all']}>
@@ -266,6 +280,8 @@ describe('hosted provider UI surfacing', () => {
     expect(geminiRow).toHaveTextContent('gemini (hosted)');
     const ollamaRow = screen.getByRole('link', { name: 'Qwen 3 4B' }).closest('tr')!;
     expect(ollamaRow).toHaveTextContent('ollama');
+    const engineRow = screen.getByRole('link', { name: 'Gemma 4 E4B ZTD' }).closest('tr')!;
+    expect(engineRow).toHaveTextContent('ZTD Engine');
 
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'gemini' } });
     expect(screen.getByRole('link', { name: 'Gemini 3.6 Flash' })).toBeInTheDocument();

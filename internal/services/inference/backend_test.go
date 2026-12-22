@@ -25,14 +25,14 @@ func TestNewProvider_ManagedConfigWithoutServerFailsClosed(t *testing.T) {
 		LlamaCppModelRoot: "unread-model-root",
 		LlamaCppPort:      constants.InferenceLlamaCppManagedDefaultPort,
 	}
-	provider, err := NewProvider(managed, nil, testutil.NewTestLogger())
+	provider, err := NewProvider(managed, nil, nil, testutil.NewTestLogger())
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 	require.Nil(t, provider)
 
 	unmanaged := managed
 	unmanaged.LlamaCppManaged = false
 	unmanaged.LlamaCppPort = 0
-	provider, err = NewProvider(unmanaged, nil, testutil.NewTestLogger())
+	provider, err = NewProvider(unmanaged, nil, nil, testutil.NewTestLogger())
 	require.NoError(t, err)
 	require.NotNil(t, provider)
 	require.NoError(t, provider.Close())

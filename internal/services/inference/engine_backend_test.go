@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -81,6 +82,7 @@ type fakeEngineModel struct {
 	digest   string
 	nCtx     int
 	closed   bool
+	flushed  int
 	startErr error
 	lastGen  engine.GenParams
 	makeStm  func(p engine.GenParams) engine.Stream
@@ -89,10 +91,21 @@ type fakeEngineModel struct {
 func (m *fakeEngineModel) ModelName() string   { return m.name }
 func (m *fakeEngineModel) ModelDigest() string { return m.digest }
 func (m *fakeEngineModel) ContextWindow() int  { return m.nCtx }
+func (m *fakeEngineModel) Flush(engine.PrefixCache) {
+	m.mu.Lock()
+	m.flushed++
+	m.mu.Unlock()
+}
 func (m *fakeEngineModel) Close() {
 	m.mu.Lock()
 	m.closed = true
 	m.mu.Unlock()
+}
+
+func (m *fakeEngineModel) flushCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.flushed
 }
 
 func (m *fakeEngineModel) isClosed() bool {
@@ -178,9 +191,12 @@ func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 		},
 	}
 
+	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), testutil.NewTestLogger())
+	require.NoError(t, err)
 	backend, err := newEngineBackendWithLoader(
 		root,
 		config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+		fileSvc,
 		testutil.NewTestLogger(),
 		func(_ context.Context, p engineLoadParams) (engineModel, error) {
 			loads++
@@ -235,6 +251,10 @@ func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 	require.NotNil(t, model.lastGen.EnableThinking)
 	assert.True(t, *model.lastGen.EnableThinking)
 	assert.Equal(t, []string{"</done>"}, model.lastGen.StopSequences)
+	assert.True(t, model.lastGen.JumpForward, "ZTD Engine enables jump-forward decoding")
+	require.NotNil(t, model.lastGen.RewriteGrammar, "ZTD Engine rewrites tool grammars canonically")
+	require.NotNil(t, model.lastGen.Cache, "ZTD Engine attaches scoped signed prompt cache")
+	assert.Equal(t, enginePromptCacheMinTokens, model.lastGen.Cache.MinTokens())
 
 	// Verify tool call arguments were canonicalized.
 	var sawTool *operatorv1.InferenceToolCall
@@ -262,9 +282,12 @@ func TestEngineBackend_ModelsMaxEvictsAndReleaseUnloads(t *testing.T) {
 	d2 := writeEngineTestGGUF(t, root, "model-b.gguf", "gemma4")
 
 	modelsByID := map[string]*fakeEngineModel{}
+	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), testutil.NewTestLogger())
+	require.NoError(t, err)
 	backend, err := newEngineBackendWithLoader(
 		root,
 		config.LlamaCppTuning{ModelsMax: 1},
+		fileSvc,
 		testutil.NewTestLogger(),
 		func(_ context.Context, p engineLoadParams) (engineModel, error) {
 			answer := "ok"
@@ -297,9 +320,10 @@ func TestEngineBackend_ModelsMaxEvictsAndReleaseUnloads(t *testing.T) {
 	assert.Equal(t, []string{"model-a"}, res.Names())
 	assert.False(t, modelsByID["model-a"].isClosed())
 
-	// Loading model-b with ModelsMax=1 evicts and closes model-a first.
+	// Loading model-b with ModelsMax=1 flushes, evicts, and closes model-a first.
 	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-b", Messages: msg})
 	require.NoError(t, err)
+	assert.Equal(t, 1, modelsByID["model-a"].flushCount(), "evicted model must flush prompt cache before close")
 	assert.True(t, modelsByID["model-a"].isClosed(), "evicted model must be closed")
 	assert.False(t, modelsByID["model-b"].isClosed())
 	res, err = backend.ReadResidency(ctx)
@@ -323,6 +347,7 @@ func TestEngineBackend_KeepAliveZeroUnloadsAfterGeneration(t *testing.T) {
 	backend, err := newEngineBackendWithLoader(
 		root,
 		config.LlamaCppTuning{},
+		nil,
 		testutil.NewTestLogger(),
 		func(_ context.Context, p engineLoadParams) (engineModel, error) {
 			answer := "done"
@@ -384,6 +409,7 @@ func TestEngineBackend_GenerateRepetitionAndContextOverflow(t *testing.T) {
 	backend, err := newEngineBackendWithLoader(
 		root,
 		config.LlamaCppTuning{},
+		nil,
 		testutil.NewTestLogger(),
 		func(context.Context, engineLoadParams) (engineModel, error) { return model, nil },
 	)
@@ -425,6 +451,7 @@ func TestEngineBackend_StatusInventoryAndUnsupportedOps(t *testing.T) {
 	backend, err := newEngineBackendWithLoader(
 		root,
 		config.LlamaCppTuning{},
+		nil,
 		testutil.NewTestLogger(),
 		func(context.Context, engineLoadParams) (engineModel, error) {
 			return &fakeEngineModel{nCtx: 4096}, nil
@@ -442,7 +469,7 @@ func TestEngineBackend_StatusInventoryAndUnsupportedOps(t *testing.T) {
 	entries, err := backend.ListProviderModelInventory(ctx)
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
-	assert.Equal(t, constants.InferenceProviderLlamaCpp, entries[0].ProviderClass)
+	assert.Equal(t, constants.InferenceProviderZTDEngine, entries[0].ProviderClass)
 	assert.Equal(t, "alpha", entries[0].ServedModelTag)
 	assert.Equal(t, d1, entries[0].ModelDigest)
 	assert.Equal(t, "gemma4", entries[0].ModelFamily)
@@ -460,12 +487,12 @@ func TestEngineBackend_ConstructorValidation(t *testing.T) {
 	logger := testutil.NewTestLogger()
 	loader := func(context.Context, engineLoadParams) (engineModel, error) { return &fakeEngineModel{nCtx: 4096}, nil }
 
-	_, err := newEngineBackendWithLoader("", config.LlamaCppTuning{}, logger, loader)
+	_, err := newEngineBackendWithLoader("", config.LlamaCppTuning{}, nil, logger, loader)
 	require.ErrorIs(t, err, constants.ErrInferenceLlamaCppModelRootRequired)
 
-	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{}, nil, loader)
+	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{}, nil, nil, loader)
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 
-	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{Parallel: 2}, logger, loader)
+	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{Parallel: 2}, nil, logger, loader)
 	require.ErrorIs(t, err, constants.ErrInferenceLlamaCppTuningInvalid)
 }

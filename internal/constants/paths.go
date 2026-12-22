@@ -121,6 +121,11 @@ const (
 	LlamaCppServerKeyFilename    = "api-key"
 	LlamaCppServerCacheDirname   = "cache"
 	LlamaCppServerTempDirname    = "tmp"
+
+	// ZTD Engine signed on-disk prompt cache (--inference-engine). Stored
+	// inside the runtime root via RuntimeFileService.
+	EnginePromptCacheDirname     = "engine-prompt-cache"
+	EnginePromptCacheKeyFilename = "cache.key"
 )
 
 // SSH path constants for known_hosts and config locations.

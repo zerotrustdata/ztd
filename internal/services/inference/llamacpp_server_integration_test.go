@@ -64,7 +64,7 @@ func newTunedLlamaCppServerFixture(t *testing.T, control llamaserver.Control, tu
 	cfg.LlamaCppTuning = tuning
 	server, err := NewLlamaCppServer(cfg, fileSvc, logger)
 	require.NoError(t, err)
-	provider, err := NewProvider(cfg, server, logger)
+	provider, err := NewProvider(cfg, server, fileSvc, logger)
 	require.NoError(t, err)
 	// Registered after NewManaged's cleanup, so it runs first: Close, then
 	// kill whatever a failed test left behind.

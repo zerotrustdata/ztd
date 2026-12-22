@@ -195,7 +195,7 @@ func newLlamaCppStageEnv(t *testing.T, hub *stageHub) *llamaCppStageEnv {
 	require.NoError(t, err)
 	server, err := inference.NewLlamaCppServer(cfg.Inference, fileSvc, logger)
 	require.NoError(t, err)
-	provider, err := inference.NewProvider(cfg.Inference, server, logger)
+	provider, err := inference.NewProvider(cfg.Inference, server, fileSvc, logger)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, server.Close()) })
 	require.NoError(t, server.Start(testutil.Context(t)))

@@ -140,7 +140,7 @@ func TestHostedProviderAPIKey(t *testing.T) {
 	_, err = HostedProviderAPIKey(constants.InferenceProviderGemini)
 	require.ErrorIs(t, err, constants.ErrInferenceHostedProviderKeyMissing)
 
-	for _, class := range []string{constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp, "acme", ""} {
+	for _, class := range []string{constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp, constants.InferenceProviderZTDEngine, "acme", ""} {
 		_, err = HostedProviderAPIKey(class)
 		require.ErrorIs(t, err, constants.ErrInferenceHostedProviderInvalid, class)
 	}

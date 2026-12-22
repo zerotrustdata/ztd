@@ -23,14 +23,14 @@ func IsConnected(op *operatorv1.OperatorDocument) bool {
 	}
 }
 
-// LlamaCppEndpointDisplay renders an Operator's reported llama.cpp runtime for
-// 'ztd operator show' and the TUI details view, marking a router the Operator
-// supervises itself (--inference-llamacpp-managed) or ztd's built-in
-// in-process engine (--inference-engine). It is "" when no llama.cpp runtime
-// was reported.
+// LlamaCppEndpointDisplay renders an Operator's reported llama.cpp or ZTD
+// Engine runtime for 'ztd operator show' and the TUI details view, marking a
+// router the Operator supervises itself (--inference-llamacpp-managed) or
+// ztd's built-in in-process ZTD Engine (--inference-engine). It is "" when no
+// GGUF runtime was reported.
 func LlamaCppEndpointDisplay(rc *operatorv1.OperatorRuntimeConfig) string {
 	if rc.GetInferenceEngine() {
-		return "in-process (ztd engine)"
+		return "ZTD Engine (in-process)"
 	}
 	endpoint := rc.GetInferenceLlamacppEndpoint()
 	if endpoint != "" && rc.GetInferenceLlamacppManaged() {

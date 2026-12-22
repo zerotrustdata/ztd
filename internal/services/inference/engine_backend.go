@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,12 +24,18 @@ import (
 	"github.com/zerotrustdata/ztd/internal/llamacpp"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-const engineBackendComponent = "engine_backend"
+const (
+	engineBackendComponent        = "engine_backend"
+	engineBackendPromptCacheScope = "ztd-engine-operator-v1"
+	enginePromptCacheMaxBytes     = 16 << 30 // 16 GiB cap matching ztd engine serve
+	enginePromptCacheMinTokens    = 1024
+)
 
 // engineModel is the in-process model contract consumed by EngineBackend.
 // *llama.Model implements it when built with -tags llamaengine; unit tests
@@ -60,18 +68,19 @@ type engineResident struct {
 	active    sync.WaitGroup
 }
 
-// EngineBackend implements Provider directly in-process using the statically
-// linked llama.cpp engine (internal/services/engine/llama), requiring no
-// external llama-server process or loopback port. Models are discovered from
-// modelRoot using the same llama.cpp --models-dir layout and SHA-256 digest
-// rules as LlamaCppBackend, and served under constants.InferenceProviderLlamaCpp.
+// EngineBackend implements Provider directly in-process using ZTD Engine
+// (internal/services/engine/llama), requiring no external llama-server process
+// or loopback port. Models are discovered from modelRoot using the same
+// llama.cpp --models-dir layout and SHA-256 digest rules as LlamaCppBackend,
+// and served under constants.InferenceProviderZTDEngine ("ztd-engine").
 type EngineBackend struct {
-	modelRoot string
-	tuning    config.LlamaCppTuning
-	modelsMax int
-	logger    *slog.Logger
-	digester  *llamaCppModelDigester
-	loader    engineModelLoader
+	modelRoot   string
+	tuning      config.LlamaCppTuning
+	modelsMax   int
+	logger      *slog.Logger
+	digester    *llamaCppModelDigester
+	loader      engineModelLoader
+	promptCache *engine.PromptCache
 
 	// loadSlot serializes model load, eviction, and unload transitions.
 	loadSlot chan struct{}
@@ -81,17 +90,50 @@ type EngineBackend struct {
 	lru      []string
 }
 
-// NewEngineBackend constructs an in-process native llama.cpp inference
-// provider over modelRoot. It fails closed when the binary was built without
-// the native engine (-tags llamaengine).
-func NewEngineBackend(modelRoot string, tuning config.LlamaCppTuning, logger *slog.Logger) (*EngineBackend, error) {
+// NewEngineBackend constructs an in-process ZTD Engine inference provider over
+// modelRoot. When fileSvc is non-nil, a signed on-disk prompt cache is opened
+// inside the runtime root (.ztd/engine-prompt-cache). It fails closed when the
+// binary was built without the native engine (-tags llamaengine).
+func NewEngineBackend(modelRoot string, tuning config.LlamaCppTuning, fileSvc fs.RuntimeFileService, logger *slog.Logger) (*EngineBackend, error) {
 	if !engineBuilt {
 		return nil, fmt.Errorf("engine_backend: %w", constants.ErrInferenceEngineNotBuilt)
 	}
-	return newEngineBackendWithLoader(modelRoot, tuning, logger, defaultEngineModelLoader)
+	return newEngineBackendWithLoader(modelRoot, tuning, fileSvc, logger, defaultEngineModelLoader)
 }
 
-func newEngineBackendWithLoader(modelRoot string, tuning config.LlamaCppTuning, logger *slog.Logger, loader engineModelLoader) (*EngineBackend, error) {
+func openEnginePromptCache(fileSvc fs.RuntimeFileService, logger *slog.Logger) (*engine.PromptCache, error) {
+	if fileSvc == nil {
+		return nil, nil
+	}
+	if err := fileSvc.MkdirAll(context.Background(), constants.EnginePromptCacheDirname, constants.PermDirPrivate); err != nil {
+		return nil, fmt.Errorf("engine_backend: prompt cache dir: %w", err)
+	}
+	cacheDir := fileSvc.Resolve(constants.EnginePromptCacheDirname)
+	keyPath := fileSvc.Resolve(filepath.Join(constants.EnginePromptCacheDirname, constants.EnginePromptCacheKeyFilename))
+	signer, err := engine.LoadSigner(keyPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("engine_backend: load prompt cache key: %w", err)
+		}
+		signer, err = engine.CreateSignerFile(keyPath)
+		if err != nil {
+			return nil, fmt.Errorf("engine_backend: create prompt cache key: %w", err)
+		}
+	}
+	cache, err := engine.OpenPromptCache(engine.PromptCacheConfig{
+		Dir:       cacheDir,
+		Signer:    signer,
+		MaxBytes:  enginePromptCacheMaxBytes,
+		MinTokens: enginePromptCacheMinTokens,
+		Logger:    logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("engine_backend: open prompt cache: %w", err)
+	}
+	return cache, nil
+}
+
+func newEngineBackendWithLoader(modelRoot string, tuning config.LlamaCppTuning, fileSvc fs.RuntimeFileService, logger *slog.Logger, loader engineModelLoader) (*EngineBackend, error) {
 	if strings.TrimSpace(modelRoot) == "" {
 		return nil, fmt.Errorf("engine_backend: %w", constants.ErrInferenceLlamaCppModelRootRequired)
 	}
@@ -107,19 +149,24 @@ func newEngineBackendWithLoader(modelRoot string, tuning config.LlamaCppTuning, 
 	if tuning.Parallel > 1 {
 		return nil, fmt.Errorf("engine_backend: --inference-llamacpp-parallel %d (native engine supports 1 slot per model): %w", tuning.Parallel, constants.ErrInferenceLlamaCppTuningInvalid)
 	}
+	promptCache, err := openEnginePromptCache(fileSvc, logger)
+	if err != nil {
+		return nil, err
+	}
 	modelsMax := tuning.ModelsMax
 	if modelsMax <= 0 {
 		modelsMax = 1
 	}
 	return &EngineBackend{
-		modelRoot: modelRoot,
-		tuning:    tuning,
-		modelsMax: modelsMax,
-		logger:    logger,
-		digester:  newLlamaCppModelDigester(modelRoot, logger),
-		loader:    loader,
-		loadSlot:  make(chan struct{}, 1),
-		resident:  make(map[string]*engineResident),
+		modelRoot:   modelRoot,
+		tuning:      tuning,
+		modelsMax:   modelsMax,
+		logger:      logger,
+		digester:    newLlamaCppModelDigester(modelRoot, logger),
+		loader:      loader,
+		promptCache: promptCache,
+		loadSlot:    make(chan struct{}, 1),
+		resident:    make(map[string]*engineResident),
 	}, nil
 }
 
@@ -194,6 +241,9 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 	maxTokens := outputTokenLimit(req.MaxTokens, loaded)
 	normReq.MaxTokens = maxTokens
 	genParams.MaxTokens = int(maxTokens)
+	if b.promptCache != nil {
+		genParams.Cache = b.promptCache.Scope(resident.digest, engineBackendPromptCacheScope)
+	}
 
 	body, err := json.Marshal(normReq)
 	if err != nil {
@@ -212,6 +262,15 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 	outcome, err := b.runGenerationLoop(ctx, genStream, requestStartedAt, req.Model, allowParallelToolCalls, req.ProviderAttemptID, stream)
 	if err != nil {
 		return nil, err
+	}
+	if outcome.stats.ForcedTokens > 0 || outcome.stats.RestoredTokens > 0 {
+		b.logger.Debug("ZTD Engine acceleration applied",
+			"provider", constants.InferenceProviderZTDEngine,
+			"forced_tokens", outcome.stats.ForcedTokens,
+			"jumps", outcome.stats.Jumps,
+			"restored_tokens", outcome.stats.RestoredTokens,
+			"cache_restore_ms", outcome.stats.CacheRestoreMS,
+			"cache_snapshot_ms", outcome.stats.CacheSnapshotMS)
 	}
 
 	if store := attemptStoreFromContext(ctx); store != nil {
@@ -575,6 +634,16 @@ func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, en
 		EnableThinking:    enableThinking,
 		StopSequences:     req.StopSequences,
 		JSONSchema:        jsonSchema,
+		JumpForward:       true,
+	}
+	if len(toolsJSON) > 0 {
+		params.RewriteGrammar = func(g string) string {
+			g = engine.CanonicalizeGrammar(g)
+			if !parallelToolCalls {
+				g = engine.SingleToolCall(g)
+			}
+			return g
+		}
 	}
 	return norm, params, nil
 }
@@ -667,6 +736,7 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 	// device memory stays bounded by modelsMax.
 	for _, victim := range toClose {
 		victim.active.Wait()
+		b.flushResident(victim)
 		victim.model.Close()
 	}
 
@@ -783,9 +853,19 @@ func (b *EngineBackend) unloadResident(ctx context.Context, modelID string) erro
 	b.mu.Unlock()
 	if ok {
 		res.active.Wait()
+		b.flushResident(res)
 		res.model.Close()
 	}
 	return nil
+}
+
+func (b *EngineBackend) flushResident(res *engineResident) {
+	if b.promptCache == nil || res == nil {
+		return
+	}
+	if flusher, ok := res.model.(engine.Flusher); ok {
+		flusher.Flush(b.promptCache.Scope(res.digest, engineBackendPromptCacheScope))
+	}
 }
 
 // Decide fails closed: the in-process generative engine does not serve System
@@ -811,7 +891,7 @@ func (b *EngineBackend) Status(ctx context.Context) (*models.BackendStatus, erro
 }
 
 // ListProviderModelInventory resolves, hashes, and describes every GGUF model
-// beneath the model root under constants.InferenceProviderLlamaCpp.
+// beneath the model root under constants.InferenceProviderZTDEngine.
 func (b *EngineBackend) ListProviderModelInventory(ctx context.Context) ([]ProviderModelInventoryEntry, error) {
 	startedAt := time.Now()
 	resolved, err := llamacpp.ListModels(b.modelRoot)
@@ -858,6 +938,7 @@ func (b *EngineBackend) ListProviderModelInventory(ctx context.Context) ([]Provi
 					recordErr(fmt.Errorf("engine_backend: list provider model inventory: model %q: %w", id, err))
 					return
 				}
+				entry.ProviderClass = constants.InferenceProviderZTDEngine
 				results[idx] = &entry
 			}
 		}()
@@ -874,8 +955,8 @@ func (b *EngineBackend) ListProviderModelInventory(ctx context.Context) ([]Provi
 		}
 	}
 	b.logger.Info("Provider model inventory listed",
-		"provider", constants.InferenceProviderLlamaCpp,
-		"engine", "native",
+		"provider", constants.InferenceProviderZTDEngine,
+		"engine", "ztd-engine",
 		"models", len(entries),
 		"elapsed", time.Since(startedAt).Round(time.Millisecond).String())
 	if len(entries) == 0 {
@@ -958,7 +1039,11 @@ func (b *EngineBackend) Close() error {
 
 	for _, res := range toClose {
 		res.active.Wait()
+		b.flushResident(res)
 		res.model.Close()
+	}
+	if b.promptCache != nil {
+		b.promptCache.Wait()
 	}
 	return nil
 }

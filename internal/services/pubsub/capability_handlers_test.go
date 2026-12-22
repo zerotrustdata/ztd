@@ -46,7 +46,7 @@ func TestNewCapabilityHandlers_InferenceDisabledIgnoresProvider(t *testing.T) {
 		Enabled:        true,
 		Provider:       constants.InferenceProviderOllama,
 		OllamaEndpoint: fmt.Sprintf("http://127.0.0.1:%d", constants.InferenceOllamaDefaultPort),
-	}, nil, testutil.NewTestLogger())
+	}, nil, fileSvc, testutil.NewTestLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = provider.Close() })
 

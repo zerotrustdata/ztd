@@ -79,7 +79,7 @@ func resolveGovernedModelMaintenanceSession(cmd *cobra.Command, deps nativeEvalD
 
 // modelProviderFlagUsage documents --provider on the model maintenance
 // commands that read or stage a local provider's inventory.
-const modelProviderFlagUsage = "Local provider class the Inference Operator must serve: ollama or llamacpp (default: the default Inference Operator, embedded first)"
+const modelProviderFlagUsage = "Local provider class the Inference Operator must serve: ollama, llamacpp, or ztd-engine (default: the default Inference Operator, embedded first)"
 
 // maintenanceProviderClasses is the class set a model maintenance command's
 // Inference Operator must serve: the local class --provider names, if any,
@@ -90,7 +90,7 @@ func maintenanceProviderClasses(localProvider string, variants []*evalv1.ModelVa
 	var classes []string
 	if localProvider != "" {
 		if !constants.IsLocalInferenceProvider(localProvider) {
-			return nil, fmt.Errorf("--provider %q must be ollama or llamacpp: %w", localProvider, constants.ErrInferenceProviderInvalid)
+			return nil, fmt.Errorf("--provider %q must be ollama, llamacpp, or ztd-engine: %w", localProvider, constants.ErrInferenceProviderInvalid)
 		}
 		classes = append(classes, localProvider)
 	}

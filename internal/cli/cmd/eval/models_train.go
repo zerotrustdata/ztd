@@ -264,9 +264,9 @@ func trainProviderArgs(cmd *cobra.Command, variant *evalv1.ModelVariant, ollamaE
 			args = append(args, "--ollama-host", endpoint)
 		}
 		return args, nil
-	case constants.InferenceProviderLlamaCpp:
+	case constants.InferenceProviderLlamaCpp, constants.InferenceProviderZTDEngine:
 		if cmd.Flags().Changed(trainOllamaEndpointFlag) {
-			return nil, fmt.Errorf("evaluation: models train: --%s: %s runs on llamacpp: %w", trainOllamaEndpointFlag, tag, constants.ErrEvaluationFlagsInvalid)
+			return nil, fmt.Errorf("evaluation: models train: --%s: %s runs on %s: %w", trainOllamaEndpointFlag, tag, class, constants.ErrEvaluationFlagsInvalid)
 		}
 		args := []string{"--llamacpp", tag}
 		if endpoint := strings.TrimSpace(llamaCppEndpoint); endpoint != "" {
@@ -290,7 +290,7 @@ func trainerModelArgs(cmd *cobra.Command, fileSvc fs.RuntimeFileService, variant
 		if err != nil {
 			return nil, err
 		}
-		if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp && strings.TrimSpace(llamaCppEndpoint) == "" {
+		if (variant.GetProviderClass() == constants.InferenceProviderLlamaCpp || variant.GetProviderClass() == constants.InferenceProviderZTDEngine) && strings.TrimSpace(llamaCppEndpoint) == "" {
 			if ggufPath := resolveManagedLlamaCppGGUF(fileSvc, modelRoot, variant.GetServedModelTag()); ggufPath != "" {
 				args = append(args, "--llamacpp-gguf", ggufPath)
 			}
@@ -298,8 +298,8 @@ func trainerModelArgs(cmd *cobra.Command, fileSvc fs.RuntimeFileService, variant
 		return args, nil
 	}
 	tag := variant.GetServedModelTag()
-	if variant.GetProviderClass() != constants.InferenceProviderLlamaCpp {
-		return nil, fmt.Errorf("evaluation: train: --%s: %w: %s runs on %q, not llamacpp", trainBaseWeightsFlag, constants.ErrEvaluationTrainingModelUnsupported, tag, variant.GetProviderClass())
+	if variant.GetProviderClass() != constants.InferenceProviderLlamaCpp && variant.GetProviderClass() != constants.InferenceProviderZTDEngine {
+		return nil, fmt.Errorf("evaluation: train: --%s: %w: %s runs on %q, not llamacpp or ztd-engine", trainBaseWeightsFlag, constants.ErrEvaluationTrainingModelUnsupported, tag, variant.GetProviderClass())
 	}
 	if !filepath.IsAbs(baseWeights) {
 		return nil, fmt.Errorf("evaluation: train: --%s %s must be an absolute directory: %w", trainBaseWeightsFlag, baseWeights, constants.ErrEvaluationFlagsInvalid)

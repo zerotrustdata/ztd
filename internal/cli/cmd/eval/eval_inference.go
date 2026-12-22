@@ -191,7 +191,7 @@ func gatesInferenceEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	return cmd
 }
 
-const probeProviderFlagUsage = "Provider class serving the model: a local class (ollama, llamacpp) selects the Inference Operator configured for it; a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta) selects one that serves it and routes the request there; omit for the default Inference Operator's local provider"
+const probeProviderFlagUsage = "Provider class serving the model: a local class (ollama, llamacpp, ztd-engine) selects the Inference Operator configured for it; a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta) selects one that serves it and routes the request there; omit for the default Inference Operator's local provider"
 
 // probeProviderClasses is the class a probe's Inference Operator must serve:
 // none for the default Operator's local provider.

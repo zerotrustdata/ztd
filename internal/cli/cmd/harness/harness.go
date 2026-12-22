@@ -200,7 +200,7 @@ func resolveProxyFormation(projectRoot, formationID string) (evaluation.Formatio
 
 func formationSlotToTarget(m evaluation.FormationModel) svcharness.FormationRoleTarget {
 	providerClass := strings.TrimSpace(m.ProviderClass)
-	if providerClass == constants.InferenceProviderLlamaCpp || providerClass == constants.InferenceProviderOllama {
+	if constants.IsLocalInferenceProvider(providerClass) {
 		providerClass = ""
 	}
 	return svcharness.FormationRoleTarget{
