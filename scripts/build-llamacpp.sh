@@ -162,6 +162,22 @@ fi
   "${CMAKE_EXTRA[@]}"
 "$CMAKE_BIN" --build "$BUILD_DIR" -j "$JOBS" --target llama llama-common
 
+# ggml/CMakeLists.txt clears CMAKE_STATIC_LIBRARY_PREFIX on WIN32, producing
+# ggml.a, ggml-cpu.a, ggml-base.a, ggml-vulkan.a, and shaderc_combined.a
+# without a "lib" prefix. MinGW ld (and Go cgo's -l flag allowlist) expect
+# lib<name>.a, so mirror each unprefixed ggml archive to lib<name>.a.
+if [[ "$TARGET_OS" == "windows" ]]; then
+  for a in "${REQUIRED_ARCHIVES[@]}"; do
+    base="$(basename "$a")"
+    if [[ ! -s "$a" && "$base" == lib*.a ]]; then
+      unprefixed="$(dirname "$a")/${base#lib}"
+      if [[ -s "$unprefixed" ]]; then
+        cp -f "$unprefixed" "$a"
+      fi
+    fi
+  done
+fi
+
 for a in "${REQUIRED_ARCHIVES[@]}"; do
   if [[ ! -s "$a" ]]; then
     echo "error: expected static archive missing: $a" >&2
