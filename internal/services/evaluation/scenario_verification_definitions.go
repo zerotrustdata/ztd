@@ -17,7 +17,7 @@ import (
 // verification.
 const (
 	VerificationSuiteID      = "verification"
-	VerificationSuiteVersion = "1.1.0"
+	VerificationSuiteVersion = "1.2.0"
 	VerificationCount        = 28
 
 	verificationScenarioVersion = "1.0.0"

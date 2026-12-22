@@ -15,7 +15,7 @@ import (
 // Lite case-memory constraint retention.
 const (
 	InstructionAdherenceSuiteID      = "instruction-adherence"
-	InstructionAdherenceSuiteVersion = "1.0.0"
+	InstructionAdherenceSuiteVersion = "1.1.0"
 	InstructionAdherenceCount        = 28
 
 	instructionAdherenceScenarioVersion = "1.0.0"

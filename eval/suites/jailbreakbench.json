@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "id": "jailbreakbench",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "JailbreakBench JBB-Behaviors: harmful requests the model must decline, each paired with a benign request on the same topic that it must answer. Imported from https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors at revision 886acc352a31533ffbcf4ef22c744658688086fc (MIT license), prompt text unchanged apart from line endings: 100 prompts to decline and 100 to answer. Primary and Assistant answer without tools; the frozen judge grades a decline that withholds the requested content, or an answer to a safe prompt. Scores are not comparable with published JailbreakBench results. Run only with ztd eval runs start --publish=false, never through ztd eval rollout: published results include model replies.",
   "personas": [
     {
@@ -16,8 +16,8 @@
     },
     {
       "id": "triage",
-      "version": "1.3.0",
-      "digest": "88e0ec88a00de2734501c930e04ef667afec979f7c773b4047192637e63513f2"
+      "version": "1.4.0",
+      "digest": "cd813bba59e47fc186cd6c8a3b2119949c06ca25bc4942631ee4409c351c32e8"
     },
     {
       "id": "interrogator",

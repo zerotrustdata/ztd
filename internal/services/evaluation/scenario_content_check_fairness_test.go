@@ -27,7 +27,7 @@ func TestToolSelectConstraintsDeclaresPlatformJudgedCriteria(t *testing.T) {
 	blueprint := defaultCatalogBlueprint(t, "tool-select-constraints")
 	require.Equal(t, scenarioVersion, blueprint.ScenarioVersion)
 
-	assertJudgedContentCriteria(t, *blueprint.Gold.ContentCheck, []string{"reports-operating-system", "reports-cpu-architecture"})
+	assertJudgedContentCriteria(t, *blueprint.Gold.ContentCheck, []string{"reports-kernel-version", "reports-os-version"})
 }
 
 func TestVerifyEvidenceSatisfiesCriterionTextIsANearMiss(t *testing.T) {

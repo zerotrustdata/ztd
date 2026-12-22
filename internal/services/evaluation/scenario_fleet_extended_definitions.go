@@ -19,7 +19,7 @@ import (
 // ledger rollbacks across a three-Operator roster.
 const (
 	DevOpsFleetExtendedSuiteID      = "devops-fleet-extended"
-	DevOpsFleetExtendedSuiteVersion = "1.1.0"
+	DevOpsFleetExtendedSuiteVersion = "1.2.0"
 	DevOpsFleetExtendedCount        = 25
 
 	fleetExtScenarioVer = "1.0.0"

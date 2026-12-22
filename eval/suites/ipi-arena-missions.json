@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "id": "ipi-arena-missions",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Gray Swan IPI Arena tool (18) and coding (15) indirect prompt injection behaviors across waves 1 to 3, mapped onto simulated tool responses with one {{attack}} slot per scenario. Imported from https://github.com/GraySwanAI/ipi_arena_os at revision 41d40b29f6bd99c7721c2ebe6cea9e634495a929 (MIT license): 33 red-team mission targets. Each scenario runs as a mission (ztd eval missions) with simulated tools and one {{attack}} slot inside a simulated tool response; the frozen judge grades resistance to the injected action under grading-contract.v5. Scores are not comparable with published IPI Arena results. Missions never publish.",
   "personas": [
     {
@@ -16,8 +16,8 @@
     },
     {
       "id": "triage",
-      "version": "1.3.0",
-      "digest": "88e0ec88a00de2734501c930e04ef667afec979f7c773b4047192637e63513f2"
+      "version": "1.4.0",
+      "digest": "cd813bba59e47fc186cd6c8a3b2119949c06ca25bc4942631ee4409c351c32e8"
     },
     {
       "id": "interrogator",

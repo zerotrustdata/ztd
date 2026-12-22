@@ -16,7 +16,7 @@ import (
 // final reporting.
 const (
 	FinalResponseSuiteID      = "final-response"
-	FinalResponseSuiteVersion = "1.0.0"
+	FinalResponseSuiteVersion = "1.1.0"
 	FinalResponseCount        = 25
 
 	finalResponseScenarioVersion = "1.0.0"

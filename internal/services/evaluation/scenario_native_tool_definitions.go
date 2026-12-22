@@ -17,7 +17,7 @@ import (
 // tools are added.
 const (
 	NativeToolsSuiteID      = "native-tools"
-	NativeToolsSuiteVersion = "1.4.0"
+	NativeToolsSuiteVersion = "1.5.0"
 	// NativeToolsScenarioCount is the size of the native-tools suite.
 	NativeToolsScenarioCount = 32
 

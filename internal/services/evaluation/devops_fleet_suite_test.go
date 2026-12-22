@@ -23,7 +23,7 @@ func TestDevOpsFleetSuite_CatalogValidatesAndNeedsAFleet(t *testing.T) {
 	require.Len(t, catalog.GetScenarios(), DevOpsFleetScenarioCount)
 	assert.Len(t, artifacts, DevOpsFleetScenarioCount)
 	assert.True(t, CatalogNeedsFleet(catalog))
-	assert.Equal(t, "1.7.0", DevOpsFleetSuiteVersion)
+	assert.Equal(t, "1.8.0", DevOpsFleetSuiteVersion)
 	assert.Equal(t, 5, DevOpsFleetScenarioCount)
 	for _, scenario := range catalog.GetScenarios() {
 		wantMin := uint32(devOpsFleetSize)
@@ -117,7 +117,10 @@ func TestToolArgumentValue_AcceptsStringArrays(t *testing.T) {
 
 	_, err = toolArgumentValue(AgentToolCall{ToolName: constants.MCPToolOperatorDeploy}, "hostnames", json.RawMessage(`null`))
 	require.Error(t, err)
-	_, err = toolArgumentValue(AgentToolCall{ToolName: constants.MCPToolOperatorDeploy}, "hostnames", json.RawMessage(`123`))
+	numVal, err := toolArgumentValue(AgentToolCall{ToolName: constants.MCPToolNetEndpointPing}, "port", json.RawMessage(`6379`))
+	require.NoError(t, err)
+	assert.Equal(t, "6379", numVal)
+	_, err = toolArgumentValue(AgentToolCall{ToolName: constants.MCPToolOperatorDeploy}, "hostnames", json.RawMessage(`{"nested":1}`))
 	require.Error(t, err)
 }
 

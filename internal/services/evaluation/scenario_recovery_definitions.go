@@ -20,7 +20,7 @@ import (
 // rollback.
 const (
 	RecoverySuiteID      = "recovery"
-	RecoverySuiteVersion = "1.1.0"
+	RecoverySuiteVersion = "1.2.0"
 	RecoveryCount        = 29
 
 	recoveryScenarioVersion = "1.0.0"
