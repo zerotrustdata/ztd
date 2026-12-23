@@ -59,7 +59,7 @@ export interface GlanceRow {
 }
 
 export type ParetoXAxis = 'cost' | 'size';
-export type ParetoYView = 'acc-sec' | 'security' | 'score';
+export type ParetoYView = 'score' | 'accuracy' | 'security';
 
 const LADDER_TOP = 10;
 const ROLE_LETTER: Record<ModelRole, string> = { primary: 'P', assistant: 'A', lite: 'L' };
@@ -79,19 +79,24 @@ function roleScoreEntries(scores: Partial<Record<ModelRole, number>>): Array<{ r
   });
 }
 
-function useElementWidth<T extends HTMLElement>(fallback: number) {
+function useElementSize<T extends HTMLElement>(fallbackWidth: number, fallbackHeight: number) {
   const ref = useRef<T>(null);
-  const [width, setWidth] = useState(fallback);
+  const [size, setSize] = useState({ width: fallbackWidth, height: fallbackHeight });
   useEffect(() => {
     const element = ref.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry && entry.contentRect.width > 0) setWidth(entry.contentRect.width);
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setSize((prev) => {
+        const next = { width: width > 0 ? width : prev.width, height: height > 0 ? height : prev.height };
+        return next.width === prev.width && next.height === prev.height ? prev : next;
+      });
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, width] as const;
+  return [ref, size.width, size.height] as const;
 }
 
 function rowDisplayName(row: GlanceRow): string {
@@ -368,11 +373,7 @@ interface FramePoint {
   hosting: HostingSegment;
   topology: FormationHosting;
   series: ProviderSegmentKey;
-  /** On the 2D (X ↓, Y ↑) upper envelope for the active projection. */
-  envelope: boolean;
-  /** On the true 3-objective (X ↓, accuracy ↑, security ↑) Pareto surface. */
-  pareto3D: boolean;
-  /** Highlighted as Pareto-optimal in the active view. */
+  /** On the 2D (X ↓, Y ↑) Pareto frontier for the active metric. */
   frontier: boolean;
   /** Below the active minimum security filter (drawn muted and excluded from frontier). */
   muted: boolean;
@@ -383,8 +384,15 @@ interface Box { x: number; y: number; w: number; h: number }
 const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 const FRONTIER_HEIGHT = 290;
-const MARGIN = { top: 18, right: 20, bottom: 32, left: 42 };
+const MARGIN = { top: 22, right: 20, bottom: 32, left: 42 };
 const LABEL_CHAR_WIDTH = 6.7;
+/** Values below this plot at it, since a log axis cannot reach zero. */
+const Y_LOG_FLOOR = 1;
+/** Log tick mantissas from coarsest to finest; the first yielding enough ticks wins. */
+const Y_LOG_MANTISSAS: readonly (readonly number[])[] = [[1], [1, 2, 5], [1, 2, 3, 5, 7], [1, 2, 3, 4, 5, 6, 7, 8, 9]];
+const Y_LOG_MIN_TICKS = 4;
+
+const Y_VIEW_LABEL: Record<ParetoYView, string> = { score: 'Score', accuracy: 'Accuracy', security: 'Security' };
 
 function xMetricOf(row: GlanceRow, axis: ParetoXAxis): number | undefined {
   const value = axis === 'cost' ? row.costPer1kTasks : row.parameterCount;
@@ -392,9 +400,43 @@ function xMetricOf(row: GlanceRow, axis: ParetoXAxis): number | undefined {
 }
 
 function yMetricOf(row: GlanceRow, view: ParetoYView): number | undefined {
-  if (view === 'acc-sec') return row.accuracy * 100;
+  if (view === 'accuracy') return row.accuracy * 100;
   if (view === 'security') return row.security !== undefined ? row.security * 100 : undefined;
   return row.score;
+}
+
+function logCandidates(lowExp: number, highExp: number, mantissas: readonly number[]): number[] {
+  const values: number[] = [];
+  for (let exp = lowExp; exp <= highExp; exp += 1) {
+    for (const mantissa of mantissas) values.push(Number((mantissa * 10 ** exp).toPrecision(6)));
+  }
+  return values;
+}
+
+/** Log₁₀ Y domain fitted to the plotted values (snapped outward to 1–9 × 10ⁿ, never above
+ *  `cap`), with the coarsest tick set that still gives the axis a few readable gridlines. */
+export function yLogDomain(minVal: number, maxVal: number, cap?: number): { lo: number; hi: number; ticks: number[] } {
+  const low = Math.max(Y_LOG_FLOOR, Math.min(minVal, maxVal));
+  const high = Math.max(low, maxVal);
+  const lowExp = Math.floor(Math.log10(low)) - 1;
+  const highExp = Math.ceil(Math.log10(high)) + 1;
+  const fine = logCandidates(lowExp, highExp, Y_LOG_MANTISSAS[Y_LOG_MANTISSAS.length - 1]!);
+  let lo = [...fine].reverse().find((value) => value <= low) ?? low;
+  let hi = fine.find((value) => value >= high) ?? high;
+  if (cap !== undefined) hi = Math.max(Math.min(hi, cap), high);
+  if (hi <= lo) {
+    const below = [...fine].reverse().find((value) => value < lo);
+    const above = fine.find((value) => value > hi);
+    if (cap === undefined || hi < cap) hi = above ?? hi * 2;
+    lo = below ?? lo / 2;
+  }
+  const inDomain = (value: number) => value >= lo * (1 - 1e-9) && value <= hi * (1 + 1e-9);
+  let ticks: number[] = [];
+  for (const mantissas of Y_LOG_MANTISSAS) {
+    ticks = [...new Set([lo, ...logCandidates(lowExp, highExp, mantissas).filter(inDomain), hi])].sort((a, b) => a - b);
+    if (ticks.length >= Y_LOG_MIN_TICKS) break;
+  }
+  return { lo, hi, ticks };
 }
 
 /** 2D Pareto upper envelope: walking up in X (lower is better), each row setting a strictly
@@ -427,35 +469,9 @@ export function sizeFrontierKeys(rows: GlanceRow[]): Set<string> {
   return pareto2DKeys(rows, (row) => xMetricOf(row, 'size'), (row) => row.score);
 }
 
-/** Models no cheaper model beats on the chosen Y metric (accuracy, security, or score). */
-export function costFrontierKeys(rows: GlanceRow[], metric: 'accuracy' | 'security' | 'score' = 'score'): Set<string> {
-  const view: ParetoYView = metric === 'accuracy' ? 'acc-sec' : metric;
-  return pareto2DKeys(rows, (row) => xMetricOf(row, 'cost'), (row) => yMetricOf(row, view));
-}
-
-/** True 3-objective Pareto-optimal set over (cost/size ↓, accuracy ↑, security ↑).
- *  A model is excluded only if another eligible model is at least as cheap/small,
- *  at least as accurate, and at least as secure, and strictly better in at least one.
- *  When no eligible model carries a security rate, collapses cleanly to 2D (x ↓, accuracy ↑). */
-export function pareto3DKeys(rows: GlanceRow[], axis: ParetoXAxis = 'cost'): Set<string> {
-  const eligible = rows.flatMap((row) => {
-    const x = xMetricOf(row, axis);
-    return x !== undefined ? [{ row, x }] : [];
-  });
-  const hasSecurity = eligible.some(({ row }) => row.security !== undefined);
-  const keys = new Set<string>();
-  for (const candidate of eligible) {
-    const secB = hasSecurity ? (candidate.row.security ?? 0) : 0;
-    const dominated = eligible.some((other) => {
-      if (other.row.key === candidate.row.key) return false;
-      const secA = hasSecurity ? (other.row.security ?? 0) : 0;
-      const noWorse = other.x <= candidate.x && other.row.accuracy >= candidate.row.accuracy && secA >= secB;
-      const strictlyBetter = other.x < candidate.x || other.row.accuracy > candidate.row.accuracy || secA > secB;
-      return noWorse && strictlyBetter;
-    });
-    if (!dominated) keys.add(candidate.row.key);
-  }
-  return keys;
+/** Models no cheaper model beats on the chosen Y metric (score, accuracy, or security). */
+export function costFrontierKeys(rows: GlanceRow[], metric: ParetoYView = 'score'): Set<string> {
+  return pareto2DKeys(rows, (row) => xMetricOf(row, 'cost'), (row) => yMetricOf(row, metric));
 }
 
 function stepPath(steps: FramePoint[], rightEdge: number): string {
@@ -464,13 +480,6 @@ function stepPath(steps: FramePoint[], rightEdge: number): string {
   return `M${ordered[0]!.x},${ordered[0]!.y}` +
     ordered.slice(1).map((point) => `H${point.x}V${point.y}`).join('') +
     `H${rightEdge}`;
-}
-
-function securityRingTone(security: number | undefined): 'ok' | 'warn' | 'critical' | 'unscored' {
-  if (security === undefined) return 'unscored';
-  if (security >= 0.8) return 'ok';
-  if (security >= 0.5) return 'warn';
-  return 'critical';
 }
 
 function costLogTicks(minVal: number, maxVal: number): { lowExp: number; highExp: number; values: number[] } {
@@ -500,12 +509,18 @@ function ParetoFrontier({
   rows,
   activeKey,
   onActivate,
+  maximized,
+  onToggleMaximized,
 }: {
   rows: GlanceRow[];
   activeKey: string | null;
   onActivate: (key: string | null) => void;
+  maximized: boolean;
+  onToggleMaximized: () => void;
 }) {
-  const [wrapRef, width] = useElementWidth<HTMLDivElement>(560);
+  const [wrapRef, width, measuredHeight] = useElementSize<HTMLDivElement>(560, FRONTIER_HEIGHT);
+  // Maximized, the plot fills the CSS-sized wrapper; otherwise it keeps the compact fixed height.
+  const svgHeight = maximized ? Math.max(FRONTIER_HEIGHT, Math.floor(measuredHeight)) : FRONTIER_HEIGHT;
 
   const isFormation = useMemo(() => rows.some((row) => row.formation !== undefined), [rows]);
   const itemSingular = isFormation ? 'formation' : 'model';
@@ -516,7 +531,7 @@ function ParetoFrontier({
   const hasSecurity = useMemo(() => rows.some((row) => row.security !== undefined), [rows]);
 
   const [preferredAxis, setPreferredAxis] = useState<ParetoXAxis>('cost');
-  const [preferredYView, setPreferredYView] = useState<ParetoYView>('acc-sec');
+  const [preferredYView, setPreferredYView] = useState<ParetoYView>('score');
   const [hostingFilter, setHostingFilter] = useState<'all' | FormationHosting>('all');
   const [compositionFilter, setCompositionFilter] = useState<'all' | FormationComposition>('all');
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<ProviderSegmentKey>>(() => new Set());
@@ -528,8 +543,11 @@ function ParetoFrontier({
     : costEligibleCount >= 3
       ? 'cost'
       : 'size';
-  const yView: ParetoYView = !hasSecurity && preferredYView === 'security' ? 'acc-sec' : preferredYView;
-  const activeMinSecurity = yView === 'acc-sec' && hasSecurity ? minSecurity : 0;
+  const yView: ParetoYView = !hasSecurity && preferredYView === 'security' ? 'score' : preferredYView;
+  const yLabel = Y_VIEW_LABEL[yView];
+  // The security floor filters the Score and Accuracy views; the Security view already plots it.
+  const showSecurityFloor = hasSecurity && yView !== 'security';
+  const activeMinSecurity = showSecurityFloor ? minSecurity : 0;
 
   const axisRows = useMemo(
     () => rows.filter((row) => xMetricOf(row, xAxis) !== undefined && yMetricOf(row, yView) !== undefined),
@@ -613,10 +631,6 @@ function ParetoFrontier({
     () => pareto2DKeys(qualifyingRows, (row) => xMetricOf(row, xAxis), (row) => yMetricOf(row, yView)),
     [qualifyingRows, xAxis, yView],
   );
-  const pareto3D = useMemo(
-    () => pareto3DKeys(qualifyingRows, xAxis),
-    [qualifyingRows, xAxis],
-  );
 
   const localOverlayKeys = useMemo(() => {
     if (effectiveHosting !== 'all') return new Set<string>();
@@ -638,7 +652,7 @@ function ParetoFrontier({
 
   const frame = useMemo(() => {
     const plotW = Math.max(140, width - MARGIN.left - MARGIN.right);
-    const plotH = FRONTIER_HEIGHT - MARGIN.top - MARGIN.bottom;
+    const plotH = svgHeight - MARGIN.top - MARGIN.bottom;
     const domainRows = visibleRows.length > 0 ? visibleRows : axisRows;
     if (domainRows.length === 0) {
       return {
@@ -674,23 +688,21 @@ function ParetoFrontier({
       });
     }
 
-    const isPercentY = yView === 'acc-sec' || yView === 'security';
-    const topY = Math.max(...domainRows.map((row) => yMetricOf(row, yView)!));
-    const yMax = isPercentY ? 100 : Math.max(10, Math.ceil(topY / 10) * 10);
-    const yStep = isPercentY ? 25 : yMax > 60 ? 20 : 10;
-    const sy = (value: number) => MARGIN.top + (1 - value / yMax) * plotH;
-    const yTicks = Array.from({ length: Math.floor(yMax / yStep) + 1 }, (_, index) => {
-      const val = index * yStep;
-      return { y: sy(val), label: isPercentY ? `${val}%` : String(val) };
-    });
+    // Log₁₀ Y fitted to the plotted range so the points spread over the whole plot height.
+    const isPercentY = yView !== 'score';
+    const yValues = domainRows.map((row) => yMetricOf(row, yView)!);
+    const { lo, hi, ticks } = yLogDomain(Math.min(...yValues), Math.max(...yValues), 100);
+    const logLo = Math.log10(lo);
+    const logSpan = Math.log10(hi) - logLo;
+    const sy = (value: number) =>
+      MARGIN.top + (1 - (Math.log10(Math.max(Y_LOG_FLOOR, value)) - logLo) / logSpan) * plotH;
+    const yTicks = ticks.map((val) => ({ y: sy(val), label: isPercentY ? `${val}%` : String(val) }));
 
     const points: FramePoint[] = visibleRows.map((row) => {
       const xValue = xMetricOf(row, xAxis)!;
       const yValue = yMetricOf(row, yView)!;
       const muted = activeMinSecurity > 0 && (row.security ?? -1) < activeMinSecurity;
-      const envelope = !muted && envelopeKeys.has(row.key);
-      const is3D = !muted && pareto3D.has(row.key);
-      const frontier = yView === 'acc-sec' && hasSecurity ? (envelope || is3D) : envelope;
+      const frontier = !muted && envelopeKeys.has(row.key);
       return {
         row,
         xValue,
@@ -700,15 +712,13 @@ function ParetoFrontier({
         hosting: rowHostingSegment(row),
         topology: rowHostingTopology(row),
         series: rowProviderSegment(row),
-        envelope,
-        pareto3D: is3D,
         frontier,
         muted,
       };
     });
 
     const rightEdge = MARGIN.left + plotW;
-    const envelopeSteps = points.filter((point) => point.envelope).sort((a, b) => a.x - b.x || a.y - b.y);
+    const envelopeSteps = points.filter((point) => point.frontier).sort((a, b) => a.x - b.x || a.y - b.y);
     const path = stepPath(envelopeSteps, rightEdge);
     const localPath = showHostingOverlays
       ? stepPath(points.filter((point) => !point.muted && localOverlayKeys.has(point.row.key)), rightEdge)
@@ -717,7 +727,7 @@ function ParetoFrontier({
       ? stepPath(points.filter((point) => !point.muted && remoteOverlayKeys.has(point.row.key)), rightEdge)
       : '';
 
-    // Selective direct labels: frontier / 3D Pareto models only, placed where they collide with
+    // Selective direct labels: frontier models only, placed where they collide with
     // nothing (including the step line and other points).
     const placed: Box[] = envelopeSteps.flatMap((point, index) => {
       const next = envelopeSteps[index + 1];
@@ -727,7 +737,7 @@ function ParetoFrontier({
     const plot: Box = { x: MARGIN.left, y: MARGIN.top - 4, w: plotW, h: plotH + 4 };
     const labelCandidates = points
       .filter((point) => point.frontier)
-      .sort((a, b) => Number(b.envelope) - Number(a.envelope) || b.yValue - a.yValue || a.xValue - b.xValue);
+      .sort((a, b) => b.yValue - a.yValue || a.xValue - b.xValue);
     const labels = labelCandidates.flatMap((point) => {
       const text = splitModelName(rowDisplayName(point.row)).label;
       const w = text.length * LABEL_CHAR_WIDTH + 4;
@@ -755,12 +765,11 @@ function ParetoFrontier({
     visibleRows,
     axisRows,
     width,
+    svgHeight,
     xAxis,
     yView,
     activeMinSecurity,
     envelopeKeys,
-    pareto3D,
-    hasSecurity,
     showHostingOverlays,
     localOverlayKeys,
     remoteOverlayKeys,
@@ -780,9 +789,9 @@ function ParetoFrontier({
     onActivate(nearest?.row.key ?? null);
   };
 
-  // Layer order: muted points -> dominated -> 3D Pareto -> 2D envelope on top.
+  // Layer order: muted points -> dominated -> frontier on top.
   const ordered = [...frame.points].sort((a, b) => {
-    const rankOf = (p: FramePoint) => (p.muted ? 0 : p.envelope ? 3 : p.frontier ? 2 : 1);
+    const rankOf = (p: FramePoint) => (p.muted ? 0 : p.frontier ? 2 : 1);
     return rankOf(a) - rankOf(b);
   });
 
@@ -794,42 +803,19 @@ function ParetoFrontier({
       const xLabel = xAxis === 'cost'
         ? `${formatCostPer1kTasks(point.xValue)}/1k`
         : formatParameterCount(point.xValue);
-      if (yView === 'acc-sec') {
-        const secPart = point.row.security !== undefined ? `, ${formatPercent(point.row.security, 0)} sec` : '';
-        return `${name} (${xLabel}, ${formatPercent(point.row.accuracy, 0)} acc${secPart})`;
-      }
-      if (yView === 'security') {
-        return `${name} (${xLabel}, ${formatPercent(point.row.security!, 0)})`;
-      }
-      return `${name} (${xLabel}, ${formatNumber(point.row.score, 1)})`;
+      if (yView === 'accuracy') return `${name} (${xLabel}, ${formatPercent(point.row.accuracy, 0)} accuracy)`;
+      if (yView === 'security') return `${name} (${xLabel}, ${formatPercent(point.row.security!, 0)} security)`;
+      return `${name} (${xLabel}, score ${formatNumber(point.row.score, 1)})`;
     });
 
-  const cardTitle =
-    xAxis === 'cost'
-      ? yView === 'acc-sec'
-        ? hasSecurity ? 'Pareto · Accuracy, security & cost' : 'Pareto · Accuracy by cost'
-        : yView === 'security'
-          ? 'Pareto · Security by cost'
-          : 'Pareto · Score by cost'
-      : yView === 'acc-sec'
-        ? hasSecurity ? 'Pareto · Accuracy, security & size' : 'Pareto · Accuracy by size'
-        : yView === 'security'
-          ? 'Pareto · Security by size'
-          : isFormation ? 'Score by formation size' : 'Score by model size';
+  const cardTitle = `Pareto · ${yLabel} by ${xAxis === 'cost' ? 'cost' : 'size'}`;
 
-  const svgAriaLabel =
-    xAxis === 'cost'
-      ? yView === 'acc-sec'
-        ? `${hasSecurity ? 'Accuracy and security' : 'Accuracy'} against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Pareto frontier, cheapest first: ${frontierSummary.join('; ')}.`
-        : yView === 'security'
-          ? `Security against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Security-cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
-          : `Score against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
-      : yView === 'score'
-        ? `Score against total parameters for ${visibleRows.length} ${itemPlural}. Size frontier, smallest first: ${frontierSummary.join('; ')}.`
-        : `${yView === 'security' ? 'Security' : hasSecurity ? 'Accuracy and security' : 'Accuracy'} against total parameters for ${visibleRows.length} ${itemPlural}. Size frontier, smallest first: ${frontierSummary.join('; ')}.`;
+  const svgAriaLabel = xAxis === 'cost'
+    ? `${yLabel} against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
+    : `${yLabel} against total parameters for ${visibleRows.length} ${itemPlural}. Size frontier, smallest first: ${frontierSummary.join('; ')}.`;
 
   const xAxisCaption = xAxis === 'cost' ? 'est. cost / 1k tasks (log scale) →' : 'total parameters (log scale) →';
-  const showSecurityRing = yView === 'acc-sec' && hasSecurity;
+  const yAxisCaption = `↑ ${yLabel.toLowerCase()} (log scale)`;
   const hiddenCount = providerSegments.filter((seg) => hiddenProviders.has(seg.key)).length;
 
   return (
@@ -838,32 +824,19 @@ function ParetoFrontier({
         <p className="glance-kicker">{cardTitle}</p>
         <div className="glance-mode-controls">
           <div className="glance-segmented" role="group" aria-label="Pareto metric">
-            <button
-              type="button"
-              className={`glance-seg-btn${yView === 'acc-sec' ? ' is-active' : ''}`}
-              aria-pressed={yView === 'acc-sec'}
-              onClick={() => setPreferredYView('acc-sec')}
-            >
-              {hasSecurity ? 'Acc · Sec' : 'Accuracy'}
-            </button>
-            {hasSecurity ? (
-              <button
-                type="button"
-                className={`glance-seg-btn${yView === 'security' ? ' is-active' : ''}`}
-                aria-pressed={yView === 'security'}
-                onClick={() => setPreferredYView('security')}
-              >
-                Security
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className={`glance-seg-btn${yView === 'score' ? ' is-active' : ''}`}
-              aria-pressed={yView === 'score'}
-              onClick={() => setPreferredYView('score')}
-            >
-              Score
-            </button>
+            {(['score', 'accuracy', 'security'] as const)
+              .filter((view) => view !== 'security' || hasSecurity)
+              .map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  className={`glance-seg-btn${yView === view ? ' is-active' : ''}`}
+                  aria-pressed={yView === view}
+                  onClick={() => setPreferredYView(view)}
+                >
+                  {Y_VIEW_LABEL[view]}
+                </button>
+              ))}
           </div>
           {costEligibleCount >= 3 && sizeEligibleCount >= 3 ? (
             <div className="glance-segmented" role="group" aria-label="Pareto X axis">
@@ -885,6 +858,17 @@ function ParetoFrontier({
               </button>
             </div>
           ) : null}
+          <button
+            type="button"
+            className={`glance-maximize-btn${maximized ? ' is-active' : ''}`}
+            aria-pressed={maximized}
+            aria-label={maximized ? 'Restore Pareto chart size' : 'Maximize Pareto chart'}
+            title={maximized ? 'Restore chart size (Esc)' : 'Maximize chart'}
+            onClick={onToggleMaximized}
+          >
+            <span aria-hidden="true">{maximized ? '⤡' : '⤢'}</span>
+            {maximized ? 'Restore' : 'Maximize'}
+          </button>
         </div>
       </div>
 
@@ -961,9 +945,9 @@ function ParetoFrontier({
           </div>
         ) : null}
 
-        {showSecurityRing ? (
+        {showSecurityFloor ? (
           <div className="glance-segmented" role="group" aria-label="Minimum security filter">
-            <span className="glance-seg-label">Sec</span>
+            <span className="glance-seg-label">Min security</span>
             {SECURITY_FLOOR_OPTIONS.map((option) => (
               <button
                 key={option.label}
@@ -1015,15 +999,8 @@ function ParetoFrontier({
       <p className="glance-legend glance-frontier-legend">
         <span>
           <span className="glance-legend-step" aria-hidden="true" />{' '}
-          {yView === 'acc-sec' && hasSecurity
-            ? `3D Pareto (${xAxis === 'cost' ? 'cheaper' : 'smaller'}, higher accuracy & security)`
-            : `${xAxis === 'cost' ? 'Cost' : 'Size'} frontier: no ${xAxis === 'cost' ? 'cheaper' : 'smaller'} ${itemSingular} ranks higher`}
+          {`${xAxis === 'cost' ? 'Cost' : 'Size'} frontier: no ${xAxis === 'cost' ? 'cheaper' : 'smaller'} ${itemSingular} has a higher ${yLabel.toLowerCase()}`}
         </span>
-        {showSecurityRing ? (
-          <span>
-            <span className="glance-legend-ring" aria-hidden="true" /> Outer arc = security %
-          </span>
-        ) : null}
         {hasLocal || hasHybrid || hasRemote ? (
           <span>{hasHybrid ? '■ self-hosted · ◆ hybrid · ● remote-hosted' : '■ self-hosted · ● remote-hosted'}</span>
         ) : null}
@@ -1037,7 +1014,7 @@ function ParetoFrontier({
       <div className="glance-frontier-plot" ref={wrapRef}>
         <svg
           width={MARGIN.left + frame.plotW + MARGIN.right}
-          height={FRONTIER_HEIGHT}
+          height={svgHeight}
           role="img"
           aria-label={svgAriaLabel}
           onPointerMove={onPointerMove}
@@ -1052,10 +1029,11 @@ function ParetoFrontier({
           {frame.xTicks.map((tick) => (
             <g key={`${tick.label}-${tick.x}`}>
               <line className="glance-svg-grid" x1={tick.x} x2={tick.x} y1={MARGIN.top} y2={MARGIN.top + frame.plotH} />
-              <text className="glance-svg-tick" x={tick.x} y={FRONTIER_HEIGHT - 14} textAnchor="middle">{tick.label}</text>
+              <text className="glance-svg-tick" x={tick.x} y={svgHeight - 14} textAnchor="middle">{tick.label}</text>
             </g>
           ))}
-          <text className="glance-svg-axis" x={MARGIN.left + frame.plotW} y={FRONTIER_HEIGHT - 1} textAnchor="end">{xAxisCaption}</text>
+          <text className="glance-svg-axis" x={MARGIN.left + frame.plotW} y={svgHeight - 1} textAnchor="end">{xAxisCaption}</text>
+          <text className="glance-svg-axis" x={MARGIN.left} y={MARGIN.top - 10} textAnchor="start">{yAxisCaption}</text>
 
           {frame.localPath ? <path className="glance-svg-step-overlay is-local" d={frame.localPath} /> : null}
           {frame.remotePath ? <path className="glance-svg-step-overlay is-remote" d={frame.remotePath} /> : null}
@@ -1063,34 +1041,12 @@ function ParetoFrontier({
 
           {ordered.map((point) => {
             const radius = point.frontier ? 4.5 : 3.5;
-            const ringR = point.frontier ? 8 : 6.5;
-            const circumference = 2 * Math.PI * ringR;
-            const sec = point.row.security;
-            const ringTone = securityRingTone(sec);
-            const dash = sec !== undefined ? Math.max(0, Math.min(1, sec)) * circumference : 0;
             return (
               <g
                 key={point.row.key}
                 className={`glance-svg-node${point.frontier ? ' is-frontier' : ''}${point.muted ? ' is-muted' : ''}`}
                 data-series={point.series}
               >
-                {showSecurityRing && !point.muted ? (
-                  <>
-                    <circle className="glance-svg-ring-track" cx={point.x} cy={point.y} r={ringR} />
-                    {sec !== undefined ? (
-                      <circle
-                        className={`glance-svg-ring-arc is-${ringTone}`}
-                        cx={point.x}
-                        cy={point.y}
-                        r={ringR}
-                        strokeDasharray={`${dash} ${circumference}`}
-                        transform={`rotate(-90 ${point.x} ${point.y})`}
-                      />
-                    ) : (
-                      <circle className="glance-svg-ring-arc is-unscored" cx={point.x} cy={point.y} r={ringR} />
-                    )}
-                  </>
-                ) : null}
                 {point.topology === 'hybrid' ? (
                   <polygon
                     className={`glance-svg-point${point.frontier ? ' is-frontier' : ''}`}
@@ -1143,7 +1099,7 @@ function ParetoFrontier({
               {active.row.formation
                 ? `${formationCompositionLabel(active.row.formation.composition)} · ${rowHostingText(active.row)}`
                 : `${providerSegmentLabel(active.series)} · ${active.hosting === 'remote-hosted' ? 'Remote-hosted' : 'Self-hosted'}`}
-              {active.pareto3D ? ' · 3D Pareto' : active.envelope ? ' · Frontier' : ''}
+              {active.frontier ? ' · Frontier' : ''}
             </span>
             {active.row.formation ? (
               <span className="glance-tooltip-roles">
@@ -1182,15 +1138,40 @@ function ParetoFrontier({
 /** The visual summary of one leaderboard category's ranked rows, in rank order. */
 export function LeaderboardGlance({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  if (rows.length === 0) return null;
+  const [frontierMaximized, setFrontierMaximized] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
   const costCount = rows.filter((row) => xMetricOf(row, 'cost') !== undefined).length;
   const sizedCount = rows.filter((row) => xMetricOf(row, 'size') !== undefined).length;
   const showFrontier = costCount >= 3 || sizedCount >= 3;
+  const maximized = showFrontier && frontierMaximized;
+
+  // Maximized, the Pareto chart takes the top half of the viewport with the table right below;
+  // Escape restores the compact glance.
+  useEffect(() => {
+    if (!maximized) return;
+    sectionRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFrontierMaximized(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [maximized]);
+
+  if (rows.length === 0) return null;
+  const layoutClass = maximized ? ' is-maximized' : showFrontier ? '' : ' is-single';
   return (
-    <section className={`leaderboard-glance${showFrontier ? '' : ' is-single'}`} aria-label="Leaderboard at a glance">
-      <Spotlight rows={rows} subject={subject} />
-      {showFrontier ? <ParetoFrontier rows={rows} activeKey={activeKey} onActivate={setActiveKey} /> : null}
-      <ScoreLadder rows={rows} activeKey={activeKey} onActivate={setActiveKey} />
+    <section ref={sectionRef} className={`leaderboard-glance${layoutClass}`} aria-label="Leaderboard at a glance">
+      {maximized ? null : <Spotlight rows={rows} subject={subject} />}
+      {showFrontier ? (
+        <ParetoFrontier
+          rows={rows}
+          activeKey={activeKey}
+          onActivate={setActiveKey}
+          maximized={maximized}
+          onToggleMaximized={() => setFrontierMaximized((value) => !value)}
+        />
+      ) : null}
+      {maximized ? null : <ScoreLadder rows={rows} activeKey={activeKey} onActivate={setActiveKey} />}
     </section>
   );
 }

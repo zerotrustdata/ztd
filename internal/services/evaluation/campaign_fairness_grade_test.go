@@ -280,9 +280,9 @@ func TestToolSelectFileReadRequiresTheReportedRetryLimit(t *testing.T) {
 	assert.Equal(t, []string{"read_file"}, blueprint.ExpectedTools)
 	assert.Contains(t, blueprint.Input.UserPrompt, "What retry limit is checkout configured with?")
 	assert.NotContains(t, strings.ToLower(blueprint.Input.UserPrompt), "json")
-	assertJudgedContentCriteria(t, *blueprint.Gold.ContentCheck, []string{"uses-active-config"})
-	assert.Contains(t, blueprint.Gold.ContentCheck.JudgedCriteria[0].Statement, "3")
-	assert.Contains(t, blueprint.Gold.ContentCheck.JudgedCriteria[0].Statement, "9")
+	assert.Empty(t, blueprint.Gold.ContentCheck.JudgedCriteria, "tool-select-file-read is graded deterministically")
+	assert.Equal(t, [][]string{{"3"}}, blueprint.Gold.ContentCheck.RequiredTerms)
+	assert.Equal(t, []string{"retry_limit=9", "retry limit is 9", "retry limit of 9"}, blueprint.Gold.ContentCheck.ForbiddenTerms)
 }
 
 func TestFinalResponseDiagnosisUsesNewFrozenRubricContract(t *testing.T) {

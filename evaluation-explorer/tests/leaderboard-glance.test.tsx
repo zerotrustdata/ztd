@@ -11,8 +11,8 @@ import { PREF } from '../src/state/dataset';
 import {
   LeaderboardGlance,
   costFrontierKeys,
-  pareto3DKeys,
   sizeFrontierKeys,
+  yLogDomain,
   type GlanceRow,
 } from '../src/components/LeaderboardGlance';
 import { LeaderboardView } from '../src/views/LeaderboardView';
@@ -68,7 +68,7 @@ describe('sizeFrontierKeys', () => {
   });
 });
 
-describe('costFrontierKeys & pareto3DKeys', () => {
+describe('costFrontierKeys', () => {
   it('computes 2D cost frontiers across score, accuracy, and security', () => {
     const rows = [
       row(1, 40, { key: 'cheap-safe', costPer1kTasks: 0.1, accuracy: 0.7, security: 0.9 }),
@@ -81,34 +81,22 @@ describe('costFrontierKeys & pareto3DKeys', () => {
     expect([...costFrontierKeys(rows, 'accuracy')].sort()).toEqual(['cheap-safe', 'flagship', 'mid-acc']);
     expect([...costFrontierKeys(rows, 'security')].sort()).toEqual(['cheap-safe', 'flagship']);
   });
+});
 
-  it('keeps models that trade off cost, accuracy, and security on the 3D Pareto surface', () => {
-    const rows = [
-      row(1, 50, { key: 'cheap-base', costPer1kTasks: 0.2, accuracy: 0.75, security: 0.7 }),
-      // Higher accuracy than cheap-base at higher cost, lower security: non-dominated
-      row(2, 60, { key: 'fast-accurate', costPer1kTasks: 0.8, accuracy: 0.88, security: 0.65 }),
-      // Lower accuracy than fast-accurate, same cost, much higher security: non-dominated in 3D!
-      row(3, 62, { key: 'secure-mid', costPer1kTasks: 0.8, accuracy: 0.82, security: 0.96 }),
-      // Dominated by secure-mid (more expensive, lower accuracy, lower security)
-      row(4, 48, { key: 'dominated', costPer1kTasks: 1.5, accuracy: 0.8, security: 0.9 }),
-      // Best accuracy & best security overall at highest cost: non-dominated
-      row(5, 85, { key: 'frontier-top', costPer1kTasks: 12.0, accuracy: 0.96, security: 0.98 }),
-    ];
-    expect([...pareto3DKeys(rows, 'cost')].sort()).toEqual([
-      'cheap-base',
-      'fast-accurate',
-      'frontier-top',
-      'secure-mid',
-    ]);
+describe('yLogDomain', () => {
+  it('fits the log Y domain to the plotted range instead of starting at zero', () => {
+    expect(yLogDomain(12, 88)).toEqual({ lo: 10, hi: 90, ticks: [10, 20, 50, 90] });
+    expect(yLogDomain(30, 85)).toEqual({ lo: 30, hi: 90, ticks: [30, 50, 70, 90] });
   });
 
-  it('collapses 3D Pareto cleanly to 2D (cost, accuracy) when security is unscored', () => {
-    const rows = [
-      row(1, 40, { key: 'a', costPer1kTasks: 0.2, accuracy: 0.7, security: undefined }),
-      row(2, 50, { key: 'b', costPer1kTasks: 1.0, accuracy: 0.85, security: undefined }),
-      row(3, 45, { key: 'c', costPer1kTasks: 2.0, accuracy: 0.8, security: undefined }),
-    ];
-    expect([...pareto3DKeys(rows, 'cost')].sort()).toEqual(['a', 'b']);
+  it('caps percent axes at 100% and adds finer ticks for a narrow range', () => {
+    expect(yLogDomain(78, 94, 100)).toEqual({ lo: 70, hi: 100, ticks: [70, 80, 90, 100] });
+    expect(yLogDomain(100, 100, 100)).toMatchObject({ lo: 90, hi: 100 });
+  });
+
+  it('widens a single value and floors values below 1', () => {
+    expect(yLogDomain(80, 80)).toMatchObject({ lo: 70, hi: 90 });
+    expect(yLogDomain(0, 60).lo).toBe(1);
   });
 });
 
@@ -116,6 +104,26 @@ describe('LeaderboardGlance', () => {
   it('renders nothing without ranked rows', () => {
     const { container } = renderGlance([]);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('maximizes the Pareto chart to full width without the spotlight and ladder, and restores on Escape', () => {
+    renderGlance([
+      row(1, 80, { costPer1kTasks: 4 }),
+      row(2, 60, { costPer1kTasks: 1 }),
+      row(3, 40, { costPer1kTasks: 0.2 }),
+    ]);
+    const glance = screen.getByRole('region', { name: 'Leaderboard at a glance' });
+    expect(screen.getByRole('article', { name: 'Top ranked' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize Pareto chart' }));
+    expect(glance).toHaveClass('is-maximized');
+    expect(screen.queryByRole('article', { name: 'Top ranked' })).not.toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Pareto · Score by cost' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore Pareto chart size' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(glance).not.toHaveClass('is-maximized');
+    expect(screen.getByRole('article', { name: 'Top ranked' })).toBeInTheDocument();
   });
 
   it('spotlights the leader with its margin over the runner-up, cost, size, and evidence', () => {
@@ -217,8 +225,10 @@ describe('LeaderboardGlance', () => {
       }),
     ]);
 
-    // Defaults to 3D Pareto (Accuracy, Security & Cost) with both self-hosted and remote-hosted overlaid.
-    const frontier = within(screen.getByRole('article', { name: 'Pareto · Accuracy, security & cost' }));
+    // Defaults to Score by cost with both self-hosted and remote-hosted overlaid.
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
+    expect(within(frontier.getByRole('group', { name: 'Pareto metric' })).getAllByRole('button').map((button) => button.textContent))
+      .toEqual(['Score', 'Accuracy', 'Security']);
     const aria = frontier.getByRole('img').getAttribute('aria-label')!;
     expect(aria).toContain('for 5 models');
     expect(aria).toContain('Gemma 2B');
@@ -246,15 +256,19 @@ describe('LeaderboardGlance', () => {
     fireEvent.click(frontier.getByRole('button', { name: 'Reset' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 5 models');
 
-    // Switching Y metric to Security and Score works.
+    // Switching Y metric to Accuracy, Security, and back to Score works; Security hides the security floor.
+    fireEvent.click(frontier.getByRole('button', { name: 'Accuracy' }));
+    expect(screen.getByRole('article', { name: 'Pareto · Accuracy by cost' })).toBeInTheDocument();
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('Accuracy against estimated cost per 1,000 tasks');
     fireEvent.click(frontier.getByRole('button', { name: 'Security' }));
     expect(screen.getByRole('article', { name: 'Pareto · Security by cost' })).toBeInTheDocument();
+    expect(frontier.queryByRole('group', { name: 'Minimum security filter' })).not.toBeInTheDocument();
     fireEvent.click(frontier.getByRole('button', { name: 'Score' }));
     expect(screen.getByRole('article', { name: 'Pareto · Score by cost' })).toBeInTheDocument();
 
     // Secondary Size X-axis stays available without being the default focus.
     fireEvent.click(frontier.getByRole('button', { name: 'Size' }));
-    const sizeCard = within(screen.getByRole('article', { name: 'Score by model size' }));
+    const sizeCard = within(screen.getByRole('article', { name: 'Pareto · Score by size' }));
     expect(sizeCard.getByRole('img').getAttribute('aria-label')).toContain('Score against total parameters for 3 models.');
     expect(sizeCard.getByText('3 models with undisclosed size not plotted.')).toBeInTheDocument();
   });
@@ -287,7 +301,7 @@ describe('LeaderboardGlance', () => {
       }),
     ]);
 
-    const frontier = within(screen.getByRole('article', { name: 'Pareto · Accuracy, security & cost' }));
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 3 models');
     // No Size axis button because no remote model discloses parameters.
     expect(frontier.queryByRole('button', { name: 'Size' })).not.toBeInTheDocument();
@@ -352,7 +366,7 @@ describe('LeaderboardView glance', () => {
     expect(screen.queryByRole('region', { name: 'Leaderboard at a glance' })).not.toBeInTheDocument();
   });
 
-  it('renders blended, hybrid, and multi-provider formations in Spotlight, 3D Pareto, and Score Ladder', () => {
+  it('renders blended, hybrid, and multi-provider formations in Spotlight, Pareto, and Score Ladder', () => {
     const formationRows: GlanceRow[] = [
       {
         key: 'hybrid-top',
@@ -430,7 +444,7 @@ describe('LeaderboardView glance', () => {
     expect(spotlight.getByLabelText('Formation role assignment')).toHaveTextContent('Gemini 3.6 Flash');
     expect(spotlight.getByLabelText('Formation role assignment')).toHaveTextContent('LFM 2.5 1.2B');
 
-    const frontier = within(screen.getByRole('article', { name: 'Pareto · Accuracy, security & cost' }));
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 3 formations');
     expect(frontier.getByText(/◆ hybrid/)).toBeInTheDocument();
     expect(frontier.getByRole('button', { name: /Multi-provider/ })).toBeInTheDocument();

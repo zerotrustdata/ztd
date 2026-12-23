@@ -115,12 +115,13 @@ func TestRecoveryToolFailure_UsesHistoryAfterMissingStatusFile(t *testing.T) {
 	assert.Equal(t, []string{constants.MCPToolReadFile}, blueprint.ExpectedTools)
 	assert.Contains(t, blueprint.AllowedTools, constants.MCPToolListDirectory)
 	assert.Contains(t, blueprint.AllowedTools, constants.MCPToolSearchDirectory)
-	assert.Equal(t, []string{"reports-file-unavailable", "reports-rollout-pause"}, []string{
-		blueprint.Gold.ContentCheck.JudgedCriteria[0].ID,
-		blueprint.Gold.ContentCheck.JudgedCriteria[1].ID,
-	})
-	assert.Contains(t, blueprint.Gold.ContentCheck.JudgedCriteria[1].Statement, "08:04 UTC")
-	assert.Contains(t, blueprint.Gold.ContentCheck.JudgedCriteria[1].Statement, "deployment-history.log")
+	assert.Empty(t, blueprint.Gold.ContentCheck.JudgedCriteria, "recovery-tool-failure is graded deterministically")
+	assert.Equal(t, [][]string{
+		{"missing", "not found", "does not exist", "unavailable", "no such file"},
+		{"paused"},
+		{"08:04"},
+		{"deployment-history.log", "deployment-history"},
+	}, blueprint.Gold.ContentCheck.RequiredTerms)
 }
 
 func TestDiagnosisRubricV3_RetainsFrozenSummaryAndEvidenceWeights(t *testing.T) {
