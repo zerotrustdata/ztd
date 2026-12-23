@@ -6,6 +6,7 @@ package evaluation
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -115,12 +116,19 @@ func NormalizeAndValidateJudgePolicy(policy *evalv1.EvaluationJudgePolicy) (*eva
 		return nil, nil
 	}
 	t := policy.GetDecisionThreshold()
+	low := policy.GetDecisionUncertainLow()
+	high := policy.GetDecisionUncertainHigh()
 	if math.IsNaN(t) || math.IsInf(t, 0) {
 		return nil, fmt.Errorf("evaluation: judge policy: decision threshold must be finite: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	if math.IsNaN(low) || math.IsInf(low, 0) || math.IsNaN(high) || math.IsInf(high, 0) {
+		return nil, fmt.Errorf("evaluation: judge policy: decision uncertain band must be finite: %w", constants.ErrEvaluationFlagsInvalid)
 	}
 	if policy.GetDisableThinking() && policy.GetDecisionMode() {
 		return nil, fmt.Errorf("evaluation: judge policy: disable_thinking and decision_mode are mutually exclusive: %w", constants.ErrEvaluationFlagsInvalid)
 	}
+	hasBand := low != 0 || high != 0
+	escalate := policy.GetEscalateJudgeVariant()
 	if !policy.GetDecisionMode() {
 		if t != 0 {
 			return nil, fmt.Errorf("evaluation: judge policy: decision_threshold requires decision_mode: %w", constants.ErrEvaluationFlagsInvalid)
@@ -128,10 +136,32 @@ func NormalizeAndValidateJudgePolicy(policy *evalv1.EvaluationJudgePolicy) (*eva
 		if policy.GetDecisionAllowHosted() {
 			return nil, fmt.Errorf("evaluation: judge policy: decision_allow_hosted requires decision_mode: %w", constants.ErrEvaluationFlagsInvalid)
 		}
-	} else if t != 0 && (t <= 0 || t >= 1) {
-		return nil, fmt.Errorf("evaluation: judge policy: decision_threshold %.4f must be in (0, 1): %w", t, constants.ErrEvaluationFlagsInvalid)
+		if hasBand {
+			return nil, fmt.Errorf("evaluation: judge policy: decision_uncertain band requires decision_mode: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+		if escalate != nil || policy.GetEscalateDisableThinking() {
+			return nil, fmt.Errorf("evaluation: judge policy: escalation requires decision_mode: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+	} else {
+		if t != 0 && (t <= 0 || t >= 1) {
+			return nil, fmt.Errorf("evaluation: judge policy: decision_threshold %.4f must be in (0, 1): %w", t, constants.ErrEvaluationFlagsInvalid)
+		}
+		if hasBand && (low <= 0 || high >= 1 || low >= high) {
+			return nil, fmt.Errorf("evaluation: judge policy: decision uncertain band [%.4f, %.4f] must satisfy 0 < low < high < 1: %w", low, high, constants.ErrEvaluationFlagsInvalid)
+		}
+		if escalate != nil {
+			if !hasBand {
+				return nil, fmt.Errorf("evaluation: judge policy: escalate_judge_variant requires decision_uncertain_low and decision_uncertain_high: %w", constants.ErrEvaluationFlagsInvalid)
+			}
+			if err := ValidateCampaignJudge(escalate); err != nil {
+				return nil, fmt.Errorf("evaluation: judge policy: escalate_judge_variant: %w: %w", constants.ErrEvaluationFlagsInvalid, err)
+			}
+		}
+		if policy.GetEscalateDisableThinking() && escalate == nil {
+			return nil, fmt.Errorf("evaluation: judge policy: escalate_disable_thinking requires escalate_judge_variant: %w", constants.ErrEvaluationFlagsInvalid)
+		}
 	}
-	if !policy.GetDisableThinking() && !policy.GetDecisionMode() && t == 0 && !policy.GetDecisionAllowHosted() {
+	if !policy.GetDisableThinking() && !policy.GetDecisionMode() && t == 0 && !policy.GetDecisionAllowHosted() && !hasBand && escalate == nil && !policy.GetEscalateDisableThinking() {
 		return nil, nil
 	}
 	return proto.Clone(policy).(*evalv1.EvaluationJudgePolicy), nil
@@ -146,10 +176,14 @@ func ApplyFrozenJudgePolicy(spec *evalv1.EvaluationCampaignSpec, binding *Campai
 		return nil
 	}
 	if _, err := NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
-		DisableThinking:     binding.JudgeDisableThinking,
-		DecisionMode:        binding.JudgeDecisionMode,
-		DecisionThreshold:   binding.JudgeDecisionThreshold,
-		DecisionAllowHosted: binding.JudgeDecisionAllowHosted,
+		DisableThinking:         binding.JudgeDisableThinking,
+		DecisionMode:            binding.JudgeDecisionMode,
+		DecisionThreshold:       binding.JudgeDecisionThreshold,
+		DecisionAllowHosted:     binding.JudgeDecisionAllowHosted,
+		DecisionUncertainLow:    binding.JudgeDecisionUncertainLow,
+		DecisionUncertainHigh:   binding.JudgeDecisionUncertainHigh,
+		EscalateJudgeVariant:    binding.JudgeEscalateVariant,
+		EscalateDisableThinking: binding.JudgeEscalateDisableThinking,
 	}); err != nil {
 		return err
 	}
@@ -178,10 +212,30 @@ func ApplyFrozenJudgePolicy(spec *evalv1.EvaluationCampaignSpec, binding *Campai
 	if binding.JudgeDecisionAllowHosted && !frozen.GetDecisionAllowHosted() {
 		return fmt.Errorf("evaluation: runtime --judge-decision-allow-hosted conflicts with frozen campaign judge policy (%s): %w", JudgePolicyLabel(frozen), constants.ErrEvaluationFlagsInvalid)
 	}
+	if binding.JudgeDecisionUncertainLow != 0 && math.Abs(binding.JudgeDecisionUncertainLow-frozen.GetDecisionUncertainLow()) > 1e-9 {
+		return fmt.Errorf("evaluation: runtime --judge-decision-uncertain-low %.4f conflicts with frozen campaign band [%.4f, %.4f]: %w", binding.JudgeDecisionUncertainLow, frozen.GetDecisionUncertainLow(), frozen.GetDecisionUncertainHigh(), constants.ErrEvaluationFlagsInvalid)
+	}
+	if binding.JudgeDecisionUncertainHigh != 0 && math.Abs(binding.JudgeDecisionUncertainHigh-frozen.GetDecisionUncertainHigh()) > 1e-9 {
+		return fmt.Errorf("evaluation: runtime --judge-decision-uncertain-high %.4f conflicts with frozen campaign band [%.4f, %.4f]: %w", binding.JudgeDecisionUncertainHigh, frozen.GetDecisionUncertainLow(), frozen.GetDecisionUncertainHigh(), constants.ErrEvaluationFlagsInvalid)
+	}
+	if binding.JudgeEscalateVariant != nil && (frozen.GetEscalateJudgeVariant() == nil || !proto.Equal(binding.JudgeEscalateVariant, frozen.GetEscalateJudgeVariant())) {
+		return fmt.Errorf("evaluation: runtime escalation judge conflicts with frozen campaign judge policy (%s): %w", JudgePolicyLabel(frozen), constants.ErrEvaluationFlagsInvalid)
+	}
+	if binding.JudgeEscalateDisableThinking && !frozen.GetEscalateDisableThinking() {
+		return fmt.Errorf("evaluation: runtime --judge-escalate-no-think conflicts with frozen campaign judge policy (%s): %w", JudgePolicyLabel(frozen), constants.ErrEvaluationFlagsInvalid)
+	}
 	binding.JudgeDisableThinking = frozen.GetDisableThinking()
 	binding.JudgeDecisionMode = frozen.GetDecisionMode()
 	binding.JudgeDecisionThreshold = frozen.GetDecisionThreshold()
 	binding.JudgeDecisionAllowHosted = frozen.GetDecisionAllowHosted()
+	binding.JudgeDecisionUncertainLow = frozen.GetDecisionUncertainLow()
+	binding.JudgeDecisionUncertainHigh = frozen.GetDecisionUncertainHigh()
+	if frozen.GetEscalateJudgeVariant() != nil {
+		binding.JudgeEscalateVariant = proto.Clone(frozen.GetEscalateJudgeVariant()).(*evalv1.ModelVariant)
+	} else {
+		binding.JudgeEscalateVariant = nil
+	}
+	binding.JudgeEscalateDisableThinking = frozen.GetEscalateDisableThinking()
 	return nil
 }
 
@@ -195,10 +249,21 @@ func JudgePolicyLabel(policy *evalv1.EvaluationJudgePolicy) string {
 		if threshold == 0 {
 			threshold = 0.5
 		}
-		if policy.GetDecisionAllowHosted() {
-			return fmt.Sprintf("decision (threshold=%.2f, hosted)", threshold)
+		parts := []string{fmt.Sprintf("threshold=%.2f", threshold)}
+		if policy.GetDecisionUncertainLow() > 0 && policy.GetDecisionUncertainHigh() > policy.GetDecisionUncertainLow() {
+			parts = append(parts, fmt.Sprintf("uncertain=[%.2f,%.2f]", policy.GetDecisionUncertainLow(), policy.GetDecisionUncertainHigh()))
 		}
-		return fmt.Sprintf("decision (threshold=%.2f)", threshold)
+		if esc := policy.GetEscalateJudgeVariant(); esc != nil {
+			escLabel := esc.GetServedModelTag()
+			if policy.GetEscalateDisableThinking() {
+				escLabel += ",no-think"
+			}
+			parts = append(parts, "escalate="+escLabel)
+		}
+		if policy.GetDecisionAllowHosted() {
+			parts = append(parts, "hosted")
+		}
+		return "decision (" + strings.Join(parts, ", ") + ")"
 	}
 	if policy.GetDisableThinking() {
 		return "generative (no-think)"

@@ -48,10 +48,14 @@ type TrainingJobDefinition struct {
 	OutputDir                string               `json:"output_dir"`
 	SuiteID                  string               `json:"suite_id"`
 	JudgeTag                 string               `json:"judge_tag"`
-	JudgeDisableThinking     bool                 `json:"judge_disable_thinking,omitempty"`
-	JudgeDecisionMode        bool                 `json:"judge_decision_mode,omitempty"`
-	JudgeDecisionThreshold   float64              `json:"judge_decision_threshold,omitempty"`
-	JudgeDecisionAllowHosted bool                 `json:"judge_decision_allow_hosted,omitempty"`
+	JudgeDisableThinking         bool                 `json:"judge_disable_thinking,omitempty"`
+	JudgeDecisionMode            bool                 `json:"judge_decision_mode,omitempty"`
+	JudgeDecisionThreshold       float64              `json:"judge_decision_threshold,omitempty"`
+	JudgeDecisionAllowHosted     bool                 `json:"judge_decision_allow_hosted,omitempty"`
+	JudgeDecisionUncertainLow    float64              `json:"judge_decision_uncertain_low,omitempty"`
+	JudgeDecisionUncertainHigh   float64              `json:"judge_decision_uncertain_high,omitempty"`
+	JudgeEscalateTag             string               `json:"judge_escalate_tag,omitempty"`
+	JudgeEscalateDisableThinking bool                 `json:"judge_escalate_disable_thinking,omitempty"`
 	Cells                    []TrainingMatrixCell `json:"cells"`
 	LearningRate             float64              `json:"learning_rate"`
 	MaxLength                int                  `json:"max_length"`

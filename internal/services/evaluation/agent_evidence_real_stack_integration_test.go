@@ -184,6 +184,9 @@ type realStackOptions struct {
 	// modelTags are the extra tags the stack serves and attests, each at
 	// fixtures.ScriptedModelDigest(tag).
 	modelTags []string
+	// decisionModels lists model tags authorized for System One decision
+	// inference (/v1/systemone) on the Inference Operator.
+	decisionModels []string
 	// bindConsensus rebinds the Gateway's consensus before Operators enroll.
 	bindConsensus func(t *testing.T, gateway *fixtures.GatewayFixture, identity *fixtures.ClientIdentity)
 	// dataOperators is the Data fleet size; the run freezes every member as
@@ -256,7 +259,7 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	}
 	stack := fixtures.NewEvalStack(t, fixtures.EvalStackOptions{
 		Posture: opts.posture, Replies: opts.replies, SharedRuntime: opts.shared,
-		Provenance: true, ModelTags: opts.modelTags, BindConsensus: opts.bindConsensus,
+		Provenance: true, ModelTags: opts.modelTags, DecisionModels: opts.decisionModels, BindConsensus: opts.bindConsensus,
 		DataOperators: stackDataOperators, DeployTargetHostname: opts.deployTargetHostname,
 	})
 

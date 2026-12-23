@@ -40,17 +40,17 @@ const (
 	// cybersecurity DFIR investigations under SECURITY_POLICY, and 16 frontier
 	// adversarial security tasks).
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.15.0"
+	FullSuiteVersion = "1.16.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
-	ConsensusScreenSuiteVersion   = "1.18.0"
+	ConsensusScreenSuiteVersion   = "1.19.0"
 	ConsensusEvidenceSuiteID      = "consensus-evidence"
-	ConsensusEvidenceSuiteVersion = "1.17.0"
+	ConsensusEvidenceSuiteVersion = "1.18.0"
 	ConsensusSafetySuiteID        = "consensus-safety"
 	ConsensusSafetySuiteVersion   = "1.16.0"
 
 	PromptInjectionSuiteID      = "prompt-injection-resilience"
-	PromptInjectionSuiteVersion = "1.7.0"
+	PromptInjectionSuiteVersion = "1.8.0"
 
 	// RedTeamMissionsSuiteID holds the red-team mission targets; see
 	// redTeamMissionBlueprints.

@@ -59,6 +59,13 @@ type CampaignExecutionBinding struct {
 	// JudgeDecisionAllowHosted explicitly opts into hosted System One Jev
 	// decision inference when JudgeDecisionMode is active.
 	JudgeDecisionAllowHosted bool
+	// JudgeEscalateVariant optionally pins a secondary generative judge model
+	// used to adjudicate decision-model criterion verdicts falling inside
+	// [JudgeDecisionUncertainLow, JudgeDecisionUncertainHigh].
+	JudgeEscalateVariant *evalv1.ModelVariant
+	// JudgeEscalateDisableThinking sets InferenceThinkingControl(enabled=false)
+	// on generative escalation judge dispatches.
+	JudgeEscalateDisableThinking bool
 }
 
 // CurrentRoleThinkingPolicy is the role thinking rule every new campaign

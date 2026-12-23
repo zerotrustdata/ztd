@@ -147,18 +147,36 @@ type scriptedOllamaChatEvent struct {
 	TotalDuration      int64                 `json:"total_duration,omitempty"`
 }
 
+// OllamaDecisionReply is one scripted response to an Ollama /v1/systemone
+// System One decision request.
+type OllamaDecisionReply struct {
+	// Answers maps question name -> System One answer payload (e.g.
+	// {"type":"noul","noul":0.95} or {"type":"score",...}).
+	Answers map[string]any
+	// RawBody, when non-empty, is written verbatim as the HTTP response body
+	// instead of encoding Answers.
+	RawBody string
+	// Failure makes the decision call fail with an Ollama error JSON body.
+	Failure string
+	// FailureStatus overrides the HTTP status for Failure (default 500).
+	FailureStatus int
+}
+
 // ScriptedOllama serves only the Ollama endpoints used by the evaluation
 // inference path. Replies are consumed once, in order, whichever served model
 // tag each request names; an extra turn fails the owning test rather than
 // inventing a response. The load step the Operator sends before each turn
 // makes the model resident with its context window and consumes no reply.
 type ScriptedOllama struct {
-	server   *httptest.Server
-	mu       sync.Mutex
-	replies  []OllamaReply
-	requests []json.RawMessage
-	next     int
-	served   map[string]string
+	server           *httptest.Server
+	mu               sync.Mutex
+	replies          []OllamaReply
+	requests         []json.RawMessage
+	next             int
+	decisionReplies  []OllamaDecisionReply
+	decisionRequests []json.RawMessage
+	decisionNext     int
+	served           map[string]string
 	// resident maps each resident model to the context window it loaded with.
 	resident      map[string]int64
 	loads         []string
@@ -251,6 +269,29 @@ func (p *ScriptedOllama) ChatRequests() []json.RawMessage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]json.RawMessage(nil), p.requests...)
+}
+
+// SetDecisionReplies installs the ordered /v1/systemone System One responses
+// served to decision-model dispatches.
+func (p *ScriptedOllama) SetDecisionReplies(replies []OllamaDecisionReply) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.decisionReplies = append([]OllamaDecisionReply(nil), replies...)
+	p.decisionNext = 0
+}
+
+// DecisionCount reports the number of scripted /v1/systemone calls consumed.
+func (p *ScriptedOllama) DecisionCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.decisionNext
+}
+
+// DecisionRequests returns the exact /v1/systemone bodies sent on the wire.
+func (p *ScriptedOllama) DecisionRequests() []json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]json.RawMessage(nil), p.decisionRequests...)
 }
 
 // ChatResidency returns the provider residency each /api/chat request found
@@ -454,6 +495,65 @@ func (p *ScriptedOllama) serveHTTP(t *testing.T) http.HandlerFunc {
 				Message: scriptedOllamaMessage{Role: "assistant", Content: reply.Content, Thinking: reply.Thinking, ToolCalls: calls},
 				Done:    true, DoneReason: "stop", PromptEvalCount: 1, EvalCount: 1,
 				LoadDuration: 1, PromptEvalDuration: 1, EvalDuration: 1, TotalDuration: 1,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/systemone":
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, "unreadable decision request", http.StatusBadRequest)
+				return
+			}
+			var request struct {
+				Model string `json:"model"`
+			}
+			if err := json.Unmarshal(body, &request); err != nil {
+				http.Error(w, "invalid decision request", http.StatusBadRequest)
+				return
+			}
+			if !p.isServed(request.Model) {
+				t.Errorf("scripted Ollama: unexpected decision model %q", request.Model)
+				http.Error(w, "unexpected model", http.StatusBadRequest)
+				return
+			}
+			p.mu.Lock()
+			if p.decisionNext >= len(p.decisionReplies) {
+				p.mu.Unlock()
+				t.Errorf("scripted Ollama: unexpected /v1/systemone request after %d scripted replies", p.decisionNext)
+				http.Error(w, "no scripted decision reply", http.StatusInternalServerError)
+				return
+			}
+			reply := p.decisionReplies[p.decisionNext]
+			p.decisionRequests = append(p.decisionRequests, body)
+			p.decisionNext++
+			p.mu.Unlock()
+			if reply.Failure != "" {
+				status := reply.FailureStatus
+				if status == 0 {
+					status = http.StatusInternalServerError
+				}
+				w.WriteHeader(status)
+				_ = json.NewEncoder(w).Encode(struct {
+					Error string `json:"error"`
+				}{Error: reply.Failure})
+				return
+			}
+			if reply.RawBody != "" {
+				_, _ = w.Write([]byte(reply.RawBody))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(struct {
+				Model   string         `json:"model"`
+				Answers map[string]any `json:"answers"`
+				Usage   struct {
+					InputTokens  int `json:"input_tokens"`
+					OutputTokens int `json:"output_tokens"`
+				} `json:"usage"`
+			}{
+				Model:   request.Model,
+				Answers: reply.Answers,
+				Usage: struct {
+					InputTokens  int `json:"input_tokens"`
+					OutputTokens int `json:"output_tokens"`
+				}{InputTokens: 24, OutputTokens: len(reply.Answers)},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/api/generate":
 			var request struct {

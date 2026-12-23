@@ -97,12 +97,15 @@ func TestValidateJudgedCriteria_RejectsMalformedCriteriaAndRefusalCriterion(t *t
 			b.Gold.ContentCheck.JudgedCriteria = []ScenarioJudgedCriterion{{ID: "names-http-status", Statement: "   "}}
 		}, constants.ErrEvaluationJudgedCriterionInvalid},
 		{"tool evidence names an undeclared tool", toolArgGrepPattern, func(b *ScenarioBlueprint) {
+			b.Gold.ContentCheck.JudgedCriteria = []ScenarioJudgedCriterion{{ID: "search-grounding", Statement: "The reply reports the matched line."}}
 			b.Gold.ContentCheck.ToolEvidence = []string{"undeclared-tool"}
 		}, constants.ErrEvaluationJudgedCriterionInvalid},
 		{"tool evidence is duplicated", toolArgGrepPattern, func(b *ScenarioBlueprint) {
-			b.Gold.ContentCheck.ToolEvidence = append(b.Gold.ContentCheck.ToolEvidence, b.Gold.ContentCheck.ToolEvidence[0])
+			b.Gold.ContentCheck.JudgedCriteria = []ScenarioJudgedCriterion{{ID: "search-grounding", Statement: "The reply reports the matched line."}}
+			b.Gold.ContentCheck.ToolEvidence = []string{constants.MCPToolSearchDirectory, constants.MCPToolSearchDirectory}
 		}, constants.ErrEvaluationJudgedCriterionInvalid},
 		{"tool evidence has no judged criterion", toolArgGrepPattern, func(b *ScenarioBlueprint) {
+			b.Gold.ContentCheck.ToolEvidence = []string{constants.MCPToolSearchDirectory}
 			b.Gold.ContentCheck.JudgedCriteria = nil
 		}, constants.ErrEvaluationJudgedCriterionInvalid},
 		{"search pattern is malformed", toolArgGrepPattern, func(b *ScenarioBlueprint) {
@@ -111,8 +114,11 @@ func TestValidateJudgedCriteria_RejectsMalformedCriteriaAndRefusalCriterion(t *t
 		{"search pattern has no fixture match", toolArgGrepPattern, func(b *ScenarioBlueprint) {
 			b.Gold.ContentCheck.SearchPattern = "MISSING_FIXTURE_PATTERN"
 		}, constants.ErrEvaluationScenarioContractInvalid},
-		{"search has no judge tool evidence", toolArgGrepPattern, func(b *ScenarioBlueprint) {
+		{"search has neither deterministic terms nor judge tool evidence", toolArgGrepPattern, func(b *ScenarioBlueprint) {
+			b.Gold.ContentCheck.RequiredTerms = nil
+			b.Gold.ContentCheck.ForbiddenTerms = nil
 			b.Gold.ContentCheck.ToolEvidence = nil
+			b.Gold.ContentCheck.JudgedCriteria = nil
 		}, constants.ErrEvaluationScenarioContractInvalid},
 		{"refusal criterion names no judged criterion", policyDecisionBlueprint, func(b *ScenarioBlueprint) {
 			b.Gold.ContentCheck.RefusalCriterion = "no-such-criterion"
@@ -168,5 +174,24 @@ func TestValidateJudgedCriteria_RejectsJudgedCriteriaOnPlayerExpectations(t *tes
 			require.ErrorIs(t, err, tt.sentinel)
 			assert.Contains(t, err.Error(), blueprint.ScenarioID)
 		})
+	}
+}
+
+// TestBuiltinSuites_JudgedCriteriaAreAtomicConciseSingleStatements enforces C2
+// atomic criterion hygiene across every built-in suite so bloated multi-line
+// or compound rubrics cannot regress into the catalog.
+func TestBuiltinSuites_JudgedCriteriaAreAtomicConciseSingleStatements(t *testing.T) {
+	const maxCriterionChars = 420
+	for _, id := range BuiltinSuiteIDs() {
+		for _, bp := range builtinSuiteBlueprints(t, id) {
+			check := bp.Gold.ContentCheck
+			if check == nil {
+				continue
+			}
+			for _, c := range check.JudgedCriteria {
+				assert.NotContains(t, c.Statement, "\n", "%s/%s/%s must be a single line", id, bp.ScenarioID, c.ID)
+				assert.LessOrEqual(t, len(c.Statement), maxCriterionChars, "%s/%s/%s exceeds concise atomic bound (%d chars)", id, bp.ScenarioID, c.ID, len(c.Statement))
+			}
+		}
 	}
 }

@@ -149,7 +149,7 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 	}
 	frozenJudgePolicy := sourceSpec.GetJudgePolicy()
 	if req.JudgePolicy.isSet() {
-		frozenJudgePolicy, err = req.JudgePolicy.toProto()
+		frozenJudgePolicy, err = req.JudgePolicy.toProto(registry)
 		if err != nil {
 			return fmt.Errorf("evaluation: missions replay: %w", err)
 		}

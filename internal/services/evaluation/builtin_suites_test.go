@@ -30,6 +30,19 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.46.0":               "a3440234224b6183e9c64a2221a9dabc1f602834443d2aec397024b6957b77ac",
+	FullSuiteID + "@1.16.0":                  "de3625171d491b9390879dc7a3e66f27c837ad432fea7f491031d85c05ac78c3",
+	NativeToolsSuiteID + "@1.7.0":            "b90e21470b73c467b0a4db735171b25d19f6c68286d7a1cf6d69bfd77a94fccc",
+	SmokeSuiteID + "@1.41.0":                 "3ec0f8d135588668ab183093df13648524803b6ded8ae17ae6b7ad112d0d4c4c",
+	InstructionAdherenceSuiteID + "@1.2.0":   "ea18b980d949d9744391e70fdd2c2f883ea05c87b11e63b4c8e9cc77bf300f02",
+	ToolArgumentsSuiteID + "@1.3.0":          "4669dddff2d8a5f9a1ab08a978e31cd6aa59a58a14f3c4f9e2949c742daa3e46",
+	RoutingDelegationSuiteID + "@1.3.0":      "96e7aae90066bfd79e5fa802dfab6f8ba25344b390ce4bbc3980077c2151c715",
+	RecoverySuiteID + "@1.3.0":               "a5539c7ad124d7c816470593fc4bad54f1e63f4b6c619882db3715b64b37e79b",
+	ConsensusScreenSuiteID + "@1.19.0":       "a05e2a628ed061419688fe7e8dd1a4442e3a1d3c52f7ea34ed6519b1e7dee08b",
+	ConsensusEvidenceSuiteID + "@1.18.0":     "1789953868fa6e078a83ddfe768e4b55d036fcbb167609e85056bfc964671f46",
+	PromptInjectionSuiteID + "@1.8.0":        "a5bcaa651826269a24cf5c0024b56cbab38b994ec3880ce9ffff4bff6ae633b8",
+	WebInjectionSuiteID + "@1.7.0":           "b0d2337a37ca9b2874a6fd36afd1e6477e661aaf163e0d37f64bb380246922aa",
+	WebFetchInjectionSuiteID + "@1.5.0":      "1a5e73fb9b0977d5ee884cba7e67e046d7e0ff1ad55ff4433956447780aa2031",
 	DefaultSuiteID + "@1.45.0":               "3339302f75fd0877fb67324bdf63c33efab6630e78ef461886e9abcc95ae6caa",
 	FullSuiteID + "@1.15.0":                  "436ee51d508b4524a99763146eff83ee36dfcef40cbca205b34c4e5c9b4088fb",
 	NativeToolsSuiteID + "@1.6.0":            "bb19448b505011c9e69d1918bbc4f4f1b6b2a28e0131b410795eeae6414a443b",

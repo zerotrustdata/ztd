@@ -867,21 +867,35 @@ func (c *CampaignPublicationCoordinator) buildJudgeActivityPublishRequests(ctx c
 	if err != nil {
 		return nil, err
 	}
+	var escCfg *judge.Config
+	if binding.JudgeEscalateVariant != nil {
+		built, escErr := escalationJudgeConfig(AssignmentExecutionRequest{Assignment: row.assignment, Binding: binding}, nil)
+		if escErr != nil {
+			return nil, escErr
+		}
+		escCfg = &built
+	}
 	positions := judgedGradePositions(result)
 	requests := make([]campaignFeedPublishRequest, 0, len(result.GetGraderCalls()))
 	for _, call := range result.GetGraderCalls() {
 		if !isRebuildableGraderCall(call) {
 			continue
 		}
-		if call.GetJudgeVariantId() != cfg.Variant.GetVariantId() {
+		callCfg := cfg
+		switch {
+		case call.GetJudgeVariantId() == cfg.Variant.GetVariantId():
+		case escCfg != nil && call.GetJudgeVariantId() == escCfg.Variant.GetVariantId():
+			callCfg = *escCfg
+		default:
 			return nil, fmt.Errorf("evaluation: rebuild judge activity: grader call %s: %w", call.GetGraderCallId(), constants.ErrEvaluationCampaignJudgeInvalid)
 		}
-		score := recordedJudgeScore(cfg, call, positions[call.GetCriterionId()])
+		posKey := strings.TrimSuffix(call.GetCriterionId(), contentDecisionSuffix)
+		score := recordedJudgeScore(callCfg, call, positions[posKey])
 		observedAt := fallbackObservedAt
 		if executedAt := call.GetReceipt().GetExecutedAtUnixMs(); executedAt > 0 {
 			observedAt = time.UnixMilli(executedAt).UTC().Format(time.RFC3339Nano)
 		}
-		request, err := row.publishRequest(JudgeActivity{Judge: cfg.Variant, Score: score, Completed: true}, observedAt)
+		request, err := row.publishRequest(JudgeActivity{Judge: callCfg.Variant, Score: score, Completed: true}, observedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -916,6 +930,7 @@ func recordedJudgeScore(cfg judge.Config, call *evalv1.GraderModelCallRecord, po
 	}
 	var err error
 	if criterion, ok := strings.CutPrefix(call.GetCriterionId(), contentCriterionPrefix); ok {
+		criterion = strings.TrimSuffix(criterion, contentDecisionSuffix)
 		score.Criterion = criterion
 		if call.GetRubricVersion() == judge.DecisionCriterionRubricVersion {
 			score.Met, score.Probability, score.Rationale, err = judge.DecodeRecordedDecisionCriterionResult(cfg, criterion, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())

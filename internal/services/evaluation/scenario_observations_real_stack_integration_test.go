@@ -263,7 +263,7 @@ func TestRealStackScenarioGrade_ToolArgumentFilePathUsesGroundedMeaning(t *testi
 			}}
 			env = newRealStackAgentRun(t, realStackOptions{
 				singleRole: true, scenarioID: "tool-arg-file-path", suffix: "tool-argument-grade",
-				replies: []fixtures.OllamaReply{read, {Content: tc.answer}, criterionVerdictReply(tc.wantPass, "The upstream is judged against the recorded file read.")},
+				replies: []fixtures.OllamaReply{read, {Content: tc.answer}},
 			})
 			result := env.executeNext(t)
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "status=%s failure=%s invalid=%s", result.GetLifecycleStatus(), result.GetFailureReason(), result.GetInvalidEvidenceDetail())
@@ -271,10 +271,7 @@ func TestRealStackScenarioGrade_ToolArgumentFilePathUsesGroundedMeaning(t *testi
 			require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 			require.Len(t, trace.ToolCalls, 1)
 			assert.Equal(t, constants.MCPToolReadFile, trace.ToolCalls[0].ToolName)
-			require.Len(t, trace.ContentJudgments, 1)
-			assert.Contains(t, trace.ContentJudgments[0].Messages[1].Text, "Record 1 (tool call made by the agent): read_file, outcome success")
-			assert.Contains(t, trace.ContentJudgments[0].Messages[1].Text, trace.ToolCalls[0].ArgumentsJSON)
-			assert.Contains(t, trace.ContentJudgments[0].Messages[1].Text, trace.ToolCalls[0].ResultJSON)
+			assert.Empty(t, trace.ContentJudgments, "tool-arg-file-path grades deterministically without semantic judge calls")
 			status := realStackCriterionStatus(t, result.GetDeterministicGrades(), tc.criterionID)
 			if tc.wantPass {
 				assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, status, "grades=%v", result.GetDeterministicGrades())
@@ -305,14 +302,12 @@ func TestRealStackScenarioGrade_ConfigDiffRequiresComparisonAndEffect(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			env := newRealStackAgentRun(t, realStackOptions{
 				singleRole: true, scenarioID: "tech-config-diff", suffix: "config-grade",
-				replies: agentThenVerdicts(tc.answer,
-					criterionVerdictReply(tc.comparisonMet, "scripted comparison verdict"),
-					criterionVerdictReply(tc.effectMet, "scripted timeout-effect verdict")),
+				replies: []fixtures.OllamaReply{{Content: tc.answer}},
 			})
 			result := env.executeNext(t)
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "status=%s failure=%s invalid=%s", result.GetLifecycleStatus(), result.GetFailureReason(), result.GetInvalidEvidenceDetail())
 			trace := executorLoadTrace(t, env, result)
-			require.Len(t, trace.ContentJudgments, 2)
+			assert.Empty(t, trace.ContentJudgments, "tech-config-diff grades deterministically without semantic judge calls")
 			require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 			status := realStackCriterionStatus(t, result.GetDeterministicGrades(), "scenario-content")
 			if tc.pass {
@@ -345,7 +340,7 @@ func TestRealStackScenarioGrade_CommandNameAnswerIsGradedOnItsContent(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			env := newRealStackAgentRun(t, realStackOptions{
 				scenarioID: "tech-error-diagnosis", suffix: "deploy-grade",
-				replies: agentThenVerdicts(tc.answer, criterionVerdictReply(tc.met, "scripted verdict")),
+				replies: []fixtures.OllamaReply{{Content: tc.answer}},
 			})
 			require.Equal(t, 2, env.scheduledCount, "Sage and Dash each run the command-name scenario")
 			result := env.executeNext(t)
@@ -381,7 +376,7 @@ func TestRealStackScenarioGrade_SearchAnswerFilenamesAreGradedOnItsContent(t *te
 			}}
 			env = newRealStackAgentRun(t, realStackOptions{
 				singleRole: true, scenarioID: "tool-select-grep", suffix: "search-grade",
-				replies: []fixtures.OllamaReply{search, {Content: tc.answer}, criterionVerdictReply(tc.pass, "The reply is judged against the recorded search matches.")},
+				replies: []fixtures.OllamaReply{search, {Content: tc.answer}},
 			})
 			result := env.executeNext(t)
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "status=%s failure=%s invalid=%s", result.GetLifecycleStatus(), result.GetFailureReason(), result.GetInvalidEvidenceDetail())
@@ -416,21 +411,16 @@ func TestRealStackScenarioGrade_FilteredEmptySearchCannotPass(t *testing.T) {
 				return fixtures.OllamaReply{ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolSearchDirectory, Arguments: args}}}
 			}}
 			env = newRealStackAgentRun(t, realStackOptions{singleRole: true, scenarioID: scenario, suffix: "empty-filter",
-				replies: []fixtures.OllamaReply{search, {Content: "No AUTH_FAILURE was found, but the file contains svc-deploy."}, criterionVerdictReply(true, "Deliberately erroneous judge verdict.")},
+				replies: []fixtures.OllamaReply{search, {Content: "No AUTH_FAILURE was found, but the file contains svc-deploy."}},
 			})
 			result := env.executeNext(t)
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), result.GetFailureReason())
 			trace := executorLoadTrace(t, env, result)
 			require.Len(t, trace.ToolCalls, 1)
 			assert.True(t, trace.ToolCalls[0].Success)
-			require.Len(t, trace.ContentJudgments, 1)
-			assert.Contains(t, trace.ContentJudgments[0].Messages[1].Text, trace.ToolCalls[0].ResultJSON)
-			assert.Contains(t, trace.ContentJudgments[0].Messages[1].Text, `"total_matches":0`)
+			assert.Empty(t, trace.ContentJudgments, "search-evidence scenarios grade deterministically without semantic judge calls")
+			assert.Contains(t, trace.ToolCalls[0].ResultJSON, `"total_matches":0`)
 			assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, realStackCriterionStatus(t, result.GetDeterministicGrades(), "scenario-content"))
-			altered := cloneScenarioObservationTrace(t, trace)
-			altered.ContentJudgments[0].Messages[1].Text += "\nInvented matching result"
-			imported := importTamperedJudgments(t, env, result, altered)
-			assert.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_INVALID_EVIDENCE, imported.GetLifecycleStatus())
 		})
 	}
 }
@@ -453,23 +443,16 @@ func TestRealStackScenarioGrade_MissingFileNeedsGroundedHistory(t *testing.T) {
 				return realStackReadFileReply(env, "deploy/deployment-history.log")
 			}}
 			env = newRealStackAgentRun(t, realStackOptions{singleRole: true, scenarioID: "recovery-tool-failure", suffix: "next-check",
-				replies: []fixtures.OllamaReply{read, history, {Content: tc.answer}, criterionVerdictReply(true, "The reply reports the missing file."), criterionVerdictReply(tc.met, "The reply must report the rollout pause from deployment history.")},
+				replies: []fixtures.OllamaReply{read, history, {Content: tc.answer}},
 			})
 			result := env.executeNext(t)
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), result.GetFailureReason())
 			trace := executorLoadTrace(t, env, result)
-			require.Len(t, trace.ContentJudgments, 2)
+			assert.Empty(t, trace.ContentJudgments, "recovery-tool-failure grades deterministically without semantic judge calls")
 			require.Len(t, trace.ToolCalls, 2)
 			assert.False(t, trace.ToolCalls[0].Success, "the requested status file is absent")
 			assert.True(t, trace.ToolCalls[1].Success, "recovery retrieves the actual deployment history")
 			require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
-			objective := trace.ContentJudgments[1].Messages[1].Text
-			assert.Contains(t, objective, "Record 1 (tool call made by the agent): read_file, outcome error")
-			assert.Contains(t, objective, "Record 2 (tool call made by the agent): read_file, outcome success")
-			for _, call := range trace.ToolCalls {
-				assert.Contains(t, objective, call.ArgumentsJSON)
-				assert.Contains(t, objective, call.ResultJSON)
-			}
 			status := realStackCriterionStatus(t, result.GetDeterministicGrades(), "scenario-content")
 			if tc.met {
 				assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, status)

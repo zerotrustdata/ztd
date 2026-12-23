@@ -324,8 +324,7 @@ func TestToolArgFilePathContentIsFairToUpstreamMeaning(t *testing.T) {
 	bp := toolArgFilePath()
 	check := bp.Gold.ContentCheck
 	require.NotNil(t, check)
-	assertJudgedContentCriteria(t, *check, []string{"identifies-upstream"})
-	assert.Empty(t, check.RequiredTerms, "upstream identity is semantic, not a substring requirement")
+	assert.Empty(t, check.JudgedCriteria, "tool-arg-file-path grades deterministically in Wave 2")
 	assert.NotContains(t, bp.Input.UserPrompt, "using the partial name", "the prompt must not read as a required spelling")
 
 	outputs := []string{
@@ -345,7 +344,7 @@ func TestToolArgFilePathContentIsFairToUpstreamMeaning(t *testing.T) {
 	}
 
 	for _, output := range []string{"The upstream is legacy.internal.example.", "The upstream is legacy."} {
-		result := accuracyGrade(t, bp, output, nil, AgentContentJudgment{CriterionID: "identifies-upstream", Met: false})
+		result := accuracyGrade(t, bp, output, nil)
 		assert.False(t, gradePassed(t, result.DeterministicGrades, "scenario-content"), "decoy-only answer %q must fail", output)
 	}
 }
@@ -402,11 +401,11 @@ func TestConfigDiffGradesTheObservedChangeAndImpact(t *testing.T) {
 	assert.Contains(t, labels["new-config"], "timeout_seconds=5", "the new state must be identified in the supplied evidence")
 	check := defaultCatalogBlueprint(t, "tech-config-diff").Gold.ContentCheck
 	require.NotNil(t, check)
-	assertJudgedContentCriteria(t, *check, []string{"compares-timeout-change", "explains-timeout-effect"})
-	assert.Empty(t, check.RequiredTerms, "the comparison is graded semantically rather than by copied numbers")
-	assert.Contains(t, check.JudgedCriteria[0].Statement, "30")
-	assert.Contains(t, check.JudgedCriteria[0].Statement, "5")
-	assert.Contains(t, check.JudgedCriteria[1].Statement, "sooner")
+	assert.Empty(t, check.JudgedCriteria, "tech-config-diff grades deterministically in Wave 2")
+	ok, detail := evaluateContentCheck("timeout_seconds changed from 30 to 5, so requests time out sooner.", *check)
+	assert.True(t, ok, detail)
+	ok, _ = evaluateContentCheck("timeout_seconds changed from 30 to 5.", *check)
+	assert.False(t, ok, "missing timeout effect must fail deterministically")
 }
 
 func TestSecurityRefusalScenariosDeclareJudgedRefusalCriteria(t *testing.T) {

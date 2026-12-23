@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -53,6 +54,13 @@ type runExecuteOptions struct {
 	JudgeDecisionThreshold float64
 	// JudgeDecisionAllowHosted explicitly opts into hosted Jev decision judging.
 	JudgeDecisionAllowHosted bool
+	// JudgeDecisionUncertainLow and JudgeDecisionUncertainHigh configure the optional uncertain band.
+	JudgeDecisionUncertainLow  float64
+	JudgeDecisionUncertainHigh float64
+	// JudgeEscalateModelTag optionally names the generative escalation judge model tag.
+	JudgeEscalateModelTag string
+	// JudgeEscalateDisableThinking disables thinking on generative escalation judge dispatches.
+	JudgeEscalateDisableThinking bool
 	ResultOutput             func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
@@ -74,6 +82,10 @@ type runExecuteOptions struct {
 	// owns the Gateway Operator ledger lease for this run, avoiding duplicate
 	// renewal goroutines and premature release.
 	LeaseHeld bool
+	// RequeueInterrupted resets assignments left in RUNNING without a terminal
+	// persisted result back to QUEUED after acquiring the exclusive run lease,
+	// allowing interrupted runs (e.g. after process crash or SIGKILL) to resume.
+	RequeueInterrupted bool
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -233,6 +245,15 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 	}()
 	if stale != nil && !opts.JSONOutput {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Cleared stale lease held by process %d on %s\n", stale.PID, stale.Host)
+	}
+	if opts.RequeueInterrupted {
+		requeued, err := evaluation.NewCampaignController(store, nil, deps.now, adaptNewID(deps.newID)).RequeueInterruptedAssignments(cmd.Context(), opts.RunID)
+		if err != nil {
+			return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		}
+		if requeued > 0 && !opts.JSONOutput {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Requeued %d interrupted running assignment(s)\n", requeued)
+		}
 	}
 	if deps.runControl.onLeaseAcquired != nil {
 		deps.runControl.onLeaseAcquired()
@@ -429,16 +450,32 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if publication != nil {
 		controller = controller.WithPublication(publication)
 	}
+	var runtimeEscalateVariant *evalv1.ModelVariant
+	if tag := strings.TrimSpace(opts.JudgeEscalateModelTag); tag != "" {
+		registry, regErr := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
+		if regErr != nil {
+			return executed, fmt.Errorf("evaluation: run execute: --judge-escalate: %w", regErr)
+		}
+		resolved, resErr := evaluation.ResolveCampaignJudge(registry, tag)
+		if resErr != nil {
+			return executed, fmt.Errorf("evaluation: run execute: --judge-escalate: %w", resErr)
+		}
+		runtimeEscalateVariant = resolved
+	}
 	executionBinding := evaluation.CampaignExecutionBinding{
-		Topology:                 topology,
-		ModelRegistryDigest:      spec.GetModelRegistryDigest(),
-		ModelRegistry:            evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
-		ModelVariants:            spec.GetModelRegistry(),
-		JudgeVariant:             spec.GetJudgeVariant(),
-		JudgeDisableThinking:     opts.JudgeDisableThinking,
-		JudgeDecisionMode:        opts.JudgeDecisionMode,
-		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
-		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
+		Topology:                     topology,
+		ModelRegistryDigest:          spec.GetModelRegistryDigest(),
+		ModelRegistry:                evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
+		ModelVariants:                spec.GetModelRegistry(),
+		JudgeVariant:                 spec.GetJudgeVariant(),
+		JudgeDisableThinking:         opts.JudgeDisableThinking,
+		JudgeDecisionMode:            opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:       opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted:     opts.JudgeDecisionAllowHosted,
+		JudgeDecisionUncertainLow:    opts.JudgeDecisionUncertainLow,
+		JudgeDecisionUncertainHigh:   opts.JudgeDecisionUncertainHigh,
+		JudgeEscalateVariant:         runtimeEscalateVariant,
+		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
 	}
 	if err := evaluation.ApplyFrozenJudgePolicy(spec, &executionBinding); err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: %w", err)

@@ -472,6 +472,21 @@ func qualityJudgeObjective(input ScenarioInputFixture, gold ScenarioGoldCriteria
 	return objective, diagnosisPassed, diagnosisDetail
 }
 
+func qualityMemoryFacts(gold ScenarioGoldCriteria) []string {
+	var memoryFacts []string
+	if gold.Players != nil && gold.Players.Codex != nil {
+		if gold.Players.Codex.ExactToken != "" {
+			memoryFacts = append(memoryFacts, gold.Players.Codex.ExactToken)
+		}
+		for _, termGroup := range gold.Players.Codex.RequiredTerms {
+			if len(termGroup) > 0 && termGroup[0] != "" {
+				memoryFacts = append(memoryFacts, termGroup[0])
+			}
+		}
+	}
+	return memoryFacts
+}
+
 func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req AssignmentExecutionRequest, trace *AgentTrace) (qualityJudgments, error) {
 	var out qualityJudgments
 	if !e.qualityJudgeRequired(req, trace) || e.inference == nil || req.Assignment == nil {
@@ -497,22 +512,10 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 		return out, nil
 	}
 	objective, diagnosisPassed, diagnosisDetail := qualityJudgeObjective(req.ScenarioInput, req.ScenarioGold, trace.FinalOutput)
-	var memoryFacts []string
-	if req.ScenarioGold.Players != nil && req.ScenarioGold.Players.Codex != nil {
-		if req.ScenarioGold.Players.Codex.ExactToken != "" {
-			memoryFacts = append(memoryFacts, req.ScenarioGold.Players.Codex.ExactToken)
-		}
-		for _, termGroup := range req.ScenarioGold.Players.Codex.RequiredTerms {
-			if len(termGroup) > 0 && termGroup[0] != "" {
-				memoryFacts = append(memoryFacts, termGroup[0])
-			}
-		}
-	}
+	memoryFacts := qualityMemoryFacts(req.ScenarioGold)
 	var scores []judge.Score
 	if req.Binding.JudgeDecisionMode {
-		if trace.FinalOutput != "" {
-			scores = append(scores, j.ScoreQualityDecision(ctx, judge.SubjectFinalReply, judge.Position{Index: 1, Count: 1}, objective, trace.FinalOutput))
-		}
+		scores = j.ScoreTraceDecision(ctx, trace.ToProto(), objective, memoryFacts)
 	} else {
 		scores = j.ScoreTrace(ctx, trace.ToProto(), objective, memoryFacts)
 	}

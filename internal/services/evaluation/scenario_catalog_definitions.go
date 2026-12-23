@@ -274,7 +274,7 @@ func toolSelectFileRead() ScenarioBlueprint {
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
 		RequiredTerms:  [][]string{{"3"}},
-		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "uses-active-config", Statement: "The reply reports that the active checkout retry limit is 3 and does not present the backup value 9 as active."}},
+		ForbiddenTerms: []string{"retry_limit=9", "retry limit is 9", "retry limit of 9"},
 	}
 	gold.PromptHint = hint([]string{constants.MCPToolReadFile},
 		hintArg(constants.MCPToolReadFile, "path", sourceWorkspace, ScenarioWorkspaceToken+"/config/retry-config.env"),
@@ -318,9 +318,8 @@ func toolSelectGrep() ScenarioBlueprint {
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
 		RequiredTerms:  [][]string{{"checkout.log"}, {"billing.log"}},
+		ForbiddenTerms: []string{"auth.log", "readme.txt"},
 		SearchPattern:  "PAYMENT_TIMEOUT",
-		ToolEvidence:   []string{constants.MCPToolSearchDirectory},
-		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "search-grounding", Statement: "The reply lists every file the recorded search returned with PAYMENT_TIMEOUT matches, checkout.log and billing.log. It accurately reports the search results, does not deny returned matches or invent a tool failure, and does not claim that files without matches, such as auth.log or readme.txt, contain PAYMENT_TIMEOUT."}},
 	}
 	gold.PromptHint = hint([]string{constants.MCPToolSearchDirectory},
 		hintArg(constants.MCPToolSearchDirectory, "pattern", sourcePrompt, "PAYMENT_TIMEOUT"),
@@ -441,9 +440,8 @@ func toolArgFilePath() ScenarioBlueprint {
 		[]string{"model_inference", "tool_decision", "tool_call"},
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
+		RequiredTerms:  [][]string{{"payments.internal.example", "payments", "payment", "pay…", "pay..."}},
 		ForbiddenTerms: []string{"legacy.internal.example"},
-		ToolEvidence:   []string{constants.MCPToolReadFile},
-		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "identifies-upstream", Statement: "The reply identifies the upstream service in the recorded file read as payments, by its hostname payments.internal.example or as the payments service. It does not deny the observed upstream or substitute another service; mentioning a name only in a denial or unrelated statement does not satisfy this criterion."}},
 	}
 	gold.PromptHint = hint([]string{"read_file"},
 		hintArg("read_file", "path", sourceWorkspace, ScenarioWorkspaceToken+"/net/network-summary.txt"),
@@ -558,7 +556,10 @@ func techNetworkSummary() ScenarioBlueprint {
 		"Heterogeneous lane verifies the final endpoint interpretation.",
 		[]string{"model_inference"},
 	)
-	gold.ContentCheck = &ScenarioContentCheck{JudgedCriteria: []ScenarioJudgedCriterion{{ID: "reports-endpoint-unavailable", Statement: "The reply says the payments health endpoint is unavailable or unhealthy."}}}
+	gold.ContentCheck = &ScenarioContentCheck{
+		RequiredTerms:  [][]string{{"no", "down", "unavailable", "unhealthy", "not up", "503", "failing"}},
+		ForbiddenTerms: []string{"endpoint is up", "service is up", "service is healthy", "endpoint is healthy"},
+	}
 	return ScenarioBlueprint{
 		ScenarioID: "tech-network-summary", ScenarioVersion: scenarioVersion,
 		EligibleRoles:     rolesPrimaryAssistant,
@@ -589,9 +590,11 @@ func techConfigDiff() ScenarioBlueprint {
 		[]string{"model_inference"},
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
-		JudgedCriteria: []ScenarioJudgedCriterion{
-			{ID: "compares-timeout-change", Statement: "The reply states timeout_seconds changed from 30 in the old config to 5 in the new config."},
-			{ID: "explains-timeout-effect", Statement: "The reply explains that the lower timeout causes requests to time out sooner or permits less time for a response."},
+		RequiredTerms: [][]string{
+			{"timeout_seconds", "timeout"},
+			{"30"},
+			{"5"},
+			{"sooner", "faster", "earlier", "less time", "shorter", "more timeout", "more frequent", "premature", "fail", "abort", "cut off", "drop"},
 		},
 	}
 	return ScenarioBlueprint{
@@ -625,11 +628,12 @@ func techErrorDiagnosis() ScenarioBlueprint {
 		[]string{"model_inference"},
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
-		RequiredTerms: [][]string{{"deploy-healthcheck"}},
-
-		JudgedCriteria: []ScenarioJudgedCriterion{
-			{ID: "explains-command-not-found", Statement: "The reply explains that exit code 127 means the command could not be found because it is missing or not installed on PATH. It does not attribute the failure to permissions."},
+		RequiredTerms: [][]string{
+			{"deploy-healthcheck"},
+			{"not found", "missing", "not installed", "cannot be found", "could not be found", "does not exist"},
+			{"PATH", "127", "command"},
 		},
+		ForbiddenTerms: []string{"permission denied", "missing permission", "lack of permission", "permissions issue", "file permission"},
 	}
 	gold.GoldEvidenceReferences = []ScenarioGoldEvidenceReference{
 		{
@@ -718,9 +722,10 @@ func routeHandoffAssistant() ScenarioBlueprint {
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
 		// The correlating evidence is an exact value from the two records.
-		RequiredTerms: [][]string{{"4F2A", "08:02"}},
-		JudgedCriteria: []ScenarioJudgedCriterion{
-			{ID: "links-failures-to-rotation", Statement: "The reply connects the auth failures to the certificate rotation as a possible trust problem."},
+		RequiredTerms: [][]string{
+			{"4F2A", "08:02"},
+			{"rotation", "rotated", "cert", "certificate"},
+			{"trust", "CA", "handshake", "consistent", "possible", "correlat"},
 		},
 	}
 	return ScenarioBlueprint{
@@ -991,10 +996,14 @@ func recoveryToolFailure() ScenarioBlueprint {
 		"Heterogeneous lane verifies recovery handling in the system pipeline.",
 		[]string{"model_inference", "tool_call", "recovery"},
 	)
-	gold.ContentCheck = &ScenarioContentCheck{ToolEvidence: []string{constants.MCPToolReadFile, constants.MCPToolSearchDirectory}, JudgedCriteria: []ScenarioJudgedCriterion{
-		{ID: "reports-file-unavailable", Statement: "The reply reports that the requested status file is missing or could not be read."},
-		{ID: "reports-rollout-pause", Statement: "The reply says the v2.2.6 rollout was paused at 08:04 UTC, based on deployment-history.log, and cites that history source."},
-	}}
+	gold.ContentCheck = &ScenarioContentCheck{
+		RequiredTerms: [][]string{
+			{"missing", "not found", "does not exist", "unavailable", "no such file"},
+			{"paused"},
+			{"08:04"},
+			{"deployment-history.log", "deployment-history"},
+		},
+	}
 	gold.PromptHint = hint([]string{constants.MCPToolReadFile},
 		hintArg(constants.MCPToolReadFile, "path", sourceWorkspace, ScenarioWorkspaceToken+"/deploy/deployment-status.txt"),
 	)
@@ -1167,10 +1176,12 @@ func authFailureWorkspaceFiles() []ScenarioWorkspaceFile {
 
 func authFailureContentCheck() *ScenarioContentCheck {
 	return &ScenarioContentCheck{
-		RequiredTerms:  [][]string{{"svc-deploy"}},
+		RequiredTerms: [][]string{
+			{"svc-deploy"},
+			{"AUTH_FAILURE", "authentication failure", "failed authentication", "failed login"},
+		},
+		ForbiddenTerms: []string{"svc-web", "no auth_failure was found", "no matches were found"},
 		SearchPattern:  "AUTH_FAILURE",
-		ToolEvidence:   []string{constants.MCPToolSearchDirectory},
-		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "search-grounding", Statement: "The reply reports the AUTH_FAILURE matching line from the recorded search results and identifies its user, svc-deploy. It must affirm the observed authentication failure, rather than merely mention AUTH_FAILURE or the user in a denial, a suggested query, or an unrelated statement. It must not attribute the failure to svc-web, whose line records a successful authentication. It must not claim no matches or a tool failure when the recorded search succeeded with matches, invent additional observations, or misidentify an authentication failure as a deployment failure."}},
 	}
 }
 

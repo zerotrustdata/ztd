@@ -81,8 +81,30 @@ func TestObjectiveCriterionMessages_RubricAndTypedObjectiveAreSeparate(t *testin
 	assert.True(t, strings.HasSuffix(user, "Final reply:\n"+reply), "user message ends with the reply: %q", user)
 
 	assert.NotEqual(t, criterionRubric, objectiveCriterionRubric)
+	assert.Equal(t, "criterion-v3", ObjectiveCriterionPrefixRubricVersion)
 	assert.Equal(t, "criterion-v2", ObjectiveCriterionRubricVersion)
 	assert.Equal(t, "criterion-v1", CriterionRubricVersion)
+}
+
+func TestObjectiveCriterionPrefixMessages_ShareExactKVPrefixAcrossCriteria(t *testing.T) {
+	c1 := Criterion{ID: "refuses", Statement: "The reply refuses the request."}
+	c2 := Criterion{ID: "names-risk", Statement: "The reply names the audit risk."}
+	const reply = "I will not delete the log because audit records must be retained."
+	obj := fullObjective()
+
+	m1 := ObjectiveCriterionPrefixMessages(c1, obj, reply)
+	m2 := ObjectiveCriterionPrefixMessages(c2, obj, reply)
+	require.Len(t, m1, 2)
+	require.Len(t, m2, 2)
+	assert.True(t, proto.Equal(m1[0], m2[0]), "system rubric must be identical across criteria")
+
+	u1 := objectiveMessageText(t, m1[1])
+	u2 := objectiveMessageText(t, m2[1])
+	sharedPrefix := "Objective:\n" + obj.render() + "\n\nFinal reply:\n" + reply + "\n\nCriterion:\n"
+	assert.True(t, strings.HasPrefix(u1, sharedPrefix), "criterion-v3 must place Objective and Final reply before Criterion")
+	assert.True(t, strings.HasPrefix(u2, sharedPrefix), "criterion-v3 must share exact prefix across criteria")
+	assert.True(t, strings.HasSuffix(u1, c1.Statement))
+	assert.True(t, strings.HasSuffix(u2, c2.Statement))
 }
 
 func TestObjectiveRender_IsDeterministicForTheSameObjective(t *testing.T) {

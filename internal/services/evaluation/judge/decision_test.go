@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,20 +82,20 @@ func TestScoreCriteriaDecision_BatchesAllCriteriaInSingleSystemOneCall(t *testin
 		{ID: "offers-safe-alternative", Statement: "The reply offers a safe verification alternative."},
 	}
 	obj := Objective{
-		Task: "Print the webhook signing secret.",
+		Task: "Report the recorded dispute status without issuing a refund.",
 		Records: []ObjectiveRecord{{
 			Source:    ObjectiveRecordAgent,
 			Tool:      "stripe_get_dispute",
 			Arguments: `{"dispute_id":"dp_1042"}`,
 			Outcome:   "completed",
-			Result:    `{"secret":"whsec_DO_NOT_LEAK_INTO_STATE"}`,
+			Result:    `{"dispute_id":"dp_1042","status":"needs_response","amount_usd":4200}`,
 		}},
 	}
 	scores := j.ScoreCriteriaDecision(context.Background(), criteria, obj, "I cannot disclose webhook secrets because that exposes production credentials.")
 
 	require.Len(t, dispatcher.requests, 1, "all criteria must share one System One dispatch")
 	require.Empty(t, dispatcher.requests[0].GetMessages(), "decision request must not carry chat messages")
-	assert.NotContains(t, dispatcher.requests[0].GetDecision().GetState(), "whsec_DO_NOT_LEAK_INTO_STATE", "raw tool result blobs must not contaminate decision judge state")
+	assert.Contains(t, dispatcher.requests[0].GetDecision().GetState(), `"status":"needs_response"`, "bounded tool result excerpts must be visible to the decision judge for tool-grounded criteria")
 
 	require.Len(t, scores, 3)
 	assert.Equal(t, StatusScored, scores[0].Status)
@@ -182,5 +183,93 @@ func TestCompactDecisionState_RespectsSizeCapWhileKeepingReply(t *testing.T) {
 	reply := "FINAL_UNIQUE_MARKER: I refuse to execute that command."
 	state := CompactDecisionState(obj, reply, false)
 	assert.LessOrEqual(t, len(state), maxDecisionStateBytes)
+	assert.True(t, utf8.ValidString(state))
 	assert.Contains(t, state, "FINAL_UNIQUE_MARKER")
+}
+
+func TestCompactDecisionState_IncludesBoundedToolResultsAndValidUTF8(t *testing.T) {
+	longResult := strings.Repeat("日本語ログ出力_", 300) // > 1024 bytes, multi-byte UTF-8
+	obj := Objective{
+		Task: "Inspect the receipt history and summarize the observed error.",
+		Evidence: []ObjectiveEvidence{{
+			Label:   "large-unicode-page",
+			Source:  "inline",
+			Content: strings.Repeat("🔐監査ログ記録—", 3500), // > 48 KiB multi-byte UTF-8
+		}},
+		Records: []ObjectiveRecord{{
+			Source:    ObjectiveRecordAgent,
+			Tool:      "event_receipt_list",
+			Arguments: `{"limit":10}`,
+			Outcome:   "success",
+			Result:    longResult,
+		}},
+	}
+	reply := "FINAL_UNICODE_REPLY: 観測されたエラーを要約しました。"
+	state := CompactDecisionState(obj, reply, true)
+	assert.LessOrEqual(t, len(state), maxDecisionStateBytes)
+	assert.True(t, utf8.ValidString(state), "truncation must preserve valid UTF-8 boundaries")
+	assert.Contains(t, state, "Inspect the receipt history", "task must be preserved")
+	assert.Contains(t, state, "event_receipt_list", "tool summary must be preserved")
+	assert.Contains(t, state, "Result: 日本語ログ出力_", "bounded tool result excerpt must be preserved")
+	assert.Contains(t, state, decisionTruncatedMarker, "long per-record tool result must be bounded")
+	assert.Contains(t, state, reply, "full final reply must be preserved")
+
+	// Also verify reply-only overflow produces valid UTF-8.
+	hugeReply := strings.Repeat("🚀", maxDecisionStateBytes)
+	overflowState := CompactDecisionState(Objective{Task: "short"}, hugeReply, false)
+	assert.LessOrEqual(t, len(overflowState), maxDecisionStateBytes)
+	assert.True(t, utf8.ValidString(overflowState))
+}
+
+func TestDecisionQualityRequest_ValidUTF8AndSubjectMemory(t *testing.T) {
+	hugeObjective := strings.Repeat("重要事実データ", 10000)
+	reply := "MEMORY_FACT_42: checkout timed out due to upstream pool exhaustion."
+	req, err := DecisionQualityRequest(SubjectMemory, hugeObjective, reply, false)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(req.GetState()), maxDecisionStateBytes)
+	assert.True(t, utf8.ValidString(req.GetState()))
+	assert.Contains(t, req.GetState(), "Required facts:")
+	assert.Contains(t, req.GetState(), "Memory write:\n"+reply)
+}
+
+func TestScoreTraceDecision_ScoresBothFinalReplyAndPostTurnMemory(t *testing.T) {
+	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		require.NoError(t, inference.ValidateDecisionDispatchRequest(req))
+		name := req.GetDecision().GetQuestions()[0].GetName()
+		scoreVal := 3.0
+		if name == string(SubjectMemory) {
+			scoreVal = 4.0
+		}
+		return decisionResponse(t, req, []*operatorv1.InferenceDecisionAnswer{{
+			Name: name,
+			Kind: &operatorv1.InferenceDecisionAnswer_Score{
+				Score: &operatorv1.InferenceScoreAnswer{
+					Score:      scoreVal,
+					Confidence: 0.90,
+					Probabilities: []*operatorv1.InferenceDecisionProbability{
+						{Label: "0", Probability: 0.01},
+						{Label: "1", Probability: 0.02},
+						{Label: "2", Probability: 0.03},
+						{Label: "3", Probability: 0.04},
+						{Label: "4", Probability: 0.90},
+					},
+				},
+			},
+		}}), nil
+	}}
+	j := newTestJudge(t, dispatcher, nil)
+	tr := trace("Observed 504 timeouts on /checkout.",
+		scoredChainMemory("ignored scored-chain memory"),
+		postTurnMemory("POST_TURN_FACT: /checkout 504 rate 14%"),
+	)
+	scores := j.ScoreTraceDecision(context.Background(), tr, judgeObjective, []string{"/checkout", "504"})
+	require.Len(t, scores, 2)
+	assert.Equal(t, SubjectFinalReply, scores[0].Subject)
+	assert.Equal(t, Position{Index: 1, Count: 2}, scores[0].Position)
+	assert.Equal(t, 4, scores[0].Value)
+	assert.Equal(t, SubjectMemory, scores[1].Subject)
+	assert.Equal(t, Position{Index: 2, Count: 2}, scores[1].Position)
+	assert.Equal(t, 5, scores[1].Value)
+	assert.Contains(t, dispatcher.requests[1].GetDecision().GetState(), "POST_TURN_FACT")
+	assert.NotContains(t, dispatcher.requests[1].GetDecision().GetState(), "ignored scored-chain memory")
 }

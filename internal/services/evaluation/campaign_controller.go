@@ -622,6 +622,49 @@ func (c *CampaignController) RunSummary(ctx context.Context, runID string) (*Cam
 	return summary, nil
 }
 
+// RequeueInterruptedAssignments resets assignments left in RUNNING without a
+// persisted terminal result back to QUEUED so a run whose process exited
+// mid-assignment can be resumed cleanly. The caller must hold the run lease so
+// no live process is executing those assignments.
+func (c *CampaignController) RequeueInterruptedAssignments(ctx context.Context, runID string) (int, error) {
+	if c == nil || c.store == nil || runID == "" {
+		return 0, fmt.Errorf("evaluation: requeue interrupted assignments: %w", constants.ErrMissingRequiredField)
+	}
+	assignments, err := c.store.ListAssignments(ctx, runID)
+	if err != nil {
+		return 0, err
+	}
+	type traceDeleter interface {
+		DeleteAssignmentAgentTrace(ctx context.Context, runID, assignmentID string) error
+	}
+	requeued := 0
+	for _, assignment := range assignments {
+		if assignment == nil || assignment.GetLifecycleStatus() != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING {
+			continue
+		}
+		exists, err := c.store.AssignmentResultExists(ctx, runID, assignment.GetAssignmentId())
+		if err != nil {
+			return requeued, err
+		}
+		if exists {
+			continue
+		}
+		if deleter, ok := c.store.(traceDeleter); ok {
+			if err := deleter.DeleteAssignmentAgentTrace(ctx, runID, assignment.GetAssignmentId()); err != nil {
+				return requeued, err
+			}
+		}
+		assignment.LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_QUEUED
+		assignment.StartedAt = nil
+		assignment.CompletedAt = nil
+		if err := c.store.SaveAssignment(ctx, assignment); err != nil {
+			return requeued, err
+		}
+		requeued++
+	}
+	return requeued, nil
+}
+
 // ResumeNextAssignment returns the next queued assignment that lacks a
 // terminal persisted result. An unresolved running assignment fails closed;
 // completed assignments are never re-selected.

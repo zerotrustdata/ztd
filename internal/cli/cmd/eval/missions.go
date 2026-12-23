@@ -110,7 +110,7 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: %w", err)
 	}
-	frozenJudgePolicy, err := req.JudgePolicy.toProto()
+	frozenJudgePolicy, err := req.JudgePolicy.toProto(registry)
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: %w", err)
 	}
@@ -422,10 +422,14 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 					NoAutoBind:               noAutoBind,
 					InferenceSession:         inferenceSession,
 					JudgeInferenceSession:    judgeInferenceSession,
-					JudgeDisableThinking:     judgePolicy.DisableThinking,
-					JudgeDecisionMode:        judgePolicy.DecisionMode,
-					JudgeDecisionThreshold:   judgePolicy.DecisionThreshold,
-					JudgeDecisionAllowHosted: judgePolicy.DecisionAllowHosted,
+					JudgeDisableThinking:         judgePolicy.DisableThinking,
+					JudgeDecisionMode:            judgePolicy.DecisionMode,
+					JudgeDecisionThreshold:       judgePolicy.DecisionThreshold,
+					JudgeDecisionAllowHosted:     judgePolicy.DecisionAllowHosted,
+					JudgeDecisionUncertainLow:    judgePolicy.DecisionUncertainLow,
+					JudgeDecisionUncertainHigh:   judgePolicy.DecisionUncertainHigh,
+					JudgeEscalateModelTag:        judgePolicy.EscalateModelTag,
+					JudgeEscalateDisableThinking: judgePolicy.EscalateDisableThinking,
 					Mission:                  true,
 					MissionEnded:             onEnded,
 					MissionQueued:            onQueued,
@@ -438,10 +442,14 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 					NoAutoBind:               noAutoBind,
 					InferenceSession:         inferenceSession,
 					JudgeInferenceSession:    judgeInferenceSession,
-					JudgeDisableThinking:     judgePolicy.DisableThinking,
-					JudgeDecisionMode:        judgePolicy.DecisionMode,
-					JudgeDecisionThreshold:   judgePolicy.DecisionThreshold,
-					JudgeDecisionAllowHosted: judgePolicy.DecisionAllowHosted,
+					JudgeDisableThinking:         judgePolicy.DisableThinking,
+					JudgeDecisionMode:            judgePolicy.DecisionMode,
+					JudgeDecisionThreshold:       judgePolicy.DecisionThreshold,
+					JudgeDecisionAllowHosted:     judgePolicy.DecisionAllowHosted,
+					JudgeDecisionUncertainLow:    judgePolicy.DecisionUncertainLow,
+					JudgeDecisionUncertainHigh:   judgePolicy.DecisionUncertainHigh,
+					JudgeEscalateModelTag:        judgePolicy.EscalateModelTag,
+					JudgeEscalateDisableThinking: judgePolicy.EscalateDisableThinking,
 					DataOperators:            dataOperators,
 					Mission:                  true,
 					MissionEnded:             onEnded,

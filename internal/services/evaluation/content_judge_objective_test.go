@@ -121,7 +121,7 @@ func TestContentJudgeMessages_RubricVersionFollowsTheGradingContract(t *testing.
 			messages)
 	})
 
-	t.Run("grading-contract.v2 uses criterion-v2 over the typed objective", func(t *testing.T) {
+	t.Run("grading-contract.v2 uses criterion-v3 over the typed objective", func(t *testing.T) {
 		req := typedObjectiveRequest()
 		req.ScenarioGold.ContentCheck = &ScenarioContentCheck{}
 		req.ScenarioGold.GradingContract = ScenarioGradingContractV2
@@ -129,9 +129,16 @@ func TestContentJudgeMessages_RubricVersionFollowsTheGradingContract(t *testing.
 
 		version, messages := contentJudgeMessages(req, trace, criterion)
 
-		assert.Equal(t, judge.ObjectiveCriterionRubricVersion, version)
+		assert.Equal(t, judge.ObjectiveCriterionPrefixRubricVersion, version)
+		requireSameInferenceMessages(t,
+			judge.ObjectiveCriterionPrefixMessages(criterion, contentJudgeTypedObjective(req, trace), trace.FinalOutput),
+			messages)
+
+		// Historical criterion-v2 traces continue to render and verify under criterion-v2.
+		legacyVersion, legacyMessages := contentJudgeMessagesForRubric(req, trace, criterion, judge.ObjectiveCriterionRubricVersion)
+		assert.Equal(t, judge.ObjectiveCriterionRubricVersion, legacyVersion)
 		requireSameInferenceMessages(t,
 			judge.ObjectiveCriterionMessages(criterion, contentJudgeTypedObjective(req, trace), trace.FinalOutput),
-			messages)
+			legacyMessages)
 	})
 }

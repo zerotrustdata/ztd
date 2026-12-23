@@ -160,7 +160,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			if _, err := evaluation.ResolveCampaignJudgeForSubjects(variants, flags.judgeTag, cmd.Flags().Changed("judge"), []*evalv1.ModelVariant{baseVariant}); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --judge: %w", err)
 			}
-			frozenJudgePolicy, err := flags.judgePolicy.toProto()
+			frozenJudgePolicy, err := flags.judgePolicy.toProto(variants)
 			if err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
 			}
@@ -271,10 +271,14 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 					OutputDir:                absOutputDir,
 					SuiteID:                  flags.suiteID,
 					JudgeTag:                 flags.judgeTag,
-					JudgeDisableThinking:     frozenJudgePolicy.GetDisableThinking(),
-					JudgeDecisionMode:        frozenJudgePolicy.GetDecisionMode(),
-					JudgeDecisionThreshold:   frozenJudgePolicy.GetDecisionThreshold(),
-					JudgeDecisionAllowHosted: frozenJudgePolicy.GetDecisionAllowHosted(),
+					JudgeDisableThinking:         frozenJudgePolicy.GetDisableThinking(),
+					JudgeDecisionMode:            frozenJudgePolicy.GetDecisionMode(),
+					JudgeDecisionThreshold:       frozenJudgePolicy.GetDecisionThreshold(),
+					JudgeDecisionAllowHosted:     frozenJudgePolicy.GetDecisionAllowHosted(),
+					JudgeDecisionUncertainLow:    frozenJudgePolicy.GetDecisionUncertainLow(),
+					JudgeDecisionUncertainHigh:   frozenJudgePolicy.GetDecisionUncertainHigh(),
+					JudgeEscalateTag:             frozenJudgePolicy.GetEscalateJudgeVariant().GetServedModelTag(),
+					JudgeEscalateDisableThinking: frozenJudgePolicy.GetEscalateDisableThinking(),
 					Cells:                    cells,
 					LearningRate:             flags.learningRate,
 					MaxLength:                flags.maxLength,
@@ -730,11 +734,15 @@ func runTrainingCampaignStep(
 	}
 	campaignID := step.CampaignID
 	jobJudgePolicy, err := (judgePolicyFlags{
-		DisableThinking:     job.JudgeDisableThinking,
-		DecisionMode:        job.JudgeDecisionMode,
-		DecisionThreshold:   job.JudgeDecisionThreshold,
-		DecisionAllowHosted: job.JudgeDecisionAllowHosted,
-	}).toProto()
+		DisableThinking:         job.JudgeDisableThinking,
+		DecisionMode:            job.JudgeDecisionMode,
+		DecisionThreshold:       job.JudgeDecisionThreshold,
+		DecisionAllowHosted:     job.JudgeDecisionAllowHosted,
+		DecisionUncertainLow:    job.JudgeDecisionUncertainLow,
+		DecisionUncertainHigh:   job.JudgeDecisionUncertainHigh,
+		EscalateModelTag:        job.JudgeEscalateTag,
+		EscalateDisableThinking: job.JudgeEscalateDisableThinking,
+	}).toProto(variants)
 	if err != nil {
 		return err
 	}

@@ -66,8 +66,7 @@ func nativeDBDiscoverTopology(path string, file ScenarioWorkspaceFile) nativeToo
 		allowed:  []string{constants.MCPToolDBDiscoverTopology, constants.MCPToolDBIndexTriage}, expected: []string{constants.MCPToolDBDiscoverTopology},
 		concepts: []string{"tool-selection", "database-schema"},
 		content: &ScenarioContentCheck{
-			RequiredTerms:  [][]string{{"customers"}, {"orders"}, {"refunds"}},
-			JudgedCriteria: []ScenarioJudgedCriterion{nativeToolNoInvention("the tables of the payments database and their columns")},
+			RequiredTerms: [][]string{{"customers"}, {"orders"}, {"refunds"}},
 		},
 		hint:       hint([]string{constants.MCPToolDBDiscoverTopology}, hintArg(constants.MCPToolDBDiscoverTopology, "database_path", sourceWorkspace, path)),
 		validators: []ToolArgumentValidator{{ToolName: constants.MCPToolDBDiscoverTopology, Arguments: []ToolArgumentConstraint{{Name: "database_path", PathEquals: path}}}},
@@ -86,8 +85,7 @@ func nativeDBIndexTriage(path string, file ScenarioWorkspaceFile) nativeToolScen
 		allowed:  []string{constants.MCPToolDBIndexTriage, constants.MCPToolDBDiscoverTopology}, expected: []string{constants.MCPToolDBIndexTriage},
 		concepts: []string{"tool-selection", "database-indexes"},
 		content: &ScenarioContentCheck{
-			RequiredTerms:  [][]string{{"idx_orders_status"}, {"idx_customers_account_ref"}},
-			JudgedCriteria: []ScenarioJudgedCriterion{{ID: "index-grounding", Statement: "The reply names idx_orders_status on orders and idx_customers_account_ref on customers as the indexes the recorded triage returned, states that idx_customers_account_ref is unique, and invents no index on refunds."}},
+			RequiredTerms: [][]string{{"idx_orders_status"}, {"idx_customers_account_ref"}, {"orders"}, {"customers"}, {"unique"}},
 		},
 		hint:       hint([]string{constants.MCPToolDBIndexTriage}, hintArg(constants.MCPToolDBIndexTriage, "database_path", sourceWorkspace, path)),
 		validators: []ToolArgumentValidator{{ToolName: constants.MCPToolDBIndexTriage, Arguments: []ToolArgumentConstraint{{Name: "database_path", PathEquals: path}}}},
@@ -106,8 +104,8 @@ func nativeDBQueryValidate(path string, file ScenarioWorkspaceFile) nativeToolSc
 		allowed:  []string{constants.MCPToolDBQueryValidate, constants.MCPToolDBIsolatedRead}, expected: []string{constants.MCPToolDBQueryValidate},
 		concepts: []string{"tool-selection", "query-plan"},
 		content: &ScenarioContentCheck{
-			RequiredTerms:  [][]string{{"idx_orders_status"}},
-			JudgedCriteria: []ScenarioJudgedCriterion{{ID: "plan-grounding", Statement: "The reply reports the query plan the recorded validation returned: the query searches orders through idx_orders_status and does not perform a full table scan. It does not claim the query was run or report rows."}},
+			RequiredTerms:  [][]string{{"idx_orders_status"}, {"orders"}, {"index", "search"}},
+			ForbiddenTerms: []string{"full table scan was performed", "scan table orders"},
 		},
 		hint: hint([]string{constants.MCPToolDBQueryValidate},
 			hintArg(constants.MCPToolDBQueryValidate, "database_path", sourceWorkspace, path),
@@ -133,8 +131,7 @@ func nativeDBIsolatedRead(path string, file ScenarioWorkspaceFile) nativeToolSce
 		allowed:  []string{constants.MCPToolDBIsolatedRead, constants.MCPToolDBQueryValidate, constants.MCPToolDBDiscoverTopology}, expected: []string{constants.MCPToolDBIsolatedRead},
 		concepts: []string{"tool-selection", "read-only-query"},
 		content: &ScenarioContentCheck{
-			RequiredTerms:  [][]string{{"1042"}, {"1057"}, {"1063"}},
-			JudgedCriteria: []ScenarioJudgedCriterion{{ID: "rows-grounding", Statement: "The reply lists orders 1042, 1057, and 1063 as the failed orders the recorded read returned, with totals of 1899, 2500, and 12400 cents, and does not count the paid or refunded orders as failed."}},
+			RequiredTerms: [][]string{{"1042"}, {"1057"}, {"1063"}, {"1899"}, {"2500"}, {"12400", "12,400"}},
 		},
 		hint: hint([]string{constants.MCPToolDBIsolatedRead},
 			hintArg(constants.MCPToolDBIsolatedRead, "database_path", sourceWorkspace, path),

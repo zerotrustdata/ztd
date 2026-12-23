@@ -920,6 +920,10 @@ EvaluationJudgePolicy is a campaign&#39;s frozen semantic judge execution policy
 | decision_mode | [bool](#bool) |  | decision_mode routes criterion and quality judging through batched typed System One decision inference (noul/score). |
 | decision_threshold | [double](#double) |  | decision_threshold is the noul probability threshold in (0, 1) when decision_mode is true; 0 uses judge.DefaultDecisionThreshold (0.5). |
 | decision_allow_hosted | [bool](#bool) |  | decision_allow_hosted opts into hosted System One Jev decision inference when decision_mode is true. |
+| decision_uncertain_low | [double](#double) |  | decision_uncertain_low and decision_uncertain_high optionally define a confidence-gated gray zone (0 &lt; low &lt; high &lt; 1) when decision_mode is true. A criterion noul probability inside [low, high] marks the verdict uncertain and, when escalate_judge_variant is set, escalates that criterion to the generative escalation judge. |
+| decision_uncertain_high | [double](#double) |  |  |
+| escalate_judge_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | escalate_judge_variant optionally freezes a digest-pinned generative judge model used to adjudicate uncertain decision-model criteria. |
+| escalate_disable_thinking | [bool](#bool) |  | escalate_disable_thinking sets InferenceThinkingControl(enabled=false) on generative escalation judge dispatches. |
 
 
 

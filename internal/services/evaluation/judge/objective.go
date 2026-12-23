@@ -84,3 +84,7 @@ func (o Objective) render() string {
 func objectiveCriterionUserMessage(criterion Criterion, objective Objective, reply string) string {
 	return criterionUserMessage(criterion, objective.render(), reply)
 }
+
+func objectiveCriterionPrefixUserMessage(criterion Criterion, objective Objective, reply string) string {
+	return criterionPrefixUserMessage(criterion, objective.render(), reply)
+}

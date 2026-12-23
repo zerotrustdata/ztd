@@ -41,14 +41,37 @@ func TestNormalizeAndValidateJudgePolicy(t *testing.T) {
 	require.NotNil(t, dec)
 	assert.Equal(t, "decision (threshold=0.65, hosted)", JudgePolicyLabel(dec))
 
+	escVar := testJudgeRegistryVariant("escalate-v1", "gemma4:e4b")
+	escPol, err := NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
+		DecisionMode:            true,
+		DecisionThreshold:       0.55,
+		DecisionUncertainLow:    0.30,
+		DecisionUncertainHigh:   0.75,
+		EscalateJudgeVariant:    escVar,
+		EscalateDisableThinking: true,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, escPol)
+	assert.Equal(t, "decision (threshold=0.55, uncertain=[0.30,0.75], escalate=gemma4:e4b,no-think)", JudgePolicyLabel(escPol))
+
 	for _, bad := range []*evalv1.EvaluationJudgePolicy{
 		{DisableThinking: true, DecisionMode: true},
 		{DecisionThreshold: 0.65},
 		{DecisionAllowHosted: true},
+		{DecisionUncertainLow: 0.3, DecisionUncertainHigh: 0.7},
+		{EscalateJudgeVariant: escVar},
+		{EscalateDisableThinking: true},
 		{DecisionMode: true, DecisionThreshold: -0.1},
 		{DecisionMode: true, DecisionThreshold: 1.0},
 		{DecisionMode: true, DecisionThreshold: math.NaN()},
 		{DecisionMode: true, DecisionThreshold: math.Inf(1)},
+		{DecisionMode: true, DecisionUncertainLow: 0.7, DecisionUncertainHigh: 0.3},
+		{DecisionMode: true, DecisionUncertainLow: 0.3, DecisionUncertainHigh: 1.0},
+		{DecisionMode: true, DecisionUncertainLow: -0.1, DecisionUncertainHigh: 0.5},
+		{DecisionMode: true, DecisionUncertainLow: math.NaN(), DecisionUncertainHigh: 0.5},
+		{DecisionMode: true, EscalateJudgeVariant: escVar},
+		{DecisionMode: true, DecisionUncertainLow: 0.3, DecisionUncertainHigh: 0.7, EscalateJudgeVariant: &evalv1.ModelVariant{VariantId: "bad"}},
+		{DecisionMode: true, DecisionUncertainLow: 0.3, DecisionUncertainHigh: 0.7, EscalateDisableThinking: true},
 	} {
 		_, err := NormalizeAndValidateJudgePolicy(bad)
 		require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
@@ -143,4 +166,30 @@ func TestApplyFrozenJudgePolicy_EnforcesConsistencyAndLegacyFallback(t *testing.
 
 	conflictHosted := CampaignExecutionBinding{JudgeDecisionMode: true, JudgeDecisionAllowHosted: true}
 	require.ErrorIs(t, ApplyFrozenJudgePolicy(frozenSpec, &conflictHosted), constants.ErrEvaluationFlagsInvalid)
+
+	// Frozen uncertain band + escalation judge populates binding and rejects conflicts.
+	escVar := testJudgeRegistryVariant("escalate-v1", "gemma4:e4b")
+	escSpec := &evalv1.EvaluationCampaignSpec{
+		JudgePolicy: &evalv1.EvaluationJudgePolicy{
+			DecisionMode:            true,
+			DecisionThreshold:       0.55,
+			DecisionUncertainLow:    0.30,
+			DecisionUncertainHigh:   0.75,
+			EscalateJudgeVariant:    escVar,
+			EscalateDisableThinking: true,
+		},
+	}
+	escBinding := CampaignExecutionBinding{}
+	require.NoError(t, ApplyFrozenJudgePolicy(escSpec, &escBinding))
+	assert.InDelta(t, 0.30, escBinding.JudgeDecisionUncertainLow, 1e-9)
+	assert.InDelta(t, 0.75, escBinding.JudgeDecisionUncertainHigh, 1e-9)
+	assert.True(t, proto.Equal(escVar, escBinding.JudgeEscalateVariant))
+	assert.True(t, escBinding.JudgeEscalateDisableThinking)
+
+	conflictBand := CampaignExecutionBinding{JudgeDecisionMode: true, JudgeDecisionUncertainLow: 0.20, JudgeDecisionUncertainHigh: 0.75}
+	require.ErrorIs(t, ApplyFrozenJudgePolicy(escSpec, &conflictBand), constants.ErrEvaluationFlagsInvalid)
+
+	otherEsc := testJudgeRegistryVariant("escalate-other", "qwen3:8b")
+	conflictEsc := CampaignExecutionBinding{JudgeDecisionMode: true, JudgeDecisionUncertainLow: 0.30, JudgeDecisionUncertainHigh: 0.75, JudgeEscalateVariant: otherEsc}
+	require.ErrorIs(t, ApplyFrozenJudgePolicy(escSpec, &conflictEsc), constants.ErrEvaluationFlagsInvalid)
 }
