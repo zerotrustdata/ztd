@@ -190,9 +190,10 @@ def _make_reference_free_trainer(loss_kind: str, thought_weight: float, *,
     class SplitForwardMixin:
         """HF-backend memory saver: score chosen and rejected separately and slice lm_head to reply tokens."""
 
-        def _score_side(self, model: Any, input_ids: torch.Tensor, attention_mask: torch.Tensor,
-                        labels: torch.Tensor, action_starts: Sequence[int], *,
-                        compute_nll: bool) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        def _score_side(
+            self, model: Any, input_ids: torch.Tensor, attention_mask: torch.Tensor,
+            labels: torch.Tensor, action_starts: Sequence[int], *, compute_nll: bool,
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
             from torch.utils.checkpoint import checkpoint
             from trl.trainer.utils import selective_log_softmax
 

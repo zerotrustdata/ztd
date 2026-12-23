@@ -108,7 +108,10 @@ SFT_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "container_write_file",
-            "description": "Write UTF-8 text content to a file inside the task container, creating parent directories if needed.",
+            "description": (
+                "Write UTF-8 text content to a file inside the task container, "
+                "creating parent directories if needed."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {

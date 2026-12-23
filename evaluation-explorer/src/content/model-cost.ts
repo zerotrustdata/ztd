@@ -11,6 +11,8 @@
 //     output USD per 1M tokens) × observed output tokens and observed (or
 //     documented benchmark-baseline) input tokens per task.
 
+import type { ModelRole } from '../contract/types';
+import { MODEL_ROLE_WIRE_ORDER } from './roles';
 import { isHostedProviderClass, type HostedProviderClass } from './provider';
 
 /** Baseline host overhead (CPU, system RAM, electricity) for local inference. */
@@ -43,7 +45,12 @@ export interface HostedTokenPricing {
 
 export type HostingSegment = 'self-hosted' | 'remote-hosted';
 
-export type ProviderSegmentKey = 'local' | HostedProviderClass;
+/** Hosting topology for a 3-role formation (Primary, Assistant, Lite):
+ *  all slots local, a local + hosted blend, or all slots remote-hosted. */
+export const FORMATION_HOSTINGS = ['self-hosted', 'hybrid', 'remote-hosted'] as const;
+export type FormationHosting = (typeof FORMATION_HOSTINGS)[number];
+
+export type ProviderSegmentKey = 'local' | HostedProviderClass | 'multi';
 
 export interface SelfHostedCostEstimate {
   kind: 'self-hosted';
@@ -66,7 +73,22 @@ export interface RemoteHostedCostEstimate {
   summary: string;
 }
 
+export interface BlendedCostEstimate {
+  kind: 'blended';
+  usdPer1kTasks: number;
+  slotCosts: Partial<Record<ModelRole, ModelCostEstimate>>;
+  summary: string;
+}
+
 export type ModelCostEstimate = SelfHostedCostEstimate | RemoteHostedCostEstimate;
+export type FormationCostEstimate = ModelCostEstimate | BlendedCostEstimate;
+
+export interface FormationSlotCostInput {
+  role: ModelRole;
+  /** Assignment weight for this role (e.g. judged assignment count). Defaults to 1. */
+  weight?: number;
+  input: ModelCostInput;
+}
 
 export interface ModelCostInput {
   backendProviderClass?: string;
@@ -212,6 +234,7 @@ const PROVIDER_SEGMENT_LABELS: Record<ProviderSegmentKey, string> = {
   nebius: 'Nebius',
   baseten: 'Baseten',
   openrouter: 'OpenRouter',
+  multi: 'Multi-provider',
 };
 
 export function hostingSegmentOf(providerClass?: string): HostingSegment {
@@ -346,4 +369,53 @@ export function estimateModelCost(input: ModelCostInput): ModelCostEstimate | un
     latencyMs,
     summary: `${formatCostPer1kTasks(usdPer1kTasks)} / 1k tasks (est. ${vramGiB.toFixed(1)} GiB · $${hourlyRateUsd.toFixed(2)}/hr)`,
   };
+}
+
+const ROLE_COST_LETTER: Record<ModelRole, string> = { primary: 'P', assistant: 'A', lite: 'L' };
+
+/** Estimate USD cost per 1,000 tasks for a formation across its defined role slots.
+ *  Each slot uses its member's own provider pricing (local GPU rate × latency for local
+ *  slots; API token pricing for hosted slots), weighted by role assignment share.
+ *  Fails closed (returns undefined) if any observed slot cannot be honestly priced.
+ *  Falls back to whole-stack local footprint only when no per-role slot metrics are
+ *  available for an all-local formation. */
+export function estimateFormationCost(
+  slots: FormationSlotCostInput[],
+  fallbackLocal?: { latencyMs?: number; parameterCount?: number; artifactSizeBytes?: number },
+): FormationCostEstimate | undefined {
+  if (slots.length > 0) {
+    const slotCosts: Partial<Record<ModelRole, ModelCostEstimate>> = {};
+    let weightedSum = 0;
+    let totalWeight = 0;
+    for (const slot of slots) {
+      const estimate = estimateModelCost(slot.input);
+      if (!estimate) return undefined;
+      slotCosts[slot.role] = estimate;
+      const weight = positiveFinite(slot.weight) ?? 1;
+      weightedSum += estimate.usdPer1kTasks * weight;
+      totalWeight += weight;
+    }
+    if (totalWeight <= 0) return undefined;
+    if (slots.length === 1) {
+      return slotCosts[slots[0]!.role];
+    }
+    const usdPer1kTasks = weightedSum / totalWeight;
+    if (!Number.isFinite(usdPer1kTasks) || usdPer1kTasks <= 0) return undefined;
+    const parts = MODEL_ROLE_WIRE_ORDER.flatMap((role) => {
+      const est = slotCosts[role];
+      return est ? [`${ROLE_COST_LETTER[role]}: ${formatCostPer1kTasks(est.usdPer1kTasks)}`] : [];
+    });
+    return {
+      kind: 'blended',
+      usdPer1kTasks,
+      slotCosts,
+      summary: `${formatCostPer1kTasks(usdPer1kTasks)} / 1k tasks (${parts.join(' · ')})`,
+    };
+  }
+  if (!fallbackLocal) return undefined;
+  return estimateModelCost({
+    latencyMs: fallbackLocal.latencyMs,
+    parameterCount: fallbackLocal.parameterCount,
+    artifactSizeBytes: fallbackLocal.artifactSizeBytes,
+  });
 }

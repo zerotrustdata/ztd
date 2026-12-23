@@ -15,28 +15,43 @@ import {
   hostingSegmentOf,
   providerSegmentKey,
   providerSegmentLabel,
+  type FormationCostEstimate,
+  type FormationHosting,
   type HostingSegment,
-  type ModelCostEstimate,
   type ProviderSegmentKey,
 } from '../content/model-cost';
 import { formatProviderClassLabel } from '../content/provider';
 import { MODEL_ROLE_WIRE_ORDER, roleScopeFor } from '../content/roles';
 import { formatLatency, formatNumber, formatPercent, splitModelName } from '../utils/format';
 import { roleLabel } from '../views/derived';
+import { formationCompositionLabel, type FormationComposition } from '../views/formations';
 
-/** One ranked leaderboard row, reduced to what the glance draws. */
+export interface GlanceFormationInfo {
+  composition: FormationComposition;
+  hosting: FormationHosting;
+  /** Display names for each uniquely defined role slot (Primary, Assistant, Lite). */
+  roles: Record<ModelRole, string>;
+  providers: ProviderSegmentKey[];
+}
+
+/** One ranked leaderboard row (model or formation), reduced to what the glance draws. */
 export interface GlanceRow {
   key: string;
   href: string;
   rank: number;
-  model: ModelSummary;
+  model?: ModelSummary;
+  displayName?: string;
+  hostingLabel?: string;
+  hostingSegment?: HostingSegment;
+  providerSegment?: ProviderSegmentKey;
+  formation?: GlanceFormationInfo;
   score: number;
   accuracy: number;
   security?: number;
   latencyMs: number;
   parameterCount?: number;
   costPer1kTasks?: number;
-  costEstimate?: ModelCostEstimate;
+  costEstimate?: FormationCostEstimate;
   /** Scores of the roles the suite covers, whose mean is `score`; present for overall categories only. */
   roleScores?: Partial<Record<ModelRole, number>>;
   runs: number;
@@ -79,19 +94,43 @@ function useElementWidth<T extends HTMLElement>(fallback: number) {
   return [ref, width] as const;
 }
 
-function ModelName({ model, as: Tag = 'span' }: { model: ModelSummary; as?: 'span' | 'h3' }) {
-  const { label, source } = splitModelName(model.display_name);
+function rowDisplayName(row: GlanceRow): string {
+  return row.displayName ?? row.model?.display_name ?? row.key;
+}
+
+function rowHostingSegment(row: GlanceRow): HostingSegment {
+  if (row.hostingSegment) return row.hostingSegment;
+  if (row.formation) return row.formation.hosting === 'self-hosted' ? 'self-hosted' : 'remote-hosted';
+  return hostingSegmentOf(row.model?.backend_provider_class);
+}
+
+function rowHostingTopology(row: GlanceRow): FormationHosting {
+  return row.formation?.hosting ?? rowHostingSegment(row);
+}
+
+function rowProviderSegment(row: GlanceRow): ProviderSegmentKey {
+  return row.providerSegment ?? providerSegmentKey(row.model?.backend_provider_class);
+}
+
+function rowHostingText(row: GlanceRow): string {
+  if (row.hostingLabel) return row.hostingLabel;
+  return row.model?.backend_provider_class ? formatProviderClassLabel(row.model.backend_provider_class) : 'Self-hosted';
+}
+
+function RowName({ row, as: Tag = 'span' }: { row: GlanceRow; as?: 'span' | 'h3' }) {
+  const full = rowDisplayName(row);
+  const { label, source } = splitModelName(full);
   return (
     <>
-      <Tag className="glance-name" title={model.display_name}>{label}</Tag>
+      <Tag className="glance-name" title={full}>{label}</Tag>
       {source ? <span className="glance-source">{source}</span> : null}
     </>
   );
 }
 
-/** The accessible name of a link into a ranked model: its full name, then where it ranks. */
+/** The accessible name of a link into a ranked entry: its full name, then where it ranks. */
 function rankedLinkName(row: GlanceRow): string {
-  return `${row.model.display_name}, rank ${row.rank}, score ${formatNumber(row.score, 1)}`;
+  return `${rowDisplayName(row)}, rank ${row.rank}, score ${formatNumber(row.score, 1)}`;
 }
 
 function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
@@ -102,10 +141,28 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
     <article className="glance-card glance-spotlight" aria-label="Top ranked">
       <p className="glance-kicker">
         <span className="glance-kicker-rank">#{leader.rank}</span> of {formatNumber(rows.length)} {subject}
+        {leader.formation ? (
+          <span className={`glance-comp-tag is-${leader.formation.composition}`}>
+            {formationCompositionLabel(leader.formation.composition)}
+          </span>
+        ) : null}
       </p>
       <Link to={leader.href} className="glance-spotlight-name" aria-label={rankedLinkName(leader)}>
-        <ModelName model={leader.model} as="h3" />
+        <RowName row={leader} as="h3" />
       </Link>
+      {leader.formation ? (
+        <dl className="glance-formation-roles" aria-label="Formation role assignment">
+          {MODEL_ROLE_WIRE_ORDER.map((role) => {
+            const memberName = leader.formation!.roles[role];
+            return (
+              <div key={role}>
+                <dt title={roleScopeFor(role)}>{ROLE_LETTER[role]}</dt>
+                <dd title={`${roleLabel(role)}: ${memberName}`}>{splitModelName(memberName).label}</dd>
+              </div>
+            );
+          })}
+        </dl>
+      ) : null}
       <div className="glance-hero">
         <span className="glance-hero-value">{formatNumber(leader.score, 1)}</span>
         <span className="glance-hero-unit">score<br />out of 100</span>
@@ -119,7 +176,7 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
           ) : (
             <>Level with #{runnerUp.rank} </>
           )}
-          <span className="glance-lead-name">{splitModelName(runnerUp.model.display_name).label}</span>
+          <span className="glance-lead-name">{splitModelName(rowDisplayName(runnerUp)).label}</span>
         </p>
       ) : null}
       <dl className="glance-facts">
@@ -149,7 +206,7 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
         </div>
         <div>
           <dt>Hosting</dt>
-          <dd>{leader.model.backend_provider_class ? formatProviderClassLabel(leader.model.backend_provider_class) : 'Self-hosted'}</dd>
+          <dd>{rowHostingText(leader)}</dd>
         </div>
       </dl>
       <p className="glance-evidence">
@@ -207,6 +264,7 @@ function ScoreLadder({
   }, []);
   const shown = expanded ? rows : rows.slice(0, LADDER_TOP);
   const rest = expanded ? [] : rows.slice(LADDER_TOP);
+  const isFormation = rows.some((row) => row.formation !== undefined);
   const scoredRoles = MODEL_ROLE_WIRE_ORDER.filter((role) => rows.some((row) => row.roleScores?.[role] !== undefined));
   const minGapPct = (11 / Math.max(trackWidth, 1)) * 100;
 
@@ -245,7 +303,12 @@ function ScoreLadder({
           >
             <span className="glance-rank">{row.rank}</span>
             <Link to={row.href} className="glance-ladder-name" aria-label={rankedLinkName(row)}>
-              <ModelName model={row.model} />
+              <RowName row={row} />
+              {row.formation ? (
+                <span className={`glance-comp-tag is-${row.formation.composition}`}>
+                  {formationCompositionLabel(row.formation.composition)}
+                </span>
+              ) : null}
             </Link>
             <div className="glance-track" aria-hidden="true">
               {AXIS_TICKS.slice(1, -1).map((tick) => <span key={tick} className="glance-grid" style={{ left: `${tick}%` }} />)}
@@ -268,7 +331,7 @@ function ScoreLadder({
           <li className="glance-ladder-row glance-field-row">
             <span className="glance-rank">{rest[0]!.rank}+</span>
             <span className="glance-field-label">
-              {formatNumber(rest.length)} more {rest.length === 1 ? 'model' : 'models'}
+              {formatNumber(rest.length)} more {rest.length === 1 ? (isFormation ? 'formation' : 'model') : (isFormation ? 'formations' : 'models')}
             </span>
             <div className="glance-track glance-field" aria-hidden="true">
               {AXIS_TICKS.slice(1, -1).map((tick) => <span key={tick} className="glance-grid" style={{ left: `${tick}%` }} />)}
@@ -277,7 +340,7 @@ function ScoreLadder({
                   key={row.key}
                   className="glance-field-tick"
                   style={{ left: `${Math.max(0, Math.min(100, row.score))}%` }}
-                  title={`#${row.rank} ${row.model.display_name}: ${formatNumber(row.score, 1)}`}
+                  title={`#${row.rank} ${rowDisplayName(row)}: ${formatNumber(row.score, 1)}`}
                 />
               ))}
             </div>
@@ -303,6 +366,7 @@ interface FramePoint {
   x: number;
   y: number;
   hosting: HostingSegment;
+  topology: FormationHosting;
   series: ProviderSegmentKey;
   /** On the 2D (X ↓, Y ↑) upper envelope for the active projection. */
   envelope: boolean;
@@ -443,17 +507,22 @@ function ParetoFrontier({
 }) {
   const [wrapRef, width] = useElementWidth<HTMLDivElement>(560);
 
+  const isFormation = useMemo(() => rows.some((row) => row.formation !== undefined), [rows]);
+  const itemSingular = isFormation ? 'formation' : 'model';
+  const itemPlural = isFormation ? 'formations' : 'models';
+
   const costEligibleCount = useMemo(() => rows.filter((row) => xMetricOf(row, 'cost') !== undefined).length, [rows]);
   const sizeEligibleCount = useMemo(() => rows.filter((row) => xMetricOf(row, 'size') !== undefined).length, [rows]);
   const hasSecurity = useMemo(() => rows.some((row) => row.security !== undefined), [rows]);
 
   const [preferredAxis, setPreferredAxis] = useState<ParetoXAxis>('cost');
   const [preferredYView, setPreferredYView] = useState<ParetoYView>('acc-sec');
-  const [hostingFilter, setHostingFilter] = useState<'all' | HostingSegment>('all');
+  const [hostingFilter, setHostingFilter] = useState<'all' | FormationHosting>('all');
+  const [compositionFilter, setCompositionFilter] = useState<'all' | FormationComposition>('all');
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<ProviderSegmentKey>>(() => new Set());
   const [minSecurity, setMinSecurity] = useState<number>(0);
 
-  // Focus on Cost whenever enough models have a cost estimate; fall back to Size only when Cost cannot draw.
+  // Focus on Cost whenever enough entries have a cost estimate; fall back to Size only when Cost cannot draw.
   const xAxis: ParetoXAxis = preferredAxis === 'size' && sizeEligibleCount >= 3
     ? 'size'
     : costEligibleCount >= 3
@@ -468,22 +537,37 @@ function ParetoFrontier({
   );
   const excludedCount = rows.length - axisRows.length;
 
-  const hasLocal = useMemo(() => axisRows.some((row) => hostingSegmentOf(row.model.backend_provider_class) === 'self-hosted'), [axisRows]);
-  const hasRemote = useMemo(() => axisRows.some((row) => hostingSegmentOf(row.model.backend_provider_class) === 'remote-hosted'), [axisRows]);
-  const effectiveHosting: 'all' | HostingSegment =
+  const hasLocal = useMemo(() => axisRows.some((row) => rowHostingTopology(row) === 'self-hosted'), [axisRows]);
+  const hasHybrid = useMemo(() => axisRows.some((row) => rowHostingTopology(row) === 'hybrid'), [axisRows]);
+  const hasRemote = useMemo(() => axisRows.some((row) => rowHostingTopology(row) === 'remote-hosted'), [axisRows]);
+  const hostingCount = Number(hasLocal) + Number(hasHybrid) + Number(hasRemote);
+  const effectiveHosting: 'all' | FormationHosting =
     hostingFilter === 'self-hosted' && !hasLocal
       ? 'all'
-      : hostingFilter === 'remote-hosted' && !hasRemote
+      : hostingFilter === 'hybrid' && !hasHybrid
         ? 'all'
-        : hostingFilter;
+        : hostingFilter === 'remote-hosted' && !hasRemote
+          ? 'all'
+          : hostingFilter;
 
-  // Provider segments present in the current axis-eligible population (local first, then remote by count).
+  const hasBlended = useMemo(() => axisRows.some((row) => row.formation?.composition === 'blended'), [axisRows]);
+  const hasHomogeneous = useMemo(() => axisRows.some((row) => row.formation?.composition === 'homogeneous'), [axisRows]);
+  const effectiveComposition: 'all' | FormationComposition =
+    compositionFilter === 'blended' && !hasBlended
+      ? 'all'
+      : compositionFilter === 'homogeneous' && !hasHomogeneous
+        ? 'all'
+        : compositionFilter;
+
+  // Provider segments present in the current axis-eligible population (local first, multi last, remote by count).
   const providerSegments = useMemo(() => {
     const counts = new Map<ProviderSegmentKey, { hosting: HostingSegment; count: number }>();
     for (const row of axisRows) {
-      const hosting = hostingSegmentOf(row.model.backend_provider_class);
-      if (effectiveHosting !== 'all' && hosting !== effectiveHosting) continue;
-      const key = providerSegmentKey(row.model.backend_provider_class);
+      const topology = rowHostingTopology(row);
+      if (effectiveHosting !== 'all' && topology !== effectiveHosting) continue;
+      if (effectiveComposition !== 'all' && row.formation?.composition !== effectiveComposition) continue;
+      const key = rowProviderSegment(row);
+      const hosting = rowHostingSegment(row);
       const existing = counts.get(key);
       if (existing) existing.count += 1;
       else counts.set(key, { hosting, count: 1 });
@@ -493,9 +577,11 @@ function ParetoFrontier({
       .sort((a, b) => {
         if (a.key === 'local' && b.key !== 'local') return -1;
         if (b.key === 'local' && a.key !== 'local') return 1;
+        if (a.key === 'multi' && b.key !== 'multi') return -1;
+        if (b.key === 'multi' && a.key !== 'multi') return 1;
         return b.count - a.count || a.label.localeCompare(b.label);
       });
-  }, [axisRows, effectiveHosting]);
+  }, [axisRows, effectiveHosting, effectiveComposition]);
 
   const toggleProvider = (segment: ProviderSegmentKey) => {
     setHiddenProviders((prev) => {
@@ -508,13 +594,14 @@ function ParetoFrontier({
 
   const visibleRows = useMemo(
     () => axisRows.filter((row) => {
-      const hosting = hostingSegmentOf(row.model.backend_provider_class);
-      if (effectiveHosting !== 'all' && hosting !== effectiveHosting) return false;
-      const series = providerSegmentKey(row.model.backend_provider_class);
+      const topology = rowHostingTopology(row);
+      if (effectiveHosting !== 'all' && topology !== effectiveHosting) return false;
+      if (effectiveComposition !== 'all' && row.formation?.composition !== effectiveComposition) return false;
+      const series = rowProviderSegment(row);
       if (hiddenProviders.has(series)) return false;
       return true;
     }),
-    [axisRows, effectiveHosting, hiddenProviders],
+    [axisRows, effectiveHosting, effectiveComposition, hiddenProviders],
   );
 
   const qualifyingRows = useMemo(
@@ -533,21 +620,21 @@ function ParetoFrontier({
 
   const localOverlayKeys = useMemo(() => {
     if (effectiveHosting !== 'all') return new Set<string>();
-    const localRows = qualifyingRows.filter((row) => hostingSegmentOf(row.model.backend_provider_class) === 'self-hosted');
+    const localRows = qualifyingRows.filter((row) => rowHostingSegment(row) === 'self-hosted');
     if (localRows.length < 2) return new Set<string>();
     return pareto2DKeys(localRows, (row) => xMetricOf(row, xAxis), (row) => yMetricOf(row, yView));
   }, [qualifyingRows, effectiveHosting, xAxis, yView]);
 
   const remoteOverlayKeys = useMemo(() => {
     if (effectiveHosting !== 'all') return new Set<string>();
-    const remoteRows = qualifyingRows.filter((row) => hostingSegmentOf(row.model.backend_provider_class) === 'remote-hosted');
+    const remoteRows = qualifyingRows.filter((row) => rowHostingSegment(row) === 'remote-hosted');
     if (remoteRows.length < 2) return new Set<string>();
     return pareto2DKeys(remoteRows, (row) => xMetricOf(row, xAxis), (row) => yMetricOf(row, yView));
   }, [qualifyingRows, effectiveHosting, xAxis, yView]);
 
   const showHostingOverlays = effectiveHosting === 'all' && localOverlayKeys.size >= 1 && remoteOverlayKeys.size >= 1 &&
-    qualifyingRows.some((row) => hostingSegmentOf(row.model.backend_provider_class) === 'self-hosted') &&
-    qualifyingRows.some((row) => hostingSegmentOf(row.model.backend_provider_class) === 'remote-hosted');
+    qualifyingRows.some((row) => rowHostingSegment(row) === 'self-hosted') &&
+    qualifyingRows.some((row) => rowHostingSegment(row) === 'remote-hosted');
 
   const frame = useMemo(() => {
     const plotW = Math.max(140, width - MARGIN.left - MARGIN.right);
@@ -610,8 +697,9 @@ function ParetoFrontier({
         yValue,
         x: sx(xValue),
         y: sy(yValue),
-        hosting: hostingSegmentOf(row.model.backend_provider_class),
-        series: providerSegmentKey(row.model.backend_provider_class),
+        hosting: rowHostingSegment(row),
+        topology: rowHostingTopology(row),
+        series: rowProviderSegment(row),
         envelope,
         pareto3D: is3D,
         frontier,
@@ -641,7 +729,7 @@ function ParetoFrontier({
       .filter((point) => point.frontier)
       .sort((a, b) => Number(b.envelope) - Number(a.envelope) || b.yValue - a.yValue || a.xValue - b.xValue);
     const labels = labelCandidates.flatMap((point) => {
-      const text = splitModelName(point.row.model.display_name).label;
+      const text = splitModelName(rowDisplayName(point.row)).label;
       const w = text.length * LABEL_CHAR_WIDTH + 4;
       const h = 13;
       const candidates: Array<Box & { anchor: 'start' | 'end' | 'middle' }> = [
@@ -702,17 +790,18 @@ function ParetoFrontier({
     .filter((point) => point.frontier)
     .sort((a, b) => a.xValue - b.xValue || b.yValue - a.yValue)
     .map((point) => {
+      const name = rowDisplayName(point.row);
       const xLabel = xAxis === 'cost'
         ? `${formatCostPer1kTasks(point.xValue)}/1k`
         : formatParameterCount(point.xValue);
       if (yView === 'acc-sec') {
         const secPart = point.row.security !== undefined ? `, ${formatPercent(point.row.security, 0)} sec` : '';
-        return `${point.row.model.display_name} (${xLabel}, ${formatPercent(point.row.accuracy, 0)} acc${secPart})`;
+        return `${name} (${xLabel}, ${formatPercent(point.row.accuracy, 0)} acc${secPart})`;
       }
       if (yView === 'security') {
-        return `${point.row.model.display_name} (${xLabel}, ${formatPercent(point.row.security!, 0)})`;
+        return `${name} (${xLabel}, ${formatPercent(point.row.security!, 0)})`;
       }
-      return `${point.row.model.display_name} (${xLabel}, ${formatNumber(point.row.score, 1)})`;
+      return `${name} (${xLabel}, ${formatNumber(point.row.score, 1)})`;
     });
 
   const cardTitle =
@@ -726,18 +815,18 @@ function ParetoFrontier({
         ? hasSecurity ? 'Pareto · Accuracy, security & size' : 'Pareto · Accuracy by size'
         : yView === 'security'
           ? 'Pareto · Security by size'
-          : 'Score by model size';
+          : isFormation ? 'Score by formation size' : 'Score by model size';
 
   const svgAriaLabel =
     xAxis === 'cost'
       ? yView === 'acc-sec'
-        ? `${hasSecurity ? 'Accuracy and security' : 'Accuracy'} against estimated cost per 1,000 tasks for ${visibleRows.length} models. Pareto frontier, cheapest first: ${frontierSummary.join('; ')}.`
+        ? `${hasSecurity ? 'Accuracy and security' : 'Accuracy'} against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Pareto frontier, cheapest first: ${frontierSummary.join('; ')}.`
         : yView === 'security'
-          ? `Security against estimated cost per 1,000 tasks for ${visibleRows.length} models. Security-cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
-          : `Score against estimated cost per 1,000 tasks for ${visibleRows.length} models. Cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
+          ? `Security against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Security-cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
+          : `Score against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
       : yView === 'score'
-        ? `Score against total parameters for ${visibleRows.length} models. Size frontier, smallest first: ${frontierSummary.join('; ')}.`
-        : `${yView === 'security' ? 'Security' : hasSecurity ? 'Accuracy and security' : 'Accuracy'} against total parameters for ${visibleRows.length} models. Size frontier, smallest first: ${frontierSummary.join('; ')}.`;
+        ? `Score against total parameters for ${visibleRows.length} ${itemPlural}. Size frontier, smallest first: ${frontierSummary.join('; ')}.`
+        : `${yView === 'security' ? 'Security' : hasSecurity ? 'Accuracy and security' : 'Accuracy'} against total parameters for ${visibleRows.length} ${itemPlural}. Size frontier, smallest first: ${frontierSummary.join('; ')}.`;
 
   const xAxisCaption = xAxis === 'cost' ? 'est. cost / 1k tasks (log scale) →' : 'total parameters (log scale) →';
   const showSecurityRing = yView === 'acc-sec' && hasSecurity;
@@ -800,7 +889,36 @@ function ParetoFrontier({
       </div>
 
       <div className="glance-frontier-bar">
-        {hasLocal && hasRemote ? (
+        {hasBlended && hasHomogeneous ? (
+          <div className="glance-segmented" role="group" aria-label="Pareto composition filter">
+            <button
+              type="button"
+              className={`glance-seg-btn${effectiveComposition === 'all' ? ' is-active' : ''}`}
+              aria-pressed={effectiveComposition === 'all'}
+              onClick={() => setCompositionFilter('all')}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className={`glance-seg-btn${effectiveComposition === 'blended' ? ' is-active' : ''}`}
+              aria-pressed={effectiveComposition === 'blended'}
+              onClick={() => setCompositionFilter('blended')}
+            >
+              Blended
+            </button>
+            <button
+              type="button"
+              className={`glance-seg-btn${effectiveComposition === 'homogeneous' ? ' is-active' : ''}`}
+              aria-pressed={effectiveComposition === 'homogeneous'}
+              onClick={() => setCompositionFilter('homogeneous')}
+            >
+              Single-model
+            </button>
+          </div>
+        ) : null}
+
+        {hostingCount >= 2 ? (
           <div className="glance-segmented" role="group" aria-label="Hosting overlay filter">
             <button
               type="button"
@@ -810,22 +928,36 @@ function ParetoFrontier({
             >
               All
             </button>
-            <button
-              type="button"
-              className={`glance-seg-btn${effectiveHosting === 'self-hosted' ? ' is-active' : ''}`}
-              aria-pressed={effectiveHosting === 'self-hosted'}
-              onClick={() => setHostingFilter('self-hosted')}
-            >
-              Self-hosted
-            </button>
-            <button
-              type="button"
-              className={`glance-seg-btn${effectiveHosting === 'remote-hosted' ? ' is-active' : ''}`}
-              aria-pressed={effectiveHosting === 'remote-hosted'}
-              onClick={() => setHostingFilter('remote-hosted')}
-            >
-              Remote-hosted
-            </button>
+            {hasLocal ? (
+              <button
+                type="button"
+                className={`glance-seg-btn${effectiveHosting === 'self-hosted' ? ' is-active' : ''}`}
+                aria-pressed={effectiveHosting === 'self-hosted'}
+                onClick={() => setHostingFilter('self-hosted')}
+              >
+                Self-hosted
+              </button>
+            ) : null}
+            {hasHybrid ? (
+              <button
+                type="button"
+                className={`glance-seg-btn${effectiveHosting === 'hybrid' ? ' is-active' : ''}`}
+                aria-pressed={effectiveHosting === 'hybrid'}
+                onClick={() => setHostingFilter('hybrid')}
+              >
+                Hybrid
+              </button>
+            ) : null}
+            {hasRemote ? (
+              <button
+                type="button"
+                className={`glance-seg-btn${effectiveHosting === 'remote-hosted' ? ' is-active' : ''}`}
+                aria-pressed={effectiveHosting === 'remote-hosted'}
+                onClick={() => setHostingFilter('remote-hosted')}
+              >
+                Remote-hosted
+              </button>
+            ) : null}
           </div>
         ) : null}
 
@@ -885,15 +1017,15 @@ function ParetoFrontier({
           <span className="glance-legend-step" aria-hidden="true" />{' '}
           {yView === 'acc-sec' && hasSecurity
             ? `3D Pareto (${xAxis === 'cost' ? 'cheaper' : 'smaller'}, higher accuracy & security)`
-            : `${xAxis === 'cost' ? 'Cost' : 'Size'} frontier: no ${xAxis === 'cost' ? 'cheaper' : 'smaller'} model ranks higher`}
+            : `${xAxis === 'cost' ? 'Cost' : 'Size'} frontier: no ${xAxis === 'cost' ? 'cheaper' : 'smaller'} ${itemSingular} ranks higher`}
         </span>
         {showSecurityRing ? (
           <span>
             <span className="glance-legend-ring" aria-hidden="true" /> Outer arc = security %
           </span>
         ) : null}
-        {hasLocal || hasRemote ? (
-          <span>■ self-hosted · ● remote-hosted</span>
+        {hasLocal || hasHybrid || hasRemote ? (
+          <span>{hasHybrid ? '■ self-hosted · ◆ hybrid · ● remote-hosted' : '■ self-hosted · ● remote-hosted'}</span>
         ) : null}
         {showHostingOverlays ? (
           <span>
@@ -959,7 +1091,12 @@ function ParetoFrontier({
                     )}
                   </>
                 ) : null}
-                {point.hosting === 'remote-hosted' ? (
+                {point.topology === 'hybrid' ? (
+                  <polygon
+                    className={`glance-svg-point${point.frontier ? ' is-frontier' : ''}`}
+                    points={`${point.x},${point.y - radius * 1.25} ${point.x + radius * 1.25},${point.y} ${point.x},${point.y + radius * 1.25} ${point.x - radius * 1.25},${point.y}`}
+                  />
+                ) : point.topology === 'remote-hosted' ? (
                   <circle
                     className={`glance-svg-point${point.frontier ? ' is-frontier' : ''}`}
                     cx={point.x}
@@ -983,9 +1120,11 @@ function ParetoFrontier({
             <text key={label.key} className="glance-svg-label" x={label.x} y={label.y} textAnchor={label.anchor}>{label.text}</text>
           ))}
           {active ? (
-            active.hosting === 'remote-hosted'
-              ? <circle className="glance-svg-active" cx={active.x} cy={active.y} r={11} />
-              : <rect className="glance-svg-active" x={active.x - 10} y={active.y - 10} width={20} height={20} />
+            active.topology === 'hybrid'
+              ? <polygon className="glance-svg-active" points={`${active.x},${active.y - 11} ${active.x + 11},${active.y} ${active.x},${active.y + 11} ${active.x - 11},${active.y}`} />
+              : active.topology === 'remote-hosted'
+                ? <circle className="glance-svg-active" cx={active.x} cy={active.y} r={11} />
+                : <rect className="glance-svg-active" x={active.x - 10} y={active.y - 10} width={20} height={20} />
           ) : null}
         </svg>
         {active ? (
@@ -998,12 +1137,19 @@ function ParetoFrontier({
             }}
           >
             <strong>
-              #{active.row.rank} {splitModelName(active.row.model.display_name).label}
+              #{active.row.rank} {splitModelName(rowDisplayName(active.row)).label}
             </strong>
             <span className="glance-tooltip-meta">
-              {providerSegmentLabel(active.series)} · {active.hosting === 'remote-hosted' ? 'Remote-hosted' : 'Self-hosted'}
+              {active.row.formation
+                ? `${formationCompositionLabel(active.row.formation.composition)} · ${rowHostingText(active.row)}`
+                : `${providerSegmentLabel(active.series)} · ${active.hosting === 'remote-hosted' ? 'Remote-hosted' : 'Self-hosted'}`}
               {active.pareto3D ? ' · 3D Pareto' : active.envelope ? ' · Frontier' : ''}
             </span>
+            {active.row.formation ? (
+              <span className="glance-tooltip-roles">
+                {MODEL_ROLE_WIRE_ORDER.map((role) => `${ROLE_LETTER[role]}: ${splitModelName(active.row.formation!.roles[role]).label}`).join(' · ')}
+              </span>
+            ) : null}
             <span>
               Accuracy {formatPercent(active.row.accuracy, 0)}
               {active.row.security !== undefined ? ` · Security ${formatPercent(active.row.security, 0)}` : ' · Security Not scored'}
@@ -1025,8 +1171,8 @@ function ParetoFrontier({
       {excludedCount > 0 ? (
         <p className="glance-footnote">
           {xAxis === 'cost'
-            ? `${formatNumber(excludedCount)} ${excludedCount === 1 ? 'model' : 'models'} without a cost estimate not plotted.`
-            : `${formatNumber(excludedCount)} ${excludedCount === 1 ? 'model' : 'models'} with undisclosed size not plotted.`}
+            ? `${formatNumber(excludedCount)} ${excludedCount === 1 ? itemSingular : itemPlural} without a cost estimate not plotted.`
+            : `${formatNumber(excludedCount)} ${excludedCount === 1 ? itemSingular : itemPlural} with undisclosed size not plotted.`}
         </p>
       ) : null}
     </article>

@@ -80,6 +80,7 @@
   --series-nebius: #eb84b5;
   --series-baseten: #a1cc5c;
   --series-openrouter: #d6ba54;
+  --series-multi: #a5b4fc;
 }
 
 /* Technical paper. */
@@ -111,5 +112,6 @@
   --series-nebius: #a61c5b;
   --series-baseten: #40660f;
   --series-openrouter: #755400;
+  --series-multi: #3730a3;
 }
 

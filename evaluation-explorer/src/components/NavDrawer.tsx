@@ -12,7 +12,7 @@ interface NavItemConfig {
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { to: '/', label: 'Leaderboard', description: 'How models compare: role leaders & composite rankings' },
+  { to: '/', label: 'Leaderboard', description: 'How formations & models compare: overall, blended stacks & role leaders' },
   { to: '/live', label: 'Live', description: 'Real-time campaign feed & telemetry' },
   { to: '/evaluations', label: 'Evals', description: 'Campaign runs & assignment outcomes' },
   { to: '/tasks', label: 'Tasks', description: 'Benchmark scenarios & task suite' },

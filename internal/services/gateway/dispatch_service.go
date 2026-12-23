@@ -771,16 +771,20 @@ func (d *DispatchService) dispatchEnvelope(ctx context.Context, op *operatorv1.O
 	//    zero applies resultDeadline.
 	var progressEvents []*operatorv1.InferenceProgressEvent
 	// A non-inference dispatch succeeds only once it holds both the terminal
-	// result envelope and the verified final receipt, in either order. An
-	// MCP_CALL is the exception: its tool result is stamped into the signed
-	// final receipt (ResultSummary) and no result envelope is published, so the
-	// verified final receipt alone is its terminal outcome. Observation commands
-	// are the same: a BEGIN publishes no result, and a FINALIZE's window is
-	// ingested by its coordinator, so their final receipt is the outcome.
+	// result envelope and the verified final receipt, in either order.
+	// Exceptions whose verified final receipt alone is the terminal outcome:
+	//   - MCP_CALL (its tool result is stamped into ResultSummary and no result
+	//     envelope is published)
+	//   - observation commands (BEGIN publishes no result; FINALIZE ingests its
+	//     window via its coordinator)
+	//   - L5 pre-handler rehydration failure (RECEIPT_FAILURE_CODE_REHYDRATION_FAILED):
+	//     L5Actuator commits and signs a FAILED receipt before the handler runs,
+	//     so no result envelope will ever be published. Returning the verified
+	//     final receipt immediately avoids a 30s timeout and ensures callers
+	//     claim the committed transaction in their ledger bracket.
 	var terminalResult *commonv1.GovernanceEnvelope
-	receiptIsOutcome := actionType == constants.ActionTypeMcpCall || isObservationAction(actionType)
 	completed := func() *DispatchResult {
-		if finalReceipt == nil || (terminalResult == nil && !receiptIsOutcome) {
+		if finalReceipt == nil || (terminalResult == nil && !receiptIsTerminalOutcome(actionType, finalReceipt)) {
 			return nil
 		}
 		return &DispatchResult{
@@ -932,6 +936,15 @@ const (
 	// or FAILED at L5 execution. Success needs it alongside the terminal result.
 	transactionEventReceiptFinal
 )
+
+func receiptIsTerminalOutcome(actionType constants.ActionType, receipt *operatorv1.EventReceipt) bool {
+	if actionType == constants.ActionTypeMcpCall || isObservationAction(actionType) {
+		return true
+	}
+	return receipt != nil &&
+		receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED &&
+		receipt.GetFailureCode() == operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_REHYDRATION_FAILED
+}
 
 // executionFailedReceipt reports whether a receipt is an executed handler's own
 // failure: the final receipt for txHash is FAILED, is not a governance

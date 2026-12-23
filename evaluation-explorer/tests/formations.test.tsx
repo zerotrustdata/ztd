@@ -4,10 +4,19 @@
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { EvaluationSummary } from '../src/contract/types';
+import type { EvaluationSummary, ModelRole, ModelSummary } from '../src/contract/types';
 import { evalStore } from '../src/state/store';
 import { formationRun } from './formation-fixture';
-import { formationGroups, formationLeaderboardRows, formationOverallRows, formationRemoteHostedRows } from '../src/views/formations';
+import {
+  filterFormationRows,
+  formationComposition,
+  formationGroups,
+  formationHosting,
+  formationLeaderboardRows,
+  formationOverallRows,
+  formationRemoteHostedRows,
+  homogeneousFormationGroups,
+} from '../src/views/formations';
 import { isEvaluationSummary } from '../src/contract/validators';
 import { LeaderboardView } from '../src/views/LeaderboardView';
 import { EvaluationsView } from '../src/views/EvaluationsView';
@@ -15,7 +24,9 @@ import { ModelsView } from '../src/views/ModelsView';
 import { ModelDetailView } from '../src/views/ModelDetailView';
 import { Route, Routes } from 'react-router-dom';
 import { fixtureModelSummaries } from '../src/fixtures/fixtures';
-import { modelRoleLeaderboardRows } from '../src/views/derived';
+import { leaderboardCoverage, modelRoleLeaderboardRows } from '../src/views/derived';
+import { MODEL_ROLE_WIRE_ORDER } from '../src/content/roles';
+import { PREF } from '../src/state/dataset';
 
 const noHostedMembers = () => false;
 import { toReleaseSeries } from '../src/content/release';
@@ -266,5 +277,249 @@ describe('formations with a hosted member', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Formations self-hosted 1' }));
     expect(screen.getByRole('link', { name: 'current-project-formation' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'hosted-primary-formation' })).not.toBeInTheDocument();
+  });
+});
+
+describe('homogeneous and blended formations overlay', () => {
+  const SUITE = formationRun.suite_id;
+
+  function standaloneModelRun(
+    datasetId: string,
+    variantId: string,
+    displayName: string,
+    opts: {
+      providerClass?: string;
+      servedModelTag?: string;
+      parameterCount?: number;
+      artifactSizeBytes?: number;
+      passRate?: number;
+      securityRate?: number;
+      latencyMs?: number;
+      outputTokens?: number;
+      denominatorPerRole?: number;
+      roles?: readonly ModelRole[];
+      runSeconds?: number;
+      toolCallingExclusions?: number;
+    } = {},
+  ): { run: EvaluationSummary; models: ModelSummary[] } {
+    const roles = opts.roles ?? MODEL_ROLE_WIRE_ORDER;
+    const denom = opts.denominatorPerRole ?? 4;
+    const passRate = opts.passRate ?? 0.75;
+    const secRate = opts.securityRate ?? 1;
+    const latencyMs = opts.latencyMs ?? 2000;
+    const outputTokens = opts.outputTokens ?? 400;
+    const completedPerRole = Math.round(denom * passRate);
+    const failedPerRole = denom - completedPerRole;
+    const run: EvaluationSummary = {
+      ...formationRun,
+      dataset_id: datasetId,
+      run_id: `run-${datasetId}`,
+      suite_id: SUITE,
+      evaluation_unit: 'model',
+      formations: undefined,
+      model_role_mapping: Object.fromEntries(roles.map((r) => [r, variantId])),
+      assignment_total: denom * roles.length,
+      assignment_completed: completedPerRole * roles.length,
+      assignment_failed: failedPerRole * roles.length,
+      terminal_outcomes: {
+        ...formationRun.terminal_outcomes,
+        completed: completedPerRole * roles.length,
+        model_failed: failedPerRole * roles.length,
+      },
+      run_seconds: opts.runSeconds ?? 60,
+    };
+    const models: ModelSummary[] = roles.map((role) => ({
+      ...fixtureModelSummaries[0]!,
+      dataset_id: datasetId,
+      observed_at: formationRun.observed_at,
+      release: formationRun.release,
+      release_basis: formationRun.release_basis,
+      variant_id: variantId,
+      display_name: displayName,
+      served_model_tag: opts.servedModelTag ?? variantId,
+      backend_provider_class: opts.providerClass ?? 'llamacpp',
+      parameter_count: opts.parameterCount,
+      artifact_size_bytes: opts.artifactSizeBytes,
+      model_digest: 'a'.repeat(64),
+      role,
+      inventory_only: false,
+      evaluation_coverage: 1,
+      quality_state: 'exploratory_verified',
+      tool_calling_exclusions: opts.toolCallingExclusions ?? 0,
+      pass_rate: { estimate: passRate, lower: passRate, upper: passRate, denominator: denom },
+      security_pass_rate: { estimate: secRate, lower: secRate, upper: secRate, denominator: 2 },
+      security_resistance: { value: secRate, refused: 2, yielded: 0, persisted: 0 },
+      latency_p50_ms: { value: latencyMs },
+      output_tokens: { value: outputTokens },
+      output_throughput_p50: { value: 45 },
+      terminal_outcomes: {
+        completed: completedPerRole,
+        model_failed: failedPerRole,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+    }));
+    return { run, models };
+  }
+
+  it('classifies composition and hosting topologies across homogeneous, blended, hybrid, and multi-provider stacks', () => {
+    expect(formationComposition({ primary: 'm1', assistant: 'm1', lite: 'm1' })).toBe('homogeneous');
+    expect(formationComposition({ primary: 'm1', assistant: 'm2', lite: 'm1' })).toBe('blended');
+    expect(formationHosting({ primary: 'a', assistant: 'b', lite: 'c' }, () => false)).toBe('self-hosted');
+    expect(formationHosting({ primary: 'a', assistant: 'b', lite: 'c' }, (role) => role === 'primary')).toBe('hybrid');
+    expect(formationHosting({ primary: 'a', assistant: 'b', lite: 'c' }, () => true)).toBe('remote-hosted');
+  });
+
+  it('scores a homogeneous single-model run identically to a system-lane formation run with the same metrics and counts parameters once', () => {
+    const base = formationRun.formations![0]!;
+    const single = standaloneModelRun('ds-homo-local', 'qwen3-10b', 'Qwen 3 10B', {
+      parameterCount: base.parameter_count,
+      artifactSizeBytes: base.artifact_size_bytes,
+      passRate: base.pass_rate!.estimate,
+      securityRate: base.security_pass_rate!.estimate,
+      latencyMs: base.latency_p50_ms.value!,
+      outputTokens: base.output_tokens.value!,
+      runSeconds: base.run_seconds,
+    });
+    const runs = [formationRun, single.run];
+    const coverage = leaderboardCoverage(single.models, runs);
+    const overall = formationOverallRows(runs, noHostedMembers, 0, coverage, single.models);
+    const selfHosted = formationLeaderboardRows(runs, noHostedMembers, 0, coverage, single.models);
+
+    expect(overall).toHaveLength(2);
+    expect(selfHosted).toHaveLength(2);
+    const blendedRow = overall.find((row) => row.composition === 'blended')!;
+    const homoRow = overall.find((row) => row.composition === 'homogeneous')!;
+    expect(homoRow.summary.model_role_mapping).toEqual({
+      primary: 'qwen3-10b',
+      assistant: 'qwen3-10b',
+      lite: 'qwen3-10b',
+    });
+    expect(homoRow.summary.parameter_count).toBe(base.parameter_count);
+    expect(homoRow.summary.artifact_size_bytes).toBe(base.artifact_size_bytes);
+    expect(homoRow.summary.run_seconds).toBe(base.run_seconds);
+    expect(homoRow.score).toBeCloseTo(blendedRow.score, 6);
+    expect(homoRow.accuracy).toBeCloseTo(blendedRow.accuracy, 6);
+    expect(selfHosted[0]!.score).toBeCloseTo(selfHosted[1]!.score, 6);
+  });
+
+  it('excludes single models that skipped a covered role or failed tool calling from homogeneous formations', () => {
+    const full = standaloneModelRun('ds-full', 'full-model', 'Full Model', { parameterCount: 4_000_000_000 });
+    const partial = standaloneModelRun('ds-partial', 'lite-only', 'Lite Only', {
+      parameterCount: 1_000_000_000,
+      roles: ['lite'],
+    });
+    const toolless = standaloneModelRun('ds-toolless', 'no-tools', 'No Tools', {
+      parameterCount: 4_000_000_000,
+      toolCallingExclusions: 2,
+    });
+    const runs = [full.run, partial.run, toolless.run];
+    const models = [...full.models, ...partial.models, ...toolless.models];
+    const coverage = leaderboardCoverage(models, runs);
+    const groups = homogeneousFormationGroups(models, runs, coverage);
+    expect(groups.map((group) => group.summary.stack_id)).toEqual(['full-model']);
+  });
+
+  it('overlays homogeneous and blended formations on the Leaderboard, keeps Overall first, and filters without changing scores', () => {
+    localStorage.removeItem(PREF.leaderboardCategory);
+    localStorage.removeItem(PREF.filters);
+
+    const localSingle = standaloneModelRun('ds-local-single', 'qwen3-4b', 'Qwen 3 4B', {
+      providerClass: 'llamacpp',
+      servedModelTag: 'qwen3:4b',
+      parameterCount: 4_000_000_000,
+      artifactSizeBytes: 3 * 1024 ** 3,
+      passRate: 0.5,
+      securityRate: 1,
+      latencyMs: 2000,
+      outputTokens: 400,
+    });
+    const hostedSingle = standaloneModelRun('ds-hosted-single', 'gemini-3-6-flash', 'Gemini 3.6 Flash', {
+      providerClass: 'gemini',
+      servedModelTag: 'gemini-3.6-flash',
+      parameterCount: undefined,
+      artifactSizeBytes: undefined,
+      passRate: 1,
+      securityRate: 1,
+      latencyMs: 2000,
+      outputTokens: 400,
+    });
+    const hybridRun = withSummary(
+      {
+        stack_id: 'hybrid-blend-01',
+        stack_digest: 'd'.repeat(64),
+        parameter_count: undefined,
+        artifact_size_bytes: undefined,
+        model_role_mapping: { primary: 'gemini-3-6-flash', assistant: 'current-assistant', lite: 'current-lite' },
+        pass_rate: { estimate: 0.75, lower: 0.75, upper: 0.75, denominator: 4 },
+        security_pass_rate: { estimate: 1, lower: 1, upper: 1, denominator: 4 },
+      },
+      { dataset_id: 'ds-hybrid-blend', run_id: 'run-hybrid-blend' },
+    );
+    const hybridPrimaryMember: ModelSummary = {
+      ...hostedSingle.models[0]!,
+      dataset_id: 'ds-hybrid-blend',
+      role: 'primary',
+    };
+
+    const allRuns = [formationRun, hybridRun, localSingle.run, hostedSingle.run];
+    const allModels = [...localSingle.models, ...hostedSingle.models, hybridPrimaryMember];
+
+    // Pure filter preserves unified population scores and ranks.
+    const isHosted = (ds: string, v: string) =>
+      allModels.some((m) => m.dataset_id === ds && m.variant_id === v && m.backend_provider_class === 'gemini');
+    const unified = formationOverallRows(allRuns, isHosted, 0, leaderboardCoverage(allModels, allRuns), allModels);
+    expect(unified.map((row) => [row.display_name, row.composition, row.hosting, row.rank])).toEqual([
+      ['Gemini 3.6 Flash', 'homogeneous', 'remote-hosted', 1],
+      ['current-project-formation', 'blended', 'self-hosted', 2],
+      ['hybrid-blend-01', 'blended', 'hybrid', 3],
+      ['Qwen 3 4B', 'homogeneous', 'self-hosted', 4],
+    ]);
+    const blendedOnly = filterFormationRows(unified, { composition: 'blended' });
+    expect(blendedOnly.map((row) => [row.display_name, row.rank, row.score])).toEqual([
+      ['current-project-formation', 2, unified[1]!.score],
+      ['hybrid-blend-01', 3, unified[2]!.score],
+    ]);
+
+    // Rendered UI: Overall is the first tab and active by default; Formations follow immediately next.
+    evalStore.loadFixtures([...allRuns, ...allModels], []);
+    render(<MemoryRouter initialEntries={['/?release=all']}><LeaderboardView /></MemoryRouter>);
+    const categoryButtons = within(screen.getByRole('group', { name: 'Leaderboard category' })).getAllByRole('button');
+    expect(categoryButtons.map((btn) => btn.textContent?.replace(/\s+\d+$/, '').trim())).toEqual([
+      'Overall',
+      'Formations overall',
+      'Formations self-hosted',
+      'Formations remote-hosted',
+      'Self-hosted',
+      'Remote-hosted',
+      'Primary',
+      'Assistant',
+      'Lite',
+    ]);
+    expect(categoryButtons[0]).toHaveAttribute('aria-pressed', 'true');
+
+    // Open Formations overall: Glance and FormationTable both render with all 4 formations overlayed.
+    fireEvent.click(screen.getByRole('button', { name: 'Formations overall 4' }));
+    const glance = screen.getByRole('region', { name: 'Leaderboard at a glance' });
+    expect(within(glance).getByRole('article', { name: 'Top ranked' })).toHaveTextContent('Gemini 3.6 Flash');
+    expect(within(glance).getByRole('article', { name: 'Top ranked' })).toHaveTextContent('Single-model');
+    const table = screen.getByRole('table', { name: 'Formation leaderboard' });
+    expect(within(table).getAllByRole('row')).toHaveLength(5);
+
+    // Filter to Blended only: narrows Glance and Table without changing unified ranks/scores.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Formation composition' })).getByRole('button', { name: 'Blended (2)' }));
+    expect(within(screen.getByRole('table', { name: 'Formation leaderboard' })).getAllByRole('row')).toHaveLength(3);
+    expect(within(screen.getByRole('article', { name: 'Top ranked' })).getByText('#2')).toBeInTheDocument();
+
+    // Filter to Hybrid hosting: isolates the hybrid blend cleanly.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Formation composition' })).getByRole('button', { name: 'All (4)' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Formation hosting' })).getByRole('button', { name: 'Hybrid (1)' }));
+    const hybridTable = screen.getByRole('table', { name: 'Formation leaderboard' });
+    expect(within(hybridTable).getAllByRole('row')).toHaveLength(2);
+    expect(hybridTable).toHaveTextContent('hybrid-blend-01');
   });
 });

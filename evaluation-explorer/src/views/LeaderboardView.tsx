@@ -154,10 +154,10 @@ export function LeaderboardView() {
         <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}. Where the suite has none, the security factor is left out of the score.</li>
         <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted and Formations self-hosted, and nothing elsewhere, because hosted providers do not disclose parameter counts. {LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. This is not measured resource cost.</li>
         <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>
-        <li>Estimated cost ($/1k tasks) places self-hosted and remote-hosted models on one cost Pareto axis without altering the ranking score. Self-hosted cost scales with model memory footprint (artifact bytes when published, else ~0.65 GiB/B params, × 1.25 for KV cache/runtime, at $0.04/hr base + $0.03/GiB-hr) multiplied by median task latency, so larger local models cost more to run. Remote-hosted cost applies published standard on-demand API token rates to observed output tokens and observed (or 2,500-token benchmark baseline) input tokens.</li>
-        <li>3D Pareto optimality evaluates (cost ↓, accuracy ↑, security ↑) simultaneously: a model stays on the 3D Pareto surface unless another visible model is at least as cheap, accurate, and secure and strictly better in at least one dimension. Use the Security floor and Provider chips to segment or overlay providers, or switch the X axis to Size to inspect parameter-size frontiers.</li>
+        <li>Estimated cost ($/1k tasks) places self-hosted, hybrid, and remote-hosted models and formations on one cost Pareto axis without altering the ranking score. Self-hosted cost scales with model memory footprint (artifact bytes when published, else ~0.65 GiB/B params, × 1.25 for KV cache/runtime, at $0.04/hr base + $0.03/GiB-hr) multiplied by median task latency. Remote-hosted cost applies published standard on-demand API token rates to observed output tokens and observed (or 2,500-token benchmark baseline) input tokens. Blended formations weight each role slot&apos;s own local or hosted cost by its judged assignment share.</li>
+        <li>3D Pareto optimality evaluates (cost ↓, accuracy ↑, security ↑) simultaneously: a model or formation stays on the 3D Pareto surface unless another visible entry is at least as cheap, accurate, and secure and strictly better in at least one dimension. Use the Composition, Hosting, Security floor, and Provider chips to overlay or isolate blended and single-model formations, or switch the X axis to Size to inspect parameter-size frontiers.</li>
         <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
-        <li>Formations overall compares self-hosted and remote-hosted formations side by side using the size-free score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor, using whole-stack accuracy and security and total parameters across unique member variants, and hosted formations never change its scores. Formations remote-hosted ranks formations with a hosted member, normalized among themselves only.</li>
+        <li>Formations overall compares blended multi-model stacks and single-model formations (the same model assigned to Primary, Assistant, and Lite) side by side across self-hosted, hybrid, and remote-hosted providers using the same size-free whole-suite score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor across unique member variants (a single-model formation counts its parameters once), and hosted formations never change its scores. Formations remote-hosted ranks hybrid and all-remote formations normalized among themselves only.</li>
         <li>Suite fairness: rankings include one evaluation suite at a time so every ranked entry is scored on the same scenario set. Each release series defaults to its most common suite; use the Suite filter to rank runs of another suite.</li>
         <li>Semantic judge fairness: the Leaderboard defaults to All judges so every verified run in the active suite appears together. Use the Judge filter to compare models scored under the same rubric and strictness by a single semantic judge.</li>
         <li>A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
@@ -169,9 +169,9 @@ export function LeaderboardView() {
     <div className="leaderboard-view">
       <div className="models-header">
         <SectionHeading
-          kicker="MODEL LEADERBOARD"
-          title="How models compare"
-          description="Every score comes from verified, judged evaluation runs. Higher is better; accuracy weighs most, then security."
+          kicker="EVALUATION LEADERBOARD"
+          title="How formations & models compare"
+          description="Every score comes from verified, judged evaluation runs. Overall ranks single models across all roles; Formations compares blended and single-model stacks side by side."
         />
       </div>
 

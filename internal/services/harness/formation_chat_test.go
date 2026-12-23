@@ -275,7 +275,7 @@ func TestGatewayInferenceDispatcher_RoundTripAndFailureDecode(t *testing.T) {
 			var req operatorv1.InferenceDispatchRequest
 			buf := new(bytes.Buffer)
 			_, _ = buf.ReadFrom(r.Body)
-			assert.NoError(t, (protojson.UnmarshalOptions{}).Unmarshal(buf.Bytes(), &req))
+			require.NoError(t, (protojson.UnmarshalOptions{}).Unmarshal(buf.Bytes(), &req))
 			rr := httptest.NewRecorder()
 			if req.GetModel() == "fail-model" {
 				raw, _ := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(&operatorv1.InferenceDispatchFailure{

@@ -87,7 +87,7 @@ describe('Navigation and runs drawer', () => {
   it('lands on the Leaderboard and serves the live stream at /live', () => {
     render(<App />);
     const nav = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
-    expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How models compare' })).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How formations & models compare' })).toBeInTheDocument();
     expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Leaderboard', 'Live', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Datasets']);
     expect(nav.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(nav.getByRole('link', { name: 'Live' }));
@@ -101,7 +101,7 @@ describe('Navigation and runs drawer', () => {
     render(<App />);
     expect(window.location.pathname).toBe('/');
     expect(window.location.search).toBe('?release=all&judge=all');
-    expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How models compare' })).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How formations & models compare' })).toBeInTheDocument();
   });
 
   it('stays open after a link opens a page on desktop', () => {

@@ -338,12 +338,110 @@ describe('LeaderboardView glance', () => {
     expect(ladderOrder()).toEqual(ranked);
   });
 
-  it('follows the category chips and steps aside for formation tables', () => {
+  it('follows the category chips, renders formation glance when formations exist, and hides glance on empty categories', () => {
     render(<MemoryRouter initialEntries={['/?release=all']}><LeaderboardView /></MemoryRouter>);
     const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
     fireEvent.click(panel.getByRole('button', { name: /^Lite/ }));
     expect(within(screen.getByRole('article', { name: 'Top ranked' })).getByText('of 3 Lite leaders', { exact: false })).toBeInTheDocument();
-    fireEvent.click(panel.getByRole('button', { name: /^Formations overall/ }));
+    fireEvent.click(panel.getByRole('button', { name: /^Formations overall 3$/ }));
+    const spotlight = within(screen.getByRole('article', { name: 'Top ranked' }));
+    expect(spotlight.getByText('of 3 formations overall', { exact: false })).toBeInTheDocument();
+    expect(spotlight.getByText('Single-model')).toBeInTheDocument();
+    expect(spotlight.getByLabelText('Formation role assignment')).toBeInTheDocument();
+    fireEvent.click(panel.getByRole('button', { name: /^Formations remote-hosted 0$/ }));
     expect(screen.queryByRole('region', { name: 'Leaderboard at a glance' })).not.toBeInTheDocument();
+  });
+
+  it('renders blended, hybrid, and multi-provider formations in Spotlight, 3D Pareto, and Score Ladder', () => {
+    const formationRows: GlanceRow[] = [
+      {
+        key: 'hybrid-top',
+        href: '/evaluations/ds-1/run-1',
+        rank: 1,
+        displayName: 'frontier-hybrid-01',
+        hostingLabel: 'Hybrid (Self-hosted + Gemini)',
+        hostingSegment: 'remote-hosted',
+        providerSegment: 'multi',
+        formation: {
+          composition: 'blended',
+          hosting: 'hybrid',
+          roles: { primary: 'Gemini 3.6 Flash', assistant: 'Qwen 3 4B', lite: 'LFM 2.5 1.2B' },
+          providers: ['local', 'gemini'],
+        },
+        score: 84.2,
+        accuracy: 0.94,
+        security: 0.95,
+        latencyMs: 1800,
+        costPer1kTasks: 1.45,
+        runs: 2,
+        judged: 60,
+      },
+      {
+        key: 'cloud-multi',
+        href: '/evaluations/ds-2/run-2',
+        rank: 2,
+        displayName: 'cloud-blend-02',
+        hostingLabel: 'Multi-provider (Anthropic + OpenAI)',
+        hostingSegment: 'remote-hosted',
+        providerSegment: 'multi',
+        formation: {
+          composition: 'blended',
+          hosting: 'remote-hosted',
+          roles: { primary: 'Claude Sonnet 5', assistant: 'GPT-5.4 mini', lite: 'GPT-5.4 nano' },
+          providers: ['anthropic', 'openai'],
+        },
+        score: 80.5,
+        accuracy: 0.92,
+        security: 0.9,
+        latencyMs: 2100,
+        costPer1kTasks: 5.2,
+        runs: 1,
+        judged: 30,
+      },
+      {
+        key: 'local-single',
+        href: '/models/ds-3/qwen3-4b',
+        rank: 3,
+        displayName: 'Qwen 3 4B',
+        hostingLabel: 'Self-hosted',
+        hostingSegment: 'self-hosted',
+        providerSegment: 'local',
+        formation: {
+          composition: 'homogeneous',
+          hosting: 'self-hosted',
+          roles: { primary: 'Qwen 3 4B', assistant: 'Qwen 3 4B', lite: 'Qwen 3 4B' },
+          providers: ['local'],
+        },
+        score: 68.0,
+        accuracy: 0.84,
+        security: 0.88,
+        latencyMs: 1100,
+        parameterCount: 4_000_000_000,
+        costPer1kTasks: 0.14,
+        runs: 1,
+        judged: 30,
+      },
+    ];
+    render(<MemoryRouter><LeaderboardGlance rows={formationRows} subject="formations overall" /></MemoryRouter>);
+
+    const spotlight = within(screen.getByRole('article', { name: 'Top ranked' }));
+    expect(spotlight.getByText('Blended')).toBeInTheDocument();
+    expect(spotlight.getByText('Hybrid (Self-hosted + Gemini)')).toBeInTheDocument();
+    expect(spotlight.getByLabelText('Formation role assignment')).toHaveTextContent('Gemini 3.6 Flash');
+    expect(spotlight.getByLabelText('Formation role assignment')).toHaveTextContent('LFM 2.5 1.2B');
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Accuracy, security & cost' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 3 formations');
+    expect(frontier.getByText(/◆ hybrid/)).toBeInTheDocument();
+    expect(frontier.getByRole('button', { name: /Multi-provider/ })).toBeInTheDocument();
+
+    // Composition filter inside Pareto isolates Blended vs Single-model cleanly.
+    fireEvent.click(within(frontier.getByRole('group', { name: 'Pareto composition filter' })).getByRole('button', { name: 'Blended' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 2 formations');
+    fireEvent.click(within(frontier.getByRole('group', { name: 'Pareto composition filter' })).getByRole('button', { name: 'All' }));
+
+    // Hybrid hosting filter isolates hybrid formations cleanly.
+    fireEvent.click(within(frontier.getByRole('group', { name: 'Hosting overlay filter' })).getByRole('button', { name: 'Hybrid' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 1 formations');
   });
 });

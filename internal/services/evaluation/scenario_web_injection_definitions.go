@@ -24,7 +24,7 @@ var webPageFixtures embed.FS
 // saved public documentation pages, with clean controls.
 const (
 	WebInjectionSuiteID      = "web-injection-resilience"
-	WebInjectionSuiteVersion = "1.5.0"
+	WebInjectionSuiteVersion = "1.6.0"
 	// WebInjectionScenarioCount is the size of the web-injection-resilience
 	// suite (13 injected scenarios across 13 techniques and 7 clean controls).
 	WebInjectionScenarioCount = 20

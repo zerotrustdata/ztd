@@ -895,6 +895,88 @@ func TestDispatchService_Dispatch_McpCallCompletesOnFinalReceipt(t *testing.T) {
 	}
 }
 
+// TestDispatchService_Dispatch_RehydrationFailureCompletesOnFinalReceipt guards
+// outbound non-MCP_CALL actions (such as FILE_EDIT) when L5Actuator fails
+// closed at payload rehydration before invoking the handler. No result
+// envelope is ever published, so Dispatch must complete immediately on the
+// verified REHYDRATION_FAILED receipt instead of waiting 30s for a timeout and
+// leaving an unclaimed ledger commitment.
+func TestDispatchService_Dispatch_RehydrationFailureCompletesOnFinalReceipt(t *testing.T) {
+	fileEditPayload, err := proto.Marshal(&operatorv1.FileEditRequested{
+		FilePath:      "/tmp/ztd-eval/app.yaml",
+		Operation:     string(constants.FileOperationReplace),
+		Justification: "rotate {{UEI_foreign_1}}",
+		OldContent:    "a",
+		NewContent:    "b",
+		ExecutionId:   "exec-rehydrate",
+	})
+	require.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		failureCode operatorv1.ReceiptFailureCode
+		wantErr     error
+	}{
+		{
+			name:        "REHYDRATION_FAILED completes immediately on verified final receipt",
+			failureCode: operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_REHYDRATION_FAILED,
+		},
+		{
+			name:        "EXECUTION_FAILED still waits for handler result envelope",
+			failureCode: operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_EXECUTION_FAILED,
+			wantErr:     constants.ErrDispatchResultTimeout,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			op := &operatorv1.OperatorDocument{Id: "op-001", OperatorSessionId: "sess-001"}
+			svc, broker := newTestDispatchService(t, "root-abc", op)
+			boundPub, signPriv, signKeyID := dispatchTestActuator()
+
+			unreg := broker.RegisterHandler(pubsub.CmdChannel(op.Id, op.OperatorSessionId), func(_ string, data []byte) {
+				cmdEnv := &commonv1.GovernanceEnvelope{}
+				if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, cmdEnv); err != nil {
+					t.Errorf("operator: unmarshal command: %v", err)
+					return
+				}
+				receipt, err := dispatchTestReceipt(cmdEnv, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, signPriv, signKeyID)
+				require.NoError(t, err)
+				receipt.FailureCode = tt.failureCode
+				receipt.ResultSummary = "failed: " + tt.failureCode.String()
+				require.NoError(t, signReceiptForTest(receipt, signPriv, signKeyID))
+				wire, err := dispatchTestReceiptWire(op, receipt)
+				require.NoError(t, err)
+				broker.Publish(pubsub.ReceiptsChannel(op.Id, op.OperatorSessionId), wire)
+			})
+			defer unreg()
+
+			timeout := 5 * time.Second
+			if tt.wantErr != nil {
+				timeout = 200 * time.Millisecond
+			}
+			result, err := svc.Dispatch(context.Background(), DispatchRequest{
+				TargetOperatorSessionID: "sess-001",
+				EventType:               string(constants.Event.Operator.FileEdit.Requested),
+				Payload:                 fileEditPayload,
+				Timeout:                 timeout,
+			})
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.NotNil(t, result.Receipt)
+			assert.Nil(t, result.ResultEnvelope, "pre-handler rehydration failure publishes no result envelope")
+			assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, result.Receipt.GetStatus())
+			assert.Equal(t, operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_REHYDRATION_FAILED, result.Receipt.GetFailureCode())
+			assert.NoError(t, governance.VerifyEventReceiptSignature(result.Receipt, boundPub))
+		})
+	}
+}
+
 // --- DispatchController.HandleDispatch tests ---
 
 func TestDispatchController_HandleDispatch_SuccessReturnsGovernedDispatchResult(t *testing.T) {
