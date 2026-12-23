@@ -329,7 +329,14 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 			return 0, err
 		}
 		publication.WithLeaseLiveness(leaseLiveness(control))
-		if _, err := publication.PublishRunAggregates(cmd.Context(), opts.RunID, deps.now().UTC()); err != nil {
+		if opts.RequeueInterrupted && !opts.Mission {
+			// Reconcile any completed assignments whose terminal projection was
+			// interrupted before flushing, and publish updated QUEUED lifecycles
+			// for requeued assignments before resuming execution.
+			if _, err := publication.PublishRunCatchUp(cmd.Context(), opts.RunID); err != nil {
+				return 0, fmt.Errorf("evaluation: publish resume catch-up: %w", err)
+			}
+		} else if _, err := publication.PublishRunAggregates(cmd.Context(), opts.RunID, deps.now().UTC()); err != nil {
 			return 0, fmt.Errorf("evaluation: publish acquired run status: %w", err)
 		}
 	}

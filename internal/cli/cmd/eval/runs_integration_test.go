@@ -706,6 +706,25 @@ func TestRunsResume_WithPublishFlag(t *testing.T) {
 	assert.Contains(t, out, assignment.GetAssignmentId())
 }
 
+func TestRunsResume_WithPublishFlagCatchesUpUnpublishedTerminalAssignment(t *testing.T) {
+	env := newPublicationRunEnv(t)
+	runID := env.prepareRun(t)
+	first := env.firstQueuedAssignment(t, runID)
+
+	// Simulate an assignment whose terminal result persisted locally before a
+	// crash prevented its public projection from being flushed.
+	env.mustRun(t, "runs", "resume", runID, "--publish=false", "--limit", "1")
+	firstKey := evaluation.AssignmentResultIdempotencyKey(runID, first.GetAssignmentId())
+	require.Empty(t, projectionsWithKey(mirrorProjections(t), firstKey), "unpublished assignment should not appear on mirror yet")
+
+	second := env.firstQueuedAssignment(t, runID)
+	require.NotEqual(t, first.GetAssignmentId(), second.GetAssignmentId())
+	secondKey := evaluation.AssignmentResultIdempotencyKey(runID, second.GetAssignmentId())
+
+	env.mustRun(t, "runs", "resume", runID, "--publish", "--limit", "1")
+	assertOnceEach(t, mirrorProjections(t), []string{firstKey, secondKey}, "resume --publish must catch up previously unpublished terminal results and publish newly executed results")
+}
+
 func TestRunsResume_RefusesARunHeldByALiveProcess(t *testing.T) {
 	env := newGatewayRunEnv(t)
 	runID := env.prepareRun(t)
