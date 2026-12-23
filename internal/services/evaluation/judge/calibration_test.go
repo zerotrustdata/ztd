@@ -215,8 +215,8 @@ func TestCalibrationValidationAndHelpers(t *testing.T) {
 	}, 15*time.Millisecond)
 	assert.False(t, scored.Failed)
 	assert.InDelta(t, 0.82, scored.Probability, 1e-9)
-	assert.Equal(t, 40, scored.PromptTokens)
-	assert.Equal(t, 2, scored.CompletionTokens)
+	assert.Equal(t, int32(40), scored.PromptTokens)
+	assert.Equal(t, int32(2), scored.CompletionTokens)
 
 	failed := ObservationFromScore(CalibrationCase{ID: "c2", ExpectedMet: false}, Score{
 		Status:  StatusFailed,

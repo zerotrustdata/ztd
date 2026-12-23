@@ -903,7 +903,7 @@ func (b *LlamaCppBackend) Decide(ctx context.Context, req models.DecisionRequest
 	if unload {
 		defer b.unloadAfterRequest(ctx, req.Model)
 	}
-	response, err := callSystemOne(ctx, b.client, b.apiURL("v1", "systemone"), "", body, req, b.maxResponseBytes)
+	response, err := callSystemOne(ctx, b.client, b.apiURL("v1", "systemone"), b.headers, "", body, req, b.maxResponseBytes)
 	if err != nil {
 		return nil, err
 	}

@@ -29,6 +29,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
@@ -49,6 +50,7 @@ type calibrateOptions struct {
 	ObservationsOutPath string
 	ReportOutPath       string
 	ProjectRoot         string
+	Endpoint            string
 	InferenceSessionID  string
 	ModelTag            string
 	ModelDigest         string
@@ -123,6 +125,7 @@ func parseFlags(args []string) (*calibrateOptions, error) {
 	fsFlags.StringVar(&opts.ObservationsOutPath, "observations-out", "", "Path to write raw governed observations JSONL (live modes)")
 	fsFlags.StringVar(&opts.ReportOutPath, "report-out", "", "Optional path to write full JSON calibration report")
 	fsFlags.StringVar(&opts.ProjectRoot, "project-root", "", "Project root for CLI config/credentials (live modes)")
+	fsFlags.StringVar(&opts.Endpoint, "endpoint", "", "Optional remote Gateway HTTPS/mTLS endpoint override (e.g. enroll.opendevops.ai or 34.63.83.239)")
 	fsFlags.StringVar(&opts.InferenceSessionID, "inference-session", "", "Target Inference Operator session ID (live modes)")
 	fsFlags.StringVar(&opts.ModelTag, "model", "", "Served model tag (e.g. tev1:0.8b, jev-1.0.0, gemma4:e4b)")
 	fsFlags.StringVar(&opts.ModelDigest, "model-digest", "", "Pinned SHA-256 model digest (required for non-hosted-Jev live modes)")
@@ -473,6 +476,7 @@ func (d *governedClientDispatcher) DispatchInference(ctx context.Context, req *o
 	defer cancel()
 	resp, _, err := d.client.DispatchInference(callCtx, req)
 	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "calibrate: dispatch error: %v\n", err)
 		return nil, err
 	}
 	return resp, nil
@@ -481,6 +485,9 @@ func (d *governedClientDispatcher) DispatchInference(ctx context.Context, req *o
 func newGovernedDispatcher(opts *calibrateOptions) (*governedClientDispatcher, error) {
 	if strings.TrimSpace(opts.InferenceSessionID) == "" || strings.TrimSpace(opts.ModelTag) == "" {
 		return nil, fmt.Errorf("live mode requires -inference-session and -model: %w", constants.ErrMissingRequiredField)
+	}
+	if strings.TrimSpace(opts.Endpoint) != "" {
+		cliconfig.SetEndpointOverride(strings.TrimSpace(opts.Endpoint))
 	}
 	cfg, err := shared.LoadConfig(opts.ProjectRoot)
 	if err != nil {
@@ -494,18 +501,26 @@ func newGovernedDispatcher(opts *calibrateOptions) (*governedClientDispatcher, e
 	if err != nil {
 		return nil, fmt.Errorf("load CLI auth context: %w", err)
 	}
-	credentials := harnessconfig.Auth{
+	appCert, err := auth.LoadAppIdentity(fileSvc, cfg, constants.EvaluationAppName)
+	if err != nil {
+		return nil, fmt.Errorf("load %q app identity (enroll with './ztd auth enroll app %s'): %w", constants.EvaluationAppName, constants.EvaluationAppName, err)
+	}
+	cliCreds := harnessconfig.Auth{
 		ClientCert:           authCtx.ClientCert,
 		ClientKey:            authCtx.ClientKey,
 		GetClientCertificate: authCtx.GetClientCertificate,
+		CABundle:             cfg.ResolvedTrustBundlePath(),
+	}
+	appCreds := harnessconfig.Auth{
+		GetClientCertificate: harnessconfig.StaticClientCertificate(appCert),
 		CABundle:             cfg.ResolvedTrustBundlePath(),
 	}
 	hCfg := harnessconfig.Config{
 		MTLSBaseURL:       cfg.OperatorPublicURL(),
 		PublicBaseURL:     cfg.OperatorPublicURL(),
 		OperatorSessionID: opts.InferenceSessionID,
-		Auth:              credentials,
-		CLIAuth:           credentials,
+		Auth:              appCreds,
+		CLIAuth:           cliCreds,
 		UseCLIConfig:      true,
 		UserID:            authCtx.UserID,
 		CLISessionID:      authCtx.CLISessionID,

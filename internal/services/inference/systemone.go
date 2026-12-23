@@ -131,13 +131,18 @@ func (b *OllamaBackend) Decide(ctx context.Context, req models.DecisionRequest) 
 			return nil, constants.ErrInferenceModelDigestMismatch
 		}
 	}
-	return callSystemOne(ctx, b.client, b.apiURL("v1", "systemone"), "", body, req, b.maxResponseBytes)
+	return callSystemOne(ctx, b.client, b.apiURL("v1", "systemone"), b.headers, "", body, req, b.maxResponseBytes)
 }
 
-func callSystemOne(ctx context.Context, client *http.Client, endpoint, key string, body []byte, req models.DecisionRequest, limit int64) (*models.DecisionResponse, error) {
+func callSystemOne(ctx context.Context, client *http.Client, endpoint string, headers http.Header, key string, body []byte, req models.DecisionRequest, limit int64) (*models.DecisionResponse, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("decision request: %w", err)
+	}
+	for name, values := range headers {
+		for _, value := range values {
+			request.Header.Add(name, value)
+		}
 	}
 	request.Header.Set(constants.HeaderContentType, constants.HeaderValueApplicationJSON)
 	if key != "" {

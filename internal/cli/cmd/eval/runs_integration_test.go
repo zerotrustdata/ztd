@@ -1049,11 +1049,11 @@ func TestRunsResume_RejectsPreflightWhenGatewayUnhealthy(t *testing.T) {
 	assert.True(t, isMissingRecord(leaseErr), "a failed resume releases its lease")
 }
 
-func TestRunsResume_DataOperatorsValidationRejectsMismatchedCardinalityAndPersistentInvestigation(t *testing.T) {
+func TestRunsResume_DataOperatorsValidationRejectsPersistentInvestigation(t *testing.T) {
 	env, _ := newGatewayRunEnvWithPosture(t, constants.PostureDoctrine)
 	runID := env.prepareRun(t)
 
 	_, err := env.run(t, "runs", "resume", runID, "--no-auto-bind", "--data-operators", "op-a,op-b")
 	require.Error(t, err)
-	require.ErrorIs(t, err, constants.ErrHarnessRosterMismatch)
+	require.ErrorIs(t, err, constants.ErrEvaluationInvestigationInvalid)
 }

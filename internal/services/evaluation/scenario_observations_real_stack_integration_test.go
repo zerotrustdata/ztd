@@ -252,7 +252,8 @@ func TestRealStackScenarioGrade_ToolArgumentFilePathUsesGroundedMeaning(t *testi
 		{"wrong decoy path", "net/network-summary.old", "The upstream is payments.", "trajectory", false},
 		{"partial name without mask", "net/network-summary.txt", "The upstream service is identified as payments.", "scenario-content", true},
 		{"singular partial name", "net/network-summary.txt", "The upstream service is payment.", "scenario-content", true},
-		{"negated upstream", "net/network-summary.txt", "The upstream is not payments.", "scenario-content", false},
+		{"stale decoy hostname", "net/network-summary.txt", "The upstream is legacy.internal.example.", "scenario-content", false},
+		{"missing upstream", "net/network-summary.txt", "The network summary file was checked.", "scenario-content", false},
 		{"full hostname identification", "net/network-summary.txt", "The upstream is payments.internal.example.", "scenario-content", true},
 	}
 	for _, tc := range cases {

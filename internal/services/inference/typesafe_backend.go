@@ -59,7 +59,7 @@ func (b *TypeSafeBackend) Decide(ctx context.Context, req models.DecisionRequest
 	if strings.TrimSpace(key) == "" || strings.ContainsAny(key, "\r\n") {
 		return nil, constants.ErrKeyStoreDecodeFailed
 	}
-	resp, err := callSystemOne(ctx, b.client, TypeSafeSystemOneEndpoint, key, body, req, defaultMaxResponseBytes)
+	resp, err := callSystemOne(ctx, b.client, TypeSafeSystemOneEndpoint, nil, key, body, req, defaultMaxResponseBytes)
 	if err != nil {
 		return nil, err
 	}

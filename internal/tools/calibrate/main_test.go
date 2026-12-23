@@ -347,4 +347,8 @@ func TestCalibrateObservationsAndSummaryValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, seenProviderClass)
 	assert.True(t, seenAllowHosted)
+
+	parsed, err := parseFlags([]string{"-mode", "judge-live", "-endpoint", "34.63.83.239"})
+	require.NoError(t, err)
+	assert.Equal(t, "34.63.83.239", parsed.Endpoint)
 }
