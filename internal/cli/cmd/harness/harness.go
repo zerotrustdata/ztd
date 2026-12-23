@@ -69,14 +69,14 @@ func Cmd() *cobra.Command {
 	return cmdWithDeps(harnessDeps{
 		configLoader:         config.Load,
 		fileSvcFactory:       shared.NewFileSvc,
-		mtlsClientFactory:    auth.BuildMTLSClient,
+		mtlsClientFactory:    auth.BuildCLISessionMTLSClient,
 		appMTLSClientFactory: auth.BuildAppMTLSClient,
 	})
 }
 
 func cmdWithDeps(deps harnessDeps) *cobra.Command {
 	if deps.mtlsClientFactory == nil {
-		deps.mtlsClientFactory = auth.BuildMTLSClient
+		deps.mtlsClientFactory = auth.BuildCLISessionMTLSClient
 	}
 	if deps.appMTLSClientFactory == nil {
 		deps.appMTLSClientFactory = auth.BuildAppMTLSClient

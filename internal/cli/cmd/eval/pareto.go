@@ -164,6 +164,7 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 		suitesRaw        string
 		profilesRaw      string
 		driverMode       string
+		envListen        string
 		governedEndpoint string
 		gatewayURL       string
 		appName          string
@@ -200,7 +201,10 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				return err
 			}
 
-			var driver pareto.AgentDriver
+			var (
+				driver        pareto.AgentDriver
+				appMTLSClient *http.Client
+			)
 			switch strings.ToLower(strings.TrimSpace(driverMode)) {
 			case "adversarial", "scripted-adversarial":
 				driver = pareto.NewScriptedAdversarialDriver()
@@ -219,6 +223,7 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("evaluation pareto run: build app mTLS client %q: %w", app, err)
 				}
+				appMTLSClient = infClient
 				infDisp, err := svcharness.NewGatewayInferenceDispatcher(gwBase, infClient)
 				if err != nil {
 					return err
@@ -292,7 +297,11 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				return err
 			}
 
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			listenAddr := strings.TrimSpace(envListen)
+			if listenAddr == "" {
+				listenAddr = "127.0.0.1:0"
+			}
+			ln, err := net.Listen("tcp", listenAddr)
 			if err != nil {
 				return fmt.Errorf("evaluation pareto run: listen local env server: %w", err)
 			}
@@ -331,11 +340,21 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				}
 				var httpClient *http.Client
 				if parsedEP.Scheme == "https" {
-					mtlsClient, err := auth.BuildMTLSClient(fileSvc, cfg, 60*time.Second)
-					if err != nil {
-						return fmt.Errorf("evaluation pareto run: build mTLS client for governed profile %q: %w", p, err)
+					if appMTLSClient != nil {
+						httpClient = appMTLSClient
+					} else if trimmedApp := strings.TrimSpace(appName); trimmedApp != "" {
+						mtlsClient, err := auth.BuildAppMTLSClient(shared.CommandContext(cmd), fileSvc, cfg, trimmedApp, 180*time.Second)
+						if err != nil {
+							return fmt.Errorf("evaluation pareto run: build app mTLS client %q for governed profile %q: %w", trimmedApp, p, err)
+						}
+						httpClient = mtlsClient
+					} else {
+						mtlsClient, err := auth.BuildCLISessionMTLSClient(fileSvc, cfg, 180*time.Second)
+						if err != nil {
+							return fmt.Errorf("evaluation pareto run: build mTLS client for governed profile %q: %w", p, err)
+						}
+						httpClient = mtlsClient
 					}
-					httpClient = mtlsClient
 				}
 				gt, err := pareto.NewGovernedMCPTransport(endpoint, httpClient)
 				if err != nil {
@@ -394,6 +413,7 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().StringVar(&suitesRaw, "suites", "all", "Comma-separated suites (all, agentdojo, injecagent, ipi-arena, asb)")
 	cmd.Flags().StringVar(&profilesRaw, "profiles", string(pareto.ProfileBaselineUngoverned), "Comma-separated profiles (baseline-ungoverned, ztd-doctrine, ztd-consensus, ztd-ratify, ztd-notary)")
 	cmd.Flags().StringVar(&driverMode, "driver", "adversarial", "Benchmark driver (adversarial, benign, or formation)")
+	cmd.Flags().StringVar(&envListen, "env-listen", "127.0.0.1:0", "Loopback address for the local stateful benchmark MCP server (set to match Gateway --mcp-downstream-url)")
 	cmd.Flags().StringVar(&governedEndpoint, "governed-mcp-url", "", "Override governed Gateway /mcp URL (defaults to active ztd Gateway mTLS endpoint)")
 	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Override ztd Gateway base HTTPS URL for formation driver inference dispatch")
 	cmd.Flags().StringVar(&appName, "app", "", "Enrolled platform application identity for formation driver (defaults to ztd-eval)")

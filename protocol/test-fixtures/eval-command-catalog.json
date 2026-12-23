@@ -545,6 +545,7 @@
       "app": "string",
       "data-operator-session": "string",
       "driver": "string",
+      "env-listen": "string",
       "formation": "string",
       "gateway-url": "string",
       "governed-mcp-url": "string",

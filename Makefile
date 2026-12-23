@@ -92,7 +92,7 @@ BUILD_TAGS := netgo,osusergo
 ENGINE_CGO_CXXFLAGS := -I$(LLAMACPP_DIR)/src -I$(LLAMACPP_DIR)/include -I$(LLAMACPP_DIR)/ggml/include -I$(LLAMACPP_DIR)/common -I$(LLAMACPP_DIR)/vendor
 ENGINE_CGO_LDFLAGS_BASE := -L$(LLAMACPP_BUILD_DIR)/src -L$(LLAMACPP_BUILD_DIR)/common -L$(LLAMACPP_BUILD_DIR)/ggml/src -L$(LLAMACPP_BUILD_DIR)/vendor/cpp-httplib
 ifeq ($(ZTD_ENGINE_GPU),cuda)
-ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-cuda -lggml-cuda -lggml-base -L$(CUDA_LIB_DIR) -lcudart -lcublas -lcublasLt -lcuda
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-cuda -lggml-cuda -lggml-base -L$(CUDA_LIB_DIR) -L$(CUDA_LIB_DIR)/stubs -lcudart -lcublas -lcublasLt -lcuda
 else ifeq ($(ZTD_ENGINE_GPU),vulkan)
 VULKAN_SDK_MIXED := $(subst \,/,$(VULKAN_SDK))
 ifeq ($(HOST_OS),windows)
