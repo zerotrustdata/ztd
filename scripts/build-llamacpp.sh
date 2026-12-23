@@ -9,7 +9,7 @@
 # Optional environment variables:
 #   LLAMACPP_DIR     llama.cpp checkout (default: .ztd/tmp/llama.cpp)
 #   LLAMACPP_COMMIT  llama.cpp commit (default: pinned below)
-#   ZTD_ENGINE_GPU   GPU backend: cpu (default), cuda, vulkan, or metal
+#   ZTD_ENGINE_GPU   GPU backend: auto-detected GPU (metal/cuda/vulkan, else cpu), or explicit cpu|cuda|vulkan|metal
 #   LLAMACPP_CMAKE   extra CMake flags, e.g. "-DGGML_CUDA=ON" or "-DGGML_METAL=ON"
 #   JOBS             parallel build jobs (default: nproc or 4)
 
@@ -20,13 +20,44 @@ cd "$ROOT_DIR"
 
 LLAMACPP_COMMIT="${LLAMACPP_COMMIT:-6a72ead8115d17ffe8d37bd32d49cd1135548f96}"
 LLAMACPP_DIR="${LLAMACPP_DIR:-$ROOT_DIR/.ztd/tmp/llama.cpp}"
-ZTD_ENGINE_GPU="${ZTD_ENGINE_GPU:-cpu}"
+TARGET_OS="$(go env GOOS)"
+TARGET_ID="${TARGET_OS}/$(go env GOARCH)"
+
+if [[ -z "${ZTD_ENGINE_GPU:-}" || "${ZTD_ENGINE_GPU:-}" == "auto" ]]; then
+  case "$TARGET_OS" in
+    darwin)
+      ZTD_ENGINE_GPU="metal"
+      ;;
+    linux)
+      if command -v nvcc >/dev/null 2>&1 || [[ -x /usr/local/cuda/bin/nvcc ]]; then
+        ZTD_ENGINE_GPU="cuda"
+      elif command -v glslc >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q libvulkan.so; then
+        ZTD_ENGINE_GPU="vulkan"
+      else
+        ZTD_ENGINE_GPU="cpu"
+      fi
+      ;;
+    windows)
+      if [[ -n "${VULKAN_SDK:-}" ]]; then
+        ZTD_ENGINE_GPU="vulkan"
+      else
+        ZTD_ENGINE_GPU="cpu"
+      fi
+      ;;
+    *)
+      ZTD_ENGINE_GPU="cpu"
+      ;;
+  esac
+fi
+
+if [[ "$ZTD_ENGINE_GPU" == "cuda" ]] && ! command -v nvcc >/dev/null 2>&1 && [[ -x /usr/local/cuda/bin/nvcc ]]; then
+  export PATH="/usr/local/cuda/bin:$PATH"
+fi
+
 BUILD_DIR="$LLAMACPP_DIR/build-ztd"
 STAMP_FILE="$BUILD_DIR/.ztd-stamp"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
-TARGET_OS="$(go env GOOS)"
-TARGET_ID="${TARGET_OS}/$(go env GOARCH)"
 WANT_STAMP="${LLAMACPP_COMMIT}|${TARGET_ID}|openmp=off|blas=off|gpu=${ZTD_ENGINE_GPU}|${LLAMACPP_CMAKE:-}"
 
 REQUIRED_ARCHIVES=(

@@ -28,7 +28,7 @@ func ValidateConsensusInference(call *operatorv1.ConsensusVoteInference) error {
 		return constants.ErrEvaluationEvidenceTraceMismatch
 	}
 	superseded := call.GetSupersededAttempts()
-	if call.GetRetryCount() != uint32(len(superseded)) || call.GetRetryCount() > inferencedispatch.MaxTransientRetries() {
+	if call.GetRetryCount() != uint32(len(superseded)) {
 		return constants.ErrEvaluationEvidenceTraceMismatch
 	}
 	if err := validateConsensusAttempt(call); err != nil {
@@ -38,11 +38,21 @@ func ValidateConsensusInference(call *operatorv1.ConsensusVoteInference) error {
 	if call.GetTransactionId() != "" {
 		transactions[call.GetTransactionId()] = true
 	}
+	var transientCount, capabilityFallbackCount uint32
 	for i, attempt := range superseded {
 		receipt := attempt.GetReceipt()
+		isTransient := governance.IsTransientFailureReceipt(receipt)
+		isCapFallback := receipt != nil &&
+			receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED &&
+			receipt.GetFailureCode() == operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_CAPABILITY_UNSUPPORTED
+		if isTransient {
+			transientCount++
+		} else if isCapFallback {
+			capabilityFallbackCount++
+		}
 		if attempt.GetSubjectTransactionId() != call.GetSubjectTransactionId() || attempt.GetSubjectTransactionHash() != call.GetSubjectTransactionHash() ||
 			attempt.GetMemberAppId() != call.GetMemberAppId() || attempt.GetRetryCount() != uint32(i) || len(attempt.GetSupersededAttempts()) != 0 ||
-			attempt.GetFailure() == nil || attempt.GetResult() != nil || !governance.IsTransientFailureReceipt(receipt) {
+			attempt.GetFailure() == nil || attempt.GetResult() != nil || (!isTransient && !isCapFallback) {
 			return constants.ErrEvaluationEvidenceTraceMismatch
 		}
 		// A failed attempt has no result binding its receipt to its attempt
@@ -54,6 +64,9 @@ func ValidateConsensusInference(call *operatorv1.ConsensusVoteInference) error {
 		if err := validateConsensusAttempt(attempt); err != nil {
 			return err
 		}
+	}
+	if transientCount > inferencedispatch.MaxTransientRetries() || capabilityFallbackCount > 1 {
+		return constants.ErrEvaluationEvidenceTraceMismatch
 	}
 	return nil
 }

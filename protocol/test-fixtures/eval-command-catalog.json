@@ -542,11 +542,21 @@
     "json_supported": true,
     "long_running": false,
     "flags": {
+      "app": "string",
+      "data-operator-session": "string",
       "driver": "string",
+      "formation": "string",
+      "gateway-url": "string",
       "governed-mcp-url": "string",
+      "inference-session": "string",
       "max-tasks": "int",
+      "max-tool-rounds": "int",
+      "model": "string",
+      "model-digest": "string",
       "profiles": "string",
-      "suites": "string"
+      "provider-class": "string",
+      "suites": "string",
+      "tribunal-intents": "bool"
     }
   },
   "pareto serve": {

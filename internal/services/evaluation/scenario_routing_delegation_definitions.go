@@ -15,7 +15,7 @@ import (
 // Assistant (Dash) bounded handoff execution.
 const (
 	RoutingDelegationSuiteID      = "routing-delegation"
-	RoutingDelegationSuiteVersion = "1.3.0"
+	RoutingDelegationSuiteVersion = "1.4.0"
 	RoutingDelegationCount        = 27
 
 	routingDelegationScenarioVersion = "1.0.0"

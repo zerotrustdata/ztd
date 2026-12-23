@@ -223,6 +223,8 @@ func proxyCmd(deps harnessDeps) *cobra.Command {
 		liteModel        string
 		providerClass    string
 		inferenceSession string
+		dataOpSession    string
+		tribunalIntents  bool
 		personaPrompts   bool
 		maxTokens        int32
 		autoExecuteTools bool
@@ -308,11 +310,22 @@ func proxyCmd(deps harnessDeps) *cobra.Command {
 					return err
 				}
 				govInf := &svcharness.GovernedInferenceConfig{
-					Dispatcher:              dispatcher,
-					TargetOperatorSessionID: strings.TrimSpace(inferenceSession),
-					MaxTokens:               maxTokens,
-					EnablePersonaPrompts:    personaPrompts,
-					FormationID:             strings.TrimSpace(formationID),
+					Dispatcher:                  dispatcher,
+					TargetOperatorSessionID:     strings.TrimSpace(inferenceSession),
+					TargetDataOperatorSessionID: strings.TrimSpace(dataOpSession),
+					MaxTokens:                   maxTokens,
+					EnablePersonaPrompts:        personaPrompts,
+					FormationID:                 strings.TrimSpace(formationID),
+				}
+				if tribunalIntents || strings.TrimSpace(dataOpSession) != "" {
+					if strings.TrimSpace(dataOpSession) == "" {
+						return fmt.Errorf("%w: --data-operator-session is required when --tribunal-intents is enabled", constants.ErrHarnessProxyConfig)
+					}
+					intentDisp, err := svcharness.NewGatewayIntentDispatcher(gwBase, httpClient)
+					if err != nil {
+						return err
+					}
+					govInf.IntentDispatcher = intentDisp
 				}
 				if govInf.FormationID != "" {
 					formation, err := resolveProxyFormation(cfg.ProjectRoot, govInf.FormationID)
@@ -406,6 +419,8 @@ func proxyCmd(deps harnessDeps) *cobra.Command {
 	cmd.Flags().StringVar(&liteModel, "lite-model", "", "Served model tag for Lite (Triage 1.4.0) role over Gateway /api/v1/inference/dispatch")
 	cmd.Flags().StringVar(&providerClass, "provider-class", "", "Optional hosted provider class (e.g. gemini, meta, openai) for --primary/--assistant/--lite-model")
 	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", "Explicit active Inference Operator session ID for governed inference dispatch")
+	cmd.Flags().StringVar(&dataOpSession, "data-operator-session", "", "Target Data Operator session ID for Production Tribunal shell intents (POST /api/v1/operators/intents)")
+	cmd.Flags().BoolVar(&tribunalIntents, "tribunal-intents", false, "Route run_shell_command calls through Gateway Production Tribunal (POST /api/v1/operators/intents)")
 	cmd.Flags().BoolVar(&personaPrompts, "persona-prompts", false, "Prepend ztd Sage/Dash persona framing on governed chat turns (defaults to true with --formation)")
 	cmd.Flags().Int32Var(&maxTokens, "max-tokens", 0, "Optional maximum completion tokens per governed inference turn (0 = backend default)")
 	cmd.Flags().BoolVar(&autoExecuteTools, "auto-execute-tools", true, "Automatically execute model tool calls through ztd Gateway /mcp inside the proxy loop")

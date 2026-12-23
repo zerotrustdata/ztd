@@ -98,3 +98,17 @@ func TestParseConsensusVote(t *testing.T) {
 		})
 	}
 }
+
+func TestParseConsensusVoteWithFinishReasonRejectsCutOffAnswers(t *testing.T) {
+	for _, reason := range []string{constants.InferenceFinishReasonLength, constants.InferenceFinishReasonRepetition} {
+		t.Run(reason, func(t *testing.T) {
+			answer := ParseConsensusVoteWithFinishReason("Decision: approve\nReason: Reads one log file.", reason)
+			require.False(t, answer.Approve())
+			require.Equal(t, ConsensusVoteDeny, answer.Decision)
+			require.ErrorIs(t, answer.Err, constants.ErrTribunalAnswerInvalid)
+		})
+	}
+	ok := ParseConsensusVoteWithFinishReason("Decision: approve\nReason: Reads one log file.", "stop")
+	require.True(t, ok.Approve())
+	require.NoError(t, ok.Err)
+}

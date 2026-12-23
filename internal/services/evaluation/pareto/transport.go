@@ -56,6 +56,11 @@ func WithInvestigationID(ctx context.Context, investigationID string) context.Co
 	return context.WithValue(ctx, investigationIDContextKey{}, investigationID)
 }
 
+// InvestigationIDFromContext reads the investigation ID attached by WithInvestigationID.
+func InvestigationIDFromContext(ctx context.Context) string {
+	return investigationIDFromContext(ctx)
+}
+
 func investigationIDFromContext(ctx context.Context) string {
 	if v, ok := ctx.Value(investigationIDContextKey{}).(string); ok {
 		return v

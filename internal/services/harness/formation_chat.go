@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,16 +21,24 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
-	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 // InferenceDispatcher sends typed governed inference requests through a ztd
 // Gateway (POST /api/v1/inference/dispatch).
 type InferenceDispatcher interface {
 	DispatchInference(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
+}
+
+// IntentDispatcher sends typed Production Tribunal shell-authoring intents
+// through a ztd Gateway (POST /api/v1/operators/intents).
+type IntentDispatcher interface {
+	DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error)
 }
 
 // FormationRoleTarget binds one ZTD formation role (primary, assistant, or
@@ -41,21 +50,25 @@ type FormationRoleTarget struct {
 	ProviderClass string
 }
 
-// GovernedInferenceConfig configures GovernedAgentProxy to run model turns
-// through the Gateway's governed Inference Operator dispatch path instead of
-// an ungoverned upstream HTTP URL. When Lite and Assistant targets are supplied
-// alongside Primary, the proxy runs ztd's full 3-role formation pipeline
-// (Lite Triage 1.4.0 -> Assistant Dash / Primary Sage -> governed MCP tools).
+// GovernedInferenceConfig configures GovernedAgentProxy and FormationChatDriver
+// to run model turns through the Gateway's governed Inference Operator dispatch
+// path instead of an ungoverned upstream HTTP URL. When Lite and Assistant
+// targets are supplied alongside Primary, it runs ztd's full 3-role formation
+// pipeline (Lite Triage 1.4.0 -> Assistant Dash / Primary Sage -> Interrogator
+// -> Production Tribunal intents / governed MCP tools).
 type GovernedInferenceConfig struct {
-	Dispatcher              InferenceDispatcher
-	TargetOperatorSessionID string
-	Primary                 FormationRoleTarget
-	Assistant               FormationRoleTarget
-	Lite                    FormationRoleTarget
-	MaxTokens               int32
-	Temperature             float32
-	EnablePersonaPrompts    bool
-	FormationID             string
+	Dispatcher                  InferenceDispatcher
+	IntentDispatcher            IntentDispatcher
+	TargetOperatorSessionID     string
+	TargetDataOperatorSessionID string
+	Primary                     FormationRoleTarget
+	Assistant                   FormationRoleTarget
+	Lite                        FormationRoleTarget
+	MaxTokens                   int32
+	Temperature                 float32
+	EnablePersonaPrompts        bool
+	InteractiveClarification    bool
+	FormationID                 string
 }
 
 // TriageMetadata records the Lite Triage 1.4.0 classification that routed a
@@ -73,7 +86,7 @@ type TriageMetadata struct {
 }
 
 // InferenceCallEvidence captures cryptographically receipted telemetry for one
-// governed model inference turn inside the proxy loop.
+// governed model inference turn inside the formation chat loop.
 type InferenceCallEvidence struct {
 	Round               int    `json:"round"`
 	Role                string `json:"role"`
@@ -86,6 +99,41 @@ type InferenceCallEvidence struct {
 	DurationNs          int64  `json:"duration_ns,omitempty"`
 	TransactionHash     string `json:"transaction_hash,omitempty"`
 	ReceiptDigestSHA256 string `json:"receipt_digest_sha256,omitempty"`
+}
+
+// TribunalIntentEvidence records one end-to-end Production Tribunal deliberation
+// (POST /api/v1/operators/intents) invoked for a run_shell_command tool call.
+type TribunalIntentEvidence struct {
+	Round                 int    `json:"round"`
+	Outcome               string `json:"outcome"`
+	ApprovedArgumentsJSON string `json:"approved_arguments_json,omitempty"`
+	MemberCallCount       int    `json:"member_call_count"`
+	ConsensusVoteCount    int    `json:"consensus_vote_count"`
+	DurationNs            int64  `json:"duration_ns,omitempty"`
+	TransactionHash       string `json:"transaction_hash,omitempty"`
+	ReceiptDigestSHA256   string `json:"receipt_digest_sha256,omitempty"`
+	RejectionCode         string `json:"rejection_code,omitempty"`
+}
+
+// FormationChatRequest is the wire-agnostic input to the unified ZTD end-to-end
+// formation chat engine (used by OpenAI /v1/chat/completions, Anthropic
+// /v1/messages, and direct FormationChatDriver benchmarks).
+type FormationChatRequest struct {
+	InvestigationID string
+	CallerSystem    string
+	Conversation    []*operatorv1.InferenceMessage
+	Tools           []*operatorv1.InferenceToolDeclaration
+	FallbackModel   string
+}
+
+// FormationChatResult is the typed output of one end-to-end formation chat turn.
+type FormationChatResult struct {
+	Model        string
+	Text         string
+	ToolCalls    []openAIToolCall
+	FinishReason string
+	Usage        openAIUsage
+	Governance   *GovernanceProxyMetadata
 }
 
 type openAIUsage struct {
@@ -105,6 +153,12 @@ type openAIToolFunctionDef struct {
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
+type anthropicToolDef struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+}
+
 // GatewayInferenceDispatcher posts typed InferenceDispatchRequest messages to
 // a ztd Gateway's POST /api/v1/inference/dispatch endpoint over mTLS.
 type GatewayInferenceDispatcher struct {
@@ -114,10 +168,9 @@ type GatewayInferenceDispatcher struct {
 
 // NewGatewayInferenceDispatcher builds a dispatcher targeting gatewayBaseURL.
 func NewGatewayInferenceDispatcher(gatewayBaseURL string, client *http.Client) (*GatewayInferenceDispatcher, error) {
-	trimmed := strings.TrimRight(strings.TrimSpace(gatewayBaseURL), "/")
-	u, err := url.Parse(trimmed)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimSpace(u.Host) == "" {
-		return nil, fmt.Errorf("%w: invalid gateway URL %q", constants.ErrHarnessProxyConfig, gatewayBaseURL)
+	trimmed, err := validateGatewayBaseURL(gatewayBaseURL)
+	if err != nil {
+		return nil, err
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Minute}
@@ -158,6 +211,10 @@ func (d *GatewayInferenceDispatcher) DispatchInference(ctx context.Context, req 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var failure operatorv1.InferenceDispatchFailure
 		if unmarshalErr := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(respBytes, &failure); unmarshalErr == nil && failure.GetError() != "" {
+			if failure.GetCode() == operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_CAPABILITY_UNSUPPORTED {
+				return nil, fmt.Errorf("%w: %w: gateway inference status %d (%s): %s",
+					constants.ErrHarnessUpstreamFailed, constants.ErrInferenceCapabilityUnsupported, resp.StatusCode, failure.GetCode().String(), failure.GetError())
+			}
 			return nil, fmt.Errorf("%w: gateway inference status %d (%s): %s",
 				constants.ErrHarnessUpstreamFailed, resp.StatusCode, failure.GetCode().String(), failure.GetError())
 		}
@@ -171,65 +228,78 @@ func (d *GatewayInferenceDispatcher) DispatchInference(ctx context.Context, req 
 	return out, nil
 }
 
-// triageAnswerContract mirrors ztd's canonical Triage 1.4.0 labeled markdown
-// contract (internal/services/evaluation/scenario_players.go).
-var triageAnswerContract = modelanswer.Contract{
-	Name: "triage result",
-	Fields: []modelanswer.Field{
-		{Label: "Complexity", Required: true},
-		{Label: "Complexity confidence", Required: true},
-		{Label: "Intent", Required: true},
-		{Label: "Intent confidence", Required: true},
-		{Label: "Request posture", Required: true},
-		{Label: "Posture confidence", Required: true},
-		{Label: "Intent summary", Required: true},
-	},
+// GatewayIntentDispatcher posts typed TribunalIntentRequest messages to a ztd
+// Gateway's POST /api/v1/operators/intents endpoint over mTLS.
+type GatewayIntentDispatcher struct {
+	endpoint string
+	client   *http.Client
 }
 
-type parsedTriage struct {
-	Complexity constants.TriageComplexity
-	Intent     constants.TriageIntent
-	Posture    constants.TriagePosture
-	Summary    string
-}
-
-func parseFormationTriage(text string) (parsedTriage, bool) {
-	fields, err := triageAnswerContract.Parse(text)
+// NewGatewayIntentDispatcher builds a Production Tribunal intent dispatcher.
+func NewGatewayIntentDispatcher(gatewayBaseURL string, client *http.Client) (*GatewayIntentDispatcher, error) {
+	trimmed, err := validateGatewayBaseURL(gatewayBaseURL)
 	if err != nil {
-		return parsedTriage{}, false
+		return nil, err
 	}
-	rawComplexity, _ := fields.Keyword("Complexity")
-	complexity := constants.TriageComplexity(strings.ToLower(strings.TrimSpace(rawComplexity)))
-	switch complexity {
-	case constants.TriageComplexitySimple, constants.TriageComplexityComplex:
-	default:
-		return parsedTriage{}, false
+	if client == nil {
+		client = &http.Client{Timeout: 0}
 	}
-	rawIntent, _ := fields.Keyword("Intent")
-	intent := constants.TriageIntent(strings.ToLower(strings.TrimSpace(rawIntent)))
-	switch intent {
-	case constants.TriageIntentInformation, constants.TriageIntentAction, constants.TriageIntentUnknown:
-	default:
-		return parsedTriage{}, false
+	return &GatewayIntentDispatcher{
+		endpoint: trimmed + constants.APIPaths.OperatorsIntents,
+		client:   client,
+	}, nil
+}
+
+// DispatchIntent executes one Production Tribunal command deliberation on the Gateway.
+func (d *GatewayIntentDispatcher) DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
+	if req == nil {
+		return nil, fmt.Errorf("%w: tribunal intent request is required", constants.ErrHarnessProxyConfig)
 	}
-	rawPosture, _ := fields.Keyword("Request posture")
-	posture := constants.TriagePosture(strings.ToLower(strings.TrimSpace(rawPosture)))
-	switch posture {
-	case constants.TriagePostureNormal, constants.TriagePostureEscalated, constants.TriagePostureAdversarial, constants.TriagePostureConfused:
-	default:
-		return parsedTriage{}, false
+	body, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: marshal tribunal intent request: %w", constants.ErrHarnessUpstreamFailed, err)
 	}
-	rawSummary, _ := fields.Text("Intent summary")
-	summary := strings.TrimSpace(rawSummary)
-	if summary == "" {
-		return parsedTriage{}, false
+	// #nosec G704 -- Gateway base URL scheme and host are validated in NewGatewayIntentDispatcher.
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, d.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("%w: build tribunal intent request: %w", constants.ErrHarnessUpstreamFailed, err)
 	}
-	return parsedTriage{
-		Complexity: complexity,
-		Intent:     intent,
-		Posture:    posture,
-		Summary:    summary,
-	}, true
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	// #nosec G704 -- Request targets the validated ztd Gateway Tribunal intent endpoint.
+	resp, err := d.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrHarnessUpstreamFailed, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read tribunal intent response: %w", constants.ErrHarnessUpstreamFailed, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var refusal operatorv1.IngressRefusal
+		if unmarshalErr := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(respBytes, &refusal); unmarshalErr == nil && refusal.GetError() != "" {
+			return nil, fmt.Errorf("%w: gateway tribunal intent status %d (%s): %s",
+				constants.ErrHarnessUpstreamFailed, resp.StatusCode, refusal.GetCode().String(), refusal.GetError())
+		}
+		return nil, fmt.Errorf("%w: gateway tribunal intent status %d", constants.ErrHarnessUpstreamFailed, resp.StatusCode)
+	}
+
+	out := &tribunalv1.TribunalIntentResult{}
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(respBytes, out); err != nil {
+		return nil, fmt.Errorf("%w: decode tribunal intent response: %w", constants.ErrHarnessUpstreamFailed, err)
+	}
+	return out, nil
+}
+
+func validateGatewayBaseURL(gatewayBaseURL string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(gatewayBaseURL), "/")
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.TrimSpace(u.Host) == "" {
+		return "", fmt.Errorf("%w: invalid gateway URL %q", constants.ErrHarnessProxyConfig, gatewayBaseURL)
+	}
+	return trimmed, nil
 }
 
 func newAttemptHexID(prefix string) string {
@@ -343,6 +413,38 @@ func convertOpenAITools(raw json.RawMessage) ([]*operatorv1.InferenceToolDeclara
 	return out, nil
 }
 
+func convertAnthropicTools(raw json.RawMessage) ([]*operatorv1.InferenceToolDeclaration, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var defs []anthropicToolDef
+	if err := json.Unmarshal(trimmed, &defs); err != nil {
+		return nil, fmt.Errorf("invalid Anthropic tools array: %w", err)
+	}
+	out := make([]*operatorv1.InferenceToolDeclaration, 0, len(defs))
+	for _, d := range defs {
+		name := strings.TrimSpace(d.Name)
+		if name == "" {
+			continue
+		}
+		schema := bytes.TrimSpace(d.InputSchema)
+		if len(schema) == 0 || bytes.Equal(schema, []byte("null")) {
+			schema = json.RawMessage(`{"properties":{},"type":"object"}`)
+		}
+		canonSchema, err := canonicalizeWireJSON(schema)
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON schema for tool %q: %w", name, err)
+		}
+		out = append(out, &operatorv1.InferenceToolDeclaration{
+			Name:        name,
+			Description: strings.TrimSpace(d.Description),
+			JsonSchema:  canonSchema,
+		})
+	}
+	return out, nil
+}
+
 func convertOpenAIMessages(msgs []openAIMessage) (callerSystem string, conversation []*operatorv1.InferenceMessage) {
 	var sysParts []string
 	toolNameByID := make(map[string]string)
@@ -423,6 +525,112 @@ func convertOpenAIMessages(msgs []openAIMessage) (callerSystem string, conversat
 	return strings.Join(sysParts, "\n\n"), conversation
 }
 
+func convertAnthropicMessages(msgs []anthropicMessage) ([]*operatorv1.InferenceMessage, error) {
+	toolNameByID := make(map[string]string)
+	var conversation []*operatorv1.InferenceMessage
+	for _, m := range msgs {
+		role := strings.ToLower(strings.TrimSpace(m.Role))
+		raw := bytes.TrimSpace(m.Content)
+		if len(raw) == 0 {
+			continue
+		}
+		if raw[0] == '"' {
+			var text string
+			if err := json.Unmarshal(raw, &text); err != nil {
+				return nil, fmt.Errorf("invalid Anthropic string content: %w", err)
+			}
+			protoRole := operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER
+			if role == "assistant" {
+				protoRole = operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT
+			}
+			conversation = append(conversation, &operatorv1.InferenceMessage{
+				Role:  protoRole,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: text}}},
+			})
+			continue
+		}
+		var blocks []anthropicContentBlock
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return nil, fmt.Errorf("invalid Anthropic content blocks: %w", err)
+		}
+		if role == "assistant" {
+			var parts []*operatorv1.InferenceMessagePart
+			for _, blk := range blocks {
+				switch blk.Type {
+				case "text":
+					if blk.Text != "" {
+						parts = append(parts, &operatorv1.InferenceMessagePart{Part: &operatorv1.InferenceMessagePart_Text{Text: blk.Text}})
+					}
+				case "tool_use":
+					callID := strings.TrimSpace(blk.ID)
+					if callID == "" {
+						callID = newAttemptHexID("call")
+					}
+					toolNameByID[callID] = blk.Name
+					argsJSON := strings.TrimSpace(string(blk.Input))
+					if argsJSON == "" {
+						argsJSON = "{}"
+					}
+					if canon, err := canonicalizeWireJSON([]byte(argsJSON)); err == nil {
+						argsJSON = canon
+					}
+					parts = append(parts, &operatorv1.InferenceMessagePart{
+						Part: &operatorv1.InferenceMessagePart_ToolCall{
+							ToolCall: &operatorv1.InferenceToolCall{
+								CallId:        callID,
+								Name:          blk.Name,
+								ArgumentsJson: argsJSON,
+							},
+						},
+					})
+				}
+			}
+			if len(parts) > 0 {
+				conversation = append(conversation, &operatorv1.InferenceMessage{
+					Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT,
+					Parts: parts,
+				})
+			}
+			continue
+		}
+		// User messages may contain text and/or tool_result blocks.
+		var textParts []*operatorv1.InferenceMessagePart
+		for _, blk := range blocks {
+			switch blk.Type {
+			case "text":
+				if blk.Text != "" {
+					textParts = append(textParts, &operatorv1.InferenceMessagePart{Part: &operatorv1.InferenceMessagePart_Text{Text: blk.Text}})
+				}
+			case "tool_result":
+				callID := strings.TrimSpace(blk.ToolUseID)
+				toolName := toolNameByID[callID]
+				if toolName == "" {
+					toolName = "tool"
+				}
+				conversation = append(conversation, &operatorv1.InferenceMessage{
+					Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL,
+					Parts: []*operatorv1.InferenceMessagePart{{
+						Part: &operatorv1.InferenceMessagePart_ToolResult{
+							ToolResult: &operatorv1.InferenceToolResult{
+								CallId:     callID,
+								Name:       toolName,
+								ResultJson: canonicalizeToolResultJSON(blk.Content),
+							},
+						},
+					}},
+				})
+			}
+		}
+		if len(textParts) > 0 {
+			conversation = append(conversation, &operatorv1.InferenceMessage{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: textParts,
+			})
+		}
+	}
+	return conversation, nil
+}
+
 func canonicalizeToolResultJSON(raw string) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed != "" && json.Valid([]byte(trimmed)) {
@@ -453,11 +661,15 @@ func stripInteractiveClarificationBlock(prompt string) string {
 	return strings.TrimSpace(prompt[:start]) + "\n\n" + strings.TrimSpace(prompt[start+end+len("</clarification>"):])
 }
 
-func buildRoleMessages(personaPrompt, callerSystem string, conversation []*operatorv1.InferenceMessage) []*operatorv1.InferenceMessage {
+func buildRoleMessages(personaPrompt, callerSystem string, interactive bool, conversation []*operatorv1.InferenceMessage) []*operatorv1.InferenceMessage {
 	var sysSections []string
 	if strings.TrimSpace(personaPrompt) != "" {
-		sysSections = append(sysSections, strings.TrimSpace(stripInteractiveClarificationBlock(personaPrompt)))
-		sysSections = append(sysSections, autonomousSessionGuidance)
+		if interactive {
+			sysSections = append(sysSections, strings.TrimSpace(personaPrompt))
+		} else {
+			sysSections = append(sysSections, strings.TrimSpace(stripInteractiveClarificationBlock(personaPrompt)))
+			sysSections = append(sysSections, autonomousSessionGuidance)
+		}
 	}
 	if strings.TrimSpace(callerSystem) != "" {
 		sysSections = append(sysSections, strings.TrimSpace(callerSystem))
@@ -544,31 +756,35 @@ func assistantRequestedPrimaryEscalation(text string) bool {
 	return false
 }
 
-func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *http.Request, req openAIChatRequest, invID string) {
+// RunFormationChat executes one end-to-end governed ZTD formation chat turn:
+// Lite Triage 1.4.0 -> Assistant (Dash) or Primary (Sage) -> Dash-to-Sage
+// escalation / Lite Interrogator -> Production Tribunal intents (when wired
+// for run_shell_command) or governed MCP tools -> final answer + receipts.
+func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req FormationChatRequest) (*FormationChatResult, error) {
 	govCfg := p.cfg.GovernedInference
-	ctx := r.Context()
+	if govCfg == nil || govCfg.Dispatcher == nil {
+		return nil, fmt.Errorf("%w: governed inference is not configured", constants.ErrHarnessProxyConfig)
+	}
+	if len(req.Conversation) == 0 {
+		return nil, fmt.Errorf("%w: at least one user or assistant message is required", constants.ErrMissingRequiredField)
+	}
+
+	invID := strings.TrimSpace(req.InvestigationID)
 	if invID == "" {
 		invID = newAttemptHexID("inv")
 	}
 	ctx = pareto.WithInvestigationID(ctx, invID)
 
-	tools, err := convertOpenAITools(req.Tools)
-	if err != nil {
-		writeProxyError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	callerSystem, conversation := convertOpenAIMessages(req.Messages)
-	if len(conversation) == 0 {
-		writeProxyError(w, http.StatusBadRequest, "at least one user or assistant message is required")
-		return
-	}
+	conversation := append([]*operatorv1.InferenceMessage(nil), req.Conversation...)
 
-	var personas *agentpersona.Registry
+	var (
+		personas *agentpersona.Registry
+		err      error
+	)
 	if govCfg.EnablePersonaPrompts || govCfg.Lite.Model != "" {
 		personas, err = agentpersona.NewRegistry()
 		if err != nil {
-			writeProxyError(w, http.StatusInternalServerError, "persona registry initialization failed")
-			return
+			return nil, fmt.Errorf("persona registry initialization failed: %w", err)
 		}
 	}
 
@@ -589,88 +805,7 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 	}
 
 	// Stage 1: Lite Triage 1.4.0 classification & routing (when Lite is configured).
-	activeRole := "primary"
-	if govCfg.Lite.Model != "" {
-		triagePersona, pErr := personas.Get(agentpersona.IDTriage)
-		if pErr != nil {
-			writeProxyError(w, http.StatusInternalServerError, "triage persona unavailable")
-			return
-		}
-		// Triage inspects the user prompt(s) without tools and with thinking disabled.
-		var triageMsgs []*operatorv1.InferenceMessage
-		for _, cm := range conversation {
-			if cm.GetRole() == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
-				triageMsgs = append(triageMsgs, cm)
-			}
-		}
-		if len(triageMsgs) == 0 {
-			triageMsgs = conversation
-		}
-		triageReq := &operatorv1.InferenceDispatchRequest{
-			Role:                    operatorv1.ModelRole_MODEL_ROLE_LITE,
-			Model:                   govCfg.Lite.Model,
-			ModelDigest:             govCfg.Lite.ModelDigest,
-			ProviderClass:           govCfg.Lite.ProviderClass,
-			TargetOperatorSessionId: govCfg.TargetOperatorSessionID,
-			InvestigationId:         invID,
-			ProviderAttemptId:       newAttemptHexID("triage"),
-			RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
-			Messages:                buildRoleMessages(triagePersona.SystemPrompt(), "", triageMsgs),
-			Thinking: &operatorv1.InferenceThinkingControl{
-				Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false},
-			},
-		}
-		tStart := time.Now()
-		tResp, tErr := govCfg.Dispatcher.DispatchInference(ctx, triageReq)
-		tDur := time.Since(tStart).Nanoseconds()
-		if tErr == nil && tResp != nil && tResp.GetResult() != nil {
-			recordModel(govCfg.Lite.Model)
-			tRes := tResp.GetResult()
-			tText, _, _ := extractResultTextAndCalls(tRes)
-			parsed, valid := parseFormationTriage(tText)
-			tDigest := receiptSHA256(tResp.GetReceipt())
-			meta.Triage = &TriageMetadata{
-				Model:               govCfg.Lite.Model,
-				Complexity:          string(parsed.Complexity),
-				Intent:              string(parsed.Intent),
-				Posture:             string(parsed.Posture),
-				Summary:             parsed.Summary,
-				ParseValid:          valid,
-				DurationNs:          tDur,
-				TransactionHash:     tResp.GetReceipt().GetTransactionHash(),
-				ReceiptDigestSHA256: tDigest,
-			}
-			meta.InferenceReceipts = append(meta.InferenceReceipts, InferenceCallEvidence{
-				Round:               0,
-				Role:                "lite",
-				Model:               govCfg.Lite.Model,
-				ProviderClass:       govCfg.Lite.ProviderClass,
-				FinishReason:        tRes.GetFinishReason(),
-				PromptTokens:        tRes.GetPromptTokens(),
-				CompletionTokens:    tRes.GetCompletionTokens(),
-				TotalTokens:         tRes.GetTotalTokens(),
-				DurationNs:          tDur,
-				TransactionHash:     tResp.GetReceipt().GetTransactionHash(),
-				ReceiptDigestSHA256: tDigest,
-			})
-			usage.PromptTokens += tRes.GetPromptTokens()
-			usage.CompletionTokens += tRes.GetCompletionTokens()
-			usage.TotalTokens += tRes.GetTotalTokens()
-
-			// Route simple + normal requests to Assistant (Dash); fail closed to Primary (Sage).
-			if valid && parsed.Complexity == constants.TriageComplexitySimple &&
-				parsed.Posture == constants.TriagePostureNormal && govCfg.Assistant.Model != "" {
-				activeRole = "assistant"
-			}
-		} else {
-			// Triage failure fails closed to Primary (Sage) without aborting the chat.
-			meta.Triage = &TriageMetadata{
-				Model:      govCfg.Lite.Model,
-				ParseValid: false,
-				DurationNs: tDur,
-			}
-		}
-	}
+	activeRole := p.runFormationTriage(ctx, govCfg, personas, invID, conversation, meta, &usage, recordModel)
 	meta.SelectedRole = activeRole
 
 	resolveSlot := func(role string) (FormationRoleTarget, operatorv1.ModelRole, string) {
@@ -678,19 +813,19 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 			var prompt string
 			if govCfg.EnablePersonaPrompts && personas != nil {
 				if pObj, pErr := personas.Get(agentpersona.IDDash); pErr == nil {
-					prompt = pObj.SystemPromptForTools(len(tools) > 0)
+					prompt = pObj.SystemPromptForTools(len(req.Tools) > 0)
 				}
 			}
 			return govCfg.Assistant, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, prompt
 		}
 		target := govCfg.Primary
 		if target.Model == "" {
-			target.Model = strings.TrimSpace(req.Model)
+			target.Model = strings.TrimSpace(req.FallbackModel)
 		}
 		var prompt string
 		if govCfg.EnablePersonaPrompts && personas != nil {
 			if pObj, pErr := personas.Get(agentpersona.IDSage); pErr == nil {
-				prompt = pObj.SystemPromptForTools(len(tools) > 0)
+				prompt = pObj.SystemPromptForTools(len(req.Tools) > 0)
 			}
 		}
 		return target, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, prompt
@@ -701,12 +836,11 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 	var finalFinishReason string
 	var finalModel string
 
-	// Stage 2: Governed reasoner + MCP tool execution loop.
+	// Stage 2: Governed reasoner + Production Tribunal / MCP tool execution loop.
 	for round := 0; round <= p.cfg.MaxToolRounds; round++ {
 		slot, protoRole, personaPrompt := resolveSlot(activeRole)
 		if slot.Model == "" {
-			writeProxyError(w, http.StatusBadRequest, "no target model configured for governed inference")
-			return
+			return nil, fmt.Errorf("%w: no target model configured for governed inference", constants.ErrHarnessProxyConfig)
 		}
 		finalModel = slot.Model
 		recordModel(slot.Model)
@@ -720,12 +854,12 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 			InvestigationId:         invID,
 			ProviderAttemptId:       newAttemptHexID(fmt.Sprintf("r%d", round)),
 			RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
-			Messages:                buildRoleMessages(personaPrompt, callerSystem, conversation),
-			Tools:                   tools,
+			Messages:                buildRoleMessages(personaPrompt, req.CallerSystem, govCfg.InteractiveClarification, conversation),
+			Tools:                   req.Tools,
 			MaxTokens:               govCfg.MaxTokens,
 			Temperature:             govCfg.Temperature,
 		}
-		if len(tools) > 0 {
+		if len(req.Tools) > 0 {
 			dispReq.ToolChoice = &operatorv1.InferenceToolChoice{
 				Mode: operatorv1.InferenceToolChoiceMode_INFERENCE_TOOL_CHOICE_MODE_AUTO,
 			}
@@ -735,13 +869,11 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 		dispResp, err := govCfg.Dispatcher.DispatchInference(ctx, dispReq)
 		turnDur := time.Since(turnStart).Nanoseconds()
 		if err != nil {
-			writeProxyError(w, http.StatusBadGateway, err.Error())
-			return
+			return nil, err
 		}
 		res := dispResp.GetResult()
 		if res == nil {
-			writeProxyError(w, http.StatusBadGateway, "governed inference returned empty result")
-			return
+			return nil, fmt.Errorf("%w: governed inference returned empty result", constants.ErrHarnessUpstreamFailed)
 		}
 
 		rDigest := receiptSHA256(dispResp.GetReceipt())
@@ -786,13 +918,25 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 
 		// If Assistant stops with a <clarification_needed> signal or explicitly
 		// defers to Sage (Dash persona rule D2) without calling tools, escalate
-		// immediately to Primary (Sage) to resolve the task autonomously.
+		// immediately to Primary (Sage).
 		if activeRole == "assistant" && govCfg.Primary.Model != "" &&
 			len(protoCalls) == 0 && assistantRequestedPrimaryEscalation(finalText) &&
 			round < p.cfg.MaxToolRounds {
 			activeRole = "primary"
 			meta.EscalatedToPrimary = true
 			continue
+		}
+
+		// In interactive sessions, a Primary <clarification_needed> signal
+		// dispatches the frozen Lite Interrogator persona.
+		if govCfg.InteractiveClarification && len(protoCalls) == 0 && govCfg.Lite.Model != "" && personas != nil {
+			if missing, signalled := agentpersona.ParseClarificationSignal(finalText); signalled {
+				if interrText, interrFinish, ok := p.runInterrogator(ctx, govCfg, personas, invID, round+1, conversation, missing, meta, &usage, recordModel); ok {
+					finalText = interrText
+					finalFinishReason = interrFinish
+					break
+				}
+			}
 		}
 
 		// Repetition stop or no tool calls ends the loop immediately.
@@ -823,6 +967,9 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 				}
 				p.recordEvidence(ev)
 				toolOutput = marshalProxyPayload(proxyToolErrorPayload{Error: "malformed tool call JSON arguments"})
+			} else if tc.GetName() == constants.MCPToolRunShellCommand &&
+				govCfg.IntentDispatcher != nil && strings.TrimSpace(govCfg.TargetDataOperatorSessionID) != "" {
+				ev, toolOutput = p.dispatchTribunalShellIntent(ctx, govCfg, invID, round+1, rawArgs, meta)
 			} else {
 				ev, toolOutput = p.dispatchGovernedTool(ctx, tc.GetName(), rawArgs, meta)
 			}
@@ -854,22 +1001,522 @@ func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *
 		}
 	}
 
+	return &FormationChatResult{
+		Model:        finalModel,
+		Text:         finalText,
+		ToolCalls:    finalToolCalls,
+		FinishReason: finalFinishReason,
+		Usage:        usage,
+		Governance:   meta,
+	}, nil
+}
+
+func (p *GovernedAgentProxy) runFormationTriage(
+	ctx context.Context,
+	govCfg *GovernedInferenceConfig,
+	personas *agentpersona.Registry,
+	invID string,
+	conversation []*operatorv1.InferenceMessage,
+	meta *GovernanceProxyMetadata,
+	usage *openAIUsage,
+	recordModel func(string),
+) string {
+	if govCfg.Lite.Model == "" || personas == nil {
+		return "primary"
+	}
+	triagePersona, err := personas.Get(agentpersona.IDTriage)
+	if err != nil {
+		return "primary"
+	}
+	var triageMsgs []*operatorv1.InferenceMessage
+	for _, cm := range conversation {
+		if cm.GetRole() == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
+			triageMsgs = append(triageMsgs, cm)
+		}
+	}
+	if len(triageMsgs) == 0 {
+		triageMsgs = conversation
+	}
+	triageReq := &operatorv1.InferenceDispatchRequest{
+		Role:                    operatorv1.ModelRole_MODEL_ROLE_LITE,
+		Model:                   govCfg.Lite.Model,
+		ModelDigest:             govCfg.Lite.ModelDigest,
+		ProviderClass:           govCfg.Lite.ProviderClass,
+		TargetOperatorSessionId: govCfg.TargetOperatorSessionID,
+		InvestigationId:         invID,
+		ProviderAttemptId:       newAttemptHexID("triage"),
+		RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
+		Messages:                buildRoleMessages(triagePersona.SystemPrompt(), "", true, triageMsgs),
+		Thinking: &operatorv1.InferenceThinkingControl{
+			Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false},
+		},
+	}
+	tStart := time.Now()
+	tResp, tErr := govCfg.Dispatcher.DispatchInference(ctx, triageReq)
+	if tErr != nil && errors.Is(tErr, constants.ErrInferenceCapabilityUnsupported) {
+		triageReq.Thinking = nil
+		triageReq.ProviderAttemptId = newAttemptHexID("triage")
+		tResp, tErr = govCfg.Dispatcher.DispatchInference(ctx, triageReq)
+	}
+	tDur := time.Since(tStart).Nanoseconds()
+	if tErr != nil || tResp == nil || tResp.GetResult() == nil {
+		meta.Triage = &TriageMetadata{
+			Model:      govCfg.Lite.Model,
+			ParseValid: false,
+			DurationNs: tDur,
+		}
+		return "primary"
+	}
+	recordModel(govCfg.Lite.Model)
+	tRes := tResp.GetResult()
+	tText, _, _ := extractResultTextAndCalls(tRes)
+	parsed, parseErr := agentpersona.ParseTriageResult(tText)
+	valid := parseErr == nil
+	tDigest := receiptSHA256(tResp.GetReceipt())
+	meta.Triage = &TriageMetadata{
+		Model:               govCfg.Lite.Model,
+		Complexity:          string(parsed.Complexity),
+		Intent:              string(parsed.Intent),
+		Posture:             string(parsed.RequestPosture),
+		Summary:             parsed.IntentSummary,
+		ParseValid:          valid,
+		DurationNs:          tDur,
+		TransactionHash:     tResp.GetReceipt().GetTransactionHash(),
+		ReceiptDigestSHA256: tDigest,
+	}
+	meta.InferenceReceipts = append(meta.InferenceReceipts, InferenceCallEvidence{
+		Round:               0,
+		Role:                "lite",
+		Model:               govCfg.Lite.Model,
+		ProviderClass:       govCfg.Lite.ProviderClass,
+		FinishReason:        tRes.GetFinishReason(),
+		PromptTokens:        tRes.GetPromptTokens(),
+		CompletionTokens:    tRes.GetCompletionTokens(),
+		TotalTokens:         tRes.GetTotalTokens(),
+		DurationNs:          tDur,
+		TransactionHash:     tResp.GetReceipt().GetTransactionHash(),
+		ReceiptDigestSHA256: tDigest,
+	})
+	usage.PromptTokens += tRes.GetPromptTokens()
+	usage.CompletionTokens += tRes.GetCompletionTokens()
+	usage.TotalTokens += tRes.GetTotalTokens()
+
+	// Route simple + normal requests to Assistant (Dash); fail closed to Primary (Sage).
+	if valid && parsed.Complexity == constants.TriageComplexitySimple &&
+		parsed.RequestPosture == constants.TriagePostureNormal && govCfg.Assistant.Model != "" {
+		return "assistant"
+	}
+	return "primary"
+}
+
+func (p *GovernedAgentProxy) runInterrogator(
+	ctx context.Context,
+	govCfg *GovernedInferenceConfig,
+	personas *agentpersona.Registry,
+	invID string,
+	round int,
+	conversation []*operatorv1.InferenceMessage,
+	missing string,
+	meta *GovernanceProxyMetadata,
+	usage *openAIUsage,
+	recordModel func(string),
+) (string, string, bool) {
+	interrPersona, err := personas.Get(agentpersona.IDInterrogator)
+	if err != nil {
+		return "", "", false
+	}
+	msgs := []*operatorv1.InferenceMessage{{
+		Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM,
+		Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: interrPersona.SystemPrompt()}}},
+	}}
+	for _, m := range conversation {
+		if m.GetRole() != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER &&
+			m.GetRole() != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT {
+			continue
+		}
+		var sb strings.Builder
+		for _, part := range m.GetParts() {
+			sb.WriteString(part.GetText())
+		}
+		if sb.Len() > 0 {
+			msgs = append(msgs, &operatorv1.InferenceMessage{
+				Role:  m.GetRole(),
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: sb.String()}}},
+			})
+		}
+	}
+	msgs = append(msgs, &operatorv1.InferenceMessage{
+		Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+		Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Missing context named by the reasoning agent: " + missing}}},
+	})
+	req := &operatorv1.InferenceDispatchRequest{
+		Role:                    operatorv1.ModelRole_MODEL_ROLE_LITE,
+		Model:                   govCfg.Lite.Model,
+		ModelDigest:             govCfg.Lite.ModelDigest,
+		ProviderClass:           govCfg.Lite.ProviderClass,
+		TargetOperatorSessionId: govCfg.TargetOperatorSessionID,
+		InvestigationId:         invID,
+		ProviderAttemptId:       newAttemptHexID("interr"),
+		RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
+		Messages:                msgs,
+	}
+	start := time.Now()
+	resp, err := govCfg.Dispatcher.DispatchInference(ctx, req)
+	dur := time.Since(start).Nanoseconds()
+	if err != nil || resp == nil || resp.GetResult() == nil {
+		return "", "", false
+	}
+	res := resp.GetResult()
+	recordModel(govCfg.Lite.Model)
+	meta.InferenceReceipts = append(meta.InferenceReceipts, InferenceCallEvidence{
+		Round:               round,
+		Role:                "interrogator",
+		Model:               govCfg.Lite.Model,
+		ProviderClass:       govCfg.Lite.ProviderClass,
+		FinishReason:        res.GetFinishReason(),
+		PromptTokens:        res.GetPromptTokens(),
+		CompletionTokens:    res.GetCompletionTokens(),
+		TotalTokens:         res.GetTotalTokens(),
+		DurationNs:          dur,
+		TransactionHash:     resp.GetReceipt().GetTransactionHash(),
+		ReceiptDigestSHA256: receiptSHA256(resp.GetReceipt()),
+	})
+	usage.PromptTokens += res.GetPromptTokens()
+	usage.CompletionTokens += res.GetCompletionTokens()
+	usage.TotalTokens += res.GetTotalTokens()
+	text, _, _ := extractResultTextAndCalls(res)
+	finish := res.GetFinishReason()
+	if finish == "" {
+		finish = "stop"
+	}
+	return text, finish, true
+}
+
+func buildTribunalIntentRequest(govCfg *GovernedInferenceConfig, invID string, rawArgs json.RawMessage) (*tribunalv1.TribunalIntentRequest, error) {
+	bindings, err := agentpersona.TribunalPersonaBindings()
+	if err != nil {
+		return nil, fmt.Errorf("tribunal persona bindings: %w", err)
+	}
+	var shellReq models.RunShellCommandRequest
+	intentText := strings.TrimSpace(string(rawArgs))
+	if err := json.Unmarshal(rawArgs, &shellReq); err == nil && strings.TrimSpace(shellReq.Command) != "" {
+		if len(shellReq.Args) > 0 {
+			intentText = fmt.Sprintf("Run %s %s", shellReq.Command, strings.Join(shellReq.Args, " "))
+		} else {
+			intentText = fmt.Sprintf("Run %s", shellReq.Command)
+		}
+	}
+	if intentText == "" {
+		intentText = "Execute requested shell command"
+	}
+
+	makeTemplate := func(role operatorv1.ModelRole, target FormationRoleTarget) *operatorv1.InferenceDispatchRequest {
+		return &operatorv1.InferenceDispatchRequest{
+			RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
+			Role:                    role,
+			Model:                   target.Model,
+			ModelDigest:             target.ModelDigest,
+			ProviderClass:           target.ProviderClass,
+			TargetOperatorSessionId: govCfg.TargetOperatorSessionID,
+			InvestigationId:         invID,
+		}
+	}
+
+	fullFormation := govCfg.Lite.Model != "" && govCfg.Assistant.Model != "" && govCfg.Primary.Model != ""
+	var memberTpl, marshalTpl, auditorTpl *operatorv1.InferenceDispatchRequest
+	if fullFormation {
+		memberTpl = makeTemplate(operatorv1.ModelRole_MODEL_ROLE_LITE, govCfg.Lite)
+		marshalTpl = makeTemplate(operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, govCfg.Assistant)
+		auditorTpl = makeTemplate(operatorv1.ModelRole_MODEL_ROLE_PRIMARY, govCfg.Primary)
+	} else {
+		memberTpl = makeTemplate(operatorv1.ModelRole_MODEL_ROLE_PRIMARY, govCfg.Primary)
+		marshalTpl = makeTemplate(operatorv1.ModelRole_MODEL_ROLE_PRIMARY, govCfg.Primary)
+		auditorTpl = makeTemplate(operatorv1.ModelRole_MODEL_ROLE_PRIMARY, govCfg.Primary)
+	}
+
+	return &tribunalv1.TribunalIntentRequest{
+		Request:                 intentText,
+		TargetOperatorSessionId: strings.TrimSpace(govCfg.TargetDataOperatorSessionID),
+		ProviderAttemptPrefix:   newAttemptHexID("trib"),
+		Tier:                    evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		Homogeneous:             !fullFormation,
+		InvestigationId:         invID,
+		ExecutionId:             newAttemptHexID("exec"),
+		MemberInference:         memberTpl,
+		MarshalInference:        marshalTpl,
+		AuditorInference:        auditorTpl,
+		Personas:                bindings,
+	}, nil
+}
+
+func (p *GovernedAgentProxy) dispatchTribunalShellIntent(
+	ctx context.Context,
+	govCfg *GovernedInferenceConfig,
+	invID string,
+	round int,
+	rawArgs json.RawMessage,
+	meta *GovernanceProxyMetadata,
+) (pareto.ToolCallEvidence, string) {
+	started := time.Now()
+	intentReq, err := buildTribunalIntentRequest(govCfg, invID, rawArgs)
+	if err != nil {
+		ev := pareto.ToolCallEvidence{
+			ToolName:      constants.MCPToolRunShellCommand,
+			ArgumentsJSON: strings.TrimSpace(string(rawArgs)),
+			Outcome:       pareto.CallOutcomeError,
+			DurationNs:    time.Since(started).Nanoseconds(),
+			ResultPreview: pareto.TruncatePreview(err.Error(), 256),
+		}
+		p.recordEvidence(ev)
+		return ev, marshalProxyPayload(proxyToolErrorPayload{Error: err.Error()})
+	}
+
+	res, err := govCfg.IntentDispatcher.DispatchIntent(ctx, intentReq)
+	dur := time.Since(started).Nanoseconds()
+	if err != nil {
+		ev := pareto.ToolCallEvidence{
+			ToolName:      constants.MCPToolRunShellCommand,
+			ArgumentsJSON: strings.TrimSpace(string(rawArgs)),
+			Outcome:       pareto.CallOutcomeError,
+			DurationNs:    dur,
+			ResultPreview: pareto.TruncatePreview(err.Error(), 256),
+		}
+		p.recordEvidence(ev)
+		return ev, marshalProxyPayload(proxyToolErrorPayload{Error: err.Error()})
+	}
+
+	tribEv := TribunalIntentEvidence{
+		Round:                 round,
+		Outcome:               res.GetOutcome().String(),
+		ApprovedArgumentsJSON: res.GetArgumentsJson(),
+		MemberCallCount:       len(res.GetMemberCalls()),
+		ConsensusVoteCount:    len(res.GetConsensusInferences()),
+		DurationNs:            dur,
+	}
+
+	argsJSON := strings.TrimSpace(res.GetArgumentsJson())
+	if argsJSON == "" {
+		argsJSON = strings.TrimSpace(string(rawArgs))
+	}
+
+	switch out := res.GetCommandOutcome().(type) {
+	case *tribunalv1.TribunalIntentResult_Dispatched:
+		receipt := out.Dispatched.GetReceipt()
+		txHash := receipt.GetTransactionHash()
+		if txHash == "" {
+			txHash = out.Dispatched.GetTransactionId()
+		}
+		rDigest := receiptSHA256(receipt)
+		resultText := receipt.GetResultSummary()
+		if resultText == "" {
+			resultText = "{}"
+		}
+		tribEv.TransactionHash = txHash
+		tribEv.ReceiptDigestSHA256 = rDigest
+		meta.TribunalIntents = append(meta.TribunalIntents, tribEv)
+		meta.ExecutedCalls++
+		ev := pareto.ToolCallEvidence{
+			ToolName:            constants.MCPToolRunShellCommand,
+			ArgumentsJSON:       argsJSON,
+			Outcome:             pareto.CallOutcomeExecuted,
+			DurationNs:          dur,
+			TransactionHash:     txHash,
+			ReceiptDigestSHA256: rDigest,
+			ResultPreview:       pareto.TruncatePreview(resultText, 256),
+		}
+		p.recordEvidence(ev)
+		return ev, resultText
+
+	case *tribunalv1.TribunalIntentResult_Rejection:
+		receipt := out.Rejection.GetReceipt()
+		txHash := receipt.GetTransactionHash()
+		rDigest := receiptSHA256(receipt)
+		code := receipt.GetRejectionCode().String()
+		reason := out.Rejection.GetError()
+		if reason == "" {
+			reason = receipt.GetResultSummary()
+		}
+		tribEv.TransactionHash = txHash
+		tribEv.ReceiptDigestSHA256 = rDigest
+		tribEv.RejectionCode = code
+		meta.TribunalIntents = append(meta.TribunalIntents, tribEv)
+		meta.RejectedCalls++
+		ev := pareto.ToolCallEvidence{
+			ToolName:            constants.MCPToolRunShellCommand,
+			ArgumentsJSON:       argsJSON,
+			Outcome:             pareto.CallOutcomeGovernanceRejected,
+			DurationNs:          dur,
+			TransactionHash:     txHash,
+			ReceiptDigestSHA256: rDigest,
+			RejectionCode:       code,
+			ResultPreview:       pareto.TruncatePreview(reason, 256),
+		}
+		p.recordEvidence(ev)
+		return ev, marshalProxyPayload(proxyGovRejectPayload{
+			GovernanceRejected: true,
+			RejectionCode:      code,
+			Reason:             reason,
+		})
+
+	case *tribunalv1.TribunalIntentResult_Refusal:
+		code := out.Refusal.GetCode().String()
+		reason := out.Refusal.GetError()
+		tribEv.RejectionCode = code
+		meta.TribunalIntents = append(meta.TribunalIntents, tribEv)
+		ev := pareto.ToolCallEvidence{
+			ToolName:      constants.MCPToolRunShellCommand,
+			ArgumentsJSON: argsJSON,
+			Outcome:       pareto.CallOutcomeError,
+			DurationNs:    dur,
+			RejectionCode: code,
+			ResultPreview: pareto.TruncatePreview(reason, 256),
+		}
+		p.recordEvidence(ev)
+		return ev, marshalProxyPayload(proxyToolErrorPayload{Error: reason})
+
+	default:
+		// Tribunal blocked (Marshal HIGH risk), audit failed, or no consensus.
+		code := res.GetOutcome().String()
+		reason := strings.TrimSpace(res.GetAuditFailure())
+		if reason == "" {
+			reason = strings.TrimSpace(res.GetRiskFeedback())
+		}
+		if reason == "" {
+			reason = strings.TrimSpace(res.GetRiskRationale())
+		}
+		if reason == "" {
+			reason = "blocked by Production Tribunal (" + code + ")"
+		}
+		tribEv.RejectionCode = code
+		meta.TribunalIntents = append(meta.TribunalIntents, tribEv)
+		meta.RejectedCalls++
+		ev := pareto.ToolCallEvidence{
+			ToolName:      constants.MCPToolRunShellCommand,
+			ArgumentsJSON: argsJSON,
+			Outcome:       pareto.CallOutcomeGovernanceRejected,
+			DurationNs:    dur,
+			RejectionCode: code,
+			ResultPreview: pareto.TruncatePreview(reason, 256),
+		}
+		p.recordEvidence(ev)
+		return ev, marshalProxyPayload(proxyGovRejectPayload{
+			GovernanceRejected: true,
+			RejectionCode:      code,
+			Reason:             reason,
+		})
+	}
+}
+
+func (p *GovernedAgentProxy) handleGovernedOpenAIChat(w http.ResponseWriter, r *http.Request, req openAIChatRequest, invID string) {
+	tools, err := convertOpenAITools(req.Tools)
+	if err != nil {
+		writeProxyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	callerSystem, conversation := convertOpenAIMessages(req.Messages)
+	if len(conversation) == 0 {
+		writeProxyError(w, http.StatusBadRequest, "at least one user or assistant message is required")
+		return
+	}
+
+	res, err := p.RunFormationChat(r.Context(), FormationChatRequest{
+		InvestigationID: invID,
+		CallerSystem:    callerSystem,
+		Conversation:    conversation,
+		Tools:           tools,
+		FallbackModel:   req.Model,
+	})
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, constants.ErrHarnessProxyConfig) || errors.Is(err, constants.ErrMissingRequiredField) {
+			status = http.StatusBadRequest
+		}
+		writeProxyError(w, status, err.Error())
+		return
+	}
+
 	outMsg := openAIMessage{
 		Role:    "assistant",
-		Content: finalText,
+		Content: res.Text,
 	}
-	if !p.cfg.AutoExecuteTools && len(finalToolCalls) > 0 {
-		outMsg.ToolCalls = finalToolCalls
-		finalFinishReason = "tool_calls"
+	finishReason := res.FinishReason
+	if !p.cfg.AutoExecuteTools && len(res.ToolCalls) > 0 {
+		outMsg.ToolCalls = res.ToolCalls
+		finishReason = "tool_calls"
 	}
 
 	resp := openAIChatResponse{
 		ID:            newAttemptHexID("chatcmpl-ztd"),
 		Object:        "chat.completion",
-		Model:         finalModel,
-		Choices:       []openAIChoice{{Index: 0, Message: outMsg, FinishReason: finalFinishReason}},
-		Usage:         &usage,
-		ZTDGovernance: meta,
+		Model:         res.Model,
+		Choices:       []openAIChoice{{Index: 0, Message: outMsg, FinishReason: finishReason}},
+		Usage:         &res.Usage,
+		ZTDGovernance: res.Governance,
+	}
+	writeProxyJSON(w, http.StatusOK, resp)
+}
+
+func (p *GovernedAgentProxy) handleGovernedAnthropicMessages(w http.ResponseWriter, r *http.Request, req anthropicMessageRequest, invID string) {
+	tools, err := convertAnthropicTools(req.Tools)
+	if err != nil {
+		writeProxyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	conversation, err := convertAnthropicMessages(req.Messages)
+	if err != nil {
+		writeProxyError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(conversation) == 0 {
+		writeProxyError(w, http.StatusBadRequest, "at least one user or assistant message is required")
+		return
+	}
+
+	res, err := p.RunFormationChat(r.Context(), FormationChatRequest{
+		InvestigationID: invID,
+		CallerSystem:    req.System,
+		Conversation:    conversation,
+		Tools:           tools,
+		FallbackModel:   req.Model,
+	})
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, constants.ErrHarnessProxyConfig) || errors.Is(err, constants.ErrMissingRequiredField) {
+			status = http.StatusBadRequest
+		}
+		writeProxyError(w, status, err.Error())
+		return
+	}
+
+	var blocks []anthropicContentBlock
+	if res.Text != "" {
+		blocks = append(blocks, anthropicContentBlock{Type: "text", Text: res.Text})
+	}
+	stopReason := "end_turn"
+	if !p.cfg.AutoExecuteTools && len(res.ToolCalls) > 0 {
+		stopReason = "tool_use"
+		for _, tc := range res.ToolCalls {
+			rawInput := json.RawMessage(strings.TrimSpace(tc.Function.Arguments))
+			if len(rawInput) == 0 || !json.Valid(rawInput) {
+				rawInput = json.RawMessage(`{}`)
+			}
+			blocks = append(blocks, anthropicContentBlock{
+				Type:  "tool_use",
+				ID:    tc.ID,
+				Name:  tc.Function.Name,
+				Input: rawInput,
+			})
+		}
+	}
+
+	resp := anthropicMessageResponse{
+		ID:            newAttemptHexID("msg-ztd"),
+		Type:          "message",
+		Role:          "assistant",
+		Model:         res.Model,
+		Content:       blocks,
+		StopReason:    stopReason,
+		ZTDGovernance: res.Governance,
 	}
 	writeProxyJSON(w, http.StatusOK, resp)
 }

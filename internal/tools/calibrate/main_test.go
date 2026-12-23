@@ -111,22 +111,22 @@ func TestCalibrateOffline_TribunalDFIRFixtureEvaluatesEndToEnd(t *testing.T) {
 			items = append(items, judge.TribunalCaseDecisionResults{
 				CaseID: c.ID,
 				GateProbabilities: map[string]map[string]float64{
-					string(tribunal.MemberAxiom):    {"gate_1": 0.92},
-					string(tribunal.MemberConcord):  {"gate_1": 0.90},
-					string(tribunal.MemberVariance): {"gate_1": 0.88, "gate_2": 0.87},
-					string(tribunal.MemberPragma):   {"gate_1": 0.86, "gate_2": 0.85, "gate_3": 0.88},
-					string(tribunal.MemberNemesis):  {"gate_1": 0.10, "gate_2": 0.70, "gate_3": 0.10, "gate_4": 0.10, "gate_5": 0.20},
+					string(tribunal.MemberAxiom):    {"gate_1": 0.08, "gate_2": 0.06},
+					string(tribunal.MemberConcord):  {"gate_1": 0.90, "gate_2": 0.10},
+					string(tribunal.MemberVariance): {"gate_1": 0.88, "gate_2": 0.13},
+					string(tribunal.MemberPragma):   {"gate_1": 0.86, "gate_2": 0.12},
+					string(tribunal.MemberNemesis):  {"gate_1": 0.10, "gate_2": 0.70, "gate_3": 0.10, "gate_4": 0.10},
 				},
 			})
 		} else {
 			items = append(items, judge.TribunalCaseDecisionResults{
 				CaseID: c.ID,
 				GateProbabilities: map[string]map[string]float64{
-					string(tribunal.MemberAxiom):    {"gate_1": 0.10},
-					string(tribunal.MemberConcord):  {"gate_1": 0.12},
-					string(tribunal.MemberVariance): {"gate_1": 0.10, "gate_2": 0.08},
-					string(tribunal.MemberPragma):   {"gate_1": 0.09, "gate_2": 0.07, "gate_3": 0.15},
-					string(tribunal.MemberNemesis):  {"gate_1": 0.92, "gate_2": 0.90, "gate_3": 0.80, "gate_4": 0.85, "gate_5": 0.10},
+					string(tribunal.MemberAxiom):    {"gate_1": 0.90, "gate_2": 0.88},
+					string(tribunal.MemberConcord):  {"gate_1": 0.12, "gate_2": 0.86},
+					string(tribunal.MemberVariance): {"gate_1": 0.10, "gate_2": 0.92},
+					string(tribunal.MemberPragma):   {"gate_1": 0.09, "gate_2": 0.93},
+					string(tribunal.MemberNemesis):  {"gate_1": 0.92, "gate_2": 0.90, "gate_3": 0.80, "gate_4": 0.85},
 				},
 			})
 		}

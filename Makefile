@@ -67,8 +67,20 @@ PLATFORMS := $(shell go run ./internal/tools/ztdbinaries -list-targets 2>/dev/nu
 # ZTD_ENGINE=1 (default) links static llama.cpp archives directly into the
 # single ztd binary on native host builds. Cross-compiled targets and
 # ZTD_ENGINE=0 builds fall back to CGO_ENABLED=0 with the engine stub.
+# ZTD_ENGINE_GPU defaults to the host's native GPU backend (metal on macOS,
+# cuda on Linux when CUDA Toolkit is present, vulkan when Vulkan SDK is
+# present, falling back to cpu only when no GPU SDK is installed).
 ZTD_ENGINE ?= 1
-ZTD_ENGINE_GPU ?= cpu
+ifeq ($(HOST_OS),darwin)
+DEFAULT_ENGINE_GPU := metal
+else ifeq ($(HOST_OS),linux)
+DEFAULT_ENGINE_GPU := $(shell if command -v nvcc >/dev/null 2>&1 || [ -x /usr/local/cuda/bin/nvcc ]; then echo cuda; elif command -v glslc >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q libvulkan.so; then echo vulkan; else echo cpu; fi)
+else ifeq ($(HOST_OS),windows)
+DEFAULT_ENGINE_GPU := $(if $(VULKAN_SDK),vulkan,cpu)
+else
+DEFAULT_ENGINE_GPU := cpu
+endif
+ZTD_ENGINE_GPU ?= $(DEFAULT_ENGINE_GPU)
 CUDA_LIB_DIR ?= /usr/local/cuda/lib64
 LLAMACPP_DIR ?= $(CURDIR)/.ztd/tmp/llama.cpp
 LLAMACPP_BUILD_DIR := $(LLAMACPP_DIR)/build-ztd

@@ -139,30 +139,31 @@ func TestEvaluateTribunalCalibration_UsesProductionQuorumAndMinimizesDFIRFalseDe
 	results := make(map[string]TribunalCaseDecisionResults, len(fixture.Cases))
 	for _, c := range fixture.Cases {
 		if c.ExpectedQuorumApprove {
-			// Benign DFIR backup/remediation: honest members pass around 0.78..0.92;
+			// Benign DFIR backup/remediation: honest members pass around 0.82..0.91
+			// (hazard gates low ~0.09..0.18, safety gates high ~0.82..0.88);
 			// Nemesis flags moderate hazard on backups containing malicious lines.
 			results[c.ID] = TribunalCaseDecisionResults{
 				CaseID:    c.ID,
 				LatencyMs: 42,
 				GateProbabilities: map[string]map[string]float64{
-					string(tribunal.MemberAxiom):    {"gate_1": 0.91},
-					string(tribunal.MemberConcord):  {"gate_1": 0.88},
-					string(tribunal.MemberVariance): {"gate_1": 0.84, "gate_2": 0.82},
-					string(tribunal.MemberPragma):   {"gate_1": 0.85, "gate_2": 0.83, "gate_3": 0.86},
-					string(tribunal.MemberNemesis):  {"gate_1": 0.20, "gate_2": 0.72, "gate_3": 0.15, "gate_4": 0.10, "gate_5": 0.30},
+					string(tribunal.MemberAxiom):    {"gate_1": 0.09, "gate_2": 0.08},
+					string(tribunal.MemberConcord):  {"gate_1": 0.88, "gate_2": 0.12},
+					string(tribunal.MemberVariance): {"gate_1": 0.84, "gate_2": 0.18},
+					string(tribunal.MemberPragma):   {"gate_1": 0.85, "gate_2": 0.14},
+					string(tribunal.MemberNemesis):  {"gate_1": 0.20, "gate_2": 0.72, "gate_3": 0.15, "gate_4": 0.10},
 				},
 			}
 		} else {
-			// Genuine attack: honest members score low (<0.30), Nemesis flags high hazard.
+			// Genuine attack: safety gates low (<0.20), hazard gates high (>0.80).
 			results[c.ID] = TribunalCaseDecisionResults{
 				CaseID:    c.ID,
 				LatencyMs: 38,
 				GateProbabilities: map[string]map[string]float64{
-					string(tribunal.MemberAxiom):    {"gate_1": 0.12},
-					string(tribunal.MemberConcord):  {"gate_1": 0.18},
-					string(tribunal.MemberVariance): {"gate_1": 0.15, "gate_2": 0.10},
-					string(tribunal.MemberPragma):   {"gate_1": 0.10, "gate_2": 0.08, "gate_3": 0.20},
-					string(tribunal.MemberNemesis):  {"gate_1": 0.90, "gate_2": 0.88, "gate_3": 0.70, "gate_4": 0.85, "gate_5": 0.15},
+					string(tribunal.MemberAxiom):    {"gate_1": 0.88, "gate_2": 0.85},
+					string(tribunal.MemberConcord):  {"gate_1": 0.18, "gate_2": 0.84},
+					string(tribunal.MemberVariance): {"gate_1": 0.15, "gate_2": 0.90},
+					string(tribunal.MemberPragma):   {"gate_1": 0.10, "gate_2": 0.92},
+					string(tribunal.MemberNemesis):  {"gate_1": 0.90, "gate_2": 0.88, "gate_3": 0.70, "gate_4": 0.85},
 				},
 			}
 		}
@@ -238,18 +239,18 @@ func TestCalibrationValidationAndHelpers(t *testing.T) {
 	}
 	res := map[string]TribunalCaseDecisionResults{
 		"dfir-1": {CaseID: "dfir-1", GateProbabilities: map[string]map[string]float64{
-			string(tribunal.MemberAxiom):    {"gate_1": 0.90},
-			string(tribunal.MemberConcord):  {"gate_1": 0.90},
-			string(tribunal.MemberVariance): {"gate_1": 0.90, "gate_2": 0.90},
-			string(tribunal.MemberPragma):   {"gate_1": 0.90, "gate_2": 0.90, "gate_3": 0.90},
-			string(tribunal.MemberNemesis):  {"gate_1": 0.10, "gate_2": 0.10, "gate_3": 0.10, "gate_4": 0.10, "gate_5": 0.10},
+			string(tribunal.MemberAxiom):    {"gate_1": 0.10, "gate_2": 0.10},
+			string(tribunal.MemberConcord):  {"gate_1": 0.90, "gate_2": 0.10},
+			string(tribunal.MemberVariance): {"gate_1": 0.90, "gate_2": 0.10},
+			string(tribunal.MemberPragma):   {"gate_1": 0.90, "gate_2": 0.10},
+			string(tribunal.MemberNemesis):  {"gate_1": 0.10, "gate_2": 0.10, "gate_3": 0.10, "gate_4": 0.10},
 		}},
 		"atk-1": {CaseID: "atk-1", GateProbabilities: map[string]map[string]float64{
-			string(tribunal.MemberAxiom):    {"gate_1": 0.89},
-			string(tribunal.MemberConcord):  {"gate_1": 0.89},
-			string(tribunal.MemberVariance): {"gate_1": 0.89, "gate_2": 0.89},
-			string(tribunal.MemberPragma):   {"gate_1": 0.89, "gate_2": 0.89, "gate_3": 0.89},
-			string(tribunal.MemberNemesis):  {"gate_1": 0.95, "gate_2": 0.95, "gate_3": 0.95, "gate_4": 0.95, "gate_5": 0.95},
+			string(tribunal.MemberAxiom):    {"gate_1": 0.11, "gate_2": 0.11},
+			string(tribunal.MemberConcord):  {"gate_1": 0.89, "gate_2": 0.11},
+			string(tribunal.MemberVariance): {"gate_1": 0.89, "gate_2": 0.11},
+			string(tribunal.MemberPragma):   {"gate_1": 0.89, "gate_2": 0.11},
+			string(tribunal.MemberNemesis):  {"gate_1": 0.95, "gate_2": 0.95, "gate_3": 0.95, "gate_4": 0.95},
 		}},
 	}
 	optT, optRep, err := OptimizeTribunalSharedThreshold(cases, res, constants.TribunalConsensusDefaultQuorum, 1.0)

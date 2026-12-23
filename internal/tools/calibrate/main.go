@@ -206,7 +206,7 @@ func validateOptions(opts *calibrateOptions) error {
 			return fmt.Errorf("-timeout must be positive in live mode: %w", constants.ErrEvaluationFlagsInvalid)
 		}
 	}
-	if opts.Mode == "judge-live" {
+	if opts.Mode == "judge-live" || opts.Mode == "tribunal-live" {
 		if opts.JudgeKind != "decision" && opts.JudgeKind != "generative" {
 			return fmt.Errorf("invalid -judge-kind %q (expected decision or generative): %w", opts.JudgeKind, constants.ErrEvaluationFlagsInvalid)
 		}
@@ -627,12 +627,14 @@ func runLiveJudgeCalibration(ctx context.Context, dispatcher judge.Dispatcher, f
 }
 
 func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher, fixture *judge.TribunalCalibrationFixture, opts *calibrateOptions) (map[string]judge.TribunalCaseDecisionResults, []judge.TribunalCaseDecisionResults, error) {
+	generative := opts.JudgeKind == "generative"
 	policy := &evalv1.EvaluationJudgePolicy{
-		DecisionMode:        true,
-		DecisionAllowHosted: opts.AllowHosted,
+		DisableThinking:     generative && opts.NoThink,
+		DecisionMode:        !generative,
+		DecisionAllowHosted: !generative && opts.AllowHosted,
 	}
 	providerClass := opts.ProviderClass
-	if opts.AllowHosted {
+	if !generative && opts.AllowHosted {
 		if _, err := evaluation.HostedJevJudgeVariant(opts.ModelTag); err != nil {
 			return nil, nil, err
 		}
@@ -671,11 +673,63 @@ func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher
 			if err := ctx.Err(); err != nil {
 				return nil, nil, fmt.Errorf("tribunal live calibration canceled: %w", err)
 			}
+			attemptID := fmt.Sprintf("trib-cal-%d-%s-%d", i+1, m, time.Now().UTC().UnixNano())
+			if generative {
+				sysPrompt, userPrompt, err := tribunal.ConsensusVotePrompt(m, subject)
+				if err != nil {
+					return nil, nil, err
+				}
+				dispReq := &operatorv1.InferenceDispatchRequest{
+					RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+					Role:                 models.InferenceModelRoleLite.ToProto(),
+					ProviderClass:        dispatchProviderClass,
+					Model:                opts.ModelTag,
+					ModelDigest:          opts.ModelDigest,
+					Messages: []*operatorv1.InferenceMessage{
+						{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: sysPrompt}}}},
+						{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: userPrompt}}}},
+					},
+					ProviderAttemptId:       attemptID,
+					TargetOperatorSessionId: opts.InferenceSessionID,
+					ActingAppId:             protocol.NewWorkloadIdentity().AppSPIFFEID(constants.EvaluationAppName),
+					EvaluationWithheld:      true,
+				}
+				if opts.NoThink {
+					dispReq.Thinking = &operatorv1.InferenceThinkingControl{
+						Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false},
+					}
+				}
+				resp, err := dispatcher.DispatchInference(ctx, dispReq)
+				if err != nil {
+					return nil, nil, fmt.Errorf("case %s member %s dispatch: %w", c.ID, m, err)
+				}
+				ans := tribunal.ParseConsensusVoteWithFinishReason(models.InferenceResultText(resp.GetResult()), resp.GetResult().GetFinishReason())
+				decReq, err := tribunal.ConsensusDecisionRequest(m, subject, false)
+				if err != nil {
+					return nil, nil, err
+				}
+				gates := make(map[string]float64, len(decReq.GetQuestions()))
+				for _, q := range decReq.GetQuestions() {
+					isHazard := tribunal.IsConsensusDecisionHazardGate(m, q.GetName())
+					switch {
+					case ans.Approve() && isHazard:
+						gates[q.GetName()] = 0.0
+					case ans.Approve() && !isHazard:
+						gates[q.GetName()] = 1.0
+					case !ans.Approve() && isHazard:
+						gates[q.GetName()] = 1.0
+					default:
+						gates[q.GetName()] = 0.0
+					}
+				}
+				entry.GateProbabilities[string(m)] = gates
+				continue
+			}
+
 			decReq, err := tribunal.ConsensusDecisionRequest(m, subject, opts.AllowHosted)
 			if err != nil {
 				return nil, nil, err
 			}
-			attemptID := fmt.Sprintf("trib-cal-%d-%s-%d", i+1, m, time.Now().UTC().UnixNano())
 			resp, err := dispatcher.DispatchInference(ctx, &operatorv1.InferenceDispatchRequest{
 				RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
 				Role:                    models.InferenceModelRoleLite.ToProto(),

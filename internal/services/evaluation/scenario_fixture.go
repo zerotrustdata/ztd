@@ -25,10 +25,10 @@ const (
 	// DefaultSuiteID and DefaultSuiteVersion identify the built-in suite every
 	// campaign freezes unless it names another one.
 	DefaultSuiteID             = "default-suite"
-	DefaultSuiteVersion        = "1.46.0"
-	SmokeSuiteVersion          = "1.41.0"
-	InvestigationsSuiteVersion = "1.39.0"
-	QuickstartSuiteVersion     = "1.9.0"
+	DefaultSuiteVersion        = "1.47.0"
+	SmokeSuiteVersion          = "1.42.0"
+	InvestigationsSuiteVersion = "1.40.0"
+	QuickstartSuiteVersion     = "1.10.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
 	// it was renamed. Campaigns frozen under it (north-star-25@1.0.0) exist on
