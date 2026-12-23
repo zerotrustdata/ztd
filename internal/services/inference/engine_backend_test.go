@@ -74,6 +74,8 @@ func (s *fakeEngineStream) Message(final bool) (engine.Message, error) {
 
 func (s *fakeEngineStream) Stats() engine.Stats { return s.stats }
 func (s *fakeEngineStream) Grammar() string     { return "" }
+func (s *fakeEngineStream) Transcript() []int32 { return nil }
+func (s *fakeEngineStream) Text() string        { return "" }
 func (s *fakeEngineStream) Close()              { s.closed = true }
 
 type fakeEngineModel struct {
@@ -91,6 +93,7 @@ type fakeEngineModel struct {
 func (m *fakeEngineModel) ModelName() string   { return m.name }
 func (m *fakeEngineModel) ModelDigest() string { return m.digest }
 func (m *fakeEngineModel) ContextWindow() int  { return m.nCtx }
+func (m *fakeEngineModel) KVConfig() string    { return "k=f16,v=f16,swa_full=1,fa=auto" }
 func (m *fakeEngineModel) Flush(engine.PrefixCache) {
 	m.mu.Lock()
 	m.flushed++
@@ -230,6 +233,10 @@ func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 	assert.Equal(t, 16384, gotParams.NCtx)
 	assert.Equal(t, -1, gotParams.GPULayers)
 	assert.Equal(t, "CUDA0", gotParams.Device)
+	assert.Equal(t, engineDefaultKVSlots, gotParams.Slots)
+	assert.True(t, gotParams.SWAFull)
+	assert.Equal(t, -1, gotParams.FlashAttn)
+	assert.NotEmpty(t, model.lastGen.ConvID)
 	assert.Equal(t, "stop", resp.FinishReason)
 	assert.Equal(t, int32(42), resp.PromptTokens)
 	assert.Equal(t, int32(12), resp.CompletionTokens)

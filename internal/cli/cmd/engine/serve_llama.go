@@ -59,15 +59,24 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(o.model), ".gguf")
 	}
+	fa, err := parseFlashAttnFlag(o.flashAttn)
+	if err != nil {
+		return fmt.Errorf("engine serve: %w", err)
+	}
 	t0 := time.Now()
 	model, err := llama.Load(llama.Params{
-		Path:      o.model,
-		Name:      name,
-		NCtx:      o.ctxSize,
-		NBatch:    o.batch,
-		NThreads:  o.threads,
-		GPULayers: o.gpuLayers,
-		Verbose:   o.verbose,
+		Path:       o.model,
+		Name:       name,
+		NCtx:       o.ctxSize,
+		NBatch:     o.batch,
+		NThreads:   o.threads,
+		GPULayers:  o.gpuLayers,
+		Verbose:    o.verbose,
+		Slots:      o.slots,
+		SWAFull:    o.swaFull,
+		FlashAttn:  fa,
+		CacheTypeK: o.cacheTypeK,
+		CacheTypeV: o.cacheTypeV,
 	})
 	if err != nil {
 		return fmt.Errorf("engine serve: %w", err)
@@ -87,22 +96,25 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	var cache *eng.PromptCache
 	if o.cacheDir != "" {
 		cache, err = eng.OpenPromptCache(eng.PromptCacheConfig{
-			Dir:       o.cacheDir,
-			Signer:    signer,
-			MaxBytes:  int64(o.cacheMaxGB) << 30,
-			MinTokens: o.cacheMinTok,
-			Logger:    logger,
+			Dir:         o.cacheDir,
+			Signer:      signer,
+			MaxBytes:    int64(o.cacheMaxGB) << 30,
+			RAMMaxBytes: int64(o.cacheRAMGB) << 30,
+			MinTokens:   o.cacheMinTok,
+			Logger:      logger,
 		})
 		if err != nil {
 			return fmt.Errorf("engine serve: %w", err)
 		}
 		defer cache.Wait()
-		entries, totalBytes := cache.Stats()
+		st := cache.Stats()
 		logger.Info("engine: prompt cache active",
-			"entries", entries,
-			"bytes", totalBytes,
+			"entries", st.Entries,
+			"bytes", st.Bytes,
 			"max_gb", o.cacheMaxGB,
-			"min_tokens", o.cacheMinTok)
+			"ram_gb", o.cacheRAMGB,
+			"min_tokens", o.cacheMinTok,
+			"kv_config", model.KVConfig())
 	}
 
 	guard, err := eng.NewGuard(eng.GuardConfig{
@@ -115,11 +127,15 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 		return fmt.Errorf("engine serve: %w", err)
 	}
 	srv, err := eng.NewServer(eng.ServerConfig{
-		Backend:     model,
-		Guard:       guard,
-		Logger:      logger,
-		JumpForward: o.jump,
-		PromptCache: cache,
+		Backend:         model,
+		Guard:           guard,
+		Logger:          logger,
+		JumpForward:     o.jump,
+		PromptCache:     cache,
+		AppendOnly:      o.appendOnly,
+		CanonicalPrompt: o.canonical,
+		HoistVolatile:   o.hoist,
+		AutoPrefetch:    o.prefetch,
 	})
 	if err != nil {
 		return fmt.Errorf("engine serve: %w", err)

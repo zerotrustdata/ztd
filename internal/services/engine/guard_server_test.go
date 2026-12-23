@@ -195,8 +195,17 @@ type fakeBackend struct {
 	forcedTokens    int
 	jumps           int
 	restoredTokens  int
+	reusedTokens    int
+	sharedTokens    int
+	cacheTier       string
+	slot            int
+	appendStatus    string
+	systemEnd       int
+	toolsEnd        int
 	cacheRestoreMS  float64
 	cacheSnapshotMS float64
+	transcript      []int32
+	rawText         string
 	lastParams      GenParams
 	flushedCache    PrefixCache
 }
@@ -205,6 +214,7 @@ func (f *fakeBackend) Flush(cache PrefixCache) {
 	f.flushedCache = cache
 }
 
+func (f *fakeBackend) KVConfig() string    { return "k=f16,v=f16,swa_full=1,fa=auto" }
 func (f *fakeBackend) ModelName() string   { return "fake-model" }
 func (f *fakeBackend) ModelDigest() string { return strings.Repeat("a", 64) }
 func (f *fakeBackend) Start(_ context.Context, p GenParams) (Stream, error) {
@@ -244,19 +254,29 @@ func (s *fakeStream) Stats() Stats {
 		fr = "stop"
 	}
 	return Stats{
-		PromptTokens:     3,
+		PromptTokens:     4096,
+		CachedTokens:     s.b.reusedTokens,
 		CompletionTokens: len(s.b.pieces),
 		ForcedTokens:     s.b.forcedTokens,
 		Jumps:            s.b.jumps,
 		RestoredTokens:   s.b.restoredTokens,
+		ReusedTokens:     s.b.reusedTokens,
+		SharedTokens:     s.b.sharedTokens,
+		CacheTier:        s.b.cacheTier,
+		Slot:             s.b.slot,
+		Append:           s.b.appendStatus,
+		SystemEnd:        s.b.systemEnd,
+		ToolsEnd:         s.b.toolsEnd,
 		CacheRestoreMS:   s.b.cacheRestoreMS,
 		CacheSnapshotMS:  s.b.cacheSnapshotMS,
 		FinishReason:     fr,
 	}
 }
 
-func (s *fakeStream) Grammar() string { return "root ::= x" }
-func (s *fakeStream) Close()          {}
+func (s *fakeStream) Grammar() string     { return "root ::= x" }
+func (s *fakeStream) Transcript() []int32 { return append([]int32(nil), s.b.transcript...) }
+func (s *fakeStream) Text() string        { return s.b.rawText }
+func (s *fakeStream) Close()              {}
 
 func newTestServer(t *testing.T, b Backend) (*Server, *Guard) {
 	t.Helper()
@@ -462,11 +482,18 @@ func TestServer_PromptCacheScopingOptOutTimingsAndFlush(t *testing.T) {
 		pieces:          []string{"ok"},
 		final:           Message{Content: &hello},
 		restoredTokens:  2048,
+		reusedTokens:    3072,
+		sharedTokens:    1024,
+		cacheTier:       "ram",
+		slot:            2,
+		appendStatus:    "used",
+		systemEnd:       512,
+		toolsEnd:        1024,
 		cacheRestoreMS:  34.5,
 		cacheSnapshotMS: 12.25,
 	}
 	g, _ := newTestGuard(t)
-	cache := openTestPromptCache(t, filepath.Join(testutil.TempDir(t), "cache"), g.Signer(), 1<<20, 4)
+	cache := openTestPromptCache(t, filepath.Join(testutil.TempDir(t), "cache"), g.Signer(), 1<<20, 1<<20, 4)
 	srv, err := NewServer(ServerConfig{
 		Backend:     b,
 		Guard:       g,
@@ -475,15 +502,25 @@ func TestServer_PromptCacheScopingOptOutTimingsAndFlush(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Prompt cache is attached by default and timings surface restored stats.
+	// Prompt cache is attached by default and timings surface tier, hit rate,
+	// slot, append status, and segment ends.
 	rec := postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.NotNil(t, b.lastParams.Cache)
 	assert.Equal(t, 4, b.lastParams.Cache.MinTokens())
+	assert.NotEmpty(t, b.lastParams.ConvID)
 
 	var resp ChatCompletionResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Equal(t, 2048, resp.Timings.RestoredN)
+	assert.Equal(t, 3072, resp.Timings.ReusedN)
+	assert.InDelta(t, 0.75, resp.Timings.HitRate, 1e-6)
+	assert.Equal(t, 1024, resp.Timings.SharedN)
+	assert.Equal(t, "ram", resp.Timings.CacheTier)
+	assert.Equal(t, 2, resp.Timings.Slot)
+	assert.Equal(t, "used", resp.Timings.Append)
+	assert.Equal(t, 512, resp.Timings.SystemEnd)
+	assert.Equal(t, 1024, resp.Timings.ToolsEnd)
 	assert.InDelta(t, 34.5, resp.Timings.CacheRestoreMS, 1e-6)
 	assert.InDelta(t, 12.25, resp.Timings.CacheSnapshotMS, 1e-6)
 
@@ -492,14 +529,14 @@ func TestServer_PromptCacheScopingOptOutTimingsAndFlush(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Nil(t, b.lastParams.Cache)
 
-	// FlushCache invokes Flusher.Flush with the scoped cache and drains writes.
+	// FlushCache invokes Flusher.Flush with the KVConfig-scoped cache and drains writes.
 	srv.FlushCache()
 	require.NotNil(t, b.flushedCache)
-	b.flushedCache.Store(testTokenSeq(8), 0, []byte("flushed-state"))
+	b.flushedCache.Store(&CacheEntry{Tokens: testTokenSeq(8), State: []byte("flushed-state")})
 	cache.Wait()
-	_, _, st, ok := cache.Scope(b.ModelDigest(), g.Policy().Digest()).Lookup(testTokenSeq(8), CacheConstraint{})
+	_, entry, _, ok := cache.Scope(b.ModelDigest(), b.KVConfig(), g.Policy().Digest()).Lookup(testTokenSeq(8), CacheConstraint{})
 	require.True(t, ok)
-	assert.Equal(t, "flushed-state", string(st))
+	assert.Equal(t, "flushed-state", string(entry.State))
 }
 
 func ptrStr(s string) *string { return &s }

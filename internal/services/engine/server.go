@@ -14,13 +14,18 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 )
 
-const defaultMaxBodyBytes int64 = 8 << 20
+const (
+	defaultMaxBodyBytes  int64 = 8 << 20
+	defaultTranscriptCap       = 512
+)
 
 // ServerConfig configures Server. Backend, Guard, and Logger are required.
 type ServerConfig struct {
@@ -30,18 +35,39 @@ type ServerConfig struct {
 	MaxBodyBytes int64
 	// JumpForward is the default for requests that do not set jump_forward.
 	JumpForward bool
-	// PromptCache, when set, restores and saves signed prompt KV states on disk.
+	// PromptCache, when set, restores and saves signed prompt KV states in RAM
+	// and on local disk.
 	PromptCache *PromptCache
+	// AppendOnly is the default for append_only: continue a conversation from
+	// its own transcript instead of re-rendering history.
+	AppendOnly bool
+	// CanonicalPrompt is the default for canonical_prompt: sort tools by name
+	// and canonicalize JSON tool results and arguments.
+	CanonicalPrompt bool
+	// HoistVolatile is the default for hoist_volatile: move volatile system
+	// lines (timestamps, IDs) into the newest user message.
+	HoistVolatile bool
+	// AutoPrefetch loads the conversation that usually follows the one just
+	// served into a KV slot while the client is busy.
+	AutoPrefetch bool
 }
 
 // Server is the engine's OpenAI-compatible HTTP surface.
 type Server struct {
-	backend      Backend
-	guard        *Guard
-	logger       *slog.Logger
-	maxBodyBytes int64
-	jumpForward  bool
-	promptCache  *PromptCache
+	backend         Backend
+	guard           *Guard
+	logger          *slog.Logger
+	maxBodyBytes    int64
+	jumpForward     bool
+	promptCache     *PromptCache
+	appendOnly      bool
+	canonicalPrompt bool
+	hoistVolatile   bool
+	autoPrefetch    bool
+
+	transcripts *transcriptStore
+	prefetchSem chan struct{}
+	bg          sync.WaitGroup
 }
 
 // NewServer validates required dependencies and constructs a Server
@@ -55,23 +81,42 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		maxBody = defaultMaxBodyBytes
 	}
 	return &Server{
-		backend:      cfg.Backend,
-		guard:        cfg.Guard,
-		logger:       cfg.Logger,
-		maxBodyBytes: maxBody,
-		jumpForward:  cfg.JumpForward,
-		promptCache:  cfg.PromptCache,
+		backend:         cfg.Backend,
+		guard:           cfg.Guard,
+		logger:          cfg.Logger,
+		maxBodyBytes:    maxBody,
+		jumpForward:     cfg.JumpForward,
+		promptCache:     cfg.PromptCache,
+		appendOnly:      cfg.AppendOnly,
+		canonicalPrompt: cfg.CanonicalPrompt,
+		hoistVolatile:   cfg.HoistVolatile,
+		autoPrefetch:    cfg.AutoPrefetch,
+		transcripts:     newTranscriptStore(defaultTranscriptCap),
+		prefetchSem:     make(chan struct{}, 1),
 	}, nil
 }
 
-// FlushCache saves the conversation held in the backend's KV cache to the
-// prompt cache and waits for pending writes to finish. Call it at shutdown.
+func (s *Server) cacheScope() PrefixCache {
+	if s.promptCache == nil {
+		return nil
+	}
+	kv := ""
+	if k, ok := s.backend.(KVConfigurer); ok {
+		kv = k.KVConfig()
+	}
+	return s.promptCache.Scope(s.backend.ModelDigest(), kv, s.guard.Policy().Digest())
+}
+
+// FlushCache joins background prefetch goroutines, saves all unsaved KV slots
+// to the prompt cache, and waits for pending disk writes to finish. Call it at
+// shutdown (INV-CODE-07).
 func (s *Server) FlushCache() {
+	s.bg.Wait()
 	if s.promptCache == nil {
 		return
 	}
 	if f, ok := s.backend.(Flusher); ok {
-		f.Flush(s.promptCache.Scope(s.backend.ModelDigest(), s.guard.Policy().Digest()))
+		f.Flush(s.cacheScope())
 	}
 	s.promptCache.Wait()
 }
@@ -106,6 +151,8 @@ func ValidateListenAddr(addr string, allowNonLoopback bool) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("POST /v1/cache/prefetch", s.prefetch)
+	mux.HandleFunc("GET /v1/cache/stats", s.cacheStats)
 	mux.HandleFunc("GET /v1/models", s.models)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, HealthResponse{Status: "ok"})
@@ -118,6 +165,19 @@ func (s *Server) Handler() http.Handler {
 // HealthResponse is the typed payload for GET /health.
 type HealthResponse struct {
 	Status string `json:"status"`
+}
+
+// PrefetchResponse is the typed payload for POST /v1/cache/prefetch.
+type PrefetchResponse struct {
+	Tier         string  `json:"tier"`
+	PromptTokens int     `json:"prompt_tokens"`
+	MS           float64 `json:"ms"`
+}
+
+// CacheStatsResponse is the typed payload for GET /v1/cache/stats.
+type CacheStatsResponse struct {
+	Enabled bool        `json:"enabled"`
+	Cache   *CacheStats `json:"cache,omitempty"`
 }
 
 // ModelsResponse is the typed payload for GET /v1/models.
@@ -144,32 +204,51 @@ type StreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
 }
 
+// ChatTemplateKwargs carries template-level flags accepted by llama-server and
+// vLLM clients (such as enable_thinking).
+type ChatTemplateKwargs struct {
+	EnableThinking *bool `json:"enable_thinking,omitempty"`
+}
+
 // ChatCompletionRequest is the typed request payload for
-// POST /v1/chat/completions.
+// POST /v1/chat/completions and POST /v1/cache/prefetch.
 type ChatCompletionRequest struct {
-	Model               string             `json:"model"`
-	Messages            json.RawMessage    `json:"messages"`
-	Tools               []OpenAITool       `json:"tools,omitempty"`
-	ToolChoice          json.RawMessage    `json:"tool_choice,omitempty"`
-	ParallelToolCalls   *bool              `json:"parallel_tool_calls,omitempty"`
-	Stream              bool               `json:"stream,omitempty"`
-	StreamOptions       *StreamOptions     `json:"stream_options,omitempty"`
-	MaxTokens           *int               `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int               `json:"max_completion_tokens,omitempty"`
-	Temperature         *float32           `json:"temperature,omitempty"`
-	TopP                *float32           `json:"top_p,omitempty"`
-	TopK                *int               `json:"top_k,omitempty"`
-	MinP                *float32           `json:"min_p,omitempty"`
-	Seed                *uint32            `json:"seed,omitempty"`
-	EnableThinking      *bool              `json:"enable_thinking,omitempty"`
-	LogitBias           map[string]float32 `json:"logit_bias,omitempty"`
+	Model               string              `json:"model"`
+	Messages            json.RawMessage     `json:"messages"`
+	Tools               []OpenAITool        `json:"tools,omitempty"`
+	ToolChoice          json.RawMessage     `json:"tool_choice,omitempty"`
+	ParallelToolCalls   *bool               `json:"parallel_tool_calls,omitempty"`
+	Stream              bool                `json:"stream,omitempty"`
+	StreamOptions       *StreamOptions      `json:"stream_options,omitempty"`
+	MaxTokens           *int                `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int                `json:"max_completion_tokens,omitempty"`
+	Temperature         *float32            `json:"temperature,omitempty"`
+	TopP                *float32            `json:"top_p,omitempty"`
+	TopK                *int                `json:"top_k,omitempty"`
+	MinP                *float32            `json:"min_p,omitempty"`
+	Seed                *uint32             `json:"seed,omitempty"`
+	EnableThinking      *bool               `json:"enable_thinking,omitempty"`
+	ChatTemplateKwargs  *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
+	LogitBias           map[string]float32  `json:"logit_bias,omitempty"`
 	// JumpForward overrides the server default for this request.
 	JumpForward *bool `json:"jump_forward,omitempty"`
 	// CanonicalGrammar overrides whether the tool-call grammar is pinned to
 	// canonical JSON whitespace (default: on when jump-forward is on).
 	CanonicalGrammar *bool `json:"canonical_grammar,omitempty"`
-	// PromptCache set to false skips the on-disk prompt cache for this request.
+	// PromptCache set to false skips the prompt cache for this request.
 	PromptCache *bool `json:"prompt_cache,omitempty"`
+	// AppendOnly, CanonicalPrompt, and HoistVolatile override the server
+	// defaults of the same names for this request.
+	AppendOnly      *bool `json:"append_only,omitempty"`
+	CanonicalPrompt *bool `json:"canonical_prompt,omitempty"`
+	HoistVolatile   *bool `json:"hoist_volatile,omitempty"`
+}
+
+func pickBool(v *bool, def bool) bool {
+	if v != nil {
+		return *v
+	}
+	return def
 }
 
 // Usage reports token counts for a chat completion.
@@ -179,7 +258,8 @@ type Usage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
-// Timings mirror llama-server's timing field names plus policy overhead.
+// Timings mirror llama-server's timing field names plus policy and prompt-cache
+// telemetry.
 type Timings struct {
 	CacheN             int     `json:"cache_n"`
 	PromptN            int     `json:"prompt_n"`
@@ -196,6 +276,17 @@ type Timings struct {
 	SampleMS           float64 `json:"sample_ms"`
 	ForwardMS          float64 `json:"forward_ms"`
 	ParseMS            float64 `json:"parse_ms"`
+	// Prompt-cache telemetry: where the reused prefix came from, how much of
+	// the prompt it covered, cells shared from another slot, append-only
+	// status, and prompt segment boundaries.
+	CacheTier string  `json:"cache_tier,omitempty"`
+	ReusedN   int     `json:"reused_n"`
+	HitRate   float64 `json:"cache_hit_rate"`
+	SharedN   int     `json:"shared_n,omitempty"`
+	Slot      int     `json:"slot"`
+	Append    string  `json:"append,omitempty"`
+	SystemEnd int     `json:"system_end,omitempty"`
+	ToolsEnd  int     `json:"tools_end,omitempty"`
 }
 
 // ZTDInfo is the typed governance evidence attached to every engine response.
@@ -207,6 +298,7 @@ type ZTDInfo struct {
 	Tainted       bool              `json:"tainted,omitempty"`
 	RemovedTools  map[string]string `json:"removed_tools,omitempty"`
 	Decisions     []DecisionRef     `json:"decisions,omitempty"`
+	CacheHints    []string          `json:"cache_hints,omitempty"`
 }
 
 // DecisionRef summarizes one signed, logged policy decision in a response.
@@ -280,6 +372,24 @@ type ErrorDetail struct {
 	ZTD     *ZTDInfo `json:"ztd,omitempty"`
 }
 
+type genRequest struct {
+	req       ChatCompletionRequest
+	call      *Call
+	gp        GenParams
+	msgs      rawMessages
+	toolsJSON json.RawMessage
+	conv      string
+	scope     string
+	hints     []string
+	policyDur time.Duration
+}
+
+type httpError struct {
+	status int
+	typ    string
+	msg    string
+}
+
 func (s *Server) models(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, ModelsResponse{
 		Object: "list",
@@ -292,47 +402,83 @@ func (s *Server) models(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) cacheStats(w http.ResponseWriter, _ *http.Request) {
+	if s.promptCache == nil {
+		writeJSON(w, http.StatusOK, CacheStatsResponse{Enabled: false})
+		return
+	}
+	st := s.promptCache.Stats()
+	writeJSON(w, http.StatusOK, CacheStatsResponse{Enabled: true, Cache: &st})
+}
+
+func (s *Server) decodeRequest(w http.ResponseWriter, r *http.Request) (*ChatCompletionRequest, *httpError) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, s.maxBodyBytes))
 	var req ChatCompletionRequest
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", nil)
-		return
+		return nil, &httpError{http.StatusBadRequest, "invalid_request_error", "invalid JSON body"}
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", "request body must contain a single JSON object", nil)
-		return
+		return nil, &httpError{http.StatusBadRequest, "invalid_request_error", "request body must contain a single JSON object"}
 	}
 	if req.Model != "" && req.Model != s.backend.ModelName() {
-		writeError(w, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q is not loaded", req.Model), nil)
-		return
+		return nil, &httpError{http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q is not loaded", req.Model)}
+	}
+	return &req, nil
+}
+
+// buildGen validates sampling options, shapes the prompt for cache reuse,
+// compiles policy, and attaches an append-only transcript hint when available.
+func (s *Server) buildGen(req *ChatCompletionRequest, requestID, endpoint string) (*genRequest, *httpError) {
+	raw, err := parseRawMessages(req.Messages)
+	if err != nil || len(raw) == 0 {
+		return nil, &httpError{http.StatusBadRequest, "invalid_request_error", "messages must be a non-empty array"}
+	}
+	genOpts, err := validateSamplingOptions(*req)
+	if err != nil {
+		return nil, &httpError{http.StatusBadRequest, "invalid_request_error", err.Error()}
 	}
 
+	gr := &genRequest{req: *req}
+	canonical := pickBool(req.CanonicalPrompt, s.canonicalPrompt)
+	if canonical {
+		raw.canonicalize()
+	}
+
+	// Keys for append-only matching and conversation affinity come from the
+	// messages before hoisting. When hoisting is enabled, volatile system
+	// lines are stripped from those keys because their current values reach
+	// the model inside the newest user message.
+	hoist := pickBool(req.HoistVolatile, s.hoistVolatile)
+	gr.msgs = raw.clone()
+	if hoist {
+		gr.msgs.stripVolatile()
+		if moved := raw.hoistVolatile(); len(moved) > 0 {
+			gr.hints = append(gr.hints, fmt.Sprintf("moved %d volatile system-prompt line(s) into the newest user message", len(moved)))
+		}
+	} else if v := raw.volatileSystemLines(); len(v) > 0 {
+		gr.hints = append(gr.hints, fmt.Sprintf("system prompt has %d volatile line(s) (timestamps or IDs); each change re-reads everything after it: %q", len(v), clipHint(v[0])))
+	}
+
+	shaped, err := raw.marshal()
+	if err != nil {
+		return nil, &httpError{http.StatusInternalServerError, "server_error", "failed to encode shaped messages"}
+	}
 	var msgs []ChatMessage
-	if err := json.Unmarshal(req.Messages, &msgs); err != nil || len(msgs) == 0 {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", "messages must be a non-empty array", nil)
-		return
+	if err := json.Unmarshal(shaped, &msgs); err != nil || len(msgs) == 0 {
+		return nil, &httpError{http.StatusBadRequest, "invalid_request_error", "messages must be a non-empty array"}
 	}
-	genOpts, err := validateSamplingOptions(req)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
-		return
-	}
-
-	reqNonce, err := randomNonce()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "server_error", "failed to generate request id", nil)
-		return
-	}
-	requestID := "chatcmpl-" + reqNonce[:24]
 
 	policyStart := time.Now()
-	call, err := s.guard.Prepare(requestID, "/v1/chat/completions", s.backend.ModelName(), s.backend.ModelDigest(), msgs, req.Tools)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
-		return
+	tools := append([]OpenAITool(nil), req.Tools...)
+	if canonical {
+		sortTools(tools)
 	}
+	call, err := s.guard.Prepare(requestID, endpoint, s.backend.ModelName(), s.backend.ModelDigest(), msgs, tools)
+	if err != nil {
+		return nil, &httpError{http.StatusBadRequest, "invalid_request_error", err.Error()}
+	}
+	gr.call = call
 	toolChoice, err := narrowToolChoice(req.ToolChoice, call.Compiled)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -341,21 +487,128 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusForbidden
 			errType = "tool_call_denied"
 		}
-		writeError(w, status, errType, err.Error(), nil)
-		return
+		return nil, &httpError{status, errType, err.Error()}
 	}
-	var toolsJSON json.RawMessage
 	if len(call.Compiled.Tools) > 0 {
-		toolsJSON, err = json.Marshal(call.Compiled.Tools)
+		gr.toolsJSON, err = json.Marshal(call.Compiled.Tools)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "server_error", "failed to encode compiled tools", nil)
-			return
+			return nil, &httpError{http.StatusInternalServerError, "server_error", "failed to encode compiled tools"}
 		}
 	}
-	policyDur := time.Since(policyStart)
+	gr.policyDur = time.Since(policyStart)
 
+	gr.gp = s.buildGenParams(*req, genOpts, shaped, gr.toolsJSON, toolChoice)
+	gr.scope = s.backend.ModelDigest()
+	gr.conv = conversationKey(gr.toolsJSON, gr.msgs)
+	gr.gp.ConvID = gr.conv
+
+	// Append-only: continue from the exact transcript this engine produced for
+	// the longest history prefix ending with its own assistant reply.
+	if pickBool(req.AppendOnly, s.appendOnly) {
+		for i := len(raw) - 1; i >= 1; i-- {
+			if messageRole(raw[i-1]) != "assistant" {
+				continue
+			}
+			tr, ok := s.transcripts.get(historyKey(gr.scope, gr.toolsJSON, gr.msgs[:i]))
+			if !ok {
+				continue
+			}
+			sentinelNonce, nerr := randomNonce()
+			if nerr != nil {
+				return nil, &httpError{http.StatusInternalServerError, "server_error", "failed to generate append-only sentinel"}
+			}
+			sentinel := "ZTDSENTINEL" + sentinelNonce[:24]
+			marked, ok := withSentinel(raw, i, sentinel)
+			if !ok {
+				break
+			}
+			markedJSON, merr := marked.marshal()
+			if merr != nil {
+				break
+			}
+			gr.gp.Append = &AppendHint{
+				Tokens:   tr.tokens,
+				Anchor:   tr.anchor,
+				Messages: markedJSON,
+				Sentinel: sentinel,
+			}
+			break
+		}
+	}
+	return gr, nil
+}
+
+// remember stores the transcript of an allowed, completed response for
+// append-only continuation on the next turn.
+func (s *Server) remember(gr *genRequest, st Stream, final Message) {
+	tokens := st.Transcript()
+	if len(tokens) == 0 {
+		return
+	}
+	anchor := st.Text()
+	if len(anchor) > 64 {
+		anchor = anchor[len(anchor)-64:]
+		for len(anchor) > 0 && !utf8.RuneStart(anchor[0]) {
+			anchor = anchor[1:]
+		}
+	}
+	hist := append(gr.msgs.clone(), replyMessage(final))
+	s.transcripts.put(historyKey(gr.scope, gr.toolsJSON, hist), &transcript{
+		tokens: tokens,
+		anchor: anchor,
+		conv:   gr.conv,
+	})
+}
+
+func (s *Server) prefetchNext(gr *genRequest) {
+	_, tokens := s.transcripts.switched(gr.conv)
+	if !s.autoPrefetch || len(tokens) == 0 {
+		return
+	}
+	pf, ok := s.backend.(Prefetcher)
+	if !ok {
+		return
+	}
+	select {
+	case s.prefetchSem <- struct{}{}:
+	default:
+		// Another auto-prefetch is already running; skip piling up goroutines.
+		return
+	}
+	cache := s.cacheScope()
+	s.bg.Add(1)
+	go func() {
+		defer s.bg.Done()
+		defer func() { <-s.prefetchSem }()
+		pf.Prefetch(cache, tokens)
+	}()
+}
+
+// prefetch loads a conversation's saved state ahead of its next request:
+// the request body is the chat request the client is about to send.
+func (s *Server) prefetch(w http.ResponseWriter, r *http.Request) {
+	pf, ok := s.backend.(Prefetcher)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "not_supported", "backend cannot prefetch", nil)
+		return
+	}
+	req, herr := s.decodeRequest(w, r)
+	if herr != nil {
+		writeError(w, herr.status, herr.typ, herr.msg, nil)
+		return
+	}
+	reqNonce, err := randomNonce()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "failed to generate prefetch id", nil)
+		return
+	}
+	gr, herr := s.buildGen(req, "prefetch-"+reqNonce[:16], "/v1/cache/prefetch")
+	if herr != nil {
+		writeError(w, herr.status, herr.typ, herr.msg, nil)
+		return
+	}
 	start := time.Now()
-	st, err := s.backend.Start(r.Context(), s.buildGenParams(req, genOpts, toolsJSON, toolChoice))
+	tokens, err := pf.PromptTokens(r.Context(), gr.gp)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -363,7 +616,51 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
 		return
 	}
-	defer st.Close()
+	tier := pf.Prefetch(s.cacheScope(), tokens)
+	writeJSON(w, http.StatusOK, PrefetchResponse{
+		Tier:         tier,
+		PromptTokens: len(tokens),
+		MS:           float64(time.Since(start).Microseconds()) / 1000,
+	})
+}
+
+func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
+	req0, herr := s.decodeRequest(w, r)
+	if herr != nil {
+		writeError(w, herr.status, herr.typ, herr.msg, nil)
+		return
+	}
+	reqNonce, err := randomNonce()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "server_error", "failed to generate request id", nil)
+		return
+	}
+	requestID := "chatcmpl-" + reqNonce[:24]
+
+	gr, herr := s.buildGen(req0, requestID, "/v1/chat/completions")
+	if herr != nil {
+		writeError(w, herr.status, herr.typ, herr.msg, nil)
+		return
+	}
+	req, call, gp, policyDur := gr.req, gr.call, gr.gp, gr.policyDur
+
+	start := time.Now()
+	st, err := s.backend.Start(r.Context(), gp)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
+		return
+	}
+	closed := false
+	closeStream := func() {
+		if !closed {
+			closed = true
+			st.Close()
+		}
+	}
+	defer closeStream()
 
 	grammar := st.Grammar()
 	call.GrammarSHA = GrammarDigest(grammar)
@@ -376,6 +673,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		PolicyDigest:  s.guard.Policy().Digest(),
 		GrammarSHA256: call.GrammarSHA,
 		Tainted:       call.Compiled.Tainted,
+		CacheHints:    gr.hints,
 	}
 	if len(call.Compiled.Removed) > 0 {
 		info.RemovedTools = call.Compiled.Removed
@@ -531,6 +829,16 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		SampleMS:        stats.SampleMS,
 		ForwardMS:       stats.DecodeMS,
 		ParseMS:         stats.ParseMS,
+		CacheTier:       stats.CacheTier,
+		ReusedN:         stats.ReusedTokens,
+		SharedN:         stats.SharedTokens,
+		Slot:            stats.Slot,
+		Append:          stats.Append,
+		SystemEnd:       stats.SystemEnd,
+		ToolsEnd:        stats.ToolsEnd,
+	}
+	if stats.PromptTokens > 0 {
+		tm.HitRate = float64(stats.ReusedTokens) / float64(stats.PromptTokens)
 	}
 	if decodeDur > 0 {
 		tm.PredictedPerSecond = float64(stats.CompletionTokens) / decodeDur.Seconds()
@@ -543,7 +851,9 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		"ttft_ms", firstToken.Milliseconds(),
 		"tok_per_s", fmt.Sprintf("%.1f", tm.PredictedPerSecond),
 		"forced_tokens", stats.ForcedTokens,
-		"restored_tokens", stats.RestoredTokens,
+		"reused_tokens", stats.ReusedTokens,
+		"cache_tier", stats.CacheTier,
+		"append", stats.Append,
 		"policy_ms", fmt.Sprintf("%.2f", tm.PolicyMS))
 
 	if sse != nil {
@@ -563,8 +873,11 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		if req.StreamOptions != nil && req.StreamOptions.IncludeUsage {
 			last.Usage = &u
 		}
+		s.remember(gr, st, final)
 		sse.send(last)
 		sse.done()
+		closeStream()
+		s.prefetchNext(gr)
 		return
 	}
 
@@ -572,6 +885,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if len(final.ToolCalls) > 0 && final.Content != nil && *final.Content == "" {
 		final.Content = nil
 	}
+	s.remember(gr, st, final)
 	writeJSON(w, http.StatusOK, ChatCompletionResponse{
 		ID:      requestID,
 		Object:  "chat.completion",
@@ -586,6 +900,8 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		Timings: tm,
 		ZTD:     info,
 	})
+	closeStream()
+	s.prefetchNext(gr)
 }
 
 type validatedSampling struct {
@@ -594,13 +910,14 @@ type validatedSampling struct {
 	logitBias         map[int32]float32
 }
 
-func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSampling, toolsJSON, toolChoice json.RawMessage) GenParams {
-	jump := s.jumpForward
-	if req.JumpForward != nil {
-		jump = *req.JumpForward
+func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSampling, shapedMessages, toolsJSON, toolChoice json.RawMessage) GenParams {
+	jump := pickBool(req.JumpForward, s.jumpForward)
+	enableThinking := req.EnableThinking
+	if enableThinking == nil && req.ChatTemplateKwargs != nil {
+		enableThinking = req.ChatTemplateKwargs.EnableThinking
 	}
 	gp := GenParams{
-		Messages:          req.Messages,
+		Messages:          shapedMessages,
 		Tools:             toolsJSON,
 		ToolChoice:        toolChoice,
 		ParallelToolCalls: genOpts.parallelToolCalls,
@@ -610,17 +927,14 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 		TopK:              req.TopK,
 		MinP:              req.MinP,
 		Seed:              req.Seed,
-		EnableThinking:    req.EnableThinking,
+		EnableThinking:    enableThinking,
 		LogitBias:         genOpts.logitBias,
 		JumpForward:       jump,
 	}
-	if s.promptCache != nil && (req.PromptCache == nil || *req.PromptCache) {
-		gp.Cache = s.promptCache.Scope(s.backend.ModelDigest(), s.guard.Policy().Digest())
+	if pickBool(req.PromptCache, true) {
+		gp.Cache = s.cacheScope()
 	}
-	canonical := jump
-	if req.CanonicalGrammar != nil {
-		canonical = *req.CanonicalGrammar
-	}
+	canonical := pickBool(req.CanonicalGrammar, jump)
 	if len(toolsJSON) > 0 && (canonical || !genOpts.parallelToolCalls) {
 		gp.RewriteGrammar = func(g string) string {
 			if canonical {

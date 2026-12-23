@@ -29,58 +29,99 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 )
 
-// The prompt cache keeps KV-cache snapshots of long prompts on local disk so
-// an agent loop, a second conversation, or a restarted engine resumes from the
-// longest valid saved prefix instead of re-prefilling the prompt. A snapshot is
-// model state the next forward pass trusts completely, so a planted or edited
-// file is prompt injection below the text layer. Every entry is therefore bound
-// to the model digest, the policy digest, the KV window floor (min_pos), and
-// the exact token prefix, and signed with the engine's Ed25519 key. An entry
-// that fails any check is deleted and treated as a miss; prefill recomputes it.
+// The prompt cache keeps KV-cache snapshots of long prompts so an agent loop,
+// a second conversation, or a restarted engine resumes from the longest valid
+// saved prefix instead of re-prefilling the prompt. It provides two tiers
+// behind the engine's unified KV slots: an LRU RAM tier of verified states and
+// an LRU signed local-disk tier. Entries form a prefix tree: a root holds the
+// shared system/tools prefix once, and each conversation stores only its own
+// suffix on top of that root.
+//
+// A snapshot is model state the next forward pass trusts completely, so a
+// planted or edited file is prompt injection below the text layer. Every entry
+// is bound to the model digest, the KV configuration, its parent span, its
+// serialized SWA/recurrent floor (min_pos), its segments, and the exact token
+// prefix, and signed with the engine's Ed25519 key. An entry that fails any
+// check is deleted together with its children and treated as a miss.
+//
+// Because KV state depends on tokens rather than policy rules that did not
+// change the rendered prompt, entries match on model digest and KV
+// configuration rather than policy digest; the tools segment records the
+// digest of the policy that narrowed it.
 
 const (
-	cacheMagic          = "ZTDKV1\n"
-	cacheContext        = "ztd-kv-cache-v1"
+	cacheMagic          = "ZTDKV2\n"
+	cacheContext        = "ztd-kv-cache-v2"
 	cacheExt            = ".kvc"
 	cacheTmpSuffix      = ".tmp"
 	maxCacheHeaderBytes = 64 << 20 // 64 MiB
 	maxCacheStateBytes  = 64 << 30 // 64 GiB
+	rootLookupFloor     = 256
 )
 
 // PromptCacheConfig configures OpenPromptCache.
 type PromptCacheConfig struct {
-	Dir       string
-	Signer    *Signer
-	MaxBytes  int64
-	MinTokens int
-	Logger    *slog.Logger
+	Dir         string
+	Signer      *Signer
+	MaxBytes    int64
+	RAMMaxBytes int64
+	MinTokens   int
+	Logger      *slog.Logger
+}
+
+// CacheTierHits reports verified lookups served per prompt-cache tier.
+type CacheTierHits struct {
+	RAM  int `json:"ram"`
+	Disk int `json:"disk"`
+}
+
+// CacheStats reports prompt-cache residency, disk/RAM usage, and tier hits.
+type CacheStats struct {
+	Entries  int           `json:"entries"`
+	Bytes    int64         `json:"disk_bytes"`
+	RAMBytes int64         `json:"ram_bytes"`
+	RAMItems int           `json:"ram_entries"`
+	Roots    int           `json:"roots"`
+	Hits     CacheTierHits `json:"hits"`
 }
 
 // cacheHeader is the signed header of one entry file.
 type cacheHeader struct {
 	Version      string    `json:"version"`
+	ID           string    `json:"id"`
 	ModelSHA256  string    `json:"model_sha256"`
-	PolicySHA256 string    `json:"policy_sha256"`
+	KVConfig     string    `json:"kv_config"`
 	NTokens      int       `json:"n_tokens"`
 	MinPos       int       `json:"min_pos"`
 	PrefixSHA256 string    `json:"prefix_sha256"`
+	Start        int       `json:"start"`
+	Parent       string    `json:"parent,omitempty"`
+	Segments     []Segment `json:"segments,omitempty"`
 	StateSHA256  string    `json:"state_sha256"`
 	StateBytes   int64     `json:"state_bytes"`
 	Created      time.Time `json:"created"`
 	Signature    string    `json:"signature"`
-	// Tokens are the sequence the state covers; PrefixSHA256 (signed) is
-	// their hash, so a request can reuse any valid common prefix of them.
+	// Tokens are the sequence the entry covers from position 0 (the parent's
+	// tokens included); PrefixSHA256 (signed) is their hash.
 	Tokens []int32 `json:"tokens"`
 }
 
 func (h cacheHeader) payload() []byte {
+	segs := []byte("[]")
+	if len(h.Segments) > 0 {
+		segs, _ = json.Marshal(h.Segments)
+	}
 	return []byte(strings.Join([]string{
 		cacheContext,
+		h.ID,
 		h.ModelSHA256,
-		h.PolicySHA256,
+		h.KVConfig,
 		strconv.Itoa(h.NTokens),
 		strconv.Itoa(h.MinPos),
 		h.PrefixSHA256,
+		strconv.Itoa(h.Start),
+		h.Parent,
+		string(segs),
 		h.StateSHA256,
 		strconv.FormatInt(h.StateBytes, 10),
 		h.Created.UTC().Format(time.RFC3339Nano),
@@ -92,31 +133,38 @@ type cacheEntry struct {
 	path   string
 	size   int64
 	used   time.Time
+	onDisk bool
+	state  []byte // verified state while held in the RAM tier
+	ramAt  time.Time
 }
 
-// PromptCache is a signed, size-bounded store of prompt KV states on local disk.
+// PromptCache is a signed, size-bounded store of prompt KV states in RAM and
+// on local disk.
 type PromptCache struct {
 	dir       string
 	signer    *Signer
 	pub       ed25519.PublicKey
 	maxBytes  int64
+	ramMax    int64
 	minTokens int
 	logger    *slog.Logger
 
 	tmpSeq atomic.Uint64
 
 	mu       sync.Mutex
-	entries  map[string]*cacheEntry // by file path
-	inFlight map[string]struct{}    // paths currently being written asynchronously
-	total    int64
+	entries  map[string]*cacheEntry // by entry ID
+	inFlight map[string]struct{}    // IDs currently being written asynchronously
+	total    int64                  // bytes on disk
+	ramBytes int64
+	hits     CacheTierHits
 	writes   sync.WaitGroup
 }
 
 // OpenPromptCache validates cfg, opens (creating with owner-only permissions) a
 // cache directory, refuses symlinks or non-directory targets, indexes and
-// signature-checks regular entry headers, and enforces MaxBytes immediately.
-// State blobs are hashed and verified on every load (alongside full header
-// re-verification) so a slow disk does not delay startup.
+// signature-checks regular v2 entry headers, prunes orphaned children whose
+// parent is absent, and enforces MaxBytes immediately. State blobs are hashed
+// and verified on every disk load so a slow disk does not delay startup.
 func OpenPromptCache(cfg PromptCacheConfig) (*PromptCache, error) {
 	if strings.TrimSpace(cfg.Dir) == "" {
 		return nil, fmt.Errorf("engine: prompt cache dir: %w", constants.ErrMissingRequiredField)
@@ -126,6 +174,9 @@ func OpenPromptCache(cfg PromptCacheConfig) (*PromptCache, error) {
 	}
 	if cfg.MaxBytes <= 0 {
 		return nil, fmt.Errorf("engine: prompt cache max_bytes must be positive: %w", constants.ErrEnginePromptCacheConfig)
+	}
+	if cfg.RAMMaxBytes < 0 {
+		return nil, fmt.Errorf("engine: prompt cache ram_max_bytes must be non-negative: %w", constants.ErrEnginePromptCacheConfig)
 	}
 	if cfg.MinTokens <= 0 {
 		return nil, fmt.Errorf("engine: prompt cache min_tokens must be positive: %w", constants.ErrEnginePromptCacheConfig)
@@ -152,6 +203,7 @@ func OpenPromptCache(cfg PromptCacheConfig) (*PromptCache, error) {
 		signer:    cfg.Signer,
 		pub:       cfg.Signer.PublicKeyBytes(),
 		maxBytes:  cfg.MaxBytes,
+		ramMax:    cfg.RAMMaxBytes,
 		minTokens: cfg.MinTokens,
 		logger:    cfg.Logger,
 		entries:   make(map[string]*cacheEntry),
@@ -176,62 +228,143 @@ func OpenPromptCache(cfg PromptCacheConfig) (*PromptCache, error) {
 		}
 		if !de.Type().IsRegular() {
 			if !de.IsDir() {
-				c.reject(path, fmt.Errorf("%w: non-regular entry", constants.ErrEnginePromptCacheInvalid))
+				c.reject(path, "", fmt.Errorf("%w: non-regular entry", constants.ErrEnginePromptCacheInvalid))
 			}
 			continue
 		}
 		h, hlen, rerr := readCacheHeader(path)
 		info, serr := de.Info()
 		if rerr != nil || serr != nil {
-			c.reject(path, fmt.Errorf("unreadable header: %w", errors.Join(rerr, serr)))
+			c.reject(path, "", fmt.Errorf("unreadable header: %w", errors.Join(rerr, serr)))
+			continue
+		}
+		if name != h.ID+cacheExt {
+			c.reject(path, "", fmt.Errorf("%w: file name does not match entry ID", constants.ErrEnginePromptCacheInvalid))
 			continue
 		}
 		if verr := c.verifyHeader(h, hlen, info.Size()); verr != nil {
-			c.reject(path, verr)
+			c.reject(path, "", verr)
 			continue
 		}
-		c.entries[path] = &cacheEntry{header: h, path: path, size: info.Size(), used: info.ModTime()}
+		c.entries[h.ID] = &cacheEntry{
+			header: h,
+			path:   path,
+			size:   info.Size(),
+			used:   info.ModTime(),
+			onDisk: true,
+		}
 		c.total += info.Size()
 	}
 
+	// Remove any children whose parent is missing or inconsistent (fixed-point
+	// loop handles arbitrary tree depth).
 	c.mu.Lock()
-	c.evictLocked()
+	for {
+		pruned := false
+		for id, e := range c.entries {
+			if e.header.Parent == "" {
+				continue
+			}
+			p := c.entries[e.header.Parent]
+			if p == nil || len(p.header.Tokens) != e.header.Start || commonPrefix(p.header.Tokens, e.header.Tokens) != e.header.Start {
+				c.logger.Warn("engine: prompt cache entry removed (parent missing or mismatched)",
+					slog.String("file", filepath.Base(e.path)))
+				c.dropLocked(id)
+				pruned = true
+			}
+		}
+		if !pruned {
+			break
+		}
+	}
+	c.evictDiskLocked()
 	c.mu.Unlock()
 	return c, nil
 }
 
-// Scope returns the cache view bound to one model digest and one policy digest.
-func (c *PromptCache) Scope(modelSHA256, policySHA256 string) PrefixCache {
-	return &scopedCache{c: c, model: modelSHA256, policy: policySHA256}
+// Scope returns the cache view for one model digest, KV configuration, and
+// active policy digest (recorded on the tools segment of stored entries).
+func (c *PromptCache) Scope(modelSHA256, kvConfig, policySHA256 string) PrefixCache {
+	return &scopedCache{c: c, model: modelSHA256, kv: kvConfig, policy: policySHA256}
 }
 
-// Wait blocks until all pending asynchronous cache writes finish.
+// Wait blocks until all pending asynchronous writes and background warmups
+// finish (INV-CODE-07).
 func (c *PromptCache) Wait() { c.writes.Wait() }
 
-// Stats reports the number of indexed entries and their total size in bytes.
-func (c *PromptCache) Stats() (entries int, totalBytes int64) {
+// Stats reports entries, disk and RAM byte totals, tree root count, and hits
+// per tier.
+func (c *PromptCache) Stats() CacheStats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.entries), c.total
+	st := CacheStats{
+		Entries:  len(c.entries),
+		Bytes:    c.total,
+		RAMBytes: c.ramBytes,
+		Hits:     c.hits,
+	}
+	parents := make(map[string]struct{})
+	for _, e := range c.entries {
+		if e.state != nil {
+			st.RAMItems++
+		}
+		if e.header.Parent != "" {
+			parents[e.header.Parent] = struct{}{}
+		}
+	}
+	st.Roots = len(parents)
+	return st
 }
 
 type scopedCache struct {
-	c             *PromptCache
-	model, policy string
+	c                 *PromptCache
+	model, kv, policy string
 }
 
 func (s *scopedCache) MinTokens() int { return s.c.minTokens }
 
-func (s *scopedCache) Lookup(tokens []int32, constraint CacheConstraint) (int, int, []byte, bool) {
-	return s.c.lookup(s.model, s.policy, tokens, constraint)
+func (s *scopedCache) Lookup(tokens []int32, constraint CacheConstraint) (int, *CacheEntry, string, bool) {
+	return s.c.lookup(s.model, s.kv, tokens, constraint)
 }
 
-func (s *scopedCache) Has(tokens []int32) bool {
-	return s.c.has(s.model, s.policy, tokens)
+func (s *scopedCache) Get(id string) (*CacheEntry, bool) {
+	return s.c.get(s.model, s.kv, id)
 }
 
-func (s *scopedCache) Store(tokens []int32, minPos int, state []byte) {
-	s.c.store(s.model, s.policy, tokens, minPos, state)
+func (s *scopedCache) Find(tokens []int32) (string, bool) {
+	return s.c.find(s.model, s.kv, tokens)
+}
+
+func (s *scopedCache) Warm(tokens []int32) {
+	if len(tokens) == 0 || s.c.ramMax <= 0 {
+		return
+	}
+	toks := append([]int32(nil), tokens...)
+	s.c.writes.Add(1)
+	go func() {
+		defer s.c.writes.Done()
+		_, e, _, ok := s.c.lookup(s.model, s.kv, toks, CacheConstraint{})
+		if !ok {
+			return
+		}
+		for depth := 0; depth < 8 && e != nil && e.Parent != ""; depth++ {
+			e, _ = s.c.get(s.model, s.kv, e.Parent)
+		}
+	}()
+}
+
+func (s *scopedCache) Store(e *CacheEntry) string {
+	if e == nil {
+		return ""
+	}
+	segs := make([]Segment, len(e.Segments))
+	copy(segs, e.Segments)
+	for i := range segs {
+		if segs[i].Kind == "tools" {
+			segs[i].PolicySHA256 = s.policy
+		}
+	}
+	return s.c.store(s.model, s.kv, e.Tokens, e.MinPos, e.Start, e.Parent, segs, e.State)
 }
 
 // prefixSHA256 hashes tokens as little-endian int32 values.
@@ -253,18 +386,25 @@ func commonPrefix(a, b []int32) int {
 	return n
 }
 
+// entryID names an entry by every input its KV state depends on.
+func entryID(model, kv string, start int, parent, prefix string) string {
+	sum := sha256.Sum256([]byte(strings.Join([]string{model, kv, strconv.Itoa(start), parent, prefix}, "\n")))
+	return hex.EncodeToString(sum[:16])
+}
+
 // canReusePrefix checks whether a saved sequence of total tokens whose
 // serialized KV memory begins at minPos can safely seed a prompt of length
 // promptLen sharing match leading tokens under constraint.
 //
 // In llama.cpp, llama_kv_cache::state_write drops SWA-masked cells on
 // interleaved sliding-window models such as Gemma 4 (n_swa = 512 on E2B/E4B,
-// 1024 on 26B/31B), so a serialized snapshot only carries SWA positions
-// [max(0, total-n_swa), total-1]. Prefill always re-decodes at least the last
-// prompt token (posEval = match, or match-1 on exact prompt length match), and
-// token posEval attends to SWA positions [max(0, posEval-n_swa+1), posEval-1].
-// Restoring a snapshot whose minPos exceeds that lower bound would silently
-// leave missing SWA cells and corrupt attention.
+// 1024 on 26B/31B) even when swa_full is enabled, so a serialized snapshot
+// only carries contiguous SWA positions from minPos through total-1. Prefill
+// always re-decodes at least the last prompt token (posEval = match, or
+// match-1 on exact length match), and token posEval attends to SWA positions
+// [max(0, posEval-n_swa+1), posEval-1]. Restoring a snapshot whose minPos
+// exceeds that lower bound would silently leave missing SWA cells and corrupt
+// attention.
 func canReusePrefix(match, total, minPos, promptLen int, c CacheConstraint) bool {
 	if match <= 0 || total <= 0 || promptLen <= 0 || match > total || match > promptLen {
 		return false
@@ -295,32 +435,83 @@ func canReusePrefix(match, total, minPos, promptLen int, c CacheConstraint) bool
 	return minPos == 0
 }
 
+func publicEntry(h cacheHeader, state []byte) *CacheEntry {
+	segs := make([]Segment, len(h.Segments))
+	copy(segs, h.Segments)
+	return &CacheEntry{
+		ID:       h.ID,
+		Tokens:   append([]int32(nil), h.Tokens...),
+		MinPos:   h.MinPos,
+		Start:    h.Start,
+		Parent:   h.Parent,
+		State:    state,
+		Segments: segs,
+	}
+}
+
+// find returns an entry ID covering exactly tokens for (model, kv).
+func (c *PromptCache) find(model, kv string, tokens []int32) (string, bool) {
+	if len(tokens) == 0 {
+		return "", false
+	}
+	prefix := prefixSHA256(tokens)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if id := entryID(model, kv, 0, "", prefix); c.entries[id] != nil {
+		return id, true
+	}
+	for id, e := range c.entries {
+		if e.header.ModelSHA256 == model && e.header.KVConfig == kv &&
+			e.header.NTokens == len(tokens) && e.header.PrefixSHA256 == prefix &&
+			slices.Equal(e.header.Tokens, tokens) {
+			return id, true
+		}
+	}
+	return "", false
+}
+
 // lookup finds the entry sharing the longest reusable token prefix with tokens
-// under constraint and returns that prefix length, the entry's own length, and
-// its verified state.
-func (c *PromptCache) lookup(model, policy string, tokens []int32, constraint CacheConstraint) (int, int, []byte, bool) {
-	if len(tokens) < c.minTokens {
-		return 0, 0, nil, false
+// under constraint and returns that prefix length, the verified entry, and the
+// tier ("ram" or "disk") that served it.
+func (c *PromptCache) lookup(model, kv string, tokens []int32, constraint CacheConstraint) (int, *CacheEntry, string, bool) {
+	if len(tokens) == 0 {
+		return 0, nil, "", false
 	}
 	type cand struct {
+		id     string
 		path   string
 		header cacheHeader
 		match  int
+		ram    bool
 	}
+	rootFloor := min(c.minTokens, rootLookupFloor)
+
 	c.mu.Lock()
 	var cands []cand
 	for _, e := range c.entries {
-		if e.header.ModelSHA256 != model || e.header.PolicySHA256 != policy {
+		if e.header.ModelSHA256 != model || e.header.KVConfig != kv {
 			continue
 		}
 		m := commonPrefix(e.header.Tokens, tokens)
-		if m < c.minTokens {
+		if m <= e.header.Start {
+			// A child entry is only worth loading when the match extends past
+			// its parent's end; otherwise the parent itself covers the prefix.
+			continue
+		}
+		isCompleteRoot := e.header.Start == 0 && m == e.header.NTokens && m >= rootFloor
+		if m < c.minTokens && !isCompleteRoot {
 			continue
 		}
 		if !canReusePrefix(m, e.header.NTokens, e.header.MinPos, len(tokens), constraint) {
 			continue
 		}
-		cands = append(cands, cand{path: e.path, header: e.header, match: m})
+		cands = append(cands, cand{
+			id:     e.header.ID,
+			path:   e.path,
+			header: e.header,
+			match:  m,
+			ram:    e.state != nil,
+		})
 	}
 	c.mu.Unlock()
 
@@ -328,30 +519,87 @@ func (c *PromptCache) lookup(model, policy string, tokens []int32, constraint Ca
 		if cands[i].match != cands[j].match {
 			return cands[i].match > cands[j].match
 		}
+		if cands[i].ram != cands[j].ram {
+			return cands[i].ram
+		}
 		return cands[i].header.NTokens < cands[j].header.NTokens // less to load and trim
 	})
 
 	for _, cd := range cands {
-		state, err := c.load(cd.path, cd.header)
+		state, tier, err := c.materialize(cd.id, cd.path, cd.header)
 		if err != nil {
-			c.reject(cd.path, err)
+			c.reject(cd.path, cd.id, err)
 			continue
 		}
-		now := time.Now()
 		c.mu.Lock()
-		if e, ok := c.entries[cd.path]; ok {
-			e.used = now
+		switch tier {
+		case "ram":
+			c.hits.RAM++
+		case "disk":
+			c.hits.Disk++
 		}
 		c.mu.Unlock()
-		_ = os.Chtimes(cd.path, now, now)
-		return cd.match, cd.header.NTokens, state, true
+		return cd.match, publicEntry(cd.header, state), tier, true
 	}
-	return 0, 0, nil, false
+	return 0, nil, "", false
+}
+
+func (c *PromptCache) get(model, kv, id string) (*CacheEntry, bool) {
+	c.mu.Lock()
+	e, ok := c.entries[id]
+	if !ok || e.header.ModelSHA256 != model || e.header.KVConfig != kv {
+		c.mu.Unlock()
+		return nil, false
+	}
+	path, header := e.path, e.header
+	c.mu.Unlock()
+
+	state, _, err := c.materialize(id, path, header)
+	if err != nil {
+		c.reject(path, id, err)
+		return nil, false
+	}
+	return publicEntry(header, state), true
+}
+
+// materialize returns the verified state for id from RAM or disk, promoting
+// verified disk loads into the RAM tier when they fit.
+func (c *PromptCache) materialize(id, path string, indexed cacheHeader) ([]byte, string, error) {
+	c.mu.Lock()
+	if e, ok := c.entries[id]; ok && e.state != nil {
+		now := time.Now()
+		e.used = now
+		e.ramAt = now
+		st := e.state
+		c.mu.Unlock()
+		return st, "ram", nil
+	}
+	c.mu.Unlock()
+
+	state, err := c.load(path, indexed)
+	if err != nil {
+		return nil, "", err
+	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+	c.mu.Lock()
+	if e, ok := c.entries[id]; ok {
+		e.used = now
+		if c.ramMax > 0 && int64(len(state)) <= c.ramMax && e.state == nil {
+			e.state = state
+			e.ramAt = now
+			c.ramBytes += int64(len(state))
+			c.evictRAMLocked(e)
+		}
+	}
+	c.mu.Unlock()
+	return state, "disk", nil
 }
 
 // load opens an entry safely (refusing symlinks and TOCTOU swaps) and verifies
 // every claim before returning the state: header continuity, Ed25519 signature,
-// token prefix digest, exact file length, and state SHA-256.
+// entry ID, parent span, token prefix digest, exact file length, and state
+// SHA-256.
 func (c *PromptCache) load(path string, indexed cacheHeader) ([]byte, error) {
 	lfi, err := os.Lstat(path)
 	if err != nil {
@@ -398,8 +646,9 @@ func (c *PromptCache) load(path string, indexed cacheHeader) ([]byte, error) {
 	return state, nil
 }
 
-// verifyHeader checks an entry's Ed25519 signature, token-prefix digest, bounds,
-// and exact on-disk file size without reading the state blob.
+// verifyHeader checks an entry's Ed25519 signature, entry ID, parent span,
+// token bounds, token-prefix digest, and exact on-disk file size without
+// reading the state blob.
 func (c *PromptCache) verifyHeader(h cacheHeader, hlen int, fileSize int64) error {
 	sig, err := base64.StdEncoding.DecodeString(h.Signature)
 	if err != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(c.pub, h.payload(), sig) {
@@ -411,6 +660,12 @@ func (c *PromptCache) verifyHeader(h cacheHeader, hlen int, fileSize int64) erro
 	if len(h.Tokens) != h.NTokens || prefixSHA256(h.Tokens) != h.PrefixSHA256 {
 		return fmt.Errorf("%w: token list does not match signed digest", constants.ErrEnginePromptCacheInvalid)
 	}
+	if h.ID != entryID(h.ModelSHA256, h.KVConfig, h.Start, h.Parent, h.PrefixSHA256) {
+		return fmt.Errorf("%w: entry ID does not match contents", constants.ErrEnginePromptCacheInvalid)
+	}
+	if h.Start < 0 || h.Start >= h.NTokens || (h.Start > 0) != (h.Parent != "") {
+		return fmt.Errorf("%w: parent span out of range", constants.ErrEnginePromptCacheInvalid)
+	}
 	if h.StateBytes <= 0 || h.StateBytes > maxCacheStateBytes {
 		return fmt.Errorf("%w: state size out of range", constants.ErrEnginePromptCacheInvalid)
 	}
@@ -421,55 +676,71 @@ func (c *PromptCache) verifyHeader(h cacheHeader, hlen int, fileSize int64) erro
 	return nil
 }
 
-func (c *PromptCache) entryPath(model, policy, prefix string) string {
-	idSum := sha256.Sum256([]byte(model + "\n" + policy + "\n" + prefix))
-	return filepath.Join(c.dir, hex.EncodeToString(idSum[:16])+cacheExt)
-}
-
-func (c *PromptCache) has(model, policy string, tokens []int32) bool {
-	path := c.entryPath(model, policy, prefixSHA256(tokens))
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.entries[path]; ok {
-		return true
-	}
-	_, pending := c.inFlight[path]
-	return pending
-}
-
-func (c *PromptCache) store(model, policy string, tokens []int32, minPos int, state []byte) {
-	if len(tokens) < c.minTokens || len(state) == 0 || int64(len(state)) > c.maxBytes {
-		return
+func (c *PromptCache) store(model, kv string, tokens []int32, minPos, start int, parent string, segs []Segment, state []byte) string {
+	if len(tokens) == 0 || len(state) == 0 || int64(len(state)) > c.maxBytes {
+		return ""
 	}
 	if minPos < 0 || minPos >= len(tokens) {
-		return
+		return ""
 	}
+	if start < 0 || start >= len(tokens) || (start > 0) != (parent != "") {
+		return ""
+	}
+
+	c.mu.Lock()
+	if start > 0 {
+		// A child must sit on an existing parent covering exactly tokens[:start].
+		p, ok := c.entries[parent]
+		if !ok || len(p.header.Tokens) != start || commonPrefix(p.header.Tokens, tokens) != start {
+			c.mu.Unlock()
+			return ""
+		}
+		if minPos < p.header.MinPos {
+			minPos = p.header.MinPos
+		}
+	}
+	c.mu.Unlock()
+
 	sum := sha256.Sum256(state)
+	prefix := prefixSHA256(tokens)
 	h := cacheHeader{
 		Version:      cacheContext,
+		ID:           entryID(model, kv, start, parent, prefix),
 		ModelSHA256:  model,
-		PolicySHA256: policy,
+		KVConfig:     kv,
 		NTokens:      len(tokens),
 		MinPos:       minPos,
-		PrefixSHA256: prefixSHA256(tokens),
+		PrefixSHA256: prefix,
+		Start:        start,
+		Parent:       parent,
+		Segments:     segs,
 		StateSHA256:  hex.EncodeToString(sum[:]),
 		StateBytes:   int64(len(state)),
 		Created:      time.Now().UTC(),
 		Tokens:       append([]int32(nil), tokens...),
 	}
 	h.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(c.signer.key, h.payload()))
-	path := c.entryPath(model, policy, h.PrefixSHA256)
+	path := filepath.Join(c.dir, h.ID+cacheExt)
 
+	now := time.Now()
 	c.mu.Lock()
-	if _, exists := c.entries[path]; exists {
+	if _, exists := c.entries[h.ID]; exists {
 		c.mu.Unlock()
-		return
+		return h.ID
 	}
-	if _, pending := c.inFlight[path]; pending {
+	if _, pending := c.inFlight[h.ID]; pending {
 		c.mu.Unlock()
-		return
+		return h.ID
 	}
-	c.inFlight[path] = struct{}{}
+	e := &cacheEntry{header: h, path: path, used: now}
+	if c.ramMax > 0 && int64(len(state)) <= c.ramMax {
+		e.state = state
+		e.ramAt = now
+		c.ramBytes += int64(len(state))
+		c.evictRAMLocked(e)
+	}
+	c.entries[h.ID] = e
+	c.inFlight[h.ID] = struct{}{}
 	c.mu.Unlock()
 
 	seq := c.tmpSeq.Add(1)
@@ -479,53 +750,138 @@ func (c *PromptCache) store(model, policy string, tokens []int32, minPos int, st
 		written, err := writeCacheFile(path, seq, h, state)
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		delete(c.inFlight, path)
+		delete(c.inFlight, h.ID)
 		if err != nil {
 			c.logger.Warn("engine: prompt cache write failed",
 				slog.String("file", filepath.Base(path)),
 				logging.ErrorKind(err))
+			if c.entries[h.ID] == e {
+				c.dropLocked(h.ID)
+			}
 			return
 		}
-		if prev, ok := c.entries[path]; ok {
-			c.total -= prev.size
+		if c.entries[h.ID] != e {
+			// Entry was rejected or replaced while writing; remove orphan file.
+			_ = os.Remove(path)
+			return
 		}
-		c.entries[path] = &cacheEntry{header: h, path: path, size: written, used: time.Now()}
+		e.onDisk = true
+		e.size = written
 		c.total += written
-		c.evictLocked()
+		c.evictRAMLocked(nil)
+		c.evictDiskLocked()
 	}()
+	return h.ID
 }
 
-// evictLocked removes least recently used entries until total <= maxBytes.
-func (c *PromptCache) evictLocked() {
+// evictRAMLocked drops least recently used states from RAM until ramBytes fits
+// within ramMax, never evicting keep and never dropping an entry that has not
+// yet finished writing to disk.
+func (c *PromptCache) evictRAMLocked(keep *cacheEntry) {
+	if c.ramBytes <= c.ramMax {
+		return
+	}
+	var held []*cacheEntry
+	for _, e := range c.entries {
+		if e.state != nil && e != keep && e.onDisk {
+			held = append(held, e)
+		}
+	}
+	sort.Slice(held, func(i, j int) bool { return held[i].ramAt.Before(held[j].ramAt) })
+	for _, e := range held {
+		if c.ramBytes <= c.ramMax {
+			break
+		}
+		c.ramBytes -= int64(len(e.state))
+		e.state = nil
+	}
+}
+
+// evictDiskLocked removes least recently used on-disk entries until total <=
+// maxBytes. A parent is evicted only after all of its children have been
+// evicted (handles arbitrary tree depth).
+func (c *PromptCache) evictDiskLocked() {
 	if c.total <= c.maxBytes {
 		return
 	}
+	children := make(map[string]int)
 	all := make([]*cacheEntry, 0, len(c.entries))
 	for _, e := range c.entries {
-		all = append(all, e)
+		if e.header.Parent != "" {
+			children[e.header.Parent]++
+		}
+		if e.onDisk {
+			all = append(all, e)
+		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].used.Before(all[j].used) })
-	for _, e := range all {
-		if c.total <= c.maxBytes {
+	for c.total > c.maxBytes {
+		evictedAny := false
+		for _, e := range all {
+			if c.total <= c.maxBytes {
+				break
+			}
+			if c.entries[e.header.ID] != e || children[e.header.ID] > 0 {
+				continue
+			}
+			_ = os.Remove(e.path)
+			c.total -= e.size
+			if e.state != nil {
+				c.ramBytes -= int64(len(e.state))
+				e.state = nil
+			}
+			delete(c.entries, e.header.ID)
+			if e.header.Parent != "" {
+				children[e.header.Parent]--
+			}
+			evictedAny = true
+		}
+		if !evictedAny {
 			break
 		}
-		_ = os.Remove(e.path)
-		c.total -= e.size
-		delete(c.entries, e.path)
 	}
 }
 
-func (c *PromptCache) reject(path string, err error) {
-	c.logger.Warn("engine: prompt cache entry rejected and removed",
-		slog.String("file", filepath.Base(path)),
-		logging.ErrorKind(err))
-	_ = os.Remove(path)
-	c.mu.Lock()
-	if e, ok := c.entries[path]; ok {
-		c.total -= e.size
-		delete(c.entries, path)
+// reject logs and deletes an entry that failed verification, together with any
+// child entries that depended on it.
+func (c *PromptCache) reject(path, id string, err error) {
+	if path != "" {
+		c.logger.Warn("engine: prompt cache entry rejected and removed",
+			slog.String("file", filepath.Base(path)),
+			logging.ErrorKind(err))
+		_ = os.Remove(path)
 	}
-	c.mu.Unlock()
+	if id == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dropLocked(id)
+}
+
+func (c *PromptCache) dropLocked(id string) {
+	e, ok := c.entries[id]
+	if !ok {
+		return
+	}
+	if e.onDisk {
+		_ = os.Remove(e.path)
+		c.total -= e.size
+	}
+	if e.state != nil {
+		c.ramBytes -= int64(len(e.state))
+		e.state = nil
+	}
+	delete(c.entries, id)
+	var childIDs []string
+	for cid, ch := range c.entries {
+		if ch.header.Parent == id {
+			childIDs = append(childIDs, cid)
+		}
+	}
+	for _, cid := range childIDs {
+		c.dropLocked(cid)
+	}
 }
 
 // writeCacheFile writes magic, a 4-byte header length, the header JSON, and
@@ -593,7 +949,7 @@ func decodeCacheHeader(r io.Reader) (cacheHeader, int, error) {
 		return cacheHeader{}, 0, fmt.Errorf("%w: %w", constants.ErrEnginePromptCacheInvalid, err)
 	}
 	if !bytes.Equal(pre[:len(cacheMagic)], []byte(cacheMagic)) {
-		return cacheHeader{}, 0, fmt.Errorf("%w: bad magic", constants.ErrEnginePromptCacheInvalid)
+		return cacheHeader{}, 0, fmt.Errorf("%w: bad magic or older cache format", constants.ErrEnginePromptCacheInvalid)
 	}
 	n := int(binary.LittleEndian.Uint32(pre[len(cacheMagic):]))
 	if n <= 0 || n > maxCacheHeaderBytes {

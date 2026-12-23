@@ -37,7 +37,41 @@ type serveOptions struct {
 	jump             bool
 	cacheDir         string
 	cacheMaxGB       int
+	cacheRAMGB       int
 	cacheMinTok      int
+	slots            int
+	swaFull          bool
+	flashAttn        string
+	cacheTypeK       string
+	cacheTypeV       string
+	appendOnly       bool
+	canonical        bool
+	hoist            bool
+	prefetch         bool
+}
+
+func parseFlashAttnFlag(v string) (int, error) {
+	switch v {
+	case "on", "true":
+		return 1, nil
+	case "off", "false":
+		return 0, nil
+	case "auto", "":
+		return -1, nil
+	default:
+		return 0, fmt.Errorf("--flash-attn must be on, off, or auto: %w", constants.ErrEnginePromptCacheConfig)
+	}
+}
+
+func validateKVTypeFlag(flagName, v string) (quantized bool, err error) {
+	switch v {
+	case "", "f32", "f16", "bf16":
+		return false, nil
+	case "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s %q is unsupported (want f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0, or q5_1): %w", flagName, v, constants.ErrEnginePromptCacheConfig)
+	}
 }
 
 type verifyLogResult struct {
@@ -75,16 +109,36 @@ func serveCmd() *cobra.Command {
 		Use:   "serve",
 		Short: "Serve a GGUF model over an OpenAI-compatible API with grammar-enforced tool policy",
 		Long: `Loads a GGUF model into this process through llama.cpp and serves
-/v1/chat/completions, /v1/models, and /health. Offered tools are narrowed to
-the engine policy and compiled into the sampler grammar so disallowed tools and
-argument shapes cannot be sampled. Tool calls are re-checked during decoding
-(deny patterns, early abort) and at emission (closed schema, argument bounds,
-and the CEL governance bundle with data-flow taint). Every decision is
-Ed25519-signed and fsynced to a hash-chained JSON Lines log before leaving the
-process.`,
+/v1/chat/completions, /v1/cache/prefetch, /v1/cache/stats, /v1/models, and
+/health. Offered tools are narrowed to the engine policy and compiled into the
+sampler grammar so disallowed tools and argument shapes cannot be sampled. Tool
+calls are re-checked during decoding (deny patterns, early abort) and at
+emission (closed schema, argument bounds, and the CEL governance bundle with
+data-flow taint). Every decision is Ed25519-signed and fsynced to a
+hash-chained JSON Lines log before leaving the process.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := eng.ValidateListenAddr(o.listen, o.allowNonLoopback); err != nil {
 				return fmt.Errorf("engine serve: %w", err)
+			}
+			if o.slots < 1 || o.slots > 64 {
+				return fmt.Errorf("engine serve: --kv-slots must be between 1 and 64: %w", constants.ErrEnginePromptCacheConfig)
+			}
+			fa, err := parseFlashAttnFlag(o.flashAttn)
+			if err != nil {
+				return fmt.Errorf("engine serve: %w", err)
+			}
+			if _, err := validateKVTypeFlag("--cache-type-k", o.cacheTypeK); err != nil {
+				return fmt.Errorf("engine serve: %w", err)
+			}
+			quantV, err := validateKVTypeFlag("--cache-type-v", o.cacheTypeV)
+			if err != nil {
+				return fmt.Errorf("engine serve: %w", err)
+			}
+			if quantV && fa == 0 {
+				return fmt.Errorf("engine serve: quantized --cache-type-v requires flash attention (--flash-attn auto|on): %w", constants.ErrEnginePromptCacheConfig)
+			}
+			if o.cacheRAMGB < 0 || o.cacheRAMGB > 1<<20 {
+				return fmt.Errorf("engine serve: --prompt-cache-ram-gb must be between 0 and %d: %w", 1<<20, constants.ErrEnginePromptCacheConfig)
 			}
 			if o.cacheDir != "" {
 				if o.cacheMaxGB <= 0 || o.cacheMaxGB > 1<<20 {
@@ -106,15 +160,25 @@ process.`,
 	f.StringVar(&o.bundle, "bundle", "default", "CEL governance bundle evaluated at emission: default, none, or a JSON bundle file")
 	f.StringVar(&o.decisionLog, "decision-log", "ztd-engine-decisions.jsonl", "hash-chained decision log (verified at startup)")
 	f.StringVar(&o.signingKey, "signing-key", "ztd-engine-ed25519.key", "Ed25519 decision signing seed file (base64, created atomically if missing)")
-	f.IntVar(&o.ctxSize, "ctx-size", 8192, "context window in tokens")
+	f.IntVar(&o.ctxSize, "ctx-size", 8192, "KV cache size in tokens, shared across all --kv-slots")
 	f.IntVar(&o.batch, "batch-size", 2048, "prompt batch size")
 	f.IntVar(&o.threads, "threads", 0, "CPU threads (0 = llama.cpp default)")
 	f.IntVar(&o.gpuLayers, "gpu-layers", -1, "layers to offload (-1 = all)")
 	f.BoolVar(&o.verbose, "verbose", false, "show llama.cpp logs")
 	f.BoolVar(&o.jump, "jump-forward", true, "append grammar-forced tool-call text without sampling it (per request: jump_forward)")
 	f.StringVar(&o.cacheDir, "prompt-cache-dir", "", "signed on-disk prompt (KV) cache directory, e.g. on NVMe (empty = off)")
-	f.IntVar(&o.cacheMaxGB, "prompt-cache-max-gb", 16, "prompt cache size limit in GiB (least recently used entries are evicted)")
-	f.IntVar(&o.cacheMinTok, "prompt-cache-min-tokens", 1024, "shortest prompt saved or restored")
+	f.IntVar(&o.cacheMaxGB, "prompt-cache-max-gb", 16, "prompt cache disk size limit in GiB (least recently used entries are evicted)")
+	f.IntVar(&o.cacheRAMGB, "prompt-cache-ram-gb", 4, "RAM tier of the prompt cache in GiB between KV slots and disk (0 = off; requires --prompt-cache-dir)")
+	f.IntVar(&o.cacheMinTok, "prompt-cache-min-tokens", 1024, "shortest non-root prompt saved or restored")
+	f.IntVar(&o.slots, "kv-slots", 4, "conversations kept resident in the unified KV cache (sharing a common system/tools prefix)")
+	f.BoolVar(&o.swaFull, "swa-full", true, "keep full KV for sliding-window layers (Gemma) in VRAM so any resident prefix can be continued")
+	f.StringVar(&o.flashAttn, "flash-attn", "auto", "flash attention: on, off, or auto (a quantized V cache requires it)")
+	f.StringVar(&o.cacheTypeK, "cache-type-k", "f16", "KV cache type for K: f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0, q5_1")
+	f.StringVar(&o.cacheTypeV, "cache-type-v", "f16", "KV cache type for V: f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0, q5_1")
+	f.BoolVar(&o.appendOnly, "append-only", true, "continue a conversation from its own transcript instead of re-rendering history (per request: append_only)")
+	f.BoolVar(&o.canonical, "canonical-prompt", true, "sort tools by name and canonicalize JSON tool results and arguments (per request: canonical_prompt)")
+	f.BoolVar(&o.hoist, "hoist-volatile", false, "move timestamps and IDs from the system prompt into the newest user message (per request: hoist_volatile)")
+	f.BoolVar(&o.prefetch, "prefetch", true, "load the conversation that usually comes next into a KV slot after each response")
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("policy")
 	return cmd

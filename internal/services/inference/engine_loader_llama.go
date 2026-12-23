@@ -30,5 +30,8 @@ func defaultEngineModelLoader(ctx context.Context, p engineLoadParams) (engineMo
 		NThreads:  p.NThreads,
 		GPULayers: p.GPULayers,
 		Verbose:   p.Verbose,
+		Slots:     p.Slots,
+		SWAFull:   p.SWAFull,
+		FlashAttn: p.FlashAttn,
 	})
 }

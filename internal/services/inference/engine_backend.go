@@ -33,8 +33,10 @@ import (
 const (
 	engineBackendComponent        = "engine_backend"
 	engineBackendPromptCacheScope = "ztd-engine-operator-v1"
-	enginePromptCacheMaxBytes     = 16 << 30 // 16 GiB cap matching ztd engine serve
+	enginePromptCacheMaxBytes     = 16 << 30 // 16 GiB disk cap matching ztd engine serve
+	enginePromptCacheRAMBytes     = 4 << 30  // 4 GiB RAM tier matching ztd engine serve
 	enginePromptCacheMinTokens    = 1024
+	engineDefaultKVSlots          = 4
 )
 
 // engineModel is the in-process model contract consumed by EngineBackend.
@@ -56,6 +58,9 @@ type engineLoadParams struct {
 	NThreads  int
 	GPULayers int
 	Verbose   bool
+	Slots     int
+	SWAFull   bool
+	FlashAttn int
 }
 
 type engineModelLoader func(ctx context.Context, p engineLoadParams) (engineModel, error)
@@ -121,11 +126,12 @@ func openEnginePromptCache(fileSvc fs.RuntimeFileService, logger *slog.Logger) (
 		}
 	}
 	cache, err := engine.OpenPromptCache(engine.PromptCacheConfig{
-		Dir:       cacheDir,
-		Signer:    signer,
-		MaxBytes:  enginePromptCacheMaxBytes,
-		MinTokens: enginePromptCacheMinTokens,
-		Logger:    logger,
+		Dir:         cacheDir,
+		Signer:      signer,
+		MaxBytes:    enginePromptCacheMaxBytes,
+		RAMMaxBytes: enginePromptCacheRAMBytes,
+		MinTokens:   enginePromptCacheMinTokens,
+		Logger:      logger,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("engine_backend: open prompt cache: %w", err)
@@ -241,8 +247,8 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 	maxTokens := outputTokenLimit(req.MaxTokens, loaded)
 	normReq.MaxTokens = maxTokens
 	genParams.MaxTokens = int(maxTokens)
-	if b.promptCache != nil {
-		genParams.Cache = b.promptCache.Scope(resident.digest, engineBackendPromptCacheScope)
+	if scope := b.promptCacheScope(resident); scope != nil {
+		genParams.Cache = scope
 	}
 
 	body, err := json.Marshal(normReq)
@@ -263,12 +269,16 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 	if err != nil {
 		return nil, err
 	}
-	if outcome.stats.ForcedTokens > 0 || outcome.stats.RestoredTokens > 0 {
+	if outcome.stats.ForcedTokens > 0 || outcome.stats.ReusedTokens > 0 || outcome.stats.RestoredTokens > 0 {
 		b.logger.Debug("ZTD Engine acceleration applied",
 			"provider", constants.InferenceProviderZTDEngine,
 			"forced_tokens", outcome.stats.ForcedTokens,
 			"jumps", outcome.stats.Jumps,
+			"cache_tier", outcome.stats.CacheTier,
+			"reused_tokens", outcome.stats.ReusedTokens,
+			"shared_tokens", outcome.stats.SharedTokens,
 			"restored_tokens", outcome.stats.RestoredTokens,
+			"slot", outcome.stats.Slot,
 			"cache_restore_ms", outcome.stats.CacheRestoreMS,
 			"cache_snapshot_ms", outcome.stats.CacheSnapshotMS)
 	}
@@ -635,6 +645,7 @@ func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, en
 		StopSequences:     req.StopSequences,
 		JSONSchema:        jsonSchema,
 		JumpForward:       true,
+		ConvID:            engine.ConversationID(toolsJSON, messagesJSON),
 	}
 	if len(toolsJSON) > 0 {
 		params.RewriteGrammar = func(g string) string {
@@ -751,6 +762,9 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 		Device:    b.tuning.Device,
 		NCtx:      b.tuning.CtxSize,
 		GPULayers: gpuLayers,
+		Slots:     engineDefaultKVSlots,
+		SWAFull:   true,
+		FlashAttn: -1,
 	})
 	if err != nil {
 		if errors.Is(err, constants.ErrInferenceEngineNotBuilt) {
@@ -859,12 +873,24 @@ func (b *EngineBackend) unloadResident(ctx context.Context, modelID string) erro
 	return nil
 }
 
-func (b *EngineBackend) flushResident(res *engineResident) {
+func (b *EngineBackend) promptCacheScope(res *engineResident) engine.PrefixCache {
 	if b.promptCache == nil || res == nil {
+		return nil
+	}
+	kvConfig := ""
+	if kvc, ok := res.model.(engine.KVConfigurer); ok {
+		kvConfig = kvc.KVConfig()
+	}
+	return b.promptCache.Scope(res.digest, kvConfig, engineBackendPromptCacheScope)
+}
+
+func (b *EngineBackend) flushResident(res *engineResident) {
+	scope := b.promptCacheScope(res)
+	if scope == nil {
 		return
 	}
 	if flusher, ok := res.model.(engine.Flusher); ok {
-		flusher.Flush(b.promptCache.Scope(res.digest, engineBackendPromptCacheScope))
+		flusher.Flush(scope)
 	}
 }
 

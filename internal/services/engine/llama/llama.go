@@ -35,7 +35,14 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/engine"
 )
 
-const modelHashBufferBytes = 4 << 20
+const (
+	modelHashBufferBytes = 4 << 20
+	// rootMinTokens is the shortest system/tools prefix stored as its own
+	// cache-tree root; snapshotMinNew is the fewest newly prefilled tokens
+	// worth persisting after prefill.
+	rootMinTokens  = 256
+	snapshotMinNew = 256
+)
 
 // Params configure model loading.
 type Params struct {
@@ -47,10 +54,30 @@ type Params struct {
 	NThreads  int
 	GPULayers int
 	Verbose   bool
+	// Slots is how many conversations stay resident in the unified KV cache.
+	// Slots share cells so a common system/tools prefix is held once.
+	Slots int
+	// SWAFull keeps full KV for sliding-window layers in live VRAM so any
+	// resident prefix can be continued without SWA window loss.
+	SWAFull bool
+	// FlashAttn: -1 auto, 0 off, 1 on. Quantized V caches require it.
+	FlashAttn int
+	// CacheTypeK and CacheTypeV are ggml type names ("" = f16).
+	CacheTypeK string
+	CacheTypeV string
 }
 
-// Model is a GGUF model loaded in-process. It serves one generation at a time;
-// Start waits for the previous Stream to close or for ctx cancellation.
+type slotState struct {
+	used    time.Time
+	rootEnd int              // end of the system/tools prefix of the conversation in this slot
+	segs    []engine.Segment // segment boundaries of that conversation
+	saved   bool             // its current tokens are stored in the prompt cache
+	conv    string           // conversation affinity ID
+}
+
+// Model is a GGUF model loaded in-process. It serves one generation at a time
+// while keeping multiple conversations resident in a unified KV cache; Start
+// waits for the previous Stream to close or for ctx cancellation.
 type Model struct {
 	sem       chan struct{}
 	mu        sync.Mutex
@@ -58,9 +85,11 @@ type Model struct {
 	name      string
 	digest    string
 	info      string
+	kvConfig  string
 	nCtx      int
 	swaWindow int
 	exactOnly bool
+	slots     []slotState
 	calls     chan func()
 	wg        sync.WaitGroup
 }
@@ -93,8 +122,10 @@ func (m *Model) do(f func()) {
 }
 
 var (
-	_ engine.Backend = (*Model)(nil)
-	_ engine.Flusher = (*Model)(nil)
+	_ engine.Backend      = (*Model)(nil)
+	_ engine.Flusher      = (*Model)(nil)
+	_ engine.Prefetcher   = (*Model)(nil)
+	_ engine.KVConfigurer = (*Model)(nil)
 )
 
 func takeErr(cerr *C.char) error {
@@ -126,9 +157,18 @@ func Load(p Params) (*Model, error) {
 	defer C.free(unsafe.Pointer(cpath))
 	cdev := C.CString(p.Device)
 	defer C.free(unsafe.Pointer(cdev))
+	ctk := C.CString(p.CacheTypeK)
+	defer C.free(unsafe.Pointer(ctk))
+	ctv := C.CString(p.CacheTypeV)
+	defer C.free(unsafe.Pointer(ctv))
+
 	quiet := C.int32_t(1)
 	if p.Verbose {
 		quiet = 0
+	}
+	slots := p.Slots
+	if slots <= 0 {
+		slots = 1
 	}
 	cp := C.ztde_model_params{
 		path:         cpath,
@@ -138,11 +178,17 @@ func Load(p Params) (*Model, error) {
 		n_threads:    C.int32_t(p.NThreads),
 		n_gpu_layers: C.int32_t(p.GPULayers),
 		quiet:        quiet,
+		n_slots:      C.int32_t(slots),
+		swa_full:     boolInt(p.SWAFull),
+		flash_attn:   C.int32_t(p.FlashAttn),
+		cache_type_k: ctk,
+		cache_type_v: ctv,
 	}
 	model := &Model{
 		sem:    make(chan struct{}, 1),
 		name:   p.Name,
 		digest: digest,
+		slots:  make([]slotState, slots),
 	}
 	model.startPinnedWorker()
 
@@ -157,10 +203,14 @@ func Load(p Params) (*Model, error) {
 		model.m = cm
 		model.info = takeStr(C.ztde_model_info(cm))
 		var meta struct {
-			NCtx int `json:"n_ctx"`
+			NCtx     int    `json:"n_ctx"`
+			KVConfig string `json:"kv_config"`
 		}
-		if json.Unmarshal([]byte(model.info), &meta) == nil && meta.NCtx > 0 {
-			model.nCtx = meta.NCtx
+		if json.Unmarshal([]byte(model.info), &meta) == nil {
+			if meta.NCtx > 0 {
+				model.nCtx = meta.NCtx
+			}
+			model.kvConfig = meta.KVConfig
 		}
 		var swa, exact C.int32_t
 		C.ztde_model_cache_caps(cm, &swa, &exact)
@@ -187,6 +237,9 @@ func (m *Model) ModelName() string { return m.name }
 // ModelDigest implements engine.Backend.
 func (m *Model) ModelDigest() string { return m.digest }
 
+// KVConfig implements engine.KVConfigurer.
+func (m *Model) KVConfig() string { return m.kvConfig }
+
 // Close waits for any in-flight generation to complete, frees the llama.cpp
 // model and context, and joins the pinned OS worker goroutine (INV-CODE-07).
 func (m *Model) Close() {
@@ -204,52 +257,34 @@ func (m *Model) Close() {
 	m.wg.Wait()
 }
 
-// Start implements engine.Backend. It waits for exclusive access to the model
-// while honoring ctx cancellation.
-func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, error) {
-	select {
-	case m.sem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, fmt.Errorf("llama: wait for model slot: %w", ctx.Err())
+func makeGenParams(p engine.GenParams) (C.ztde_gen_params, func(), error) {
+	var cs []unsafe.Pointer
+	freeAll := func() {
+		for _, ptr := range cs {
+			C.free(ptr)
+		}
 	}
-
-	m.mu.Lock()
-	closed := m.m == nil
-	m.mu.Unlock()
-	if closed {
-		<-m.sem
-		return nil, constants.ErrEngineModelClosed
+	cstr := func(s string) *C.char {
+		c := C.CString(s)
+		cs = append(cs, unsafe.Pointer(c))
+		return c
 	}
 
 	var stopJSON string
 	if len(p.StopSequences) > 0 {
 		encoded, err := json.Marshal(p.StopSequences)
 		if err != nil {
-			<-m.sem
-			return nil, fmt.Errorf("llama: marshal stop sequences: %w", err)
+			return C.ztde_gen_params{}, freeAll, fmt.Errorf("llama: marshal stop sequences: %w", err)
 		}
 		stopJSON = string(encoded)
 	}
 
-	cs := []*C.char{
-		C.CString(string(p.Messages)),
-		C.CString(string(p.Tools)),
-		C.CString(string(p.ToolChoice)),
-		C.CString(stopJSON),
-		C.CString(string(p.JSONSchema)),
-	}
-	defer func() {
-		for _, s := range cs {
-			C.free(unsafe.Pointer(s))
-		}
-	}()
-
 	gp := C.ztde_gen_params{
-		messages_json:       cs[0],
-		tools_json:          cs[1],
-		tool_choice_json:    cs[2],
-		stop_json:           cs[3],
-		json_schema:         cs[4],
+		messages_json:       cstr(string(p.Messages)),
+		tools_json:          cstr(string(p.Tools)),
+		tool_choice_json:    cstr(string(p.ToolChoice)),
+		stop_json:           cstr(stopJSON),
+		json_schema:         cstr(string(p.JSONSchema)),
 		parallel_tool_calls: boolInt(p.ParallelToolCalls),
 		max_tokens:          C.int32_t(p.MaxTokens),
 		temperature:         -1,
@@ -287,11 +322,10 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 			if vals != nil {
 				C.free(unsafe.Pointer(vals))
 			}
-			<-m.sem
-			return nil, fmt.Errorf("llama: allocate logit bias: %w", constants.ErrEngineBackendFailed)
+			freeAll()
+			return C.ztde_gen_params{}, func() {}, fmt.Errorf("llama: allocate logit bias: %w", constants.ErrEngineBackendFailed)
 		}
-		defer C.free(unsafe.Pointer(toks))
-		defer C.free(unsafe.Pointer(vals))
+		cs = append(cs, unsafe.Pointer(toks), unsafe.Pointer(vals))
 		ts := unsafe.Slice(toks, n)
 		vs := unsafe.Slice(vals, n)
 		i := 0
@@ -301,7 +335,31 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 		}
 		gp.logit_bias_tokens, gp.logit_bias_values, gp.n_logit_bias = toks, vals, C.int32_t(n)
 	}
+	if a := p.Append; a != nil && len(a.Tokens) > 0 {
+		toks := (*C.int32_t)(C.malloc(C.size_t(len(a.Tokens)) * C.size_t(unsafe.Sizeof(C.int32_t(0)))))
+		if toks == nil {
+			freeAll()
+			return C.ztde_gen_params{}, func() {}, fmt.Errorf("llama: allocate append tokens: %w", constants.ErrEngineBackendFailed)
+		}
+		cs = append(cs, unsafe.Pointer(toks))
+		copy(unsafe.Slice((*int32)(unsafe.Pointer(toks)), len(a.Tokens)), a.Tokens)
+		gp.append_tokens = toks
+		gp.n_append = C.int32_t(len(a.Tokens))
+		gp.append_messages_json = cstr(string(a.Messages))
+		gp.append_sentinel = cstr(a.Sentinel)
+		gp.append_anchor = cstr(a.Anchor)
+	}
+	return gp, freeAll, nil
+}
 
+// prepare renders and tokenizes p's prompt on the pinned thread. Caller must
+// hold m.sem and have verified m.m != nil.
+func (m *Model) prepare(ctx context.Context, p engine.GenParams, withSegments bool) (*C.ztde_gen, error) {
+	gp, freeAll, err := makeGenParams(p)
+	defer freeAll()
+	if err != nil {
+		return nil, err
+	}
 	var g *C.ztde_gen
 	var serr error
 	m.do(func() {
@@ -312,7 +370,6 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 		}
 	})
 	if serr != nil {
-		<-m.sem
 		return nil, serr
 	}
 	var override *C.char
@@ -328,51 +385,101 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 	}
 	if err := ctx.Err(); err != nil {
 		m.do(func() { C.ztde_gen_free(g) })
-		<-m.sem
 		return nil, fmt.Errorf("llama: start: %w", err)
 	}
-	st := &stream{m: m, g: g}
-	var tokens []int32
 	m.do(func() {
 		var cerr *C.char
-		if C.ztde_gen_begin(g, override, boolInt(p.JumpForward), &cerr) != 0 {
+		if C.ztde_gen_begin(g, override, boolInt(p.JumpForward), boolInt(withSegments), &cerr) != 0 {
 			serr = fmt.Errorf("llama: start: %w", takeErr(cerr))
-			return
-		}
-		if p.Cache != nil {
-			m.saveCurrent(p.Cache, g)
-			var ptr *C.int32_t
-			n := int(C.ztde_gen_prompt_tokens(g, &ptr))
-			if n > 0 && ptr != nil {
-				tokens = append([]int32(nil), unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
-			}
-			st.memPrefix = int(C.ztde_gen_memory_prefix(g))
 		}
 	})
 	if serr != nil {
 		m.do(func() { C.ztde_gen_free(g) })
-		<-m.sem
 		return nil, serr
 	}
+	return g, nil
+}
 
-	var restoreMatch, restoreTotal int
-	var restoreState []byte
-	var restoreOK bool
-	var restoreStart time.Time
-	if p.Cache != nil && len(tokens) >= p.Cache.MinTokens() {
-		if err := ctx.Err(); err != nil {
-			m.do(func() { C.ztde_gen_free(g) })
-			<-m.sem
-			return nil, fmt.Errorf("llama: start: %w", err)
-		}
-		restoreStart = time.Now()
-		constraint := engine.CacheConstraint{
-			SWAWindow: m.swaWindow,
-			ExactOnly: m.exactOnly,
-			MaxTokens: m.nCtx,
-			MinMatch:  st.memPrefix,
-		}
-		restoreMatch, restoreTotal, restoreState, restoreOK = p.Cache.Lookup(tokens, constraint)
+type promptInfo struct {
+	SystemEnd int    `json:"system_end"`
+	ToolsEnd  int    `json:"tools_end"`
+	Append    string `json:"append"`
+}
+
+func segmentsOf(pi promptInfo, n int) []engine.Segment {
+	var segs []engine.Segment
+	if pi.SystemEnd > 0 {
+		segs = append(segs, engine.Segment{Kind: "system", End: pi.SystemEnd})
+	}
+	if pi.ToolsEnd > pi.SystemEnd {
+		segs = append(segs, engine.Segment{Kind: "tools", End: pi.ToolsEnd})
+	}
+	if n > pi.ToolsEnd {
+		segs = append(segs, engine.Segment{Kind: "conversation", End: n})
+	}
+	return segs
+}
+
+func genPromptTokens(g *C.ztde_gen) []int32 {
+	var ptr *C.int32_t
+	n := int(C.ztde_gen_prompt_tokens(g, &ptr))
+	if n == 0 || ptr == nil {
+		return nil
+	}
+	return append([]int32(nil), unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
+}
+
+// PromptTokens implements engine.Prefetcher. It acquires the model slot with
+// context cancellation so it never races with Close or active generations.
+func (m *Model) PromptTokens(ctx context.Context, p engine.GenParams) ([]int32, error) {
+	select {
+	case m.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("llama: wait for model slot: %w", ctx.Err())
+	}
+	defer func() { <-m.sem }()
+
+	m.mu.Lock()
+	closed := m.m == nil
+	m.mu.Unlock()
+	if closed {
+		return nil, constants.ErrEngineModelClosed
+	}
+
+	p.RewriteGrammar = nil
+	g, err := m.prepare(ctx, p, false)
+	if err != nil {
+		return nil, err
+	}
+	var toks []int32
+	m.do(func() {
+		toks = genPromptTokens(g)
+		C.ztde_gen_free(g)
+	})
+	return toks, nil
+}
+
+// Start implements engine.Backend. It waits for exclusive access to the model
+// while honoring ctx cancellation.
+func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, error) {
+	select {
+	case m.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("llama: wait for model slot: %w", ctx.Err())
+	}
+
+	m.mu.Lock()
+	closed := m.m == nil
+	m.mu.Unlock()
+	if closed {
+		<-m.sem
+		return nil, constants.ErrEngineModelClosed
+	}
+
+	g, err := m.prepare(ctx, p, true)
+	if err != nil {
+		<-m.sem
+		return nil, err
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -381,22 +488,59 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 		return nil, fmt.Errorf("llama: start: %w", err)
 	}
 
+	st := &stream{m: m, g: g, cache: p.Cache}
+	var serr error
 	m.do(func() {
-		var cerr *C.char
-		if restoreOK && restoreMatch > st.memPrefix && len(restoreState) > 0 {
-			if C.ztde_gen_restore(g, unsafe.Pointer(&restoreState[0]), C.size_t(len(restoreState)),
-				C.int32_t(restoreTotal), C.int32_t(restoreMatch), &cerr) != 0 {
-				_ = takeErr(cerr) // a rejected state is a cache miss; prefill recomputes
-			} else {
-				st.restoreMS = float64(time.Since(restoreStart).Microseconds()) / 1000
+		tokens := genPromptTokens(g)
+		var pi promptInfo
+		_ = json.Unmarshal([]byte(takeStr(C.ztde_gen_prompt_info(g))), &pi)
+		segs := segmentsOf(pi, len(tokens))
+		rootEnd := pi.ToolsEnd
+
+		pl := m.place(p.Cache, tokens, rootEnd, p.ConvID)
+		st.place = pl
+		C.ztde_gen_set_seq(g, C.int32_t(pl.slot))
+
+		for {
+			var cerr *C.char
+			rc := C.ztde_gen_prefill(g, &cerr)
+			if rc == 0 {
+				break
 			}
-		}
-		if C.ztde_gen_prefill(g, &cerr) != 0 {
-			serr = fmt.Errorf("llama: prefill: %w", takeErr(cerr))
+			if rc == -2 && m.makeRoom(p.Cache, pl.slot) {
+				continue
+			}
+			if rc == -2 {
+				serr = fmt.Errorf("llama: prefill: %w: KV cache full", constants.ErrEngineBackendFailed)
+			} else {
+				serr = fmt.Errorf("llama: prefill: %w", takeErr(cerr))
+			}
 			return
 		}
-		if p.Cache != nil && len(tokens) >= p.Cache.MinTokens() && st.shouldSnapshot(len(tokens)) {
-			st.snapshot(p.Cache, tokens)
+
+		sl := &m.slots[pl.slot]
+		sl.rootEnd = rootEnd
+		sl.segs = segs
+		sl.used = time.Now()
+		sl.saved = false
+		sl.conv = p.ConvID
+
+		if p.Cache != nil {
+			t0 := time.Now()
+			if !m.exactOnly && rootEnd >= rootMinTokens && rootEnd < len(tokens) {
+				if _, ok := p.Cache.Find(tokens[:rootEnd]); !ok {
+					m.storeRoot(p.Cache, pl.slot)
+				}
+			}
+			var cached struct {
+				CachedTokens int `json:"cached_tokens"`
+			}
+			_ = json.Unmarshal([]byte(takeStr(C.ztde_gen_stats(g))), &cached)
+			if len(tokens) >= p.Cache.MinTokens() && len(tokens)-cached.CachedTokens >= snapshotMinNew {
+				m.save(p.Cache, pl.slot)
+				sl.saved = false // completion tokens are not in the snapshot yet
+			}
+			st.snapshotMS = float64(time.Since(t0).Microseconds()) / 1000
 		}
 	})
 	if serr != nil {
@@ -407,8 +551,316 @@ func (m *Model) Start(ctx context.Context, p engine.GenParams) (engine.Stream, e
 	return st, nil
 }
 
-// Flush implements engine.Flusher: it waits for any running generation to
-// finish and saves the conversation currently held in the KV cache.
+type placement struct {
+	slot      int
+	tier      string // "vram", "ram", "disk", or ""
+	shared    int    // tokens shared from another resident slot without copying
+	restored  int    // tokens loaded from RAM or disk prompt cache
+	restoreMS float64
+}
+
+func (m *Model) seqTokens(s int) []int32 {
+	var ptr *C.int32_t
+	n := int(C.ztde_seq_tokens(m.m, C.int32_t(s), &ptr))
+	if n == 0 || ptr == nil {
+		return nil
+	}
+	return append([]int32(nil), unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
+}
+
+func commonPrefix(a, b []int32) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
+}
+
+func sameConversation(have []int32, l, rootEnd int, slotConv, conv string) bool {
+	if slotConv != "" && conv != "" {
+		return slotConv == conv && l > 0
+	}
+	switch {
+	case l == 0:
+		return false
+	case l >= len(have)-16:
+		return true
+	case rootEnd > 0:
+		return l > rootEnd
+	default:
+		return 2*l >= len(have)
+	}
+}
+
+func (m *Model) victim(exclude int) int {
+	v := -1
+	for i := range m.slots {
+		if i == exclude {
+			continue
+		}
+		if len(m.seqTokens(i)) == 0 {
+			return i
+		}
+		if v < 0 || m.slots[i].used.Before(m.slots[v].used) {
+			v = i
+		}
+	}
+	if v < 0 {
+		return exclude
+	}
+	return v
+}
+
+func (m *Model) cacheConstraint(minMatch int) engine.CacheConstraint {
+	return engine.CacheConstraint{
+		SWAWindow: m.swaWindow,
+		ExactOnly: m.exactOnly,
+		MaxTokens: m.nCtx,
+		MinMatch:  minMatch,
+	}
+}
+
+// place chooses the slot for tokens and populates it with the longest valid
+// reusable prefix: the slot itself, another slot's shared prefix cells, or a
+// verified entry from RAM or disk. Runs on the pinned OS thread.
+func (m *Model) place(cache engine.PrefixCache, tokens []int32, rootEnd int, conv string) placement {
+	best, bestL := -1, 0
+	var bestToks []int32
+	for i := range m.slots {
+		t := m.seqTokens(i)
+		if l := commonPrefix(t, tokens); l > bestL {
+			best, bestL, bestToks = i, l, t
+		}
+	}
+	// Prefer the slot already holding this conversation when it shares a
+	// comparable prefix, before evaluating cache lookups or choosing the target
+	// slot.
+	if conv != "" {
+		for i := range m.slots {
+			if m.slots[i].conv == conv {
+				if t := m.seqTokens(i); commonPrefix(t, tokens) > 0 && commonPrefix(t, tokens)+64 >= bestL {
+					best, bestL, bestToks = i, commonPrefix(t, tokens), t
+				}
+				break
+			}
+		}
+	}
+
+	var (
+		e    *engine.CacheEntry
+		cm   int
+		tier string
+	)
+	t0 := time.Now()
+	if cache != nil && len(tokens) > 0 {
+		minMatch := 0
+		if bestL > 0 {
+			minMatch = bestL + 64
+		}
+		var ok bool
+		if cm, e, tier, ok = cache.Lookup(tokens, m.cacheConstraint(minMatch)); !ok {
+			e = nil
+		}
+	}
+
+	pl := placement{slot: best}
+	same := best >= 0 && sameConversation(bestToks, bestL, rootEnd, m.slots[best].conv, conv)
+	if !same {
+		pl.slot = m.victim(best)
+		if pl.slot < 0 {
+			pl.slot = 0
+		}
+	}
+	switch {
+	case pl.slot != best:
+		m.evict(cache, pl.slot)
+	case cache == nil || m.slots[best].saved:
+	case !same:
+		m.save(cache, best) // another conversation is about to be overwritten
+	case len(bestToks)-bestL >= cache.MinTokens()/4:
+		m.save(cache, best) // the trimmed tail belongs to another branch
+	}
+
+	if e != nil {
+		if err := m.restoreEntry(cache, pl.slot, e, 0); err == nil && int(C.ztde_seq_trim(m.m, C.int32_t(pl.slot), C.int32_t(cm))) == cm {
+			pl.tier = tier
+			pl.restored = cm
+			pl.restoreMS = float64(time.Since(t0).Microseconds()) / 1000
+			m.slots[pl.slot].saved = true
+			return pl
+		}
+		C.ztde_seq_clear(m.m, C.int32_t(pl.slot))
+	}
+
+	if best >= 0 && best != pl.slot && bestL >= rootMinTokens/2 {
+		if C.ztde_seq_copy(m.m, C.int32_t(best), C.int32_t(pl.slot), C.int32_t(bestL)) == 0 {
+			pl.tier = "vram"
+			pl.shared = bestL
+		}
+	} else if best == pl.slot && bestL > 0 {
+		pl.tier = "vram"
+	}
+	return pl
+}
+
+// restoreEntry loads e into slot s, ensuring the slot first holds e's parent
+// prefix from another slot, from itself, or from the prompt cache.
+func (m *Model) restoreEntry(cache engine.PrefixCache, s int, e *engine.CacheEntry, depth int) error {
+	if e == nil || len(e.State) == 0 || len(e.Tokens) == 0 {
+		return fmt.Errorf("llama: restore: %w: empty entry", constants.ErrEnginePromptCacheInvalid)
+	}
+	if e.Start > 0 {
+		if depth > 8 {
+			return fmt.Errorf("llama: restore: %w: cache tree too deep", constants.ErrEnginePromptCacheInvalid)
+		}
+		have := m.seqTokens(s)
+		if commonPrefix(have, e.Tokens) < e.Start {
+			src := -1
+			for i := range m.slots {
+				if i != s && commonPrefix(m.seqTokens(i), e.Tokens) >= e.Start {
+					src = i
+					break
+				}
+			}
+			if src < 0 || C.ztde_seq_copy(m.m, C.int32_t(src), C.int32_t(s), C.int32_t(e.Start)) != 0 {
+				p, ok := cache.Get(e.Parent)
+				if !ok || len(p.Tokens) != e.Start || commonPrefix(p.Tokens, e.Tokens) != e.Start {
+					return fmt.Errorf("llama: restore: %w: parent entry missing", constants.ErrEnginePromptCacheInvalid)
+				}
+				if err := m.restoreEntry(cache, s, p, depth+1); err != nil {
+					return err
+				}
+			}
+		}
+		if int(C.ztde_seq_trim(m.m, C.int32_t(s), C.int32_t(e.Start))) != e.Start {
+			return fmt.Errorf("llama: restore: %w: parent prefix lost", constants.ErrEnginePromptCacheInvalid)
+		}
+	}
+	var cerr *C.char
+	if C.ztde_seq_restore(m.m, C.int32_t(s), unsafe.Pointer(&e.State[0]), C.size_t(len(e.State)), C.int32_t(e.Start),
+		(*C.int32_t)(unsafe.Pointer(&e.Tokens[0])), C.int32_t(len(e.Tokens)), &cerr) != 0 {
+		return takeErr(cerr)
+	}
+	return nil
+}
+
+func (m *Model) snapshot(s, start, end int) []byte {
+	size := C.ztde_seq_snapshot(m.m, C.int32_t(s), C.int32_t(start), C.int32_t(end), nil, 0)
+	if size == 0 {
+		return nil
+	}
+	buf := make([]byte, int(size))
+	if C.ztde_seq_snapshot(m.m, C.int32_t(s), C.int32_t(start), C.int32_t(end), unsafe.Pointer(&buf[0]), size) != size {
+		return nil
+	}
+	return buf
+}
+
+func (m *Model) storeRoot(cache engine.PrefixCache, s int) string {
+	if m.exactOnly {
+		return ""
+	}
+	sl := m.slots[s]
+	toks := m.seqTokens(s)
+	if sl.rootEnd < rootMinTokens || sl.rootEnd > len(toks) {
+		return ""
+	}
+	minPos := int(C.ztde_seq_state_min_pos(m.m, C.int32_t(s), 0, C.int32_t(sl.rootEnd)))
+	if minPos < 0 || minPos >= sl.rootEnd {
+		return ""
+	}
+	state := m.snapshot(s, 0, sl.rootEnd)
+	if state == nil {
+		return ""
+	}
+	var segs []engine.Segment
+	for _, sg := range sl.segs {
+		if sg.End <= sl.rootEnd {
+			segs = append(segs, sg)
+		}
+	}
+	return cache.Store(&engine.CacheEntry{
+		Tokens:   toks[:sl.rootEnd],
+		MinPos:   minPos,
+		State:    state,
+		Segments: segs,
+	})
+}
+
+func (m *Model) save(cache engine.PrefixCache, s int) {
+	sl := &m.slots[s]
+	toks := m.seqTokens(s)
+	if cache == nil || len(toks) < cache.MinTokens() {
+		sl.saved = true
+		return
+	}
+	if _, ok := cache.Find(toks); ok {
+		sl.saved = true
+		return
+	}
+	parent := ""
+	if !m.exactOnly && sl.rootEnd >= rootMinTokens && sl.rootEnd < len(toks) {
+		if id, ok := cache.Find(toks[:sl.rootEnd]); ok {
+			parent = id
+		} else {
+			parent = m.storeRoot(cache, s)
+		}
+	}
+	if parent != "" {
+		minPos := int(C.ztde_seq_state_min_pos(m.m, C.int32_t(s), C.int32_t(sl.rootEnd), 0))
+		if minPos >= 0 && minPos < len(toks) {
+			if state := m.snapshot(s, sl.rootEnd, 0); state != nil &&
+				cache.Store(&engine.CacheEntry{
+					Tokens:   toks,
+					MinPos:   minPos,
+					Start:    sl.rootEnd,
+					Parent:   parent,
+					State:    state,
+					Segments: sl.segs,
+				}) != "" {
+				sl.saved = true
+				return
+			}
+		}
+	}
+	minPos := int(C.ztde_seq_state_min_pos(m.m, C.int32_t(s), 0, 0))
+	if minPos >= 0 && minPos < len(toks) {
+		if state := m.snapshot(s, 0, 0); state != nil {
+			cache.Store(&engine.CacheEntry{
+				Tokens:   toks,
+				MinPos:   minPos,
+				State:    state,
+				Segments: sl.segs,
+			})
+		}
+	}
+	sl.saved = true
+}
+
+func (m *Model) evict(cache engine.PrefixCache, s int) {
+	if !m.slots[s].saved && len(m.seqTokens(s)) > 0 {
+		m.save(cache, s)
+	}
+	C.ztde_seq_clear(m.m, C.int32_t(s))
+	m.slots[s] = slotState{}
+}
+
+func (m *Model) makeRoom(cache engine.PrefixCache, cur int) bool {
+	v := -1
+	for i := range m.slots {
+		if i != cur && len(m.seqTokens(i)) > 0 && (v < 0 || m.slots[i].used.Before(m.slots[v].used)) {
+			v = i
+		}
+	}
+	if v < 0 {
+		return false
+	}
+	m.evict(cache, v)
+	return true
+}
+
+// Flush implements engine.Flusher: waits for any running generation to finish
+// and saves every unsaved conversation held in the KV cache.
 func (m *Model) Flush(cache engine.PrefixCache) {
 	if cache == nil {
 		return
@@ -422,80 +874,98 @@ func (m *Model) Flush(cache engine.PrefixCache) {
 	if !active {
 		return
 	}
-	m.do(func() { m.saveCurrent(cache, nil) })
+	m.do(func() {
+		for i := range m.slots {
+			if !m.slots[i].saved && len(m.seqTokens(i)) > 0 {
+				m.save(cache, i)
+			}
+		}
+	})
 }
 
-// saveCurrent saves the conversation in the KV cache (prompt plus generated
-// tokens) when the next request will replace most of it and it is not saved
-// yet. Runs on the pinned OS thread.
-func (m *Model) saveCurrent(cache engine.PrefixCache, g *C.ztde_gen) {
-	var ptr *C.int32_t
-	n := int(C.ztde_model_cached_tokens(m.m, &ptr))
-	if n < cache.MinTokens() || ptr == nil {
-		return
+// Prefetch implements engine.Prefetcher. When the model is idle it loads the
+// best saved state for tokens into a KV slot (never the most recently used
+// slot when multiple slots exist); while a generation runs it warms RAM only.
+func (m *Model) Prefetch(cache engine.PrefixCache, tokens []int32) string {
+	if len(tokens) == 0 {
+		return ""
 	}
-	if g != nil && int(C.ztde_gen_memory_prefix(g)) >= n-cache.MinTokens()/4 {
-		return // the new request keeps most of it in memory
+	select {
+	case m.sem <- struct{}{}:
+	default:
+		if cache != nil {
+			cache.Warm(tokens)
+			return "ram"
+		}
+		return ""
 	}
-	minPos := int(C.ztde_model_state_min_pos(m.m))
-	if minPos < 0 || minPos >= n {
-		return
+	defer func() { <-m.sem }()
+
+	m.mu.Lock()
+	active := m.m != nil
+	m.mu.Unlock()
+	if !active {
+		return ""
 	}
-	cached := append([]int32(nil), unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
-	if cache.Has(cached) {
-		return
-	}
-	size := C.ztde_model_snapshot(m.m, nil, 0)
-	if size == 0 {
-		return
-	}
-	buf := make([]byte, int(size))
-	if C.ztde_model_snapshot(m.m, unsafe.Pointer(&buf[0]), size) == size {
-		cache.Store(cached, minPos, buf)
-	}
+
+	tier := ""
+	m.do(func() {
+		bestL, mru := 0, -1
+		for i := range m.slots {
+			if l := commonPrefix(m.seqTokens(i), tokens); l > bestL {
+				bestL = l
+			}
+			if mru < 0 || m.slots[i].used.After(m.slots[mru].used) {
+				mru = i
+			}
+		}
+		if bestL >= len(tokens)-16 {
+			tier = "vram"
+			return
+		}
+		if cache == nil {
+			return
+		}
+		minMatch := 0
+		if bestL > 0 {
+			minMatch = bestL + 64
+		}
+		cm, e, _, ok := cache.Lookup(tokens, m.cacheConstraint(minMatch))
+		if !ok {
+			return
+		}
+		s := m.victim(mru)
+		if s < 0 || (s == mru && len(m.slots) > 1) {
+			return
+		}
+		m.evict(cache, s)
+		if err := m.restoreEntry(cache, s, e, 0); err != nil || int(C.ztde_seq_trim(m.m, C.int32_t(s), C.int32_t(cm))) != cm {
+			C.ztde_seq_clear(m.m, C.int32_t(s))
+			return
+		}
+		sl := &m.slots[s]
+		sl.used = time.Now()
+		sl.saved = true
+		sl.segs = e.Segments
+		sl.rootEnd = 0
+		for _, sg := range e.Segments {
+			if sg.Kind == "tools" || (sg.Kind == "system" && sl.rootEnd == 0) {
+				sl.rootEnd = sg.End
+			}
+		}
+		tier = "vram"
+	})
+	return tier
 }
 
 type stream struct {
 	mu         sync.Mutex
 	m          *Model
 	g          *C.ztde_gen
+	cache      engine.PrefixCache
+	place      placement
 	closed     bool
-	memPrefix  int
-	restoreMS  float64
 	snapshotMS float64
-}
-
-// shouldSnapshot reports whether this prompt added enough newly prefilled
-// tokens beyond memory or disk restore to be worth writing to disk.
-// Runs on the pinned OS thread.
-func (s *stream) shouldSnapshot(n int) bool {
-	var st engine.Stats
-	_ = json.Unmarshal([]byte(takeStr(C.ztde_gen_stats(s.g))), &st)
-	covered := s.memPrefix
-	if st.RestoredTokens > covered {
-		covered = st.RestoredTokens
-	}
-	return n-covered >= 256
-}
-
-// snapshot copies the sequence state after prefill and hands it to the cache
-// for asynchronous signing and persistence. Runs on the pinned OS thread.
-func (s *stream) snapshot(cache engine.PrefixCache, tokens []int32) {
-	minPos := int(C.ztde_model_state_min_pos(s.m.m))
-	if minPos < 0 || minPos >= len(tokens) {
-		return
-	}
-	t0 := time.Now()
-	size := C.ztde_gen_snapshot(s.g, nil, 0)
-	if size == 0 {
-		return
-	}
-	buf := make([]byte, int(size))
-	if C.ztde_gen_snapshot(s.g, unsafe.Pointer(&buf[0]), size) != size {
-		return
-	}
-	cache.Store(tokens, minPos, buf)
-	s.snapshotMS = float64(time.Since(t0).Microseconds()) / 1000
 }
 
 func (s *stream) Step(ctx context.Context) (string, bool, error) {
@@ -510,8 +980,23 @@ func (s *stream) Step(ctx context.Context) (string, bool, error) {
 
 	var piece, cerr *C.char
 	var rc C.int32_t
-	s.m.do(func() { rc = C.ztde_gen_step(s.g, &piece, &cerr) })
-	text := takeStr(piece)
+	text := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return text, true, err
+		}
+		s.m.do(func() { rc = C.ztde_gen_step(s.g, &piece, &cerr) })
+		text += takeStr(piece)
+		piece = nil
+		if rc != -2 {
+			break
+		}
+		var ok bool
+		s.m.do(func() { ok = s.m.makeRoom(s.cache, s.place.slot) })
+		if !ok {
+			return text, true, fmt.Errorf("llama: step: %w: KV cache full", constants.ErrEngineBackendFailed)
+		}
+	}
 	switch rc {
 	case 0:
 		return text, false, nil
@@ -559,8 +1044,16 @@ func (s *stream) Stats() engine.Stats {
 	s.m.do(func() { raw = takeStr(C.ztde_gen_stats(s.g)) })
 	var st engine.Stats
 	_ = json.Unmarshal([]byte(raw), &st)
-	st.CacheRestoreMS = s.restoreMS
+	st.CacheRestoreMS = s.place.restoreMS
 	st.CacheSnapshotMS = s.snapshotMS
+	st.RestoredTokens = s.place.restored
+	st.SharedTokens = s.place.shared
+	st.Slot = s.place.slot
+	st.ReusedTokens = st.CachedTokens
+	st.CacheTier = s.place.tier
+	if st.ReusedTokens == 0 {
+		st.CacheTier = ""
+	}
 	return st
 }
 
@@ -575,6 +1068,34 @@ func (s *stream) Grammar() string {
 	return g
 }
 
+func (s *stream) Transcript() []int32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.g == nil {
+		return nil
+	}
+	var out []int32
+	s.m.do(func() {
+		out = genPromptTokens(s.g)
+		var ptr *C.int32_t
+		if n := int(C.ztde_gen_generated(s.g, &ptr)); n > 0 && ptr != nil {
+			out = append(out, unsafe.Slice((*int32)(unsafe.Pointer(ptr)), n)...)
+		}
+	})
+	return out
+}
+
+func (s *stream) Text() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.g == nil {
+		return ""
+	}
+	var t string
+	s.m.do(func() { t = takeStr(C.ztde_gen_text(s.g)) })
+	return t
+}
+
 func (s *stream) Close() {
 	s.mu.Lock()
 	if s.closed {
@@ -584,10 +1105,16 @@ func (s *stream) Close() {
 	s.closed = true
 	g := s.g
 	s.g = nil
+	slot := s.place.slot
 	s.mu.Unlock()
 
 	if g != nil {
-		s.m.do(func() { C.ztde_gen_free(g) })
+		s.m.do(func() {
+			C.ztde_gen_free(g)
+			sl := &s.m.slots[slot]
+			sl.used = time.Now()
+			sl.saved = false
+		})
 	}
 	<-s.m.sem
 }
