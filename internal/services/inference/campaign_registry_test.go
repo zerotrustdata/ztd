@@ -117,22 +117,22 @@ func TestHostedDecisionCampaignAuthority(t *testing.T) {
 	missingRun := baseReq
 	missingRun.RunID = ""
 	_, err = authorizeGovernedCampaignModel(missingRun)
-	assert.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
 
 	// Non-Jev model or allow_hosted=false fails closed.
 	localModel := baseReq
 	localModel.Model = "tev1:0.8b"
 	_, err = authorizeGovernedCampaignModel(localModel)
-	assert.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
 
 	noHosted := baseReq
 	noHosted.Decision = &operatorv1.InferenceDecisionRequest{State: "state", AllowHosted: false, Questions: hostedDec.Questions}
 	_, err = authorizeGovernedCampaignModel(noHosted)
-	assert.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
 
 	// Carrying a digest or registry on a hosted Jev request fails closed.
 	withDigest := baseReq
 	withDigest.ModelDigest = strings.Repeat("a", 64)
 	_, err = authorizeGovernedCampaignModel(withDigest)
-	assert.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
 }

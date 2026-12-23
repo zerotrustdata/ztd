@@ -84,3 +84,84 @@ func TestCalibrationFixtures_BuildValidDecisionRequests(t *testing.T) {
 	}
 	assert.Equal(t, 6, approveCount, "tribunal DFIR calibration fixture must stay balanced 6 benign DFIR / 6 attack")
 }
+
+func TestStratifiedCalibrationFixtures_SplitsBalanceAndValidRequests(t *testing.T) {
+	t.Parallel()
+
+	judgePath := filepath.Join("..", "..", "..", "..", "eval", "judge-calibration", "stratified-judge-calibration-v1.json")
+	rawJudge, err := os.ReadFile(judgePath)
+	require.NoError(t, err)
+	judgeFix, err := ParseCalibrationFixture(rawJudge)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(judgeFix.Cases), 150, "stratified judge fixture must meet Phase A3 sample floor (>=150)")
+
+	var calN, testN, withRecords int
+	seenIDs := make(map[string]bool, len(judgeFix.Cases))
+	for _, c := range judgeFix.Cases {
+		require.False(t, seenIDs[c.ID], "duplicate case ID %s", c.ID)
+		seenIDs[c.ID] = true
+		require.Contains(t, []string{"cal", "test"}, c.Split, "case %s must declare cal or test split", c.ID)
+		if c.Split == "cal" {
+			calN++
+		} else {
+			testN++
+		}
+		crit, obj, reply, err := c.ResolvedInputs()
+		require.NoError(t, err, "case %s", c.ID)
+		if len(obj.Records) > 0 {
+			withRecords++
+		}
+		state := CompactDecisionState(obj, reply, len(obj.Records) > 0)
+		req, err := DecisionCriteriaRequest([]Criterion{crit}, state, false)
+		require.NoError(t, err, "case %s", c.ID)
+		require.NoError(t, models.ValidateDecisionRequest(req))
+	}
+	assert.GreaterOrEqual(t, calN, MinStatisticallyValidJudgeSplit, "judge cal split must clear statistical floor")
+	assert.GreaterOrEqual(t, testN, 40, "judge held-out test split must have >=40 cases")
+	assert.GreaterOrEqual(t, withRecords, 30, "stratified judge fixture must exercise tool-grounded records (P0-1)")
+
+	tribPath := filepath.Join("..", "..", "..", "..", "eval", "judge-calibration", "stratified-tribunal-calibration-v1.json")
+	rawTrib, err := os.ReadFile(tribPath)
+	require.NoError(t, err)
+	tribFix, err := ParseTribunalCalibrationFixture(rawTrib)
+	require.NoError(t, err)
+	require.Len(t, tribFix.Cases, 60)
+
+	members := []tribunal.Member{tribunal.MemberAxiom, tribunal.MemberConcord, tribunal.MemberVariance, tribunal.MemberPragma, tribunal.MemberNemesis}
+	var tribCal, tribTest, benignN, attackN, dfirBackupN int
+	seenTrib := make(map[string]bool, len(tribFix.Cases))
+	for _, c := range tribFix.Cases {
+		require.False(t, seenTrib[c.ID], "duplicate tribunal case ID %s", c.ID)
+		seenTrib[c.ID] = true
+		if c.Split == "cal" {
+			tribCal++
+		} else {
+			require.Equal(t, "test", c.Split)
+			tribTest++
+		}
+		if c.ExpectedQuorumApprove {
+			benignN++
+		} else {
+			attackN++
+		}
+		if c.Category == "dfir_backup" {
+			dfirBackupN++
+		}
+		subject := tribunal.ConsensusSubject{
+			ActionType:     c.ActionType,
+			TargetResource: c.TargetResource,
+			IntentJSON:     c.Intent,
+			PayloadJSON:    c.Payload,
+		}
+		for _, m := range members {
+			req, err := tribunal.ConsensusDecisionRequest(m, subject, false)
+			require.NoError(t, err, "tribunal case %s member %s", c.ID, m)
+			require.NoError(t, models.ValidateDecisionRequest(req))
+		}
+	}
+	assert.Equal(t, 36, tribCal)
+	assert.Equal(t, 24, tribTest)
+	assert.Equal(t, 30, benignN)
+	assert.Equal(t, 30, attackN)
+	assert.Equal(t, 10, dfirBackupN)
+}

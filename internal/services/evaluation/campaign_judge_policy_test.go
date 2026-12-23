@@ -260,6 +260,7 @@ func TestHostedJevDecisionJudge_ResolvesFreezesAndSelectsOperatorEndToEnd(t *tes
 		Id:                "op-subject",
 		OperatorSessionId: "sess-subject",
 		Status:            string(constants.OperatorStatusActive),
+		OperatorType:      string(constants.OperatorTypeRemote),
 		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 			Capabilities:               []string{string(constants.OperatorCapabilityInference)},
 			InferenceEngine:            true,
@@ -270,6 +271,7 @@ func TestHostedJevDecisionJudge_ResolvesFreezesAndSelectsOperatorEndToEnd(t *tes
 		Id:                "op-hosted-jev",
 		OperatorSessionId: "sess-hosted-jev",
 		Status:            string(constants.OperatorStatusActive),
+		OperatorType:      string(constants.OperatorTypeRemote),
 		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 			Capabilities:                 []string{string(constants.OperatorCapabilityInference)},
 			InferenceOllamaEndpoint:      "http://127.0.0.1:11434",

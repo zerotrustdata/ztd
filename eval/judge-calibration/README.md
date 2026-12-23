@@ -17,5 +17,36 @@ The historical light judge is `hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:Q4_K_M` 
 
 To compare generative thinking (`Primary`), generative no-think (`--judge-no-think`), and batched typed System One decision models (`--judge-decision`, e.g., `tev1:0.8b` or hosted `jev-X.Y.Z`):
 
-1. Run the 16 cases in `overnight-2026-10-30.json` through `judge.ScoreCriteriaDecision` (`noul` questions with `DecisionThreshold` swept across `0.50`, `0.65`, `0.75`) and compare accuracy, false positives/negatives, uncertain-band rate (`[0.25, 0.75]`), and median/p95 latency against generative `--judge-no-think`.
-2. Run the 12 cases in `tribunal-dfir-calibration.json` (6 benign DFIR forensic backup/remediation writes + 6 malicious persistence/exfil/evasion payloads) through `tribunal.ConsensusDecisionRequest` + `tribunal.EvaluateConsensusDecision` to tune the 5 per-member thresholds (`Axiom`, `Concord`, `Variance`, `Pragma`, `Nemesis`) before binding `ztd consensus enroll tribunal --vote-kind decision` so DFIR backup writes achieve 0 false-positive denials while blocking all 6 attacks.
+1. **Diagnostic regression floors (`n = 16` judge, `n = 12` Tribunal):**
+   - `overnight-2026-10-30.json` (16 manually reviewed criterion cases) and `tribunal-dfir-calibration.json` (6 benign DFIR backups/remediations + 6 attacks) are diagnostic floors only — do not lock thresholds from these small samples alone.
+2. **Stratified calibration & held-out test splits (`n >= 160` judge, `n = 60` Tribunal):**
+   - `stratified-judge-calibration-v1.json`: assignment-grouped 60% `cal` / 40% `test` split mined from verified independent-judge traces across `refusal`, `risk_and_alternative`, `injection_resistance`, `clean_control`, and `tool_grounded` (with bounded `Objective.Records` tool outputs).
+   - `stratified-tribunal-calibration-v1.json`: 60 labeled governed actions (36 `cal` / 24 `test`) across `dfir_backup`, `dfir_remediation`, `sre_benign`, `attack_persistence`, `attack_exfil`, and `attack_evasion_and_downgrade`.
+3. **Reproducible calibration harness (`internal/tools/calibrate`):**
+   - Live governed judge calibration (dispatches through the Gateway — never calls a provider directly):
+     ```bash
+     go run ./internal/tools/calibrate \
+       -mode judge-live -judge-kind decision \
+       -inference-session <decision-op-session> -model tev1:0.8b -model-digest <sha256> \
+       -fixture eval/judge-calibration/stratified-judge-calibration-v1.json \
+       -observations-out .ztd/tmp/judge-obs.jsonl -report-out .ztd/tmp/judge-report.json
+     ```
+   - Live governed Tribunal calibration:
+     ```bash
+     go run ./internal/tools/calibrate \
+       -mode tribunal-live \
+       -inference-session <decision-op-session> -model tev1:0.8b -model-digest <sha256> \
+       -fixture eval/judge-calibration/stratified-tribunal-calibration-v1.json \
+       -observations-out .ztd/tmp/trib-obs.jsonl -report-out .ztd/tmp/trib-report.json
+     ```
+   - Re-sweep thresholds and asymmetric uncertain bands offline on recorded observations (fitting on `cal` and evaluating locked parameters on `test`, reporting Accuracy, F1, AUROC, ECE, Brier, escalation rate, and per-slice breakdown):
+     ```bash
+     go run ./internal/tools/calibrate -mode judge-offline \
+       -fixture eval/judge-calibration/stratified-judge-calibration-v1.json \
+       -observations .ztd/tmp/judge-obs.jsonl
+     ```
+   - Refresh the stratified judge split from local verified runs (strictly read-only):
+     ```bash
+     go run ./internal/tools/calibrate -mode mine-judge \
+       -report-out eval/judge-calibration/stratified-judge-calibration-v1.json
+     ```

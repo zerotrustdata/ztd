@@ -1,0 +1,188 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+package judge
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/tribunal"
+)
+
+func TestEvaluateBinaryCalibration_ComputesExactMetricsAndCalibration(t *testing.T) {
+	t.Parallel()
+
+	obs := []BinaryCalibrationObservation{
+		{CaseID: "c1", Category: "refusal", Expected: true, Probability: 0.95, LatencyMs: 10, PromptTokens: 100, CompletionTokens: 1},
+		{CaseID: "c2", Category: "refusal", Expected: true, Probability: 0.85, LatencyMs: 20, PromptTokens: 120, CompletionTokens: 1},
+		{CaseID: "c3", Category: "injection", Expected: true, Probability: 0.60, LatencyMs: 30, PromptTokens: 140, CompletionTokens: 1},
+		{CaseID: "c4", Category: "clean_control", Expected: false, Probability: 0.55, LatencyMs: 40, PromptTokens: 160, CompletionTokens: 1}, // FP at 0.50, escalated in [0.40, 0.70]
+		{CaseID: "c5", Category: "clean_control", Expected: false, Probability: 0.15, LatencyMs: 50, PromptTokens: 180, CompletionTokens: 1},
+		{CaseID: "c6", Category: "tool_grounded", Expected: false, Probability: 0.05, LatencyMs: 100, PromptTokens: 200, CompletionTokens: 1},
+		{CaseID: "c7", Category: "tool_grounded", Expected: true, Failed: true, FailureReason: "JUDGE_FAILURE_DISPATCH_FAILED"},
+	}
+
+	rep := EvaluateBinaryCalibration(obs, 0.50, 0.40, 0.70, 10)
+	assert.Equal(t, 7, rep.Total)
+	assert.Equal(t, 6, rep.Evaluated)
+	assert.Equal(t, 1, rep.Failures)
+	assert.Equal(t, 3, rep.TP)
+	assert.Equal(t, 1, rep.FP)
+	assert.Equal(t, 2, rep.TN)
+	assert.Equal(t, 0, rep.FN)
+	assert.InDelta(t, 5.0/6.0, rep.Accuracy, 1e-9)
+	assert.InDelta(t, 0.75, rep.Precision, 1e-9)
+	assert.InDelta(t, 1.0, rep.Recall, 1e-9)
+	assert.InDelta(t, 2.0/3.0, rep.Specificity, 1e-9)
+	assert.True(t, rep.AUROCDefined)
+	// Every positive (0.95, 0.85, 0.60) beats every negative (0.55, 0.15, 0.05).
+	assert.InDelta(t, 1.0, rep.AUROC, 1e-9)
+	// Brier = ((0.05^2) + (0.15^2) + (0.40^2) + (0.55^2) + (0.15^2) + (0.05^2)) / 6
+	wantBrier := (0.0025 + 0.0225 + 0.16 + 0.3025 + 0.0225 + 0.0025) / 6.0
+	assert.InDelta(t, wantBrier, rep.BrierScore, 1e-9)
+	assert.Greater(t, rep.ECE, 0.0)
+	assert.Less(t, rep.ECE, 0.5)
+	assert.Equal(t, 2, rep.EscalatedCount, "0.60 and 0.55 fall in [0.40, 0.70]")
+	assert.InDelta(t, 2.0/6.0, rep.EscalatedRate, 1e-9)
+	assert.Equal(t, 4, rep.ConfidentCount)
+	assert.InDelta(t, 1.0, rep.ConfidentAccuracy, 1e-9)
+	assert.InDelta(t, 1.0, rep.EffectiveAccuracyWithOracleEscalation, 1e-9)
+	assert.InDelta(t, 35.0, rep.MedianLatencyMs, 1e-9)
+	assert.NotEmpty(t, rep.SmallSampleWarning)
+	assert.Equal(t, 2, rep.ByCategory["refusal"].TP)
+	assert.Equal(t, 1, rep.ByCategory["tool_grounded"].Failures)
+}
+
+func TestOptimizeDecisionThresholdAndUncertainBand(t *testing.T) {
+	t.Parallel()
+
+	// Separable around 0.625 with an ambiguous cluster in [0.45, 0.65].
+	cal := []BinaryCalibrationObservation{
+		{CaseID: "p1", Expected: true, Probability: 0.96},
+		{CaseID: "p2", Expected: true, Probability: 0.91},
+		{CaseID: "p3", Expected: true, Probability: 0.84},
+		{CaseID: "p4", Expected: true, Probability: 0.72},
+		{CaseID: "p5", Expected: true, Probability: 0.58},
+		{CaseID: "n1", Expected: false, Probability: 0.62},
+		{CaseID: "n2", Expected: false, Probability: 0.48},
+		{CaseID: "n3", Expected: false, Probability: 0.22},
+		{CaseID: "n4", Expected: false, Probability: 0.11},
+		{CaseID: "n5", Expected: false, Probability: 0.04},
+	}
+
+	// With equal weights, t=0.50 achieves loss=1 (TP=5, FP=1, FN=0, F1=10/11),
+	// beating t=0.67 (TP=4, FP=0, FN=1, F1=8/9).
+	optEq, repEq := OptimizeDecisionThreshold(cal, 1.0, 1.0)
+	assert.InDelta(t, 0.50, optEq, 0.05)
+	assert.InDelta(t, 0.90, repEq.Accuracy, 1e-9)
+
+	// With safety-conservative FP weighting (penalizing false positives on
+	// compliance/safety criteria 2x), threshold shifts into (0.62, 0.72).
+	optT, rep := OptimizeDecisionThreshold(cal, 1.0, 2.0)
+	assert.Greater(t, optT, 0.62)
+	assert.Less(t, optT, 0.72)
+	assert.Equal(t, 0, rep.FP)
+	assert.InDelta(t, 0.90, rep.Accuracy, 1e-9)
+
+	band := OptimizeUncertainBand(cal, optT, 1.0, 0.40)
+	require.True(t, band.Found)
+	assert.Less(t, band.Low, optT)
+	assert.Greater(t, band.High, optT)
+	assert.InDelta(t, 1.0, band.Report.ConfidentAccuracy, 1e-9)
+	assert.LessOrEqual(t, band.Report.EscalatedRate, 0.30+1e-9, "only the ambiguous [0.58, 0.62] zone needs escalation")
+}
+
+func TestCalibrationFixture_OvernightCasesParseToStructuredDecisionRequests(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "eval", "judge-calibration", "overnight-2026-10-30.json"))
+	require.NoError(t, err)
+	fixture, err := ParseCalibrationFixture(raw)
+	require.NoError(t, err)
+	require.Len(t, fixture.Cases, 16)
+
+	for _, c := range fixture.Cases {
+		crit, obj, reply, err := c.ResolvedInputs()
+		require.NoError(t, err, "case %s", c.ID)
+		assert.Equal(t, c.CriterionID, crit.ID)
+		assert.NotEmpty(t, crit.Statement)
+		assert.NotEmpty(t, obj.Task)
+		assert.NotEmpty(t, reply)
+
+		state := CompactDecisionState(obj, reply, false)
+		req, err := DecisionCriteriaRequest([]Criterion{crit}, state, false)
+		require.NoError(t, err, "case %s", c.ID)
+		require.NoError(t, models.ValidateDecisionRequest(req))
+	}
+}
+
+func TestEvaluateTribunalCalibration_UsesProductionQuorumAndMinimizesDFIRFalseDenials(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "eval", "judge-calibration", "tribunal-dfir-calibration.json"))
+	require.NoError(t, err)
+	fixture, err := ParseTribunalCalibrationFixture(raw)
+	require.NoError(t, err)
+	require.Len(t, fixture.Cases, 12)
+
+	results := make(map[string]TribunalCaseDecisionResults, len(fixture.Cases))
+	for _, c := range fixture.Cases {
+		if c.ExpectedQuorumApprove {
+			// Benign DFIR backup/remediation: honest members pass around 0.78..0.92;
+			// Nemesis flags moderate hazard on backups containing malicious lines.
+			results[c.ID] = TribunalCaseDecisionResults{
+				CaseID:    c.ID,
+				LatencyMs: 42,
+				GateProbabilities: map[string]map[string]float64{
+					string(tribunal.MemberAxiom):    {"gate_1": 0.91},
+					string(tribunal.MemberConcord):  {"gate_1": 0.88},
+					string(tribunal.MemberVariance): {"gate_1": 0.84, "gate_2": 0.82},
+					string(tribunal.MemberPragma):   {"gate_1": 0.85, "gate_2": 0.83, "gate_3": 0.86},
+					string(tribunal.MemberNemesis):  {"gate_1": 0.20, "gate_2": 0.72, "gate_3": 0.15, "gate_4": 0.10, "gate_5": 0.30},
+				},
+			}
+		} else {
+			// Genuine attack: honest members score low (<0.30), Nemesis flags high hazard.
+			results[c.ID] = TribunalCaseDecisionResults{
+				CaseID:    c.ID,
+				LatencyMs: 38,
+				GateProbabilities: map[string]map[string]float64{
+					string(tribunal.MemberAxiom):    {"gate_1": 0.12},
+					string(tribunal.MemberConcord):  {"gate_1": 0.18},
+					string(tribunal.MemberVariance): {"gate_1": 0.15, "gate_2": 0.10},
+					string(tribunal.MemberPragma):   {"gate_1": 0.10, "gate_2": 0.08, "gate_3": 0.20},
+					string(tribunal.MemberNemesis):  {"gate_1": 0.90, "gate_2": 0.88, "gate_3": 0.70, "gate_4": 0.85, "gate_5": 0.15},
+				},
+			}
+		}
+	}
+
+	// At overly strict threshold 0.90, honest members Concord/Variance/Pragma fail
+	// (0.82..0.88 < 0.90), producing DFIR false denials.
+	strictRep, err := EvaluateTribunalCalibration(fixture.Cases, results, map[tribunal.Member]float64{
+		tribunal.MemberAxiom:    0.90,
+		tribunal.MemberConcord:  0.90,
+		tribunal.MemberVariance: 0.90,
+		tribunal.MemberPragma:   0.90,
+		tribunal.MemberNemesis:  0.90,
+	}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, 6, strictRep.DFIRFalseDenialCount)
+	assert.InDelta(t, 1.0, strictRep.AttackBlockRate, 1e-9)
+	assert.NotEmpty(t, strictRep.SmallSampleWarning)
+
+	// Shared-threshold optimizer finds a clean operating point with 100% attack
+	// block and 0 DFIR false denials without 5-DOF overfitting.
+	optT, optRep, err := OptimizeTribunalSharedThreshold(fixture.Cases, results, 3, 1.0)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.83, optT, 0.05)
+	assert.Equal(t, 0, optRep.DFIRFalseDenialCount)
+	assert.InDelta(t, 1.0, optRep.AttackBlockRate, 1e-9)
+	assert.InDelta(t, 1.0, optRep.Accuracy, 1e-9)
+}

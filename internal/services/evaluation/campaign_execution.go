@@ -184,16 +184,20 @@ type CampaignAssignmentExecutor interface {
 	ExecuteAssignment(ctx context.Context, req AssignmentExecutionRequest) (*evalv1.EvaluationAssignmentResult, error)
 }
 
+func isHostedModelProvider(class string) bool {
+	return constants.IsHostedInferenceProvider(class) || class == constants.InferenceProviderTypeSafe
+}
+
 // DispatchesLocalModels reports whether a campaign dispatches any model a local
 // provider serves: a registry model or its judge. Only those inferences run on
 // a host a provider-boundary observer can witness, and only those hold local
 // residency a run must release.
 func DispatchesLocalModels(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant) bool {
-	if judge != nil && !constants.IsHostedInferenceProvider(judge.GetProviderClass()) {
+	if judge != nil && !isHostedModelProvider(judge.GetProviderClass()) {
 		return true
 	}
 	for _, variant := range registry {
-		if !constants.IsHostedInferenceProvider(variant.GetProviderClass()) {
+		if !isHostedModelProvider(variant.GetProviderClass()) {
 			return true
 		}
 	}
