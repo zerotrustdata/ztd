@@ -82,7 +82,7 @@ func validateModelPullRequest(req ModelPullRequest) error {
 	if req.Dispatcher == nil || req.InferenceSessionID == "" || req.NewID == nil {
 		return fmt.Errorf("evaluation: pull models: governed inference session and dispatcher: %w", constants.ErrMissingRequiredField)
 	}
-	if req.Provider != constants.InferenceProviderOllama && req.Provider != constants.InferenceProviderLlamaCpp {
+	if !constants.IsLocalInferenceProvider(req.Provider) {
 		return fmt.Errorf("evaluation: pull models: provider %q: %w", req.Provider, constants.ErrInferenceProviderInvalid)
 	}
 	if _, err := pullTimeoutSeconds(req.Timeout); err != nil {
@@ -125,7 +125,7 @@ func pullModels(ctx context.Context, req ModelPullRequest, entries []ModelPullEn
 		NewID:                   req.NewID,
 	}
 	result := &ModelPullResult{}
-	if req.Provider == constants.InferenceProviderLlamaCpp {
+	if req.Provider == constants.InferenceProviderLlamaCpp || req.Provider == constants.InferenceProviderZTDEngine {
 		for _, entry := range entries {
 			stageModelEntryOrSkip(ctx, req, maintenance, entry, result)
 		}

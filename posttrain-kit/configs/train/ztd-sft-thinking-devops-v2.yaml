@@ -1,0 +1,35 @@
+# Stage 1: Continual Thinking-Mode Multi-Turn DevOps + ZTD-Primary SFT on Gemma 4 E4B.
+# Warm-started directly from grpo-v2 (same mlp-only r=16/a=32 geometry and matching
+# enable_thinking=true regime — eliminates Pilot B's thinking-mode soup incompatibility).
+stage: sft
+model: gemma-4-e4b
+init_adapter: runs/nebius-h200-grpo-v2-2026-12-19/ztd-grpo-v2-gemma4-e4b/final
+output_dir: runs/ztd-sft-thinking-devops-v2
+seed: 42
+
+data:
+  train: data/sft/devops-thinking-mix-v2.jsonl
+  max_length: 6144
+  max_dropped_fraction: 0.10
+  default_enable_thinking: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw
+backend: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.85
+report_to: none
+
+train:
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_train_epochs: 2
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  learning_rate: 2.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 1
+  save_steps: 50
+  save_total_limit: 2

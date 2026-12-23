@@ -54,7 +54,7 @@ func runLlamaCppServerOwnerIfRequested() {
 	if err != nil {
 		os.Exit(2)
 	}
-	provider, err := NewProvider(cfg, server, logger)
+	provider, err := NewProvider(cfg, server, fileSvc, logger)
 	if err != nil {
 		os.Exit(2)
 	}

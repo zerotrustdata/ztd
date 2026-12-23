@@ -3,7 +3,7 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.17.0
+version: v1.17.1
 last_updated: 2026-12-22
 owners:
   - docs/
@@ -285,7 +285,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Action receipts grew legs](../../website/content/posts/action-receipts-grew-legs.md): Build in Public field notes on removing the duplicate receipt store, correcting event-driven terminology, evaluation fairness, and Tribunal consensus.
 - [Shirtless in a field with a reference monitor](../../website/content/posts/shirtless-in-a-field-with-a-reference-monitor.md): Build in Public field notes on eighteen months of ztd, the 1972 reference monitor design, local-first data custody, the v1.4.0–v1.9.0 releases, and an invitation to join.
 - [Commercial Support and Services Terms](../../website/content/terms.md): Commercial support plans and services terms for purchases on zerotrustdata.io, published at `/terms/`.
-- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing, building, and deploying the Evaluation Explorer SPA, and for selling `ztd eval export` bundles through Stripe Payment Links, the dataset-delivery Worker, and R2.
+- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing, building, and deploying the Evaluation Explorer SPA, operating the Apache 2.0 Open Datasets Explorer (`badoot/ztd-datasets`), and serving legacy `/datasets/claim` Worker deliveries.
 - [Evaluation Explorer Contract](../../evaluation-explorer/src/contract/CONTRACT.md): Browser view contract, canonical schema validators, and release provenance rules.
 - [Criterion Judge Calibration](../../eval/judge-calibration/README.md): Recorded diagnostic cases and controlled judge comparison procedure.
 - [Evaluation Campaign README](../../eval/README.md): Evaluation campaign data layout, fixtures, and directory conventions.
@@ -365,6 +365,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.15.1 Release Notes](../release_notes/v1.15.x/v1.15.1.md): `WORKSPACE_ONLY` Operator execution profile (`INV-OP-CAP-07`) and sovereign Android Mobile Operator (`mobile/ztdmobile/`, `mobile/android/`), same-origin Gateway UI hosting (`/apps/<name>/`, `ztd gw ui`, `/.well-known/ztd/client.js`) and Paper Company reference UI, Evaluation Explorer unified cost model and 3-objective Pareto leaderboard, Gateway-owned evaluation Operator ledger leases and consensus provider isolation, accidental self-judging guard, `ztd eval query` judge filtering and SMPO union/hygiene enhancements, `jobs create`/`models train` merge and quantization parity flags, and the automated 8-episode guided demo pipeline and `/demos/` showcase.
 - [v1.16.0 Release Notes](../release_notes/v1.16.x/v1.16.0.md): Witness-routed provider-boundary observation (per-inference-session witness selection and attempt pinning), live disclosure-safe `agent_activity` telemetry (view schema `1.18.0`, Explorer SSE live tail), judge decision-model mode with `EvaluationJudgePolicy` frozen into `campaign_digest`, indexed public-mirror bootstrap assembly with two-epoch proof invalidation and bounded cold-seed convergence, strict public-feed publish sequencing, Daytona cloud Operator provisioning and `keepalive`, leaderboard `All judges` default, and CI/dependency updates.
 - [v1.17.0 Release Notes](../release_notes/v1.17.x/v1.17.0.md): Apache License 2.0 relicensing, native single-binary in-process `llama.cpp` inference engine (`ztd engine` standalone server with four-point tool-call governance and `--inference-engine` Operator/Gateway provider), automated Hugging Face dataset and benchmark publication (`badoot/ztd-datasets`), authenticated single-port mTLS HTTPS public-feed bootstrap and snapshot API, bounded WAN witness observation and provenance read retries, `triage` persona `1.4.0`, and updated built-in evaluation suites and tool-calling grader fixes.
+- [v1.17.1 Release Notes](../release_notes/v1.17.x/v1.17.1.md): Dedicated `ztd-engine` (**ZTD Engine**) provider class with jump-forward tool-call decoding, unified multi-slot KV sharing, signed `ztd-kv-cache-v2` prefix-tree and RAM prompt cache, canonical prompt shaping, append-only transcript reuse, and `/v1/cache/{prefetch,stats}`; governed 3-role formation chat on `ztd harness proxy`; live Gateway `--policy-guard` (`strict`/`devops`) profiles and MCP L1 pre-screening before L2 consensus; unified Evaluation Explorer formation rankings and Apache 2.0 Open Datasets Explorer; Hugging Face Dataset Card publication (`make datasets-release`); L5 rehydration-failure dispatch fix; `triage@1.4.0`-aligned Lite scenario expectations (`default-suite@1.45.0`, `full-suite@1.15.0`); and chunked preference-loss and DevOps/AgentDojo benchmark tooling.
 
 ## Procedures
 

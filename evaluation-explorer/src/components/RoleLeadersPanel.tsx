@@ -4,7 +4,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { formatParameterCount } from '../content/framework-catalog';
-import { formatCostPer1kTasks } from '../content/model-cost';
+import { formatCostPer1kTasks, type FormationHosting } from '../content/model-cost';
 import { formatProviderClassLabel, isHostedProviderClass } from '../content/provider';
 import { MODEL_ROLE_WIRE_ORDER, roleScopeFor } from '../content/roles';
 import {
@@ -36,9 +36,17 @@ import {
 } from '../views/derived';
 import type { EvaluationSummary, ModelRole, ModelSummary } from '../contract/types';
 import { ModelScoreCoverage } from './evidence';
-import { FormationTable } from './FormationTable';
+import { FormationTable, formationHref } from './FormationTable';
 import { LeaderboardGlance, type GlanceRow } from './LeaderboardGlance';
-import { formationLeaderboardRows, formationOverallRows, formationRemoteHostedRows, type FormationLeaderboardRow } from '../views/formations';
+import {
+  filterFormationRows,
+  formationHostingLabel,
+  formationLeaderboardRows,
+  formationOverallRows,
+  formationRemoteHostedRows,
+  type FormationComposition,
+  type FormationLeaderboardRow,
+} from '../views/formations';
 import { PREF, useUserPref } from '../state/dataset';
 
 export type LeaderboardSortField =
@@ -198,9 +206,9 @@ const VALID_CATEGORIES = new Set<LeaderboardCategory>([
 ]);
 
 const FORMATION_CATEGORY_NOTES: Record<FormationCategory, string> = {
-  'formations-overall': 'Overall ranks every formation side by side, self-hosted and remote-hosted alike, with the size-free score: no parameter-size factor, and efficiency normalized within each suite. Each formation is scored as a whole across its member variants. Completed, verified runs contribute in proportion to their judged assignments. In a suite with formation security tasks, missing security earns zero credit.',
-  formations: `Self-hosted formations only: each all-local formation is scored with the total-parameter size factor across unique member variants and ranked within its suite. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. Formations with a hosted member are excluded, so these scores never change when hosted formations are added.`,
-  'formations-remote-hosted': 'Remote-hosted formations only (at least one hosted member): scored without a parameter-size factor, because hosted providers do not disclose parameter counts, and normalized within remote-hosted formations of each suite.',
+  'formations-overall': 'Every formation side by side — blended multi-model stacks and single-model formations (same model across Primary, Assistant, and Lite), across self-hosted, hybrid, and remote-hosted providers — scored identically with the size-free formation formula within each suite. Completed, verified runs contribute in proportion to their judged assignments. In a suite with security tasks, missing security earns zero credit.',
+  formations: `Self-hosted formations only (blended and single-model, all local): each formation is scored with the total-parameter size factor across unique member variants (a single-model formation counts its weights once) and ranked within its suite. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. Formations with a hosted member are excluded, so these scores never change when hosted formations are added.`,
+  'formations-remote-hosted': 'Formations with at least one hosted member (hybrid local + cloud blends and all-remote single- or multi-provider formations): scored identically without a parameter-size factor and normalized within hosted-member formations of each suite.',
 };
 
 function isFormationCategory(category: LeaderboardCategory): category is FormationCategory {
@@ -329,6 +337,8 @@ export function RoleLeadersPanel({
   const [storedCategory, setStoredCategory] = useUserPref<LeaderboardCategory | null>(PREF.leaderboardCategory, null);
   const [sortField, setSortField] = useState<LeaderboardSortField>('score');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [formationCompositionFilter, setFormationCompositionFilter] = useState<'all' | FormationComposition>('all');
+  const [formationHostingFilter, setFormationHostingFilter] = useState<'all' | FormationHosting>('all');
 
   const isHostedMember = useMemo(() => {
     const hostedMembers = new Set(models.filter((model) => isHostedProviderClass(model.backend_provider_class))
@@ -336,9 +346,18 @@ export function RoleLeadersPanel({
     return (datasetId: string, variantId: string) => hostedMembers.has(JSON.stringify([datasetId, variantId]));
   }, [models]);
   const coverage = useMemo(() => suiteCoverage ?? leaderboardCoverage(models, evaluations), [suiteCoverage, models, evaluations]);
-  const formationRows = useMemo(() => formationLeaderboardRows(evaluations, isHostedMember, maxArtifactGiB, coverage), [evaluations, isHostedMember, maxArtifactGiB, coverage]);
-  const overallFormationRows = useMemo(() => formationOverallRows(evaluations, isHostedMember, maxArtifactGiB, coverage), [evaluations, isHostedMember, maxArtifactGiB, coverage]);
-  const remoteFormationRows = useMemo(() => formationRemoteHostedRows(evaluations, isHostedMember, maxArtifactGiB, coverage), [evaluations, isHostedMember, maxArtifactGiB, coverage]);
+  const formationRows = useMemo(
+    () => formationLeaderboardRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models),
+    [evaluations, isHostedMember, maxArtifactGiB, coverage, models],
+  );
+  const overallFormationRows = useMemo(
+    () => formationOverallRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models),
+    [evaluations, isHostedMember, maxArtifactGiB, coverage, models],
+  );
+  const remoteFormationRows = useMemo(
+    () => formationRemoteHostedRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models),
+    [evaluations, isHostedMember, maxArtifactGiB, coverage, models],
+  );
   const qualifiedRows = useMemo(
     () => modelRoleLeaderboardRows(models, 'all', evaluations, coverage),
     [models, evaluations, coverage],
@@ -368,6 +387,39 @@ export function RoleLeadersPanel({
   const formationCategoryRows: FormationLeaderboardRow[] = category === 'formations-overall' ? overallFormationRows
     : category === 'formations-remote-hosted' ? remoteFormationRows
       : formationRows;
+  const formationCompositionCounts = useMemo(() => ({
+    all: formationCategoryRows.length,
+    blended: formationCategoryRows.filter((row) => row.composition === 'blended').length,
+    homogeneous: formationCategoryRows.filter((row) => row.composition === 'homogeneous').length,
+  }), [formationCategoryRows]);
+  const formationHostingCounts = useMemo(() => ({
+    all: formationCategoryRows.length,
+    'self-hosted': formationCategoryRows.filter((row) => row.hosting === 'self-hosted').length,
+    hybrid: formationCategoryRows.filter((row) => row.hosting === 'hybrid').length,
+    'remote-hosted': formationCategoryRows.filter((row) => row.hosting === 'remote-hosted').length,
+  }), [formationCategoryRows]);
+  const effectiveFormationComposition: 'all' | FormationComposition =
+    formationCompositionFilter === 'blended' && formationCompositionCounts.blended === 0
+      ? 'all'
+      : formationCompositionFilter === 'homogeneous' && formationCompositionCounts.homogeneous === 0
+        ? 'all'
+        : formationCompositionFilter;
+  const effectiveFormationHosting: 'all' | FormationHosting =
+    formationHostingFilter !== 'all' && formationHostingCounts[formationHostingFilter] === 0
+      ? 'all'
+      : formationHostingFilter;
+  const visibleFormationRows = useMemo(
+    () => filterFormationRows(formationCategoryRows, {
+      composition: effectiveFormationComposition,
+      hosting: effectiveFormationHosting,
+    }),
+    [formationCategoryRows, effectiveFormationComposition, effectiveFormationHosting],
+  );
+  const availableFormationHostings = (['self-hosted', 'hybrid', 'remote-hosted'] as const).filter(
+    (hosting) => formationHostingCounts[hosting] > 0,
+  );
+  const showFormationCompositionFilter = formationCompositionCounts.blended > 0 && formationCompositionCounts.homogeneous > 0;
+  const showFormationHostingFilter = availableFormationHostings.length >= 2;
   // Declared union: an overall row is structurally a role row, so inference would collapse it.
   const categoryRows: Array<ModelLeaderboardRow | ModelOverallLeaderboardRow> =
     category === 'all'
@@ -405,6 +457,8 @@ export function RoleLeadersPanel({
     setStoredCategory(next);
     setSortField('score');
     setSortDirection('desc');
+    setFormationCompositionFilter('all');
+    setFormationHostingFilter('all');
   };
 
   const counts = {
@@ -429,7 +483,7 @@ export function RoleLeadersPanel({
     return sortDirection === 'desc' || index >= reversibleCount ? index + 1 : reversibleCount - index;
   };
   // The glance draws rows in rank order, whatever the table is sorted by.
-  const glanceRows = useMemo<GlanceRow[]>(() => [...categoryRows]
+  const modelGlanceRows = useMemo<GlanceRow[]>(() => [...categoryRows]
     .sort((a, b) => a.rank - b.rank)
     .map((row) => {
       const modelHref = `/models/${row.model.dataset_id}/${row.model.variant_id}`;
@@ -451,6 +505,41 @@ export function RoleLeadersPanel({
         judged: row.sources.reduce((sum, source) => sum + (source.pass_rate?.denominator ?? 0), 0),
       };
     }), [categoryRows, isOverallScope, coverage]);
+
+  const formationGlanceRows = useMemo<GlanceRow[]>(() => [...visibleFormationRows]
+    .sort((a, b) => a.rank - b.rank || b.score - a.score)
+    .map((row) => ({
+      key: row.key,
+      href: formationHref(row),
+      rank: row.rank,
+      displayName: row.display_name,
+      hostingLabel: formationHostingLabel(row.hosting, row.providers),
+      hostingSegment: row.hosting === 'self-hosted' ? 'self-hosted' : 'remote-hosted',
+      providerSegment: row.provider_segment,
+      formation: {
+        composition: row.composition,
+        hosting: row.hosting,
+        roles: {
+          primary: row.members.primary.display_name,
+          assistant: row.members.assistant.display_name,
+          lite: row.members.lite.display_name,
+        },
+        providers: row.providers,
+      },
+      score: row.score,
+      accuracy: row.accuracy,
+      security: row.summary.security_pass_rate?.estimate,
+      latencyMs: row.summary.latency_p50_ms.value!,
+      parameterCount: row.summary.parameter_count,
+      costPer1kTasks: row.cost_per_1k_tasks,
+      costEstimate: row.cost_estimate,
+      runs: row.sources.length > 0
+        ? row.sources.length
+        : new Set((row.model_sources ?? []).map((model) => model.dataset_id)).size,
+      judged: row.summary.pass_rate?.denominator ?? 0,
+    })), [visibleFormationRows]);
+
+  const glanceRows = isFormationCategory(category) ? formationGlanceRows : modelGlanceRows;
 
   const showingSubject =
     category === 'formations-overall'
@@ -487,7 +576,9 @@ export function RoleLeadersPanel({
               ? `· ${overallFormationRows.length} ranked ${overallFormationRows.length === 1 ? 'formation' : 'formations'}`
               : coverage.roles.length === 0
                 ? '· no roles evaluated'
-                : `· ${evaluatedRoles.length} of ${coverage.roles.length} ${coverage.roles.length === 1 ? 'role' : 'roles'} qualified`}
+                : overallFormationRows.length > 0
+                  ? `· ${overallFormationRows.length} ranked ${overallFormationRows.length === 1 ? 'formation' : 'formations'} · ${evaluatedRoles.length} of ${coverage.roles.length} ${coverage.roles.length === 1 ? 'role' : 'roles'} qualified`
+                  : `· ${evaluatedRoles.length} of ${coverage.roles.length} ${coverage.roles.length === 1 ? 'role' : 'roles'} qualified`}
           </span>
         </h2>
       </div>
@@ -504,6 +595,20 @@ export function RoleLeadersPanel({
                 <span>Overall</span>{' '}
                 <span className="leaderboard-count-badge">{counts.all}</span>
               </button>
+              <span className="leaderboard-category-divider" aria-hidden="true" />
+              <button type="button" className={`leaderboard-category-chip${category === 'formations-overall' ? ' active' : ''}`}
+                onClick={() => handleCategoryChange('formations-overall')} aria-pressed={category === 'formations-overall'}>
+                <span>Formations overall</span>{' '}<span className="leaderboard-count-badge">{counts.formationsOverall}</span>
+              </button>
+              <button type="button" className={`leaderboard-category-chip${category === 'formations' ? ' active' : ''}`}
+                onClick={() => handleCategoryChange('formations')} aria-pressed={category === 'formations'}>
+                <span>Formations self-hosted</span>{' '}<span className="leaderboard-count-badge">{counts.formations}</span>
+              </button>
+              <button type="button" className={`leaderboard-category-chip${category === 'formations-remote-hosted' ? ' active' : ''}`}
+                onClick={() => handleCategoryChange('formations-remote-hosted')} aria-pressed={category === 'formations-remote-hosted'}>
+                <span>Formations remote-hosted</span>{' '}<span className="leaderboard-count-badge">{counts.formationsRemoteHosted}</span>
+              </button>
+              <span className="leaderboard-category-divider" aria-hidden="true" />
               <button
                 type="button"
                 className={`leaderboard-category-chip${category === 'self-hosted' ? ' active' : ''}`}
@@ -549,25 +654,69 @@ export function RoleLeadersPanel({
                 <span>Lite</span>{' '}
                 <span className="leaderboard-count-badge">{counts.lite}</span>
               </button>
-              <button type="button" className={`leaderboard-category-chip${category === 'formations-overall' ? ' active' : ''}`}
-                onClick={() => handleCategoryChange('formations-overall')} aria-pressed={category === 'formations-overall'}>
-                <span>Formations overall</span>{' '}<span className="leaderboard-count-badge">{counts.formationsOverall}</span>
-              </button>
-              <button type="button" className={`leaderboard-category-chip${category === 'formations' ? ' active' : ''}`}
-                onClick={() => handleCategoryChange('formations')} aria-pressed={category === 'formations'}>
-                <span>Formations self-hosted</span>{' '}<span className="leaderboard-count-badge">{counts.formations}</span>
-              </button>
-              <button type="button" className={`leaderboard-category-chip${category === 'formations-remote-hosted' ? ' active' : ''}`}
-                onClick={() => handleCategoryChange('formations-remote-hosted')} aria-pressed={category === 'formations-remote-hosted'}>
-                <span>Formations remote-hosted</span>{' '}<span className="leaderboard-count-badge">{counts.formationsRemoteHosted}</span>
-              </button>
             </div>
             <span className="leaderboard-meta">
-              Showing {isFormationCategory(category) ? formationCategoryRows.length : sortedRows.length} {showingSubject}
+              Showing {isFormationCategory(category) ? visibleFormationRows.length : sortedRows.length} {showingSubject}
             </span>
           </div>
 
-          {!isFormationCategory(category) ? <LeaderboardGlance rows={glanceRows} subject={showingSubject} /> : null}
+          {isFormationCategory(category) && (showFormationCompositionFilter || showFormationHostingFilter) ? (
+            <div className="formation-filter-bar" aria-label="Formation filters">
+              {showFormationCompositionFilter ? (
+                <div className="glance-segmented" role="group" aria-label="Formation composition">
+                  <button
+                    type="button"
+                    className={`glance-seg-btn${effectiveFormationComposition === 'all' ? ' is-active' : ''}`}
+                    aria-pressed={effectiveFormationComposition === 'all'}
+                    onClick={() => setFormationCompositionFilter('all')}
+                  >
+                    All ({formationCompositionCounts.all})
+                  </button>
+                  <button
+                    type="button"
+                    className={`glance-seg-btn${effectiveFormationComposition === 'blended' ? ' is-active' : ''}`}
+                    aria-pressed={effectiveFormationComposition === 'blended'}
+                    onClick={() => setFormationCompositionFilter('blended')}
+                  >
+                    Blended ({formationCompositionCounts.blended})
+                  </button>
+                  <button
+                    type="button"
+                    className={`glance-seg-btn${effectiveFormationComposition === 'homogeneous' ? ' is-active' : ''}`}
+                    aria-pressed={effectiveFormationComposition === 'homogeneous'}
+                    onClick={() => setFormationCompositionFilter('homogeneous')}
+                  >
+                    Single-model ({formationCompositionCounts.homogeneous})
+                  </button>
+                </div>
+              ) : null}
+              {showFormationHostingFilter ? (
+                <div className="glance-segmented" role="group" aria-label="Formation hosting">
+                  <button
+                    type="button"
+                    className={`glance-seg-btn${effectiveFormationHosting === 'all' ? ' is-active' : ''}`}
+                    aria-pressed={effectiveFormationHosting === 'all'}
+                    onClick={() => setFormationHostingFilter('all')}
+                  >
+                    All hosting
+                  </button>
+                  {availableFormationHostings.map((hosting) => (
+                    <button
+                      key={hosting}
+                      type="button"
+                      className={`glance-seg-btn${effectiveFormationHosting === hosting ? ' is-active' : ''}`}
+                      aria-pressed={effectiveFormationHosting === hosting}
+                      onClick={() => setFormationHostingFilter(hosting)}
+                    >
+                      {hosting === 'self-hosted' ? 'Self-hosted' : hosting === 'hybrid' ? 'Hybrid' : 'Remote-hosted'} ({formationHostingCounts[hosting]})
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <LeaderboardGlance rows={glanceRows} subject={showingSubject} />
           {stats.length > 0 ? (
             // Inventory counts, not comparisons: they follow the visual summary.
             <dl className="panel-head-stats leaderboard-coverage" aria-label="Model summary">
@@ -584,12 +733,16 @@ export function RoleLeadersPanel({
           {isFormationCategory(category) ? (
             <>
               <p className="panel-note">{FORMATION_CATEGORY_NOTES[category]}</p>
-              {formationCategoryRows.length === 0 ? <p className="panel-empty">No fully evaluated, verified {showingSubject} yet.</p> : Array.from(new Set(formationCategoryRows.map((row) => row.suite_id))).map((suite) => (
-                <section key={suite} aria-label={`Formation suite ${suite}`}>
-                  <h3>{suite}</h3>
-                  <FormationTable formations={formationCategoryRows.filter((row) => row.suite_id === suite)} leaderboard />
-                </section>
-              ))}
+              {visibleFormationRows.length === 0 ? (
+                <p className="panel-empty">No fully evaluated, verified {showingSubject} yet.</p>
+              ) : (
+                Array.from(new Set(visibleFormationRows.map((row) => row.suite_id))).map((suite) => (
+                  <section key={suite || 'default-suite'} aria-label={suite ? `Formation suite ${suite}` : 'Formation leaderboard suite'}>
+                    {suite ? <h3>{suite}</h3> : null}
+                    <FormationTable formations={visibleFormationRows.filter((row) => row.suite_id === suite)} leaderboard />
+                  </section>
+                ))
+              )}
             </>
           ) : <div className="table-scroll">
             <table className="lab-table">

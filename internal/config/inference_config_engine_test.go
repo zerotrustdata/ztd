@@ -33,7 +33,7 @@ func TestLoadInferenceEngineConfig_ValidAndTuning(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, cfg.Inference.Enabled)
-	assert.Equal(t, constants.InferenceProviderLlamaCpp, cfg.Inference.Provider)
+	assert.Equal(t, constants.InferenceProviderZTDEngine, cfg.Inference.Provider)
 	assert.True(t, cfg.Inference.Engine)
 	assert.False(t, cfg.Inference.LlamaCppManaged)
 	assert.Empty(t, cfg.Inference.LlamaCppEndpoint)
@@ -124,6 +124,6 @@ func TestLoadGateway_InferenceEngine(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, cfg.Inference.Enabled)
 	assert.True(t, cfg.Inference.Engine)
-	assert.Equal(t, constants.InferenceProviderLlamaCpp, cfg.Inference.Provider)
+	assert.Equal(t, constants.InferenceProviderZTDEngine, cfg.Inference.Provider)
 	assert.Equal(t, "/models", cfg.Inference.LlamaCppModelRoot)
 }

@@ -19,6 +19,28 @@ import (
 	"encoding/json"
 )
 
+// Flusher is implemented by backends that can save the conversations held
+// in their KV cache, e.g. at shutdown.
+type Flusher interface {
+	Flush(cache PrefixCache)
+}
+
+// Prefetcher is implemented by backends that can load a conversation's
+// saved state into the KV cache ahead of its next request.
+type Prefetcher interface {
+	// PromptTokens renders and tokenizes the prompt of p without generating.
+	PromptTokens(ctx context.Context, p GenParams) ([]int32, error)
+	// Prefetch makes tokens' longest saved prefix resident and reports the
+	// tier it ended in: "vram", "ram", or "" when nothing was saved.
+	Prefetch(cache PrefixCache, tokens []int32) string
+}
+
+// KVConfigurer is implemented by backends whose saved states depend on the
+// KV cache configuration (types, sliding-window mode, attention kernel).
+type KVConfigurer interface {
+	KVConfig() string
+}
+
 // Backend is a loaded model that serves one generation at a time.
 type Backend interface {
 	// ModelName is the name clients address the model by.
@@ -41,6 +63,12 @@ type Stream interface {
 	Stats() Stats
 	// Grammar is the GBNF the sampler enforces for tool calls ("" if none).
 	Grammar() string
+	// Transcript is the prompt followed by every completion token accepted
+	// (end-of-generation excluded): the exact tokens the next turn of this
+	// conversation can continue from.
+	Transcript() []int32
+	// Text is the raw generated text.
+	Text() string
 	Close()
 }
 
@@ -64,6 +92,97 @@ type GenParams struct {
 	// Values are validated to [-100, 100] and applied before the grammar so
 	// biases cannot push sampling outside the policy grammar.
 	LogitBias map[int32]float32
+	// JumpForward appends grammar-forced text without sampling it.
+	JumpForward bool
+	// RewriteGrammar, when set, receives the tool-call grammar the template
+	// produced and returns the grammar to enforce. It must only narrow it.
+	RewriteGrammar func(grammar string) string
+	// Cache, when set, restores the longest valid saved prompt prefix before
+	// prefill and saves the prompt state after it.
+	Cache PrefixCache
+	// ConvID identifies the conversation across turns (tools, system prompt,
+	// first user message), so the backend keeps one KV slot per conversation.
+	ConvID string
+	// Append, when set, builds the prompt from the conversation's previous
+	// transcript plus the rendering of the messages after the reply, so the
+	// chat template never rewrites an earlier turn.
+	Append *AppendHint
+}
+
+// AppendHint is the input of append-only history rendering.
+type AppendHint struct {
+	// Tokens is the previous request's Transcript.
+	Tokens []int32
+	// Anchor is the tail of the previous reply's generated text.
+	Anchor string
+	// Messages are the request's messages with Sentinel at the start of the
+	// first message after the reply.
+	Messages json.RawMessage
+	Sentinel string
+}
+
+// Segment is a span of prompt tokens ending at End: "system" (the system
+// prompt), "tools" (the tool schemas), and "conversation". The tools segment
+// is the only part of a prompt the policy shapes (it narrows the schemas),
+// so it alone carries the policy digest.
+type Segment struct {
+	Kind         string `json:"kind"`
+	End          int    `json:"end"`
+	PolicySHA256 string `json:"policy_sha256,omitempty"`
+}
+
+// CacheEntry is one saved KV state. A root entry (Start 0) covers Tokens[0:];
+// a child covers Tokens[Start:] on top of its Parent, whose Tokens are exactly
+// this entry's Tokens[:Start]. MinPos records the earliest contiguous SWA or
+// recurrent KV position preserved in the serialized entry.
+type CacheEntry struct {
+	ID       string
+	Tokens   []int32
+	MinPos   int
+	Start    int
+	Parent   string
+	State    []byte
+	Segments []Segment
+}
+
+// CacheConstraint describes the loaded model's KV-cache reuse rules for a
+// prompt-cache lookup: dense attention, sliding-window attention (such as
+// Gemma 4), or recurrent/hybrid state.
+type CacheConstraint struct {
+	// SWAWindow is the sliding-window span (e.g. 512 for Gemma 4 E2B/E4B,
+	// 1024 for Gemma 4 26B/31B), or 0 for non-SWA models.
+	SWAWindow int
+	// ExactOnly is true for recurrent or hybrid models whose state cannot be
+	// rolled back to a shorter prefix.
+	ExactOnly bool
+	// MaxTokens is the loaded context window (n_ctx); entries with
+	// NTokens >= MaxTokens cannot fit in the current context. Zero disables
+	// the context-window check.
+	MaxTokens int
+	// MinMatch skips entries that do not cover strictly more prompt tokens
+	// than MinMatch (for example, the prefix already resident in memory).
+	MinMatch int
+}
+
+// PrefixCache stores prompt states (KV cache snapshots) keyed by token prefix,
+// in RAM and on disk. Implementations bind entries to the model digest, KV
+// configuration, parent span, and SWA/recurrent floor and sign them.
+type PrefixCache interface {
+	// Lookup returns the entry sharing the longest reusable prefix with tokens
+	// under constraint, its verified state, and the tier it came from ("ram"
+	// or "disk").
+	Lookup(tokens []int32, constraint CacheConstraint) (match int, entry *CacheEntry, tier string, ok bool)
+	// Get returns the verified entry with this ID.
+	Get(id string) (*CacheEntry, bool)
+	// Store saves an entry (RAM now, disk in the background) and returns its
+	// ID, or "" if rejected. It takes ownership of e.State.
+	Store(e *CacheEntry) string
+	// Find returns the ID of an entry covering exactly tokens.
+	Find(tokens []int32) (string, bool)
+	// Warm loads tokens' best entry and its parent into RAM in the background.
+	Warm(tokens []int32)
+	// MinTokens is the shortest non-root prompt worth saving or restoring.
+	MinTokens() int
 }
 
 // OpenAITool is a tool definition in OpenAI request shape.
@@ -107,6 +226,11 @@ type Stats struct {
 	PromptTokens     int     `json:"prompt_tokens"`
 	CachedTokens     int     `json:"cached_tokens"`
 	CompletionTokens int     `json:"completion_tokens"`
+	ForcedTokens     int     `json:"forced_tokens"`
+	Jumps            int     `json:"jumps"`
+	RestoredTokens   int     `json:"restored_tokens"`
+	CacheRestoreMS   float64 `json:"cache_restore_ms"`
+	CacheSnapshotMS  float64 `json:"cache_snapshot_ms"`
 	PrefillMS        float64 `json:"prefill_ms"`
 	SampleMS         float64 `json:"sample_ms"`
 	DecodeMS         float64 `json:"decode_ms"`
@@ -114,4 +238,16 @@ type Stats struct {
 	ChatFormat       string  `json:"chat_format"`
 	GrammarLazy      bool    `json:"grammar_lazy"`
 	FinishReason     string  `json:"finish_reason"`
+	// Append is "used", "off", or "fallback: <reason>".
+	Append    string `json:"append"`
+	SystemEnd int    `json:"system_end"`
+	ToolsEnd  int    `json:"tools_end"`
+	// CacheTier is where the reused prefix came from: "vram" (a KV slot),
+	// "ram", "disk", or "" (none).
+	CacheTier    string `json:"cache_tier"`
+	ReusedTokens int    `json:"reused_tokens"`
+	// SharedTokens were taken from another conversation's slot without
+	// copying cells (the shared system/tools prefix).
+	SharedTokens int `json:"shared_tokens"`
+	Slot         int `json:"slot"`
 }

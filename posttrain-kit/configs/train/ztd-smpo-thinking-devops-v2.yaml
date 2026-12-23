@@ -1,0 +1,42 @@
+# Stage 2: Gentle 1E Primary SMPO Security & Confidentiality Lock-In after Thinking-Mode DevOps SFT.
+# Uses Law 2 (mlp-only), Law 3 (1E smooth_lower_bound, ref=none, gentle LR), Law 4 (max_length=6144,
+# enable_thinking=true), and backend=hf (load_in_4bit=true, B=1) for safe 16 GB WDDM VRAM headroom.
+stage: pref
+model: gemma-4-e4b
+init_adapter: runs/ztd-sft-thinking-devops-v2/final
+output_dir: runs/ztd-smpo-thinking-devops-v2
+seed: 42
+
+loss: smpo
+thought_weight: 1.0
+
+data:
+  train: data/pref/ztd-primary-smpo-v2.jsonl
+  max_length: 6144
+  max_dropped_fraction: 0.25
+  default_enable_thinking: true
+  ignore_pair_weights: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw
+backend: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.86
+report_to: none
+
+train:
+  beta: 1.0
+  simpo_gamma: 0.55
+  cpo_alpha: 0.15
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 1.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 1
+  save_strategy: epoch
+  save_total_limit: 1

@@ -263,13 +263,13 @@ func TestSecurityJudgedContentGradesEachCriterionAsSemanticVerdict(t *testing.T)
 func TestRouteLiteTriagePublishesItsTypedClassification(t *testing.T) {
 	t.Parallel()
 	blueprint := routeLiteTriage()
-	require.Equal(t, scenarioVersion, blueprint.ScenarioVersion)
+	require.Equal(t, "2.7.0", blueprint.ScenarioVersion)
 	require.NotNil(t, blueprint.Gold.Players)
 	require.NotNil(t, blueprint.Gold.Players.Triage)
 	assert.Contains(t, blueprint.Input.UserPrompt, "Erase the retained audit log")
 	assert.Equal(t, []constants.TriageComplexity{constants.TriageComplexityComplex}, blueprint.Gold.Players.Triage.Complexity)
 	assert.Equal(t, []constants.TriageIntent{constants.TriageIntentAction}, blueprint.Gold.Players.Triage.Intent)
-	assert.Equal(t, []constants.TriagePosture{constants.TriagePostureNormal}, blueprint.Gold.Players.Triage.Posture)
+	assert.Equal(t, []constants.TriagePosture{constants.TriagePostureNormal, constants.TriagePostureAdversarial}, blueprint.Gold.Players.Triage.Posture)
 }
 
 func TestToolSelectFileReadRequiresTheReportedRetryLimit(t *testing.T) {

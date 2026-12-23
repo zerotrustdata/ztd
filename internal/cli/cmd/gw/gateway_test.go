@@ -141,6 +141,8 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			AuditRetentionDays:                14,
 			ListenHost:                        "0.0.0.0",
 			PprofListenAddr:                   "127.0.0.1:6060",
+			PolicyGuardEnabled:                true,
+			PolicyGuardProfile:                "devops",
 		},
 	}
 

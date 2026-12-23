@@ -21,9 +21,15 @@ export const HOSTED_PROVIDER_CLASSES = [
 ] as const;
 export type HostedProviderClass = (typeof HOSTED_PROVIDER_CLASSES)[number];
 
-/** Local inference provider classes (weights served on an observed host). */
-export const LOCAL_PROVIDER_CLASSES = ['ollama', 'llamacpp'] as const;
+/** Local inference provider classes (weights served on an observed host).
+ *  Must match LocalInferenceProviders in internal/constants/inference.go. */
+export const LOCAL_PROVIDER_CLASSES = ['ollama', 'llamacpp', 'ztd-engine'] as const;
 export type LocalProviderClass = (typeof LOCAL_PROVIDER_CLASSES)[number];
+
+/** Display titles for local provider classes whose wire slug differs from their official name. */
+const LOCAL_PROVIDER_LABELS: Partial<Record<LocalProviderClass, string>> = {
+  'ztd-engine': 'ZTD Engine',
+};
 
 /** Explicit label rendered in GPU / provider-boundary telemetry panels for hosted cells. */
 export const HOSTED_NO_TELEMETRY_LABEL = 'hosted: no provider-boundary telemetry';
@@ -40,7 +46,8 @@ export function isLocalProviderClass(providerClass?: string): boolean {
 
 export function formatProviderClassLabel(providerClass?: string): string {
   if (!providerClass) return '';
-  return isHostedProviderClass(providerClass) ? `${providerClass} (hosted)` : providerClass;
+  if (isHostedProviderClass(providerClass)) return `${providerClass} (hosted)`;
+  return LOCAL_PROVIDER_LABELS[providerClass as LocalProviderClass] ?? providerClass;
 }
 
 /** Resolves a variant's backend_provider_class from normalized model summaries in the store. */

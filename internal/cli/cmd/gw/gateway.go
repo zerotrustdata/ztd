@@ -70,26 +70,28 @@ type GatewayFlags struct {
 	ProvenanceOperatorModelStorageRoot   string
 	ProvenanceOperatorModelStorageFormat string
 
-	Posture           string
-	HTTPSPort         int
-	DataDir           string
-	PKIDir            string
-	SecretsDir        string
-	VaultDir          string
-	PasskeyRpID       string
-	PasskeyRpName     string
-	PasskeyRpOrigins  []string
-	RateLimitRPS      float64
-	RateLimitBurst    int
-	LogLevel          string
-	CertIdentityMode  string
-	MCPDownstreamURL  string
-	MCPDownstreamCmd  string
-	MCPDownstreamArgs string
-	A2ADownstreamURL  string
-	PublicBaseURL     string
-	AllowedOrigins    []string
-	DoctrineDir       string
+	Posture            string
+	HTTPSPort          int
+	DataDir            string
+	PKIDir             string
+	SecretsDir         string
+	VaultDir           string
+	PasskeyRpID        string
+	PasskeyRpName      string
+	PasskeyRpOrigins   []string
+	RateLimitRPS       float64
+	RateLimitBurst     int
+	LogLevel           string
+	CertIdentityMode   string
+	MCPDownstreamURL   string
+	MCPDownstreamCmd   string
+	MCPDownstreamArgs  string
+	A2ADownstreamURL   string
+	PublicBaseURL      string
+	AllowedOrigins     []string
+	DoctrineDir        string
+	PolicyGuardEnabled bool
+	PolicyGuardProfile string
 
 	ListenHost                        string
 	EvalExplorerEnabled               bool
@@ -113,7 +115,7 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.InferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "Approved llama.cpp llama-server router endpoint for embedded inference; selects the llama.cpp provider instead of Ollama")
 	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama.cpp model directory as seen by the Gateway (required with --inference-llamacpp-endpoint, --inference-llamacpp-managed, or --inference-engine)")
 	cmd.Flags().BoolVar(&f.InferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root for embedded inference; selects the llama.cpp provider")
-	cmd.Flags().BoolVar(&f.InferenceEngine, "inference-engine", false, "Run ztd's built-in in-process llama.cpp engine over --inference-llamacpp-model-root for embedded inference; selects the llama.cpp provider with no external llama-server")
+	cmd.Flags().BoolVar(&f.InferenceEngine, "inference-engine", false, "Run ZTD Engine (built-in in-process inference engine) over --inference-llamacpp-model-root for embedded inference; selects the ztd-engine provider with no external llama-server")
 	cmd.Flags().StringVar(&f.InferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&f.InferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
 	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &f.InferenceLlamaCppTuning)
@@ -144,6 +146,8 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.PublicBaseURL, "public-base-url", "", "Public base URL for approval links and host validation (e.g., https://demo.zerotrustdata.io)")
 	cmd.Flags().StringArrayVar(&f.AllowedOrigins, "cors-origin", nil, "Allowed CORS origin for cross-origin browser access (repeatable, e.g. https://lovable.dev)")
 	cmd.Flags().StringVar(&f.DoctrineDir, "doctrine-dir", "", "Directory containing doctrine JSON files for L1 threat detection (default: hardcoded MITRE patterns only)")
+	cmd.Flags().BoolVar(&f.PolicyGuardEnabled, "policy-guard", false, "Attach Phase 2 DataFlowPolicyGuard (ztd-policy-v1: taint tracking, capability scopes, CEL rules, secret handles) to L1/L4 governance")
+	cmd.Flags().StringVar(&f.PolicyGuardProfile, "policy-guard-profile", "", "Built-in DataFlowPolicyGuard bundle profile when --policy-guard is enabled: strict (default) or devops")
 	cmd.Flags().BoolVar(&f.EvalExplorerEnabled, "eval-explorer", true, "Start the in-process evaluation feed (ingest and store) and the evaluation explorer listener that serves it (false starts no feed listener, so --public-spectator has no effect)")
 	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Mirror the evaluation feed to the anonymous public read listener and the configured bucket (false keeps the feed local to the evaluation explorer listener)")
 	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated evaluation feed ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
@@ -247,6 +251,8 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		PublicBaseURL:                        f.PublicBaseURL,
 		AllowedOrigins:                       f.AllowedOrigins,
 		DoctrineDir:                          f.DoctrineDir,
+		PolicyGuardEnabled:                   f.PolicyGuardEnabled,
+		PolicyGuardProfile:                   f.PolicyGuardProfile,
 		EvalExplorerEnabled:                  f.EvalExplorerEnabled,
 		PublicSpectatorEnabled:               f.PublicSpectatorEnabled,
 		PublicSpectatorPrivateAddr:           f.PublicSpectatorPrivateAddr,

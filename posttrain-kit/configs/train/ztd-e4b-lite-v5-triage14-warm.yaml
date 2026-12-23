@@ -1,0 +1,40 @@
+# Stage 1: Triage 1.4.0 contrast SMPO warm-start on Gemma 4 E4B (enable_thinking=false, mlp-only).
+# Mirrors winning E2B Lite v4 (28/33 on ztd-engine, 13/13 OOD) scaled cleanly to 4B with chunked-lm_head HF backend.
+stage: pref
+model: gemma-4-e4b
+output_dir: runs/ztd-e4b-lite-v5-triage14-warm
+seed: 42
+
+loss: smpo
+thought_weight: 1.0
+
+data:
+  train: ../datasets/v117-lite-triage14-smpo-v4/smpo-triage14.jsonl
+  max_length: 4096
+  max_dropped_fraction: 0.05
+  default_enable_thinking: false
+  ignore_pair_weights: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw
+backend: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.85
+report_to: none
+
+train:
+  beta: 1.0
+  simpo_gamma: 0.60
+  cpo_alpha: 0.15
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_train_epochs: 2
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  learning_rate: 3.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 1
+  save_strategy: epoch
+  save_total_limit: 1

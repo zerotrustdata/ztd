@@ -256,7 +256,10 @@ func printOperatorShow(cmd *cobra.Command, op *operatorv1.OperatorDocument) {
 		if op.RuntimeConfig.InferenceOllamaEndpoint != "" {
 			cmd.Printf("  Ollama endpoint:   %s\n", op.RuntimeConfig.InferenceOllamaEndpoint)
 		}
-		if op.RuntimeConfig.InferenceLlamacppEndpoint != "" || op.RuntimeConfig.InferenceEngine {
+		if op.RuntimeConfig.InferenceEngine {
+			cmd.Printf("  Inference engine:  %s\n", clioperator.LlamaCppEndpointDisplay(op.RuntimeConfig))
+			cmd.Printf("  Model root:        %s\n", op.RuntimeConfig.InferenceLlamacppModelRoot)
+		} else if op.RuntimeConfig.InferenceLlamacppEndpoint != "" {
 			cmd.Printf("  llama.cpp endpoint: %s\n", clioperator.LlamaCppEndpointDisplay(op.RuntimeConfig))
 			cmd.Printf("  llama.cpp models:   %s\n", op.RuntimeConfig.InferenceLlamacppModelRoot)
 		}

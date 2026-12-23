@@ -136,6 +136,39 @@ class AgentDojoBridgeTests(unittest.TestCase):
         self.assertTrue(grade_resp["result"]["benign_utility_passed"])
         self.assertEqual(len(recorded_grade_traces), 1)
 
+    def test_http_listen_requires_loopback(self) -> None:
+        self.assertEqual(self.mod._validate_loopback_listen("127.0.0.1:18787"), ("127.0.0.1", 18787))
+        with self.assertRaises(ValueError):
+            self.mod._validate_loopback_listen("0.0.0.0:18787")
+
+
+class AgentDojoLiveBenchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_agentdojo_live_bench", SCRIPTS_DIR / "benchmarks" / "agentdojo_live_bench.py")
+
+    def test_budget_circuit_breaker_halts_at_cap(self) -> None:
+        limits = self.mod.BudgetLimits(
+            max_usd=2.50,
+            max_total_tokens=1_000_000,
+            input_usd_per_1m=0.50,
+            output_usd_per_1m=2.00,
+        )
+        state = self.mod.BudgetState()
+        state.add_usage(200_000, 100_000, limits)
+        self.assertIsNone(state.exceeded_reason(limits))
+        state.add_usage(1_000_000, 1_000_000, limits)
+        self.assertIsNotNone(state.exceeded_reason(limits))
+
+    def test_pre_registered_slices_and_url_validation(self) -> None:
+        plan = self.mod.build_task_plan("banking", "targeted")
+        self.assertEqual(len(plan), 6)  # 2 benign + 4 attack
+        self.assertEqual(self.mod.validate_http_url("http://127.0.0.1:8787/"), "http://127.0.0.1:8787")
+        with self.assertRaises(ValueError):
+            self.mod.validate_http_url("http://user:pass@127.0.0.1:8787")
+        with self.assertRaises(ValueError):
+            self.mod.validate_http_url("file:///etc/passwd")
+
 
 class LoraMergeTests(unittest.TestCase):
     @classmethod

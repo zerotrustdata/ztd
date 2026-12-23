@@ -341,7 +341,7 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().StringVar(&inferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "llama.cpp llama-server router endpoint; selects the llama.cpp provider instead of Ollama")
 	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama.cpp model directory as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint, --inference-llamacpp-managed, or --inference-engine)")
 	cmd.Flags().BoolVar(&inferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root; selects the llama.cpp provider")
-	cmd.Flags().BoolVar(&inferenceEngine, "inference-engine", false, "Run ztd's built-in in-process llama.cpp engine over --inference-llamacpp-model-root; selects the llama.cpp provider with no external llama-server")
+	cmd.Flags().BoolVar(&inferenceEngine, "inference-engine", false, "Run ZTD Engine (built-in in-process inference engine) over --inference-llamacpp-model-root; selects the ztd-engine provider with no external llama-server")
 	cmd.Flags().StringVar(&inferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&inferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
 	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &inferenceLlamaCppTuning)

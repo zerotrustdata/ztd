@@ -1752,12 +1752,21 @@ func recordInferenceResponse(call *AgentModelCall, probe InferenceProbeRequest, 
 	if err := ValidateInferenceProbeResponse(probe, response); err != nil {
 		return err
 	}
-	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 {
+	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 ||
+		(result.ThinkingTokens != nil && *result.ThinkingTokens < 0) ||
+		(result.CacheTokens != nil && *result.CacheTokens < 0) {
 		return fmt.Errorf("negative token usage: %w", constants.ErrInferenceProviderResponseInvalid)
 	}
 	call.UsageReported = result.GetUsageReported()
 	call.PromptTokens = uint32(result.GetPromptTokens())
 	call.CompletionTokens = uint32(result.GetCompletionTokens())
+	if call.UsageReported {
+		call.ThinkingTokens = nonNegativeUint32(result.ThinkingTokens)
+		call.CacheTokens = nonNegativeUint32(result.CacheTokens)
+	} else {
+		call.ThinkingTokens = nil
+		call.CacheTokens = nil
+	}
 	call.FinishReason = result.GetFinishReason()
 	call.LoadState = operatorLoadStateToEvaluation(result.GetLoadState()).String()
 	call.RetryCount = result.GetRetryCount()
@@ -2643,6 +2652,8 @@ func modelInferenceRecordsFromAgentTrace(req AssignmentExecutionRequest, trace *
 			UsageAvailability:       usage,
 			PromptTokens:            call.PromptTokens,
 			CompletionTokens:        call.CompletionTokens,
+			ThinkingTokens:          cloneUint32Ptr(call.ThinkingTokens),
+			CacheTokens:             cloneUint32Ptr(call.CacheTokens),
 			FirstTokenAtUnixNanos:   call.TTFTNanos,
 			GenerationDurationNanos: call.GenerationDurationNanos,
 			FinishReason:            call.FinishReason,
@@ -2659,6 +2670,13 @@ func modelInferenceRecordsFromAgentTrace(req AssignmentExecutionRequest, trace *
 		return records, nil, nil
 	}
 	return records, &span, nil
+}
+
+func cloneUint32Ptr(value *uint32) *uint32 {
+	if value == nil {
+		return nil
+	}
+	return proto.Uint32(*value)
 }
 
 func campaignRoleFromInferenceString(role string) evalv1.ModelCampaignRole {

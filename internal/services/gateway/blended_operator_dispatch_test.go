@@ -336,3 +336,45 @@ func TestEmbeddedDispatchReturnsHandlerFailureResult(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddedDispatchReturnsRehydrationFailureReceipt(t *testing.T) {
+	actuatorPub, actuatorPriv, actuatorKeyID := dispatchTestActuator()
+	logger := testutil.NewTestLogger()
+	broker := NewGatewayWebSocketHandler(logger)
+	op := &operatorv1.OperatorDocument{Id: string(constants.DocIDEmbeddedOperator), OperatorSessionId: "embedded-session", OperatorType: string(constants.OperatorTypeEmbedded)}
+	processor := embeddedEnvelopeProcessorFunc(func(ctx context.Context, wire []byte) (*operatorv1.EventReceipt, error) {
+		env := &commonv1.GovernanceEnvelope{}
+		require.NoError(t, protojson.Unmarshal(wire, env))
+		receipt := &operatorv1.EventReceipt{
+			TransactionId:   env.Id,
+			TransactionHash: env.TransactionHash,
+			Status:          operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
+			FailureCode:     operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_REHYDRATION_FAILED,
+			ResultSummary:   "failed: RECEIPT_FAILURE_CODE_REHYDRATION_FAILED",
+			DeterministicStageEvidence: []*operatorv1.DeterministicStageEvidence{{
+				Kind:    operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_L5_EXECUTION,
+				Outcome: operatorv1.DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_FAILED,
+			}},
+		}
+		signTestReceipt(t, receipt, actuatorPriv, actuatorKeyID)
+		return receipt, governance.WithFailedReceipt(receipt, constants.ErrL5ActuatorRehydrate)
+	})
+	signers := &stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}}
+	svc := NewDispatchService(logger, broker, &stubStateRootProvider{root: "root"}, &stubOperatorSessionValidator{op: op}, constants.PostureDoctrine, governance.NewL1Doctrine(), nil, signers, processor, nil)
+	payload, err := proto.Marshal(&operatorv1.FileEditRequested{FilePath: "/tmp/ztd-eval/a.txt", Operation: string(constants.FileOperationWrite), Justification: "write {{UEI_foreign_1}}", ExecutionId: "execution"})
+	require.NoError(t, err)
+
+	result, err := svc.Dispatch(t.Context(), DispatchRequest{
+		TargetOperatorSessionID: op.OperatorSessionId,
+		RequestorUserID:         "user",
+		EventType:               string(constants.EventOperatorFileEditRequested),
+		Payload:                 payload,
+		Timeout:                 5 * time.Second,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.NotNil(t, result.Receipt)
+	require.Nil(t, result.ResultEnvelope)
+	require.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, result.Receipt.GetStatus())
+	require.Equal(t, operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_REHYDRATION_FAILED, result.Receipt.GetFailureCode())
+}

@@ -86,8 +86,8 @@ The application uses `BrowserRouter` for client-side routing, which relies on se
 - `/failures` redirects to `/evaluations`.
 - `/tasks` and `/tasks/:taskId` show the generated scenario catalog.
 - `/methodology` explains metrics and limitations; `/about` describes the platform.
-- `/datasets` lists the `ztd eval export` bundles in `src/content/datasets.ts` with their Stripe Payment Links. `/sponsors` redirects to it.
-- `/datasets/claim?session_id=…` shows a paid bundle's transfer key and download link, which the Cloudflare Worker in `worker/` returns from `/api/datasets/claim`. These API routes and the bundles are outside the public read model and this view contract; [the runbook](../../RUNBOOK.md#sell-evaluation-dataset-bundles) owns them.
+- `/datasets` presents the Apache 2.0 Open Datasets Explorer backed by `OPEN_DATASET_CATALOG` in `src/content/datasets.ts` (live-refreshed from Hugging Face `badoot/ztd-datasets` `latest.json`/`catalog.json` with built-in snapshot fallback) with category filters, search, direct Hugging Face/GitHub/Explorer links, and Cosign OIDC verification commands. `/sponsors` redirects to it.
+- `/datasets/claim?session_id=…` shows a paid bundle's transfer key and download link, which the Cloudflare Worker in `worker/` returns from `/api/datasets/claim`. These API routes and the bundles are outside the public read model and this view contract; [the runbook](../../RUNBOOK.md#legacy-stripe-bundle-claim-delivery-datasetsclaim) owns them.
 
 `src/App.tsx` owns route definitions. Comparisons across datasets require matching observed provider environments and suite sets; see [Evaluation Architecture](../../../docs/architecture/evals.md#evidence-storage-inv-eval-evid) for the producer contract. Each value stays attributed to its run; nothing is pooled or averaged.
 

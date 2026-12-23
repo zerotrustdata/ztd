@@ -31,6 +31,22 @@ func BuildMTLSClient(fileSvc fs.RuntimeFileService, cfg *config.Config, timeout 
 	return buildGatewayTLSClient(fileSvc, cfg, timeout, cliCert.GetClientCertificate)
 }
 
+// BuildAppMTLSClient creates an *http.Client configured with an enrolled
+// platform application's mTLS certificate (.ztd/apps/<appName>.crt/.key) and
+// the gateway CA bundle.
+func BuildAppMTLSClient(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appName string, timeout time.Duration) (*http.Client, error) {
+	if appName == "" {
+		return nil, fmt.Errorf("%w: app name is required", constants.ErrMissingRequiredField)
+	}
+	cert, err := LoadIdentityCertificate(ctx, fileSvc, cfg, cfg.AppCertFile(appName), cfg.AppKeyFile(appName))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrFailedToLoadClientCertificate, err)
+	}
+	return buildGatewayTLSClient(fileSvc, cfg, timeout, func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		return &cert, nil
+	})
+}
+
 // BuildTrustedClient creates an *http.Client that verifies the Gateway against
 // the local trust bundle and presents no client certificate. CLI reinstatement
 // uses it: an expired CLI certificate cannot complete the mTLS handshake, so

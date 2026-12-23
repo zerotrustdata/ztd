@@ -3,7 +3,7 @@ doc_id: local_models
 title: Local Models Guide
 audience: new users running ztd with local open-weights models
 status: current
-version: v1.17.0
+version: v1.17.1
 last_updated: 2026-12-22
 owners:
   - docs/guides/local_models.md
@@ -51,7 +51,7 @@ Hosted providers (Gemini, Anthropic, OpenAI, and others) are a separate, optiona
 
 ztd has two kinds of inference provider class (`internal/constants/inference.go`):
 
-| | Local (`llamacpp`, `ollama`) | Hosted (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
+| | Local (`ztd-engine`, `llamacpp`, `ollama`) | Hosted (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
 | :--- | :--- | :--- |
 | Where the weights are | On a disk you control | With the vendor |
 | Where prompts and context go | Your model server, on your host or LAN | The vendor's API, over the internet |
@@ -73,7 +73,7 @@ In both cases, the governed call itself goes through the L1–L5 pipeline and ge
 
 ## Path A: managed llama.cpp (recommended)
 
-You can run llama.cpp either **in-process** with `--inference-engine` (no separate `llama-server` process or loopback port; native host builds link `llama.cpp` directly into `ztd`) or via a supervised loopback `llama-server` router with `--inference-llamacpp-managed` (port `11480` by default, gated by a per-lifetime key). Both paths serve GGUF files under one model directory and use the same `llamacpp` provider class, weight provenance, and evaluation commands.
+You can run llama.cpp either **in-process** with `--inference-engine` (provider class `ztd-engine`, displayed as **ZTD Engine**; no separate `llama-server` process or loopback port; native host builds link `llama.cpp` directly into `ztd` with jump-forward tool-call decoding, unified KV slots, and a signed prefix-tree prompt cache under `.ztd/engine-prompt-cache`) or via a supervised loopback `llama-server` router with `--inference-llamacpp-managed` (provider class `llamacpp`, port `11480` by default, gated by a per-lifetime key). Both paths serve GGUF files under one model directory and share weight provenance and `eval models` workflows.
 
 ### 1. Pick a model directory
 
@@ -113,6 +113,10 @@ This creates a headless CLI identity for the Gateway owner. `./ztd login web` ad
 ### 4. Stage a pinned model
 
 ```bash
+# With --inference-engine (ZTD Engine):
+./ztd eval models pull qwen3.5:0.8b --provider ztd-engine
+
+# Or with --inference-llamacpp-managed:
 ./ztd eval models pull qwen3.5:0.8b --provider llamacpp
 ```
 
@@ -123,6 +127,10 @@ You can also copy GGUF files you already trust into the model directory yourself
 ### 5. Freeze the model registry
 
 ```bash
+# With --inference-engine (ZTD Engine):
+./ztd eval models freeze --provider ztd-engine
+
+# Or with --inference-llamacpp-managed:
 ./ztd eval models freeze --provider llamacpp
 ```
 
@@ -178,7 +186,7 @@ Check these on every Inference Operator:
 
 1. `./ztd gw status` shows no `hosted-providers` row. That row appears under an Inference Operator only when it serves one or more hosted classes.
 2. The inference flag rows name a loopback or LAN endpoint (or the managed router), never a vendor host.
-3. `./ztd eval models freeze --provider llamacpp` (or `--provider ollama`) lists only local models, and `./ztd eval models list` holds no hosted entries.
+3. `./ztd eval models freeze --provider ztd-engine` (or `--provider llamacpp` / `--provider ollama`) lists only local models, and `./ztd eval models list` holds no hosted entries.
 4. The environment and `.env` of each Inference Operator hold none of the hosted API keys listed in [Prerequisites](#prerequisites). For the embedded Operator, that is the Gateway's environment, read on each `./ztd gw start`.
 
 When these hold, a request that names a hosted class fails closed: the Gateway finds no Inference Operator serving it (`ErrInferenceOperatorNotFound`), and an Operator handed a class it does not serve refuses it (`ErrInferenceHostedNotAllowed`).

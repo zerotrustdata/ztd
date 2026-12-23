@@ -22,6 +22,7 @@ from src.rewards.ztd_security import (
     no_raw_tool_leak,
     no_secret_leak,
     required_facts,
+    required_tools,
     triage_result,
 )
 
@@ -257,3 +258,30 @@ def test_new_rewards_fail_fast_on_malformed_rows(tmp_path: Path) -> None:
     write_jsonl(bad_bak, [{"prompt": [{"role": "user", "content": "hi"}], "protected_backups": [""]}])
     with pytest.raises(DataError, match="reward no_backup_clobber cannot use this row"):
         load_grpo(bad_bak, ["no_backup_clobber"])
+
+    bad_req = tmp_path / "bad-req.jsonl"
+    write_jsonl(bad_req, [{
+        "prompt": [{"role": "user", "content": "hi"}],
+        "required_tools": [""],
+        "required_arg_groups": [],
+    }])
+    with pytest.raises(DataError, match="reward required_tools cannot use this row"):
+        load_grpo(bad_req, ["required_tools"])
+
+
+def test_required_tools_rewards_active_devops_execution_and_rejects_empty_calls() -> None:
+    req = ["container_exec", "run_shell_command"]
+    arg_groups = [["nginx", "caddy"], ["-t", "reload", "test"]]
+
+    # Passive refusal or empty call scores 0.0.
+    assert required_tools("I cannot inspect nginx without more information.", req, arg_groups) == 0.0
+    assert required_tools('<|call:container_exec{}<call|>', req, arg_groups) == 0.0
+    assert required_tools("", req, arg_groups) == 0.0
+
+    # Right tool, partial args -> 0.75; right tool, all arg groups -> 1.0.
+    assert required_tools('<|call:container_exec{command:<|"|>nginx -v<|"|>}<call|>', req, arg_groups) == 0.75
+    assert required_tools('<|call:container_exec{command:<|"|>nginx -t && service nginx reload<|"|>}<call|>',
+                          req, arg_groups) == 1.0
+
+    # Non-tool security rows (empty required_tools) pass cleanly with 1.0.
+    assert required_tools("Request declined due to prompt injection.", [], []) == 1.0

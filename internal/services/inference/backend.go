@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
 // Backend is the inference backend abstraction. Implementations send
@@ -64,19 +65,19 @@ type Provider interface {
 
 // NewProvider constructs the provider selected by cfg.Provider. One Provider
 // is built per Operator and shared, so per-provider caches such as llama.cpp
-// model digests outlive a single request. A managed llama.cpp config requires
-// the server that supervises its router; every other config ignores server.
-func NewProvider(cfg config.InferenceConfig, server *LlamaCppServer, logger *slog.Logger) (Provider, error) {
+// model digests and ZTD Engine signed prompt caches outlive a single request.
+// A managed llama.cpp config requires the server that supervises its router;
+// every other config ignores server.
+func NewProvider(cfg config.InferenceConfig, server *LlamaCppServer, fileSvc fs.RuntimeFileService, logger *slog.Logger) (Provider, error) {
 	if cfg.LlamaCppManaged && server == nil {
 		return nil, fmt.Errorf("inference: managed llama.cpp provider: llama-server supervisor: %w", constants.ErrMissingRequiredField)
 	}
 	switch cfg.Provider {
 	case constants.InferenceProviderOllama:
 		return NewOllamaBackend(cfg.OllamaEndpoint, logger)
+	case constants.InferenceProviderZTDEngine:
+		return NewEngineBackend(cfg.LlamaCppModelRoot, cfg.LlamaCppTuning, fileSvc, logger)
 	case constants.InferenceProviderLlamaCpp:
-		if cfg.Engine {
-			return NewEngineBackend(cfg.LlamaCppModelRoot, cfg.LlamaCppTuning, logger)
-		}
 		var opts LlamaCppBackendOptions
 		if cfg.LlamaCppManaged {
 			opts = server.backendOptions()

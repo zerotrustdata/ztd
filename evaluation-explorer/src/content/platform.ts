@@ -146,7 +146,7 @@ export const WORKSTATION_SPECS = [
   { label: 'CPU', value: 'Intel Core i9-13900K' },
   { label: 'Memory', value: '64 GB RAM' },
   { label: 'GPU', value: 'NVIDIA GeForce RTX 4070 Ti SUPER · 16 GB VRAM' },
-  { label: 'Runtime', value: 'Linux host binary · llama.cpp, Ollama, and governed hosted inference' },
+  { label: 'Runtime', value: 'Linux host binary · ZTD Engine, llama.cpp, Ollama, and governed hosted inference' },
 ] as const;
 
 export const ZTD_ARCHITECTURE_DOCS = {
@@ -186,7 +186,7 @@ export const ZTD_DIFFERENTIATORS = [
 export const ZTD_MEASURED_TOGETHER = [
   'A frozen scenario catalog of case inputs, each scored against one registry model in its designated Lite, Assistant, or Primary role',
   'A bounded tool-calling agent loop: every turn is a governed Inference Operator dispatch and every tool call a governed Data Operator action',
-  'Governed inference dispatch through the Inference Operator (llama.cpp, Ollama, or enrolled hosted providers) — never a direct provider API shortcut',
+  'Governed inference dispatch through the Inference Operator (ZTD Engine, llama.cpp, Ollama, or enrolled hosted providers) — never a direct provider API shortcut',
   'Provenance attestation of model weights and provider-boundary hardware observation around each inference',
   'Deterministic pass/fail, a sealed agent trace with signed receipts, and timing when observed',
   'Signed campaign evidence with explicit verified, incomplete, legacy, live, and failed quality states',
@@ -201,7 +201,7 @@ export const ZTD_CAMPAIGN_OPERATORS = [
   {
     role: 'Inference Operator',
     wire: 'ztdo',
-    detail: 'Sole scored path to approved local (llama.cpp, Ollama) or enrolled hosted inference providers — L4/L5 inference PEP.',
+    detail: 'Sole scored path to approved local (ZTD Engine, llama.cpp, Ollama) or enrolled hosted inference providers — L4/L5 inference PEP.',
   },
   {
     role: 'Provenance Operator',

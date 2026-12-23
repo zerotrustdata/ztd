@@ -12,12 +12,13 @@ import (
 
 // InferenceProvider returns the provider class and approved endpoint an
 // Inference Operator reported in its runtime config. An Operator serves exactly
-// one provider: the built-in in-process engine or a reported llama.cpp endpoint
-// selects llama.cpp, otherwise the provider is Ollama. The endpoint is blank
-// when none was reported (including for the in-process engine).
+// one local provider: the built-in in-process ZTD Engine selects ztd-engine, a
+// reported llama.cpp endpoint selects llamacpp, otherwise the provider is
+// Ollama. The endpoint is blank when none was reported (including for ZTD
+// Engine).
 func InferenceProvider(cfg *operatorv1.OperatorRuntimeConfig) (provider, endpoint string) {
 	if cfg.GetInferenceEngine() {
-		return constants.InferenceProviderLlamaCpp, ""
+		return constants.InferenceProviderZTDEngine, ""
 	}
 	if llamaCpp := strings.TrimSpace(cfg.GetInferenceLlamacppEndpoint()); llamaCpp != "" {
 		return constants.InferenceProviderLlamaCpp, llamaCpp

@@ -155,6 +155,12 @@ type GatewayConfig struct {
 	// Empty means hardcoded MITRE patterns only.
 	DoctrineDir string
 
+	// PolicyGuardEnabled attaches Phase 2 DataFlowPolicyGuard (taint tracking,
+	// capability scopes, CEL rules, and opaque secret handles) to L1/L4 governance.
+	PolicyGuardEnabled bool
+	// PolicyGuardProfile selects the built-in DataFlowPolicyGuard bundle ("strict" or "devops").
+	PolicyGuardProfile string
+
 	// EvalExplorerEnabled starts the in-process evaluation feed (ingest and
 	// store) and the evaluation explorer listener that serves it when the
 	// gateway boots. False starts no feed listener.
@@ -209,7 +215,8 @@ type InferenceConfig struct {
 	Enabled             bool
 
 	// Provider is the provider class the Inference Operator calls:
-	// constants.InferenceProviderOllama or constants.InferenceProviderLlamaCpp.
+	// constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp,
+	// or constants.InferenceProviderZTDEngine.
 	Provider string
 
 	// OllamaEndpoint is the HTTP endpoint of the configured Ollama provider
@@ -443,7 +450,9 @@ type GatewayOptions struct {
 
 	AllowedOrigins []string
 
-	DoctrineDir string
+	DoctrineDir        string
+	PolicyGuardEnabled bool
+	PolicyGuardProfile string
 
 	// OperatorLeafCertTTL is the lifetime of every Operator identity certificate.
 	// Zero selects constants.MaxWorkloadLeafCertTTL (7 days); any other value must
@@ -668,8 +677,10 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 			NetworkIdentityFile: opts.NetworkIdentityFile,
 			OperatorLeafCertTTL: operatorLeafCertTTL,
 
-			AllowedOrigins: opts.AllowedOrigins,
-			DoctrineDir:    opts.DoctrineDir,
+			AllowedOrigins:     opts.AllowedOrigins,
+			DoctrineDir:        opts.DoctrineDir,
+			PolicyGuardEnabled: opts.PolicyGuardEnabled,
+			PolicyGuardProfile: opts.PolicyGuardProfile,
 
 			// Distributed lock retry defaults
 			LockMaxRetries: 30,                    // 30 retry attempts
@@ -928,7 +939,7 @@ func newEngineInferenceConfig(cfg InferenceConfig, enabled bool, serverBin strin
 	if opts.InferenceLlamaCppTuning.Parallel > 1 {
 		return InferenceConfig{}, fmt.Errorf("config: --inference-llamacpp-parallel %d (native engine supports 1 slot per model): %w", opts.InferenceLlamaCppTuning.Parallel, constants.ErrInferenceLlamaCppTuningInvalid)
 	}
-	cfg.Provider = constants.InferenceProviderLlamaCpp
+	cfg.Provider = constants.InferenceProviderZTDEngine
 	cfg.Engine = true
 	cfg.LlamaCppTuning = opts.InferenceLlamaCppTuning
 	return cfg, nil

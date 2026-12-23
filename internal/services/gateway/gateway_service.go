@@ -150,6 +150,27 @@ func (b *gatewayServiceBuilder) withDeliberator(delib mcp.L2ConsensusDeliberator
 	return b
 }
 
+// loadDoctrine constructs the Gateway L1 doctrine and attaches the default
+// DataFlowPolicyGuard when --policy-guard is enabled.
+func (b *gatewayServiceBuilder) loadDoctrine() (*governance.L1Doctrine, error) {
+	doctrine, err := governance.NewL1DoctrineFromDir(b.cfg.Gateway.DoctrineDir)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: load doctrine: %w", err)
+	}
+	if b.cfg.Gateway.PolicyGuardEnabled {
+		policyGuard, err := governance.NewDataFlowPolicyGuardForProfile(b.cfg.Gateway.PolicyGuardProfile)
+		if err != nil {
+			return nil, fmt.Errorf("gateway: initialize policy guard: %w", err)
+		}
+		doctrine.AttachPolicyGuard(policyGuard)
+		b.logger.Info("Data-flow policy guard attached",
+			"profile", b.cfg.Gateway.PolicyGuardProfile,
+			"bundle_version", doctrine.DoctrineBundleVersion(),
+			"bundle_digest", policyGuard.PolicyBundleDigest())
+	}
+	return doctrine, nil
+}
+
 // build assembles the GatewayModeService from the builder's configuration.
 // SecretManager lifecycle: sm is obtained from CanonicalDBService via
 // GetSecretManager() and passed to PKIAuthority, but is not retained on
@@ -334,9 +355,9 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		publicBaseURL = network.LocalhostHTTPSURL(cfg.Gateway.HTTPSPort)
 	}
 
-	doctrine, err := governance.NewL1DoctrineFromDir(cfg.Gateway.DoctrineDir)
+	doctrine, err := b.loadDoctrine()
 	if err != nil {
-		return nil, fmt.Errorf("gateway: load doctrine: %w", err)
+		return nil, err
 	}
 
 	actuatorPriv, actuatorKeyID, err := sm.GetActuatorKey()
@@ -427,7 +448,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 					return nil, fmt.Errorf("gateway: embedded managed llama-server: %w", err)
 				}
 			}
-			inferenceProvider, err = inference.NewProvider(cfg.Inference, llamaCppServer, embeddedOperatorLogger)
+			inferenceProvider, err = inference.NewProvider(cfg.Inference, llamaCppServer, b.fileSvc, embeddedOperatorLogger)
 			if err != nil {
 				return nil, fmt.Errorf("gateway: embedded inference provider: %w", err)
 			}

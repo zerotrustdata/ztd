@@ -3,7 +3,7 @@ doc_id: unified_stack
 title: Unified Stack Guide
 audience: platform operators and evaluators
 status: current
-version: v1.17.0
+version: v1.17.1
 last_updated: 2026-12-22
 owners:
   - Makefile
@@ -90,7 +90,7 @@ Choose either a **single-process Gateway with embedded Operator** (`./ztd gw sta
 
 #### Option A: Gateway with embedded Operator (`ztd gw start` / `make gw`)
 
-The embedded Operator defaults to `--capabilities data`. Include `inference` to serve models through the Gateway, and select **one** local provider (`ollama`, in-process `llamacpp` via `--inference-engine`, managed `llamacpp`, or external `llamacpp`). Run `./ztd gw start --help` for the complete flag inventory.
+The embedded Operator defaults to `--capabilities data`. Include `inference` to serve models through the Gateway, and select **one** local provider (`ollama`, in-process **ZTD Engine** `ztd-engine` via `--inference-engine`, managed `llamacpp`, or external `llamacpp`). Run `./ztd gw start --help` for the complete flag inventory.
 
 - **Ollama (local default `http://127.0.0.1:11434`, or `ZTD_OLLAMA_ENDPOINT` from `.env`)**:
 

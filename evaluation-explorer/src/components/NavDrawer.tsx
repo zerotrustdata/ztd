@@ -12,14 +12,14 @@ interface NavItemConfig {
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { to: '/', label: 'Leaderboard', description: 'How models compare: role leaders & composite rankings' },
+  { to: '/', label: 'Leaderboard', description: 'How formations & models compare: overall, blended stacks & role leaders' },
   { to: '/live', label: 'Live', description: 'Real-time campaign feed & telemetry' },
   { to: '/evaluations', label: 'Evals', description: 'Campaign runs & assignment outcomes' },
   { to: '/tasks', label: 'Tasks', description: 'Benchmark scenarios & task suite' },
   { to: '/models', label: 'Models', description: 'Evaluated models & scorecards' },
   { to: '/methodology', label: 'Docs', description: 'Methodology & governance specifications' },
   { to: '/about', label: 'About', description: 'Evaluation goals, project & builder' },
-  { to: '/datasets', label: 'Datasets', description: 'Evaluation evidence bundles for research & training' },
+  { to: '/datasets', label: 'Datasets', description: 'Apache 2.0 benchmarks, proofs, and post-training datasets' },
 ];
 
 interface NavDrawerProps {

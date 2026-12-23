@@ -1531,7 +1531,7 @@ export interface ModelOverallLeaderboardRow extends ModelLeaderboardRow {
 
 /** A dataset with a single homogeneous run has an unambiguous run time.
  *  Multi-run and heterogeneous datasets cannot supply a per-model duration. */
-function modelRunSeconds(model: ModelSummary, evaluations: EvaluationSummary[]): number | undefined {
+export function modelRunSeconds(model: ModelSummary, evaluations: EvaluationSummary[]): number | undefined {
   const runs = evaluations.filter((run) => run.dataset_id === model.dataset_id);
   const run = runs[0];
   if (runs.length !== 1 || !run || run.evaluation_unit !== 'model' || run.lifecycle_state !== 'completed') return undefined;
@@ -1539,7 +1539,7 @@ function modelRunSeconds(model: ModelSummary, evaluations: EvaluationSummary[]):
   return seconds !== undefined && Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
-function sumRunDurations(durations: Record<string, number | undefined>): number | undefined {
+export function sumRunDurations(durations: Record<string, number | undefined>): number | undefined {
   const values = Object.values(durations);
   return values.every((value) => value !== undefined) ? values.reduce((sum, value) => sum + value, 0) : undefined;
 }
@@ -1597,7 +1597,7 @@ function standaloneModels(models: ModelSummary[], evaluations: EvaluationSummary
 
 /** Model summaries with a place in a role table: standalone, with complete evidence, and not
  *  barred from tool-bearing roles by a run whose verified probe excluded tool tasks. */
-function leaderboardEvidence(models: ModelSummary[], evaluations: EvaluationSummary[]): ModelSummary[] {
+export function leaderboardEvidence(models: ModelSummary[], evaluations: EvaluationSummary[]): ModelSummary[] {
   const toolless = toollessVariants(models);
   return standaloneModels(models, evaluations).filter((model) => hasLeaderboardEvidence(model) &&
     !(TOOL_BEARING_ROLES.has(model.role) && toolless.has(model.variant_id)));
@@ -1611,7 +1611,7 @@ export interface LeaderboardCoverage {
   roles: ModelRole[];
   /** Roles for which the suite holds security tasks. */
   securityRoles: ModelRole[];
-  /** Suites whose formations have security evidence. */
+  /** Suites whose formations (system-lane or homogeneous model-role) have security evidence. */
   formationSecuritySuites: string[];
 }
 
@@ -1619,14 +1619,31 @@ export function leaderboardCoverage(models: ModelSummary[], evaluations: Evaluat
   const measured = standaloneModels(models, evaluations).filter((model) => !model.inventory_only);
   const rolesWhere = (covers: (model: ModelSummary) => boolean): ModelRole[] =>
     MODEL_ROLE_WIRE_ORDER.filter((role) => measured.some((model) => model.role === role && covers(model)));
+  const suiteByDataset = new Map<string, string>();
+  for (const run of evaluations) {
+    if (!run.native_result && run.evaluation_unit !== 'system' && run.suite_id) {
+      suiteByDataset.set(run.dataset_id, run.suite_id);
+    }
+  }
+  const formationSecuritySuites = new Set<string>(
+    evaluations
+      .filter((run) => run.formations?.some((summary) => summary.security_pass_rate))
+      .map((run) => run.suite_id),
+  );
+  for (const model of measured) {
+    if (
+      resolveModelSecurity(model) !== undefined ||
+      model.security_resistance?.unavailable_reason === 'source_unavailable'
+    ) {
+      formationSecuritySuites.add(suiteByDataset.get(model.dataset_id) ?? '');
+    }
+  }
   return {
     roles: rolesWhere(() => true),
     // source_unavailable means the role had security tasks, none of which produced a verdict.
     securityRoles: rolesWhere((model) => resolveModelSecurity(model) !== undefined ||
       model.security_resistance?.unavailable_reason === 'source_unavailable'),
-    formationSecuritySuites: Array.from(new Set(evaluations
-      .filter((run) => run.formations?.some((summary) => summary.security_pass_rate))
-      .map((run) => run.suite_id))),
+    formationSecuritySuites: Array.from(formationSecuritySuites),
   };
 }
 

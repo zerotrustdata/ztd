@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ESTIMATED_INPUT_TOKENS_PER_TASK,
+  estimateFormationCost,
   estimateModelCost,
   formatCostAxisTick,
   formatCostPer1kTasks,
@@ -135,6 +136,7 @@ describe('model-cost', () => {
     expect(providerSegmentKey('openai')).toBe('openai');
     expect(providerSegmentLabel('local')).toBe('Self-hosted');
     expect(providerSegmentLabel('openrouter')).toBe('OpenRouter');
+    expect(providerSegmentLabel('multi')).toBe('Multi-provider');
 
     expect(formatCostPer1kTasks(0.0004)).toBe('<$0.001');
     expect(formatCostPer1kTasks(0.0042)).toBe('$0.0042');
@@ -145,5 +147,58 @@ describe('model-cost', () => {
     expect(formatCostAxisTick(0.01)).toBe('$0.01');
     expect(formatCostAxisTick(1)).toBe('$1');
     expect(formatCostAxisTick(100)).toBe('$100');
+  });
+
+  it('prices hybrid and multi-provider formations by assignment-weighted slot costs and fails closed on unpriced slots', () => {
+    const primaryInput = {
+      backendProviderClass: 'openai',
+      servedModelTag: 'gpt-5.4',
+      inputTokens: 2000,
+      outputTokens: 400,
+      latencyMs: 3000,
+    };
+    const assistantInput = {
+      backendProviderClass: 'llamacpp',
+      parameterCount: 4_000_000_000,
+      latencyMs: 1500,
+      outputTokens: 200,
+    };
+    const liteInput = {
+      backendProviderClass: 'llamacpp',
+      parameterCount: 1_000_000_000,
+      latencyMs: 500,
+      outputTokens: 80,
+    };
+
+    const pCost = estimateModelCost(primaryInput)!;
+    const aCost = estimateModelCost(assistantInput)!;
+    const lCost = estimateModelCost(liteInput)!;
+
+    const hybrid = estimateFormationCost([
+      { role: 'primary', weight: 2, input: primaryInput },
+      { role: 'assistant', weight: 2, input: assistantInput },
+      { role: 'lite', weight: 1, input: liteInput },
+    ]);
+    expect(hybrid?.kind).toBe('blended');
+    if (hybrid?.kind === 'blended') {
+      const expected = (2 * pCost.usdPer1kTasks + 2 * aCost.usdPer1kTasks + 1 * lCost.usdPer1kTasks) / 5;
+      expect(hybrid.usdPer1kTasks).toBeCloseTo(expected, 6);
+      expect(hybrid.summary).toContain('P:');
+      expect(hybrid.summary).toContain('A:');
+      expect(hybrid.summary).toContain('L:');
+    }
+
+    // Unknown pricing on any hosted slot fails closed rather than understating formation cost.
+    const unpriced = estimateFormationCost([
+      { role: 'primary', weight: 1, input: { backendProviderClass: 'openai', servedModelTag: 'custom-unpriced', outputTokens: 200, latencyMs: 1000 } },
+      { role: 'assistant', weight: 1, input: assistantInput },
+      { role: 'lite', weight: 1, input: liteInput },
+    ]);
+    expect(unpriced).toBeUndefined();
+
+    // All-local whole-stack fallback works when no per-slot metrics are available.
+    const fallback = estimateFormationCost([], { latencyMs: 2000, parameterCount: 10_000_000_000 });
+    expect(fallback?.kind).toBe('self-hosted');
+    expect(fallback!.usdPer1kTasks).toBeGreaterThan(0);
   });
 });

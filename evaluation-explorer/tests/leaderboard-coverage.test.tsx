@@ -98,7 +98,9 @@ describe('Leaderboard suite coverage', () => {
       expect(tableScores(region)).toEqual({ 'hosted-strong': '81.0', 'hosted-weak': '36.0' });
       expect(panel.getByRole('table')).not.toHaveTextContent(/not ranked/i);
     }
-    expect(panel.getByText('· 1 of 1 role qualified')).toBeInTheDocument();
+    expect(panel.getByText(/1 of 1 role qualified/)).toBeInTheDocument();
+    openCategory(region, /^Formations overall 2$/);
+    expect(panel.getByRole('table', { name: 'Formation leaderboard' })).toHaveTextContent('hosted-strong');
     openCategory(region, /^Self-hosted 0$/);
     expect(panel.getByText('No fully evaluated, verified self-hosted models across datasets.')).toBeInTheDocument();
   });

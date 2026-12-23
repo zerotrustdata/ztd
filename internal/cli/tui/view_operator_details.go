@@ -54,10 +54,16 @@ func operatorDetailsLines(op *operatorv1.OperatorDocument, identity Identity) []
 		lines = append(lines, detailRow("Directory", op.LocalDir))
 	}
 	if op.RuntimeConfig != nil {
+		engineLabel := "llama.cpp"
+		modelRootLabel := "llama.cpp dir"
+		if op.RuntimeConfig.InferenceEngine {
+			engineLabel = "ZTD Engine"
+			modelRootLabel = "Model root"
+		}
 		lines = append(lines, "", paneHeaderStyle.Render("RUNTIME"),
 			detailRow("Ollama", op.RuntimeConfig.InferenceOllamaEndpoint),
-			detailRow("llama.cpp", operator.LlamaCppEndpointDisplay(op.RuntimeConfig)),
-			detailRow("llama.cpp dir", op.RuntimeConfig.InferenceLlamacppModelRoot),
+			detailRow(engineLabel, operator.LlamaCppEndpointDisplay(op.RuntimeConfig)),
+			detailRow(modelRootLabel, op.RuntimeConfig.InferenceLlamacppModelRoot),
 			detailRow("Model store", op.RuntimeConfig.ProvenanceOperatorModelStorageRoot),
 			detailRow("Store format", op.RuntimeConfig.ProvenanceOperatorModelStorageFormat),
 		)

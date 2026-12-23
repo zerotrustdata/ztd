@@ -129,3 +129,31 @@ func TestEngineCLI_ServeRejectsNonLoopback(t *testing.T) {
 	err := root.Execute()
 	require.ErrorIs(t, err, constants.ErrEngineListenAddress)
 }
+
+func TestEngineCLI_ServeValidatesPromptCacheAndKVFlags(t *testing.T) {
+	dir := testutil.TempDir(t)
+	policyPath := filepath.Join(dir, "policy.yaml")
+	modelPath := filepath.Join(dir, "model.gguf")
+	cacheDir := filepath.Join(dir, "kvcache")
+
+	cases := map[string][]string{
+		"zero prompt-cache-max-gb":          {"--prompt-cache-dir", cacheDir, "--prompt-cache-max-gb", "0"},
+		"zero prompt-cache-min-tokens":      {"--prompt-cache-dir", cacheDir, "--prompt-cache-min-tokens", "0"},
+		"negative prompt-cache-ram-gb":      {"--prompt-cache-ram-gb", "-1"},
+		"zero kv-slots":                     {"--kv-slots", "0"},
+		"excessive kv-slots":                {"--kv-slots", "128"},
+		"invalid flash-attn":                {"--flash-attn", "maybe"},
+		"invalid cache-type-k":              {"--cache-type-k", "int2"},
+		"invalid cache-type-v":              {"--cache-type-v", "fp8"},
+		"quantized cache-type-v without fa": {"--cache-type-v", "q8_0", "--flash-attn", "off"},
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := wrapWithJSONFlag(Cmd())
+			args := append([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath}, extra...)
+			root.SetArgs(args)
+			err := root.Execute()
+			require.ErrorIs(t, err, constants.ErrEnginePromptCacheConfig)
+		})
+	}
+}

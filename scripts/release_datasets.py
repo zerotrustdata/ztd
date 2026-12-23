@@ -9,21 +9,27 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Release, verify, and publish ztd Apache 2.0 datasets to Hugging Face Storage Buckets.
+"""Release, verify, and publish ztd Apache 2.0 datasets to Hugging Face.
+
+Publishes immutable versioned artifacts to Hugging Face Storage Buckets
+(hf://buckets/<org>/<bucket>) and syncs a companion Apache 2.0 Dataset Card
+repository (https://huggingface.co/datasets/<org>/<repo>) with YAML metadata,
+LICENSE/NOTICE, and signed release manifests.
 
 Subcommands:
   validate-catalog   Validate eval/datasets-release.json schema, digests, and denylists.
-  check              Verify HF bucket credentials via _preflight write/read/delete probe.
+  check              Verify HF bucket (and optional dataset repo) credentials before building.
+  check-freshness    Compare local host datasets, proofs, and verified runs against catalog.
   stage-local        Export verified publishable eval runs, proofs, and curated post-train
                      datasets from the campaign host, upload to private HF staging bucket,
                      and update eval/datasets-release.json with pinned SHA-256 digests.
   build-tier1        Deterministically build Tier 1 in-repo benchmarks and built-in suites.
-  assemble-bom       Assemble releases/v<VERSION>/ BOM, checksums, catalog, and root docs.
   verify-set         Verify a staged release set offline (digests, revision, cosign bundles).
-  publish            Stream-verify and publish immutable objects, BOM, and latest.json.
+  publish            Stream-verify and publish immutable objects, BOM, latest.json, and card.
   promote            Verify an already-uploaded release version and update latest.json.
+  sync-dataset-card  Render, validate, and publish the Apache 2.0 HF Dataset Card repo.
   clean-rehearsal    Remove only an isolated _rehearsal/<run>-<attempt>/ namespace.
-  verify-public      Verify public anonymous access (token=False), cosign signature, and data.
+  verify-public      Verify public anonymous access (token=False), cosign signature, and card.
 
 Stream discipline:
   - Human progress and diagnostics go strictly to sys.stderr.
@@ -94,8 +100,18 @@ FORBIDDEN_SUFFIXES = (
 )
 FORBIDDEN_DIR_NAMES = frozenset({".ztd", ".git", ".venv", "__pycache__", "remote-logs", "node_modules"})
 
+PEM_BEGIN_RE = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----")
+PEM_INLINE_BODY_RE = re.compile(
+    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----"
+    r"(?:(?:\\r)?\\n|\r?\n)+"
+    r"(?:(?:Proc-Type|DEK-Info):[^\n\\]+(?:(?:\\r)?\\n|\r?\n)+)*"
+    r"[A-Za-z0-9+/]{32,}"
+)
+PEM_BASE64_LINE_RE = re.compile(r"^[A-Za-z0-9+/]{32,}={0,2}$")
+PEM_HEADER_META_RE = re.compile(r"^(?:Proc-Type|DEK-Info):\s*")
+
 SECRET_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("private_key_header", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----")),
+    ("private_key_pem", PEM_INLINE_BODY_RE),
     ("hf_token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
     ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
@@ -193,6 +209,7 @@ class DatasetReleaseConfig:
     staged_proofs: tuple[StagedProof, ...]
     staged_posttrain_datasets: tuple[StagedPosttrainDataset, ...]
     staged_tables: tuple[StagedFile, ...]
+    dataset_repo: str | None = None
 
 
 @dataclass(frozen=True)
@@ -356,6 +373,166 @@ class LocalBucketClient:
                 dst.unlink()
 
 
+class DatasetRepoClient(Protocol):
+    """Minimal Hugging Face Dataset repository abstraction for card & manifest sync."""
+
+    def check_access(self, repo_id: str) -> dict[str, Any]: ...
+
+    def upload_files(
+        self,
+        repo_id: str,
+        items: Sequence[tuple[Path | bytes, str]],
+        commit_message: str,
+    ) -> dict[str, Any]: ...
+
+    def download_bytes(self, repo_id: str, remote_path: str) -> bytes | None: ...
+
+
+class HfDatasetRepoClient:
+    """Hugging Face Dataset repo client backed by huggingface_hub.HfApi."""
+
+    def __init__(self, token: str | bool | None) -> None:
+        self._token = token
+
+    def _hub(self) -> Any:
+        try:
+            import huggingface_hub
+        except ImportError as exc:
+            raise DatasetReleaseError(
+                "huggingface_hub>=1.5.0 is required for dataset repo operations; "
+                "run via `uv run --script scripts/release_datasets.py`"
+            ) from exc
+        return huggingface_hub
+
+    def _api(self) -> Any:
+        hub = self._hub()
+        return hub.HfApi(token=self._token)
+
+    def check_access(self, repo_id: str) -> dict[str, Any]:
+        validate_bucket_id(repo_id)
+        api = self._api()
+        try:
+            info = api.repo_info(repo_id=repo_id, repo_type="dataset")
+            return {"repo_id": repo_id, "exists": True, "private": bool(getattr(info, "private", False))}
+        except Exception as exc:
+            exc_name = type(exc).__name__
+            if exc_name in {"RepositoryNotFoundError"} or "404" in str(exc):
+                # Probe whether token can create/write the dataset repo
+                try:
+                    api.whoami()
+                except Exception as who_exc:
+                    raise DatasetReleaseError(
+                        f"dataset repo {repo_id} not found and token auth check failed: {who_exc}"
+                    ) from who_exc
+                return {"repo_id": repo_id, "exists": False, "private": False}
+            raise DatasetReleaseError(
+                f"failed to verify access to HF dataset repo {repo_id}: {exc}"
+            ) from exc
+
+    def upload_files(
+        self,
+        repo_id: str,
+        items: Sequence[tuple[Path | bytes, str]],
+        commit_message: str,
+    ) -> dict[str, Any]:
+        validate_bucket_id(repo_id)
+        if not items:
+            return {"repo_id": repo_id, "uploaded": 0, "commit_url": None}
+        hub = self._hub()
+        api = self._api()
+        api.create_repo(repo_id=repo_id, repo_type="dataset", private=False, exist_ok=True)
+        operations = []
+        for src, remote_path in items:
+            norm = safe_rel_path(remote_path)
+            payload: Path | bytes = src if isinstance(src, bytes) else Path(src)
+            operations.append(hub.CommitOperationAdd(path_in_repo=norm, path_or_fileobj=payload))
+        commit_info = api.create_commit(
+            repo_id=repo_id,
+            repo_type="dataset",
+            operations=operations,
+            commit_message=commit_message,
+        )
+        return {
+            "repo_id": repo_id,
+            "uploaded": len(operations),
+            "commit_url": getattr(commit_info, "commit_url", None),
+        }
+
+    def download_bytes(self, repo_id: str, remote_path: str) -> bytes | None:
+        validate_bucket_id(repo_id)
+        norm = safe_rel_path(remote_path)
+        hub = self._hub()
+        with tempfile.TemporaryDirectory(prefix="ztd-hf-repo-dl-") as tmp:
+            try:
+                downloaded = hub.hf_hub_download(
+                    repo_id=repo_id,
+                    filename=norm,
+                    repo_type="dataset",
+                    local_dir=tmp,
+                    token=self._token,
+                    force_download=True,
+                )
+                return Path(downloaded).read_bytes()
+            except Exception as exc:
+                exc_name = type(exc).__name__
+                if (
+                    exc_name in {"EntryNotFoundError", "RemoteEntryNotFoundError", "RepositoryNotFoundError", "FileNotFoundError"}
+                    or "404" in str(exc)
+                ):
+                    return None
+                raise DatasetReleaseError(f"failed to download {repo_id}/{norm}: {exc}") from exc
+
+
+class LocalDatasetRepoClient:
+    """Directory-backed DatasetRepoClient for deterministic offline tests."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root.resolve()
+        self.commits: list[dict[str, Any]] = []
+
+    def _repo_root(self, repo_id: str) -> Path:
+        validate_bucket_id(repo_id)
+        return safe_join(self._root, repo_id)
+
+    def check_access(self, repo_id: str) -> dict[str, Any]:
+        rroot = self._repo_root(repo_id)
+        return {"repo_id": repo_id, "exists": rroot.is_dir(), "private": False}
+
+    def upload_files(
+        self,
+        repo_id: str,
+        items: Sequence[tuple[Path | bytes, str]],
+        commit_message: str,
+    ) -> dict[str, Any]:
+        rroot = self._repo_root(repo_id)
+        rroot.mkdir(parents=True, exist_ok=True)
+        paths: list[str] = []
+        for src, remote_path in items:
+            norm = safe_rel_path(remote_path)
+            dst = safe_join(rroot, norm)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
+            try:
+                if isinstance(src, bytes):
+                    tmp.write_bytes(src)
+                else:
+                    shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
+            paths.append(norm)
+        self.commits.append({"repo_id": repo_id, "commit_message": commit_message, "paths": paths})
+        return {"repo_id": repo_id, "uploaded": len(paths), "commit_url": f"local://{repo_id}/commit/{len(self.commits)}"}
+
+    def download_bytes(self, repo_id: str, remote_path: str) -> bytes | None:
+        rroot = self._repo_root(repo_id)
+        src = safe_join(rroot, remote_path)
+        if not src.is_file():
+            return None
+        return src.read_bytes()
+
+
 # ---------------------------------------------------------------------------
 # Pure validation, hashing, path safety, and hygiene helpers
 # ---------------------------------------------------------------------------
@@ -477,13 +654,32 @@ def scan_file_for_leaks(path: Path, *, check_host_paths: bool) -> list[str]:
         raise DatasetReleaseError(f"{path}: file exceeds {MAX_SCAN_FILE_BYTES} byte scan cap ({size} bytes)")
     patterns = SECRET_LEAK_PATTERNS + (HOST_LEAK_PATTERNS if check_host_paths else ())
     findings: list[str] = []
+    pem_pending_line: int | None = None
+    pem_lines_remaining = 0
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for line_no, line in enumerate(fh, start=1):
+            stripped = line.strip()
+            if pem_pending_line is not None:
+                if not stripped or PEM_HEADER_META_RE.match(stripped):
+                    pass
+                elif PEM_BASE64_LINE_RE.match(stripped):
+                    findings.append(f"{path}:{pem_pending_line}: matched forbidden pattern private_key_pem")
+                    pem_pending_line = None
+                    pem_lines_remaining = 0
+                    if len(findings) >= 20:
+                        return findings
+                else:
+                    pem_lines_remaining -= 1
+                    if pem_lines_remaining <= 0:
+                        pem_pending_line = None
             for label, rx in patterns:
                 if rx.search(line):
                     findings.append(f"{path}:{line_no}: matched forbidden pattern {label}")
                     if len(findings) >= 20:
                         return findings
+            if PEM_BEGIN_RE.search(line) and not PEM_INLINE_BODY_RE.search(line):
+                pem_pending_line = line_no
+                pem_lines_remaining = 5
     return findings
 
 
@@ -594,6 +790,12 @@ def load_catalog(path: Path) -> DatasetReleaseConfig:
     staging_bucket = validate_bucket_id(_expect_str(doc.get("staging_bucket"), f"{path}.staging_bucket"))
     if public_bucket == staging_bucket:
         raise ValidationError(f"{path}: public_bucket and staging_bucket must be distinct")
+    dataset_repo_raw = doc.get("dataset_repo")
+    dataset_repo = (
+        validate_bucket_id(_expect_str(dataset_repo_raw, f"{path}.dataset_repo"))
+        if dataset_repo_raw is not None
+        else None
+    )
 
     excluded_catalog_ids = tuple(
         _expect_str(x, f"{path}.excluded_catalog_ids[{i}]")
@@ -653,8 +855,15 @@ def load_catalog(path: Path) -> DatasetReleaseConfig:
             safe_rel_path(_expect_str(f, f"curated_posttrain_sources[{i}].include_files[{j}]"))
             for j, f in enumerate(_expect_list(obj.get("include_files"), f"curated_posttrain_sources[{i}].include_files"))
         )
+        if not inc_files:
+            raise ValidationError(f"curated_posttrain_sources[{i}].include_files: must not be empty")
         for fname in inc_files:
-            validate_publishable_path(fname)
+            if not any(ch in fname for ch in ("*", "?", "[")):
+                validate_publishable_path(fname)
+            elif "/" in fname or "**" in fname:
+                raise ValidationError(
+                    f"curated_posttrain_sources[{i}].include_files: globs must be flat top-level patterns, got {fname!r}"
+                )
         desc = _expect_str(obj.get("description"), f"curated_posttrain_sources[{i}].description")
         curated_sources.append(CuratedPosttrainSource(cid, track, sdir, inc_files, desc))
 
@@ -742,6 +951,7 @@ def load_catalog(path: Path) -> DatasetReleaseConfig:
         staged_proofs=tuple(staged_proofs),
         staged_posttrain_datasets=tuple(staged_posttrain),
         staged_tables=staged_tables,
+        dataset_repo=dataset_repo,
     )
 
 
@@ -1045,7 +1255,7 @@ def collect_staged_bom_artifacts(config: DatasetReleaseConfig, version: str) -> 
                 tier="tier4_tables",
                 license="Apache-2.0",
                 source="staging",
-                staging_path=f"releases/v{version}/tables/{tbl.path}",
+                staging_path=f"tables/{tbl.sha256}/{tbl.path}",
                 rows=tbl.rows,
             )
         )
@@ -1053,25 +1263,331 @@ def collect_staged_bom_artifacts(config: DatasetReleaseConfig, version: str) -> 
     return out
 
 
+def _format_size_human(num_bytes: int) -> str:
+    value = float(num_bytes)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024.0 or unit == "TiB":
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{num_bytes} B"
+
+
+def _size_category(total_items: int) -> str:
+    if total_items < 1_000:
+        return "n<1K"
+    if total_items < 10_000:
+        return "1K<n<10K"
+    if total_items < 100_000:
+        return "10K<n<100K"
+    if total_items < 1_000_000:
+        return "100K<n<1M"
+    return "1M<n<10M"
+
+
+def _extract_bom_posttrain_entries(
+    config: DatasetReleaseConfig,
+    bom: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Derive Tier 3 post-training dataset rows strictly from BOM artifacts so cards never drift."""
+    desc_map: dict[tuple[str, str], str] = {}
+    for src in config.curated_posttrain_sources:
+        desc_map[(src.track, src.id)] = src.description
+    for ds in config.staged_posttrain_datasets:
+        desc_map[(ds.track, ds.id)] = ds.description
+
+    grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    artifacts_raw = bom.get("artifacts") if isinstance(bom.get("artifacts"), list) else []
+    for item in artifacts_raw:
+        if not isinstance(item, dict) or item.get("tier") != "tier3_posttrain":
+            continue
+        rel = item.get("path")
+        if not isinstance(rel, str):
+            continue
+        parts = rel.split("/")
+        # Expected: datasets/<track>/<id>/<rev>/<file>
+        if len(parts) < 5 or parts[0] != "datasets":
+            continue
+        track, did, rev = parts[1], parts[2], parts[3]
+        filename = "/".join(parts[4:])
+        key = (track, did, rev)
+        entry = grouped.setdefault(
+            key,
+            {
+                "track": track,
+                "id": did,
+                "revision": rev,
+                "files": 0,
+                "jsonl_rows": 0,
+                "description": desc_map.get((track, did), f"Curated {track.upper()} post-training dataset."),
+            },
+        )
+        entry["files"] += 1
+        rows_val = item.get("rows")
+        if filename.endswith(".jsonl") and isinstance(rows_val, int):
+            entry["jsonl_rows"] += rows_val
+
+    return [grouped[k] for k in sorted(grouped, key=lambda x: (x[0], x[1], x[2]))]
+
+
+def render_dataset_card(
+    config: DatasetReleaseConfig,
+    version: str,
+    bom: dict[str, Any],
+) -> str:
+    """Render a Hugging Face Dataset Card (README.md with YAML frontmatter) for the release."""
+    version = validate_version(version)
+    bucket_uri = f"hf://buckets/{config.public_bucket}"
+    bucket_web = f"https://huggingface.co/buckets/{config.public_bucket}"
+    summary = bom.get("summary") if isinstance(bom.get("summary"), dict) else {}
+    total_artifacts = int(summary.get("total_artifacts") or 0)
+    total_bytes = int(summary.get("total_bytes") or 0)
+    eval_runs_cnt = int(summary.get("eval_runs") or 0)
+    proofs_cnt = int(summary.get("proofs") or 0)
+    posttrain_cnt = int(summary.get("posttrain_datasets") or 0)
+    tables_cnt = int(summary.get("tables") or 0)
+    source_rev = str(bom.get("source_revision") or "")
+
+    bom_posttrain = _extract_bom_posttrain_entries(config, bom)
+    total_rows = sum(e["jsonl_rows"] for e in bom_posttrain)
+    artifacts_raw = bom.get("artifacts") if isinstance(bom.get("artifacts"), list) else []
+    for item in artifacts_raw:
+        if (
+            isinstance(item, dict)
+            and item.get("tier") == "tier2_eval_runs"
+            and isinstance(item.get("path"), str)
+            and item["path"].endswith("/assignments.jsonl")
+            and isinstance(item.get("rows"), int)
+        ):
+            total_rows += item["rows"]
+    size_cat = _size_category(max(total_rows, total_artifacts))
+
+    lines: list[str] = [
+        "---",
+        "license: apache-2.0",
+        "pretty_name: Zero Trust Data (ztd) Open Datasets & Benchmarks",
+        "language:",
+        "- en",
+        "task_categories:",
+        "- text-generation",
+        "tags:",
+        "- zero-trust",
+        "- ai-safety",
+        "- agent-security",
+        "- tool-use",
+        "- prompt-injection",
+        "- evaluation",
+        "- benchmarks",
+        "- post-training",
+        "- sft",
+        "- smpo",
+        "- grpo",
+        "- cryptographic-proofs",
+        "- sigstore",
+        f"size_categories:",
+        f"- {size_cat}",
+        "---",
+        "",
+        "# Zero Trust Data (`ztd`) Open Datasets & Benchmarks",
+        "",
+        "Official **Apache 2.0** release hub for [Zero Trust Data (`ztd`)](https://github.com/zerotrustdata/ztd) "
+        "benchmarks, built-in evaluation suites, verified evaluation runs, cryptographic ML-DSA-65 / Ed25519 execution "
+        "proofs, and curated SFT / SMPO / GRPO post-training datasets.",
+        "",
+        f"All immutable release artifacts are hosted in the public Hugging Face Storage Bucket "
+        f"[`{config.public_bucket}`]({bucket_web}) (`{bucket_uri}`) and pinned by SHA-256 digests and "
+        "Sigstore Cosign OIDC signatures mirrored in this repository under `releases/`.",
+        "",
+        "## Latest Release Summary",
+        "",
+        "| Field | Value |",
+        "| :--- | :--- |",
+        f"| **Latest Version** | `v{version}` |",
+        f"| **Source Revision** | `{source_rev}` |" if source_rev else "| **Source Revision** | see `releases/v" + version + "/ztd-datasets.json` |",
+        "| **License** | Apache License 2.0 (see `LICENSE` and `NOTICE`; vendored third-party benchmarks retain upstream MIT / CC-BY-4.0 licenses) |",
+        f"| **Public Storage Bucket** | [`{bucket_uri}`]({bucket_web}) |",
+        f"| **Signed Immutable Artifacts** | {total_artifacts:,} files ({_format_size_human(total_bytes)}) |",
+        f"| **Verified Evaluation Runs** | {eval_runs_cnt:,} |",
+        f"| **Cryptographic Proofs** | {proofs_cnt:,} |",
+        f"| **Curated Post-Training Datasets** | {posttrain_cnt:,} |",
+        f"| **Analytics Parquet Rollups** | {tables_cnt:,} |",
+        "",
+        "## Quick Start",
+        "",
+        "Install the Hugging Face CLI (`huggingface_hub >= 1.5.0`) and sync any tier directly from the public bucket "
+        "(no authentication required):",
+        "",
+        "```bash",
+        f"# Sync Tier 1 benchmarks & built-in evaluation suites (v{version})",
+        f"hf buckets sync {bucket_uri}/benchmarks/v{version} ./ztd-benchmarks-v{version}",
+        "",
+        "# Sync all curated post-training datasets (SFT, SMPO, GRPO)",
+        f"hf buckets sync {bucket_uri}/datasets ./ztd-posttrain-datasets",
+        "",
+        "# Download the latest release pointer and Bill of Materials (BOM)",
+        f"hf buckets cp {bucket_uri}/latest.json ./latest.json",
+        f"hf buckets cp {bucket_uri}/releases/v{version}/ztd-datasets.json ./ztd-datasets.json",
+        "```",
+        "",
+    ]
+
+    if tables_cnt > 0:
+        lines.extend(
+            [
+                "Query release analytics Parquet rollups directly with DuckDB:",
+                "",
+                "```bash",
+                f"duckdb -c \"SELECT * FROM '{bucket_uri}/releases/v{version}/tables/leaderboard.parquet' LIMIT 20\"",
+                "```",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "## Bucket Layout",
+            "",
+            "| Tier | Bucket Prefix | Contents |",
+            "| :--- | :--- | :--- |",
+            f"| **Tier 1** | `benchmarks/v{version}/` | Built-in `ztd` suites, investigation corpora (core + extended SRE/DFIR), red-team techniques, L1 doctrine corpus, judge calibration fixtures, provider snapshots, and vendored upstream benchmarks |",
+            "| **Tier 2** | `eval-runs/runs/` & `eval-runs/proofs/` | Disclosure-safe verified evaluation run exports (JSONL, CSV, Parquet) and content-addressed cryptographic proof artifacts |",
+            "| **Tier 3** | `datasets/<track>/<id>/<rev>/` | Curated post-training datasets across `sft`, `smpo`, and `grpo` tracks in both JSONL and Parquet formats |",
+            f"| **Tier 4** | `releases/v{version}/tables/` | Compacted DuckDB-ready Parquet analytics rollups (`runs.parquet`, `assignments.parquet`, `leaderboard.parquet`) when evaluation runs are staged |",
+            f"| **Manifests** | `releases/v{version}/` | Signed `ztd-datasets.json` BOM, `checksums-sha256.txt`, and Sigstore Cosign OIDC `.sigstore.json` bundles |",
+            "",
+            "## Tier 1 Benchmarks & Evaluation Suites",
+            "",
+            "| ID | Bucket Path | License | Description |",
+            "| :--- | :--- | :--- | :--- |",
+        ]
+    )
+    if config.tier1_benchmarks.export_builtin_suites:
+        lines.append(
+            f"| `builtin-suites` | `benchmarks/v{version}/builtin-suites/` | `Apache-2.0` | "
+            "Deterministic exports of all built-in `ztd` evaluation suites and web-replay fixtures |"
+        )
+    for src in config.tier1_benchmarks.in_repo_sources:
+        lines.append(
+            f"| `{src.id}` | `benchmarks/v{version}/{src.dest_prefix}/` | `{src.license}` | {src.description} |"
+        )
+    lines.append("")
+
+    if bom_posttrain:
+        lines.extend(
+            [
+                "## Tier 3 Curated Post-Training Datasets",
+                "",
+                "| Dataset ID | Track | JSONL Rows | Files | Bucket Prefix | Description |",
+                "| :--- | :--- | ---: | ---: | :--- | :--- |",
+            ]
+        )
+        for ds in bom_posttrain:
+            prefix_rel = f"datasets/{ds['track']}/{ds['id']}/{ds['revision']}/"
+            lines.append(
+                f"| `{ds['id']}` | `{ds['track']}` | {ds['jsonl_rows']:,} | {ds['files']} | `{prefix_rel}` | {ds['description']} |"
+            )
+        lines.append("")
+
+    lines.extend(
+        [
+            "## Verify Release Integrity (Sigstore Cosign OIDC)",
+            "",
+            "Every release manifest and SHA-256 checksum file is signed keylessly by GitHub Actions OIDC:",
+            "",
+            "```bash",
+            f"hf buckets cp {bucket_uri}/releases/v{version}/ztd-datasets.json ./ztd-datasets.json",
+            f"hf buckets cp {bucket_uri}/releases/v{version}/ztd-datasets.json.sigstore.json ./ztd-datasets.json.sigstore.json",
+            "cosign verify-blob \\",
+            "  --bundle ./ztd-datasets.json.sigstore.json \\",
+            f"  --certificate-identity '{COSIGN_WORKFLOW_PATH}@refs/tags/v{version}' \\",
+            f"  --certificate-oidc-issuer '{OIDC_ISSUER}' \\",
+            "  ./ztd-datasets.json",
+            "```",
+            "",
+            "## Licensing, Third-Party Attributions & Provenance",
+            "",
+            "- **First-party datasets, suites, proofs, and post-training splits:** Licensed under the "
+            "**Apache License, Version 2.0** (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).",
+            "- **Vendored third-party benchmarks:** Preserved under `third-party-benchmarks/` with pinned upstream "
+            "revisions and original licenses (HarmBench, JailbreakBench, StrongREJECT, Atomic Red Team, IPI Arena under "
+            "MIT; XSTest v2 under CC BY 4.0). See [`NOTICE`](NOTICE) for full citations.",
+            "- **Model output provenance:** Evaluation exports and post-training splits preserve originating model "
+            "identifiers and artifact digests. Downstream users remain responsible for complying with upstream "
+            "model-weight licenses for any selected models. Restricted-model outputs (e.g., Anthropic/Claude) and "
+            "non-publishable refusal/mission runs are excluded by release policy.",
+            "",
+            "## Citation",
+            "",
+            "```bibtex",
+            "@misc{lateralus2026ztd_datasets,",
+            f"  title        = {{Zero Trust Data (ztd) Open Datasets and Benchmarks (v{version})}},",
+            "  author       = {{Lateralus Labs, LLC}},",
+            "  year         = {2026},",
+            f"  howpublished = {{\\url{{{bucket_web}}}}},",
+            "  license      = {Apache-2.0}",
+            "}",
+            "```",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def validate_dataset_card(card_text: str, *, config: DatasetReleaseConfig, version: str) -> None:
+    """Validate that a rendered HF Dataset Card has valid Apache 2.0 YAML frontmatter and release pointers."""
+    version = validate_version(version)
+    if not card_text.startswith("---\n"):
+        raise DatasetReleaseError("dataset card must start with YAML frontmatter delimiter '---'")
+    end_idx = card_text.find("\n---\n", 4)
+    if end_idx == -1:
+        raise DatasetReleaseError("dataset card is missing closing YAML frontmatter delimiter '---'")
+    frontmatter = card_text[4:end_idx]
+    if "license: apache-2.0" not in frontmatter:
+        raise DatasetReleaseError("dataset card frontmatter must declare 'license: apache-2.0'")
+    if "pretty_name:" not in frontmatter:
+        raise DatasetReleaseError("dataset card frontmatter must declare 'pretty_name:'")
+    if "tags:" not in frontmatter:
+        raise DatasetReleaseError("dataset card frontmatter must declare 'tags:'")
+    bucket_uri = f"hf://buckets/{config.public_bucket}"
+    if bucket_uri not in card_text:
+        raise DatasetReleaseError(f"dataset card must reference public bucket URI {bucket_uri}")
+    if f"v{version}" not in card_text:
+        raise DatasetReleaseError(f"dataset card must reference release version v{version}")
+    for label, rx in SECRET_LEAK_PATTERNS + HOST_LEAK_PATTERNS:
+        if rx.search(card_text):
+            raise DatasetReleaseError(f"dataset card failed leak scan: matched {label}")
+
+
 def render_root_readme(config: DatasetReleaseConfig, version: str, bom_artifact_count: int) -> str:
     bucket_uri = f"hf://buckets/{config.public_bucket}"
-    return "\n".join(
+    dataset_repo_line = (
+        f"- **Hugging Face Dataset Hub:** https://huggingface.co/datasets/{config.dataset_repo}"
+        if config.dataset_repo
+        else None
+    )
+    lines = [
+        "# Zero Trust Data (`ztd`) Open Datasets & Benchmarks",
+        "",
+        "Official Apache 2.0 release bucket for `ztd` benchmarks, evaluation suites, verified evaluation runs, cryptographic proofs, and curated post-training datasets.",
+        "",
+        f"- **Latest Release:** `v{version}` (see `latest.json` and `releases/v{version}/ztd-datasets.json`)",
+        "- **License:** Apache License 2.0 (see `LICENSE` and `NOTICE`; vendored third-party benchmarks preserve their upstream MIT / CC-BY-4.0 licenses)",
+        f"- **Signed Release Artifacts:** {bom_artifact_count} immutable objects pinned by SHA-256 and signed via Sigstore Cosign OIDC",
+    ]
+    if dataset_repo_line:
+        lines.append(dataset_repo_line)
+    lines.extend(
         [
-            "# Zero Trust Data (`ztd`) Open Datasets & Benchmarks",
-            "",
-            "Official Apache 2.0 release bucket for `ztd` benchmarks, evaluation suites, verified evaluation runs, cryptographic proofs, and curated post-training datasets.",
-            "",
-            f"- **Latest Release:** `v{version}` (see `latest.json` and `releases/v{version}/ztd-datasets.json`)",
-            "- **License:** Apache License 2.0 (see `LICENSE` and `NOTICE`; vendored third-party benchmarks preserve their upstream MIT / CC-BY-4.0 licenses)",
-            f"- **Signed Release Artifacts:** {bom_artifact_count} immutable objects pinned by SHA-256 and signed via Sigstore Cosign OIDC",
             "",
             "## Quick Start",
             "",
             "```bash",
-            f"# Sync the latest release benchmarks",
+            "# Sync the latest release benchmarks",
             f"hf buckets sync {bucket_uri}/benchmarks/v{version} ./ztd-benchmarks-v{version}",
             "",
-            "# Query release analytics rollups with DuckDB",
+            "# Sync curated post-training datasets (SFT, SMPO, GRPO)",
+            f"hf buckets sync {bucket_uri}/datasets ./ztd-posttrain-datasets",
+            "",
+            "# Query release analytics rollups with DuckDB (when evaluation runs are staged)",
             f"duckdb -c \"SELECT * FROM '{bucket_uri}/releases/v{version}/tables/leaderboard.parquet' LIMIT 20\"",
             "```",
             "",
@@ -1089,6 +1605,7 @@ def render_root_readme(config: DatasetReleaseConfig, version: str, bom_artifact_
             "",
         ]
     )
+    return "\n".join(lines)
 
 
 def assemble_bom(
@@ -1151,6 +1668,9 @@ def assemble_bom(
     }
     bom_path = safe_join(rel_dir, "ztd-datasets.json")
     bom_path.write_text(json.dumps(bom, indent=2) + "\n", encoding="utf-8")
+    card_text = render_dataset_card(config, version, bom)
+    validate_dataset_card(card_text, config=config, version=version)
+    safe_join(stage_dir, "DATASET_CARD.md").write_text(card_text, encoding="utf-8")
     return bom
 
 
@@ -1283,6 +1803,8 @@ def check_credentials(
     client: BucketClient,
     public_bucket: str,
     staging_bucket: str | None = None,
+    dataset_repo: str | None = None,
+    dataset_repo_client: DatasetRepoClient | None = None,
 ) -> dict[str, Any]:
     """Write, read back, verify SHA-256, and delete a probe object under _preflight/."""
     validate_bucket_id(public_bucket)
@@ -1304,7 +1826,128 @@ def check_credentials(
         _ = client.list_tree(staging_bucket, prefix="_preflight")
         staging_checked = True
 
-    return {"public_bucket": public_bucket, "staging_bucket": staging_bucket, "staging_checked": staging_checked}
+    dataset_repo_check: dict[str, Any] | None = None
+    if dataset_repo and dataset_repo_client is not None:
+        dataset_repo_check = dataset_repo_client.check_access(dataset_repo)
+
+    return {
+        "public_bucket": public_bucket,
+        "staging_bucket": staging_bucket,
+        "staging_checked": staging_checked,
+        "dataset_repo": dataset_repo,
+        "dataset_repo_check": dataset_repo_check,
+    }
+
+
+def sync_dataset_card(
+    *,
+    bucket_client: BucketClient,
+    dataset_repo_client: DatasetRepoClient | None,
+    config: DatasetReleaseConfig,
+    repo_root: Path,
+    version: str = "latest",
+    stage_dir: Path | None = None,
+    output_dir: Path | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Render, validate, and publish the Apache 2.0 Dataset Card + signed manifests to the HF Dataset repo."""
+    if not config.dataset_repo and not dry_run:
+        raise ValidationError("catalog does not configure dataset_repo; set dataset_repo in eval/datasets-release.json")
+
+    latest_bytes = bucket_client.download_bytes(config.public_bucket, "latest.json")
+    if latest_bytes is None:
+        raise DatasetReleaseError(f"cannot sync dataset card: {config.public_bucket}/latest.json not found")
+    latest_doc = _expect_dict(json.loads(latest_bytes.decode("utf-8")), "latest.json")
+    if version.strip().lower() == "latest":
+        version = validate_version(_expect_str(latest_doc.get("version"), "latest.json.version"))
+    else:
+        version = validate_version(version)
+
+    bom_remote = f"releases/v{version}/ztd-datasets.json"
+    checksums_remote = f"releases/v{version}/checksums-sha256.txt"
+    bom_bytes = bucket_client.download_bytes(config.public_bucket, bom_remote)
+    if bom_bytes is None:
+        raise DatasetReleaseError(f"cannot sync dataset card: {config.public_bucket}/{bom_remote} not found")
+    bom = _expect_dict(json.loads(bom_bytes.decode("utf-8")), bom_remote)
+    if bom.get("version") != f"v{version}":
+        raise DatasetReleaseError(f"BOM version mismatch at {bom_remote}: {bom.get('version')!r}")
+
+    catalog_bytes = bucket_client.download_bytes(config.public_bucket, "catalog.json")
+    if catalog_bytes is None:
+        raise DatasetReleaseError(f"cannot sync dataset card: {config.public_bucket}/catalog.json not found")
+    checksums_bytes = bucket_client.download_bytes(config.public_bucket, checksums_remote)
+    if checksums_bytes is None:
+        raise DatasetReleaseError(f"cannot sync dataset card: {config.public_bucket}/{checksums_remote} not found")
+
+    if stage_dir is not None and safe_join(stage_dir, "LICENSE").is_file():
+        license_bytes = safe_join(stage_dir, "LICENSE").read_bytes()
+    else:
+        license_bytes = bucket_client.download_bytes(config.public_bucket, "LICENSE") or (
+            repo_root / DEFAULT_LICENSE_PATH
+        ).read_bytes()
+
+    if stage_dir is not None and safe_join(stage_dir, "NOTICE").is_file():
+        notice_bytes = safe_join(stage_dir, "NOTICE").read_bytes()
+    else:
+        notice_bytes = bucket_client.download_bytes(config.public_bucket, "NOTICE") or (
+            repo_root / DEFAULT_NOTICE_PATH
+        ).read_bytes()
+
+    if stage_dir is not None and safe_join(stage_dir, "DATASET_CARD.md").is_file():
+        card_text = safe_join(stage_dir, "DATASET_CARD.md").read_text(encoding="utf-8")
+    else:
+        card_text = render_dataset_card(config, version, bom)
+    validate_dataset_card(card_text, config=config, version=version)
+    card_bytes = card_text.encode("utf-8")
+
+    items: list[tuple[Path | bytes, str]] = [
+        (card_bytes, "README.md"),
+        (license_bytes, "LICENSE"),
+        (notice_bytes, "NOTICE"),
+        (latest_bytes, "latest.json"),
+        (catalog_bytes, "catalog.json"),
+        (checksums_bytes, checksums_remote),
+        (bom_bytes, bom_remote),
+    ]
+    for sig_remote in (f"{checksums_remote}.sigstore.json", f"{bom_remote}.sigstore.json"):
+        sig_bytes = bucket_client.download_bytes(config.public_bucket, sig_remote)
+        if sig_bytes is not None:
+            items.append((sig_bytes, sig_remote))
+
+    if output_dir is not None:
+        out_resolved = output_dir.resolve()
+        out_resolved.mkdir(parents=True, exist_ok=True)
+        for payload, rel_path in items:
+            dst = safe_join(out_resolved, rel_path)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            data = payload if isinstance(payload, bytes) else Path(payload).read_bytes()
+            dst.write_bytes(data)
+
+    if dry_run:
+        return {
+            "mode": "dry-run",
+            "dataset_repo": config.dataset_repo,
+            "version": f"v{version}",
+            "files": [rel for _, rel in items],
+            "output_dir": str(output_dir.resolve()) if output_dir else None,
+        }
+
+    if dataset_repo_client is None or not config.dataset_repo:
+        raise DatasetReleaseError("dataset_repo_client and dataset_repo are required when dry_run=False")
+
+    upload_res = dataset_repo_client.upload_files(
+        config.dataset_repo,
+        items,
+        commit_message=f"Publish ztd Apache 2.0 datasets v{version} card and signed manifests",
+    )
+    return {
+        "mode": "sync",
+        "dataset_repo": config.dataset_repo,
+        "version": f"v{version}",
+        "files": [rel for _, rel in items],
+        "uploaded": upload_res.get("uploaded", len(items)),
+        "commit_url": upload_res.get("commit_url"),
+    }
 
 
 def publish_release(
@@ -1319,6 +1962,8 @@ def publish_release(
     require_signatures: bool = True,
     cosign_identity: str | None = None,
     max_rehearsal_staged_files: int = 25,
+    dataset_repo_client: DatasetRepoClient | None = None,
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
     """Fail-closed streaming publication to HF Public Bucket (or isolated _rehearsal/ prefix)."""
     version = validate_version(version)
@@ -1486,6 +2131,26 @@ def publish_release(
             rehearsal_namespace=rehearsal_namespace,
             verify_objects=False,  # Verified above in Phase 1-3
         )
+
+        # Phase 5: Validate Dataset Card (and sync companion HF Dataset repo on real publish only)
+        card_path = safe_join(stage_dir, "DATASET_CARD.md")
+        card_text = (
+            card_path.read_text(encoding="utf-8")
+            if card_path.is_file()
+            else render_dataset_card(config, version, bom)
+        )
+        validate_dataset_card(card_text, config=config, version=version)
+        dataset_card_result: dict[str, Any] | None = None
+        if not prefix and config.dataset_repo and dataset_repo_client is not None:
+            dataset_card_result = sync_dataset_card(
+                bucket_client=client,
+                dataset_repo_client=dataset_repo_client,
+                config=config,
+                repo_root=repo_root or Path.cwd(),
+                version=version,
+                stage_dir=stage_dir,
+                dry_run=False,
+            )
     finally:
         safe_rmtree(stream_scratch, protected=(stage_dir,))
 
@@ -1497,6 +2162,7 @@ def publish_release(
         "uploaded": uploaded_count,
         "verified_existing": verified_existing,
         "promoted": promote_result,
+        "dataset_card": dataset_card_result,
     }
 
 
@@ -1605,6 +2271,8 @@ def verify_public(
     verify_signatures: bool = True,
     cosign_identity: str | None = None,
     sample_limit: int = 10,
+    dataset_repo: str | None = None,
+    dataset_repo_client: DatasetRepoClient | None = None,
 ) -> dict[str, Any]:
     """Post-publication anonymous consumer verification (token=False)."""
     version = validate_version(version)
@@ -1662,18 +2330,63 @@ def verify_public(
     finally:
         safe_rmtree(verify_dir)
 
+    verified_dataset_repo = False
+    if not prefix and dataset_repo and dataset_repo_client is not None:
+        repo_readme = dataset_repo_client.download_bytes(dataset_repo, "README.md")
+        if repo_readme is None:
+            raise DatasetReleaseError(f"public dataset repo verification failed: missing {dataset_repo}/README.md")
+        readme_text = repo_readme.decode("utf-8")
+        if "license: apache-2.0" not in readme_text or f"v{version}" not in readme_text:
+            raise DatasetReleaseError(
+                f"public dataset repo verification failed: {dataset_repo}/README.md missing Apache 2.0 frontmatter or v{version}"
+            )
+        repo_lic = dataset_repo_client.download_bytes(dataset_repo, "LICENSE")
+        if repo_lic is None or b"Apache License" not in repo_lic or b"Version 2.0" not in repo_lic:
+            raise DatasetReleaseError(f"public dataset repo verification failed: {dataset_repo}/LICENSE invalid")
+        repo_latest = dataset_repo_client.download_bytes(dataset_repo, "latest.json")
+        if repo_latest is None or sha256_bytes(repo_latest) != sha256_bytes(latest_bytes):
+            raise DatasetReleaseError(
+                f"public dataset repo verification failed: {dataset_repo}/latest.json does not match bucket latest.json"
+            )
+        verified_dataset_repo = True
+
     return {
         "bucket": bucket_id,
         "version": f"v{version}",
         "verified_signatures": verify_signatures,
         "verified_samples": verified_samples,
         "total_artifacts": len(artifacts),
+        "dataset_repo": dataset_repo if verified_dataset_repo else None,
+        "verified_dataset_repo": verified_dataset_repo,
     }
 
 
 # ---------------------------------------------------------------------------
 # Campaign-host staging (Tier 2 eval runs & proofs + Tier 3 post-training + Tier 4 tables)
 # ---------------------------------------------------------------------------
+
+
+INELIGIBLE_EXPORT_MARKERS = (
+    "compliance: stale evidence",
+    "evidence scope mismatch",
+    "population incomplete",
+)
+
+
+def _is_complete_run_row(row: dict[str, Any]) -> bool:
+    """Return True if a runs-list row represents a complete terminal population (or omits counts)."""
+    exp = row.get("expected_assignments")
+    if isinstance(exp, int) and not isinstance(exp, bool):
+        if exp <= 0:
+            return False
+        term = row.get("terminal")
+        if isinstance(term, int) and not isinstance(term, bool) and term < exp:
+            return False
+    for active_key in ("queued", "running"):
+        val = row.get(active_key)
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            return False
+    return True
 
 
 def _extract_models_from_run_export(export_dir: Path) -> tuple[str, ...]:
@@ -1702,6 +2415,200 @@ def _extract_models_from_run_export(export_dir: Path) -> tuple[str, ...]:
     return tuple(sorted(models))
 
 
+def _resolve_curated_files(src_dir: Path, include_files: Sequence[str]) -> list[str]:
+    """Expand literal filenames and flat top-level globs inside a curated dataset directory."""
+    matched: set[str] = set()
+    for pat in include_files:
+        if any(ch in pat for ch in ("*", "?", "[")):
+            for fpath in _match_source_files(src_dir, (pat,)):
+                rel = fpath.relative_to(src_dir).as_posix()
+                validate_publishable_path(rel)
+                matched.add(rel)
+        else:
+            candidate = safe_join(src_dir, pat)
+            if candidate.is_file():
+                validate_publishable_path(pat)
+                matched.add(pat)
+    return sorted(matched)
+
+
+def _compute_posttrain_revision(src_dir: Path, files: Sequence[str], *, scan_leaks: bool) -> str:
+    rev_hasher = hashlib.sha256()
+    for fname in sorted(files):
+        fpath = safe_join(src_dir, fname)
+        if scan_leaks:
+            findings = scan_file_for_leaks(fpath, check_host_paths=True)
+            if findings:
+                raise DatasetReleaseError(f"posttrain file {fpath} failed leak scan:\n" + "\n".join(findings))
+        rev_hasher.update(fname.encode("utf-8") + b"\x00" + sha256_file(fpath).encode("ascii") + b"\n")
+    return rev_hasher.hexdigest()
+
+
+def _exclusion_policy_digest(config: DatasetReleaseConfig) -> str:
+    payload = json.dumps(
+        {
+            "excluded_catalog_ids": sorted(c.lower() for c in config.excluded_catalog_ids),
+            "excluded_model_patterns": sorted(p.lower() for p in config.excluded_model_patterns),
+        },
+        sort_keys=True,
+    ).encode("utf-8")
+    return sha256_bytes(payload)
+
+
+def _skipped_runs_cache_path(repo_root: Path) -> Path:
+    return repo_root / ".ztd" / "tmp" / "datasets-stage-skipped.json"
+
+
+def _load_skipped_runs_cache(repo_root: Path, config: DatasetReleaseConfig) -> dict[str, str]:
+    cache_path = _skipped_runs_cache_path(repo_root)
+    if not cache_path.is_file():
+        return {}
+    try:
+        doc = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(doc, dict) or doc.get("policy_digest") != _exclusion_policy_digest(config):
+        return {}
+    skipped = doc.get("skipped")
+    if not isinstance(skipped, dict):
+        return {}
+    return {str(k): str(v) for k, v in skipped.items()}
+
+
+def _save_skipped_runs_cache(repo_root: Path, config: DatasetReleaseConfig, skipped_runs: Sequence[dict[str, str]]) -> None:
+    cache_path = _skipped_runs_cache_path(repo_root)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "policy_digest": _exclusion_policy_digest(config),
+        "skipped": {item["run_id"]: item["reason"] for item in skipped_runs},
+    }
+    tmp = cache_path.with_name(f".{cache_path.name}.tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, cache_path)
+
+
+def check_freshness(
+    *,
+    repo_root: Path,
+    catalog_path: Path,
+    ztd_bin: Path | None = None,
+    include_archived: bool = True,
+) -> dict[str, Any]:
+    """Compare local curated datasets, proofs, and verified runs against eval/datasets-release.json."""
+    config = load_catalog(catalog_path)
+    staged_pt_map = {(ds.track, ds.id): ds for ds in config.staged_posttrain_datasets}
+    staged_proof_set = {p.sha256 for p in config.staged_proofs}
+    staged_run_set = {r.run_id for r in config.staged_eval_runs}
+
+    unstaged_posttrain: list[dict[str, Any]] = []
+    up_to_date_posttrain: list[str] = []
+    absent_local_posttrain: list[str] = []
+
+    for src in config.curated_posttrain_sources:
+        src_dir = safe_join(repo_root, src.source_dir)
+        if not src_dir.is_dir():
+            absent_local_posttrain.append(src.id)
+            continue
+        present = _resolve_curated_files(src_dir, src.include_files)
+        if not present:
+            absent_local_posttrain.append(src.id)
+            continue
+        rev_sha = _compute_posttrain_revision(src_dir, present, scan_leaks=False)
+        existing = staged_pt_map.get((src.track, src.id))
+        if existing is None:
+            unstaged_posttrain.append(
+                {
+                    "id": src.id,
+                    "track": src.track,
+                    "status": "new",
+                    "local_files": len(present),
+                    "local_revision_sha256": rev_sha,
+                }
+            )
+        elif existing.revision_sha256 != rev_sha:
+            unstaged_posttrain.append(
+                {
+                    "id": src.id,
+                    "track": src.track,
+                    "status": "modified",
+                    "local_files": len(present),
+                    "staged_revision_sha256": existing.revision_sha256,
+                    "local_revision_sha256": rev_sha,
+                }
+            )
+        else:
+            up_to_date_posttrain.append(src.id)
+
+    new_proofs_count = 0
+    local_proofs_count = 0
+    proofs_dir = repo_root / ".ztd" / "public-proofs"
+    if proofs_dir.is_dir():
+        for proof_file in sorted(proofs_dir.iterdir()):
+            if not proof_file.is_file() or not SHA256_RE.match(proof_file.name):
+                continue
+            local_proofs_count += 1
+            if proof_file.name not in staged_proof_set:
+                new_proofs_count += 1
+
+    local_verified_runs_count: int | None = None
+    unstaged_verified_runs_count: int | None = None
+    excluded_local_runs_count = 0
+    cached_skipped = _load_skipped_runs_cache(repo_root, config)
+    if ztd_bin is not None and ztd_bin.is_file():
+        list_argv = [
+            str(ztd_bin),
+            "eval",
+            "runs",
+            "list",
+            "--status",
+            "verified",
+            "--json",
+            "--project-root",
+            str(repo_root),
+        ]
+        if include_archived:
+            list_argv.append("--archived")
+        proc = _run_cmd(list_argv, check=False)
+        if proc.returncode == 0:
+            listed_doc = _expect_dict(json.loads(proc.stdout), "runs list")
+            run_rows = _expect_list(listed_doc.get("runs") or [], "runs list.runs")
+            complete_rows = [
+                r for r in run_rows if isinstance(r, dict) and _is_complete_run_row(r) and isinstance(r.get("run_id"), str)
+            ]
+            local_verified_runs_count = len(complete_rows)
+            excluded_local_runs_count = sum(
+                1 for r in complete_rows if r["run_id"] not in staged_run_set and r["run_id"] in cached_skipped
+            )
+            unstaged_verified_runs_count = sum(
+                1
+                for r in complete_rows
+                if r["run_id"] not in staged_run_set and r["run_id"] not in cached_skipped
+            )
+
+    fresh = (
+        len(unstaged_posttrain) == 0
+        and new_proofs_count == 0
+        and (unstaged_verified_runs_count is None or unstaged_verified_runs_count == 0)
+    )
+    return {
+        "fresh": fresh,
+        "dataset_repo": config.dataset_repo,
+        "public_bucket": config.public_bucket,
+        "staged_eval_runs": len(config.staged_eval_runs),
+        "staged_proofs": len(config.staged_proofs),
+        "staged_posttrain_datasets": len(config.staged_posttrain_datasets),
+        "staged_tables": len(config.staged_tables),
+        "up_to_date_posttrain": up_to_date_posttrain,
+        "absent_local_posttrain": absent_local_posttrain,
+        "unstaged_posttrain": unstaged_posttrain,
+        "local_proofs": local_proofs_count,
+        "unstaged_proofs": new_proofs_count,
+        "local_verified_runs": local_verified_runs_count,
+        "excluded_local_runs": excluded_local_runs_count,
+        "unstaged_verified_runs": unstaged_verified_runs_count,
+    }
+
+
 def stage_local(
     *,
     repo_root: Path,
@@ -1713,6 +2620,7 @@ def stage_local(
     include_archived: bool = True,
     max_runs: int | None = None,
     write_parquet: bool = True,
+    replace_existing: bool = False,
 ) -> dict[str, Any]:
     """Export all verified publishable runs, proofs, and curated post-training datasets from campaign host."""
     version = validate_version(version)
@@ -1752,14 +2660,70 @@ def stage_local(
         {e.path for e in client.list_tree(config.staging_bucket)} if client is not None else set()
     )
 
-    for row in run_rows:
+    # Pre-compute preserved runs & tables so repeat stage-local runs skip expensive
+    # re-exports when zero new verified runs exist and rollups are already staged.
+    preserved_run_ids: set[str] = set()
+    preserved_tables_ready = False
+    if not replace_existing:
+        for prev_run in raw_doc.get("staged_eval_runs", []):
+            rid = prev_run["run_id"]
+            if is_excluded_catalog(prev_run.get("catalog_id", ""), config):
+                continue
+            if any(is_excluded_model(m, config) for m in prev_run.get("models", [])):
+                continue
+            if client is not None and not all(
+                f"eval-runs/runs/{rid}/{f['path']}" in existing_staging for f in prev_run.get("files", [])
+            ):
+                continue
+            preserved_run_ids.add(rid)
+        prev_tables = raw_doc.get("staged_tables", [])
+        if prev_tables and (
+            client is None
+            or all(f"tables/{t['sha256']}/{t['path']}" in existing_staging for t in prev_tables)
+        ):
+            preserved_tables_ready = True
+
+    cached_skipped = {} if replace_existing else _load_skipped_runs_cache(repo_root, config)
+    new_candidate_runs = [
+        r
+        for r in run_rows
+        if isinstance(r, dict)
+        and _is_complete_run_row(r)
+        and isinstance(r.get("run_id"), str)
+        and r["run_id"] not in preserved_run_ids
+        and r["run_id"] not in cached_skipped
+    ]
+    skip_run_exports = (
+        not replace_existing
+        and len(new_candidate_runs) == 0
+        and len(preserved_run_ids) > 0
+        and (not write_parquet or preserved_tables_ready)
+    )
+    if skip_run_exports:
+        _log(
+            f"all {len(preserved_run_ids)} publishable eval runs and rollups are already staged; "
+            "skipping run re-export (pass --replace-existing to force)"
+        )
+        for rid, reason in sorted(cached_skipped.items()):
+            skipped_runs.append({"run_id": rid, "reason": reason})
+
+    for row in ([] if skip_run_exports else run_rows):
         run_id = _expect_str(row.get("run_id"), "run.run_id")
         if not SAFE_ID_RE.match(run_id):
             skipped_runs.append({"run_id": run_id, "reason": "unsafe_run_id"})
             continue
+        if not _is_complete_run_row(row):
+            _log(
+                f"skipping incomplete run {run_id} "
+                f"(expected={row.get('expected_assignments')}, terminal={row.get('terminal')}, "
+                f"queued={row.get('queued')}, running={row.get('running')})"
+            )
+            skipped_runs.append({"run_id": run_id, "reason": "incomplete_population"})
+            continue
 
         rel_export_dir = f"export/datasets-stage-v{version}/{run_id}"
-        _run_cmd(
+        export_abs = safe_join(repo_root / ".ztd", rel_export_dir)
+        export_proc = _run_cmd(
             [
                 str(ztd_bin),
                 "eval",
@@ -1771,9 +2735,21 @@ def stage_local(
                 "--json",
                 "--project-root",
                 str(repo_root),
-            ]
+            ],
+            check=False,
         )
-        export_abs = safe_join(repo_root / ".ztd", rel_export_dir)
+        if export_proc.returncode != 0:
+            stderr_lower = export_proc.stderr.lower()
+            matched_marker = next((m for m in INELIGIBLE_EXPORT_MARKERS if m in stderr_lower), None)
+            if export_abs.exists():
+                safe_rmtree(export_abs, protected=(repo_root,))
+            if matched_marker is not None:
+                _log(f"skipping ineligible run {run_id}: {matched_marker}")
+                skipped_runs.append({"run_id": run_id, "reason": f"ineligible_export:{matched_marker}"})
+                continue
+            raise DatasetReleaseError(
+                f"command failed ({export_proc.returncode}): ztd eval runs export {run_id}\nstderr: {export_proc.stderr.strip()}"
+            )
         summary_path = export_abs / "run_summary.json"
         if not summary_path.is_file():
             skipped_runs.append({"run_id": run_id, "reason": "missing_run_summary"})
@@ -1893,18 +2869,11 @@ def stage_local(
         if not src_dir.is_dir():
             _log(f"skipping absent curated posttrain source: {src.source_dir}")
             continue
-        present = [fname for fname in src.include_files if (src_dir / fname).is_file()]
+        present = _resolve_curated_files(src_dir, src.include_files)
         if not present:
             continue
-        # Compute deterministic revision digest across included source files
-        rev_hasher = hashlib.sha256()
-        for fname in sorted(present):
-            fpath = safe_join(src_dir, fname)
-            findings = scan_file_for_leaks(fpath, check_host_paths=True)
-            if findings:
-                raise DatasetReleaseError(f"posttrain dataset {src.id} failed leak scan:\n" + "\n".join(findings))
-            rev_hasher.update(fname.encode("utf-8") + b"\x00" + sha256_file(fpath).encode("ascii") + b"\n")
-        rev_sha = rev_hasher.hexdigest()
+        # Compute deterministic revision digest across included source files (with leak scan)
+        rev_sha = _compute_posttrain_revision(src_dir, present, scan_leaks=True)
 
         ds_stage_dir = safe_join(stage_root, f"datasets/{src.track}/{src.id}/{rev_sha}")
         ds_stage_dir.mkdir(parents=True, exist_ok=True)
@@ -1974,7 +2943,7 @@ def stage_local(
         )
         flush_uploads()
 
-    # 4. Tier 4 Release Analytics Rollups
+    # 4. Tier 4 Release Analytics Rollups (content-addressed in staging: tables/<sha256>/<name>.parquet)
     staged_tables: list[dict[str, Any]] = []
     tables_dir = safe_join(stage_root, f"releases/v{version}/tables")
     tables_dir.mkdir(parents=True, exist_ok=True)
@@ -1993,39 +2962,98 @@ def stage_local(
             pq_name = f"{tbl_name}.parquet"
             pq_path = safe_join(tables_dir, pq_name)
             pq_rows = _jsonl_to_parquet(jsonl_path, pq_path)
-            remote_rel = f"releases/v{version}/tables/{pq_name}"
+            pq_sha = sha256_file(pq_path)
+            remote_rel = f"tables/{pq_sha}/{pq_name}"
             staged_tables.append(
                 {
                     "path": pq_name,
-                    "sha256": sha256_file(pq_path),
+                    "sha256": pq_sha,
                     "size_bytes": pq_path.stat().st_size,
                     "rows": pq_rows,
                 }
             )
-            upload_queue.append((pq_path, remote_rel))
+            if remote_rel not in existing_staging:
+                upload_queue.append((pq_path, remote_rel))
         jsonl_path.unlink()
 
     flush_uploads(force=True)
 
+    # Merge previously staged entries by default so running stage-local on a host
+    # with a subset of proofs, runs, or archived local dataset directories never
+    # drops already-staged immutable artifacts.
+    merged_runs: dict[str, dict[str, Any]] = {}
+    merged_proofs: dict[str, dict[str, Any]] = {}
+    merged_posttrain: dict[tuple[str, str], dict[str, Any]] = {}
+    merged_tables: list[dict[str, Any]] = staged_tables
+
+    if not replace_existing:
+        for prev_run in raw_doc.get("staged_eval_runs", []):
+            rid = prev_run["run_id"]
+            if is_excluded_catalog(prev_run.get("catalog_id", ""), config):
+                continue
+            if any(is_excluded_model(m, config) for m in prev_run.get("models", [])):
+                continue
+            if client is not None and not all(
+                f"eval-runs/runs/{rid}/{f['path']}" in existing_staging for f in prev_run.get("files", [])
+            ):
+                _log(f"dropping previously pinned run missing from staging: {rid}")
+                continue
+            merged_runs[rid] = prev_run
+
+        for prev_proof in raw_doc.get("staged_proofs", []):
+            sha = prev_proof["sha256"]
+            if client is not None and f"eval-runs/proofs/{sha}" not in existing_staging:
+                _log(f"dropping previously pinned proof missing from staging: {sha}")
+                continue
+            merged_proofs[sha] = prev_proof
+
+        for prev_ds in raw_doc.get("staged_posttrain_datasets", []):
+            key = (prev_ds["track"], prev_ds["id"])
+            rev = prev_ds["revision_sha256"]
+            if client is not None and not all(
+                f"datasets/{key[0]}/{key[1]}/{rev}/{f['path']}" in existing_staging for f in prev_ds.get("files", [])
+            ):
+                _log(f"dropping previously pinned posttrain dataset missing from staging: {key[0]}/{key[1]}")
+                continue
+            merged_posttrain[key] = prev_ds
+
+        if not merged_tables:
+            preserved_tables: list[dict[str, Any]] = []
+            for prev_tbl in raw_doc.get("staged_tables", []):
+                if client is not None and f"tables/{prev_tbl['sha256']}/{prev_tbl['path']}" not in existing_staging:
+                    continue
+                preserved_tables.append(prev_tbl)
+            merged_tables = preserved_tables
+
+    for r in staged_runs:
+        merged_runs[r["run_id"]] = r
+    for p in staged_proofs:
+        merged_proofs[p["sha256"]] = p
+    for ds in staged_posttrain:
+        merged_posttrain[(ds["track"], ds["id"])] = ds
+
     # Atomically update eval/datasets-release.json
-    raw_doc["staged_eval_runs"] = sorted(staged_runs, key=lambda x: x["run_id"])
-    raw_doc["staged_proofs"] = sorted(staged_proofs, key=lambda x: x["sha256"])
-    raw_doc["staged_posttrain_datasets"] = sorted(staged_posttrain, key=lambda x: (x["track"], x["id"]))
-    raw_doc["staged_tables"] = sorted(staged_tables, key=lambda x: x["path"])
+    raw_doc["staged_eval_runs"] = [merged_runs[k] for k in sorted(merged_runs)]
+    raw_doc["staged_proofs"] = [merged_proofs[k] for k in sorted(merged_proofs)]
+    raw_doc["staged_posttrain_datasets"] = [merged_posttrain[k] for k in sorted(merged_posttrain)]
+    raw_doc["staged_tables"] = sorted(merged_tables, key=lambda x: x["path"])
     tmp_catalog = catalog_path.with_name(f".{catalog_path.name}.tmp.{os.getpid()}")
     tmp_catalog.write_text(json.dumps(raw_doc, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp_catalog, catalog_path)
 
     # Re-validate updated catalog fail-closed
     load_catalog(catalog_path)
+    if not skip_run_exports and max_runs is None:
+        _save_skipped_runs_cache(repo_root, config, skipped_runs)
 
     return {
         "version": f"v{version}",
-        "staged_eval_runs": len(staged_runs),
+        "staged_eval_runs": len(merged_runs),
+        "exported_eval_runs": len(staged_runs),
         "skipped_eval_runs": len(skipped_runs),
-        "staged_proofs": len(staged_proofs),
-        "staged_posttrain_datasets": len(staged_posttrain),
-        "staged_tables": len(staged_tables),
+        "staged_proofs": len(merged_proofs),
+        "staged_posttrain_datasets": len(merged_posttrain),
+        "staged_tables": len(merged_tables),
         "uploaded_to_staging": client is not None,
     }
 
@@ -2044,10 +3072,19 @@ def _build_client(args: argparse.Namespace, *, anonymous: bool = False) -> Bucke
     return HfBucketClient(token=token)
 
 
+def _build_dataset_repo_client(args: argparse.Namespace, *, anonymous: bool = False) -> DatasetRepoClient:
+    if getattr(args, "local_dataset_repos_dir", None):
+        return LocalDatasetRepoClient(Path(args.local_dataset_repos_dir))
+    if anonymous:
+        return HfDatasetRepoClient(token=False)
+    token = resolve_token(Path(args.token_file) if args.token_file else None, required=True)
+    return HfDatasetRepoClient(token=token)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="release_datasets.py",
-        description="Release, verify, and publish ztd Apache 2.0 datasets to Hugging Face Storage Buckets.",
+        description="Release, verify, and publish ztd Apache 2.0 datasets to Hugging Face Storage Buckets and Dataset Hub.",
     )
     parser.add_argument("--repo-root", type=Path, default=Path.cwd(), help="Repository root directory.")
     parser.add_argument(
@@ -2068,6 +3105,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Use a local filesystem directory instead of remote HF Buckets (for offline tests).",
     )
+    parser.add_argument(
+        "--local-dataset-repos-dir",
+        type=Path,
+        default=None,
+        help="Use a local filesystem directory instead of remote HF Dataset repos (for offline tests).",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -2076,6 +3119,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_chk = sub.add_parser("check", help="Verify HF bucket publish credentials via _preflight probe.")
     p_chk.add_argument("--check-staging", action="store_true", help="Also probe read access to the staging bucket.")
+    p_chk.add_argument(
+        "--check-dataset-repo",
+        action="store_true",
+        help="Also verify access to the companion HF Dataset repo configured in dataset_repo.",
+    )
+
+    p_fresh = sub.add_parser("check-freshness", help="Check whether local datasets, proofs, or runs have unstaged updates.")
+    p_fresh.add_argument("--ztd-bin", type=Path, default=None, help="Optional built ztd binary to inspect local verified runs.")
+    p_fresh.add_argument("--no-archived", action="store_true", help="Exclude archived runs when checking local runs.")
+    p_fresh.add_argument("--fail-on-stale", action="store_true", help="Exit 1 if any unstaged local datasets or runs exist.")
 
     p_stage = sub.add_parser("stage-local", help="Export verified runs, proofs, and post-train datasets on campaign host.")
     p_stage.add_argument("--version", required=True, help="Target release version (X.Y.Z or vX.Y.Z).")
@@ -2085,6 +3138,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_stage.add_argument("--no-parquet", action="store_true", help="Skip Parquet generation (JSONL/CSV/JSON only).")
     p_stage.add_argument("--no-archived", action="store_true", help="Exclude archived runs.")
     p_stage.add_argument("--max-runs", type=int, default=None, help="Optional cap on number of verified runs exported.")
+    p_stage.add_argument(
+        "--replace-existing",
+        action="store_true",
+        help="Replace previously staged catalog entries instead of merging with local exports.",
+    )
 
     p_t1 = sub.add_parser("build-tier1", help="Build Tier 1 benchmarks and assemble signed-ready BOM.")
     p_t1.add_argument("--version", required=True, help="Release version (X.Y.Z or vX.Y.Z).")
@@ -2101,13 +3159,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_vs.add_argument("--require-signatures", action="store_true", help="Require and verify cosign .sigstore.json bundles.")
     p_vs.add_argument("--cosign-identity", default=None, help="Override expected cosign OIDC certificate identity.")
 
-    p_pub = sub.add_parser("publish", help="Stream-verify and publish release set to HF public bucket.")
+    p_pub = sub.add_parser("publish", help="Stream-verify and publish release set to HF public bucket and Dataset Card repo.")
     p_pub.add_argument("--version", required=True, help="Release version (X.Y.Z or vX.Y.Z).")
     p_pub.add_argument("--revision", required=True, help="40-hex git commit SHA.")
     p_pub.add_argument("--stage-dir", type=Path, required=True, help="Staged release directory.")
     p_pub.add_argument("--work-dir", type=Path, required=True, help="Explicit bounded streaming scratch directory.")
     p_pub.add_argument("--rehearsal-namespace", default=None, help="Isolated _rehearsal/<run>-<attempt> prefix.")
     p_pub.add_argument("--skip-signature-check", action="store_true", help="Skip cosign check (local offline tests only).")
+    p_pub.add_argument("--skip-dataset-card", action="store_true", help="Skip syncing companion HF Dataset repo.")
     p_pub.add_argument("--cosign-identity", default=None, help="Override expected cosign OIDC certificate identity.")
 
     p_pro = sub.add_parser("promote", help="Promote or roll back latest.json to a verified release version.")
@@ -2115,15 +3174,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_pro.add_argument("--stage-dir", type=Path, default=None, help="Optional staged dir containing LICENSE/NOTICE/README.md.")
     p_pro.add_argument("--rehearsal-namespace", default=None, help="Isolated _rehearsal/<run>-<attempt> prefix.")
 
+    p_card = sub.add_parser("sync-dataset-card", help="Render, validate, and publish the Apache 2.0 HF Dataset Card repo.")
+    p_card.add_argument(
+        "--version",
+        default="latest",
+        help="Published release version (X.Y.Z, vX.Y.Z, or 'latest' to auto-detect from bucket latest.json).",
+    )
+    p_card.add_argument("--stage-dir", type=Path, default=None, help="Optional staged dir containing DATASET_CARD.md/LICENSE/NOTICE.")
+    p_card.add_argument("--output-dir", type=Path, default=None, help="Optional directory to write rendered card bundle files.")
+    p_card.add_argument("--dry-run", action="store_true", help="Render and validate the dataset card without uploading to HF.")
+
     p_cln = sub.add_parser("clean-rehearsal", help="Delete only an isolated _rehearsal/<run>-<attempt> namespace.")
     p_cln.add_argument("--rehearsal-namespace", required=True, help="Isolated _rehearsal/<run>-<attempt> prefix.")
 
-    p_vp = sub.add_parser("verify-public", help="Verify public anonymous bucket access, cosign bundle, and sample digests.")
+    p_vp = sub.add_parser("verify-public", help="Verify public anonymous bucket access, cosign bundle, and Dataset Card repo.")
     p_vp.add_argument("--version", required=True, help="Release version (X.Y.Z or vX.Y.Z).")
     p_vp.add_argument("--revision", default=None, help="Expected 40-hex git commit SHA.")
     p_vp.add_argument("--work-dir", type=Path, required=True, help="Explicit scratch directory.")
     p_vp.add_argument("--rehearsal-namespace", default=None, help="Isolated _rehearsal/<run>-<attempt> prefix.")
     p_vp.add_argument("--skip-signature-check", action="store_true", help="Skip cosign verification (offline tests only).")
+    p_vp.add_argument("--skip-dataset-card", action="store_true", help="Skip anonymous HF Dataset repo verification.")
     p_vp.add_argument("--cosign-identity", default=None, help="Override expected cosign OIDC certificate identity.")
     p_vp.add_argument("--sample-limit", type=int, default=10, help="Number of artifacts to download and hash-verify.")
 
@@ -2147,6 +3217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "valid": True,
                 "public_bucket": cfg.public_bucket,
                 "staging_bucket": cfg.staging_bucket,
+                "dataset_repo": cfg.dataset_repo,
                 "tier1_sources": len(cfg.tier1_benchmarks.in_repo_sources),
                 "staged_eval_runs": len(cfg.staged_eval_runs),
                 "staged_proofs": len(cfg.staged_proofs),
@@ -2156,11 +3227,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "check":
             cfg = load_catalog(catalog_path)
             client = _build_client(args)
+            repo_client = (
+                _build_dataset_repo_client(args)
+                if args.check_dataset_repo and cfg.dataset_repo
+                else None
+            )
             out = check_credentials(
                 client=client,
                 public_bucket=cfg.public_bucket,
                 staging_bucket=cfg.staging_bucket if args.check_staging else None,
+                dataset_repo=cfg.dataset_repo if args.check_dataset_repo else None,
+                dataset_repo_client=repo_client,
             )
+        elif args.command == "check-freshness":
+            out = check_freshness(
+                repo_root=repo_root,
+                catalog_path=catalog_path,
+                ztd_bin=args.ztd_bin.resolve() if args.ztd_bin else None,
+                include_archived=not args.no_archived,
+            )
+            print(json.dumps(out, indent=2))
+            if args.fail_on_stale and not out["fresh"]:
+                return 1
+            return 0
         elif args.command == "stage-local":
             if args.max_runs is not None and args.max_runs < 1:
                 raise ValidationError("--max-runs must be >= 1")
@@ -2175,6 +3264,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 include_archived=not args.no_archived,
                 max_runs=args.max_runs,
                 write_parquet=not args.no_parquet,
+                replace_existing=args.replace_existing,
             )
         elif args.command == "build-tier1":
             cfg = load_catalog(catalog_path)
@@ -2217,6 +3307,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "publish":
             cfg = load_catalog(catalog_path)
             client = _build_client(args)
+            repo_client = (
+                None
+                if args.skip_dataset_card or args.rehearsal_namespace or not cfg.dataset_repo
+                else _build_dataset_repo_client(args)
+            )
             out = publish_release(
                 client=client,
                 config=cfg,
@@ -2227,6 +3322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 rehearsal_namespace=args.rehearsal_namespace,
                 require_signatures=not args.skip_signature_check,
                 cosign_identity=args.cosign_identity,
+                dataset_repo_client=repo_client,
+                repo_root=repo_root,
             )
         elif args.command == "promote":
             cfg = load_catalog(catalog_path)
@@ -2238,6 +3335,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 stage_dir=args.stage_dir.resolve() if args.stage_dir else None,
                 rehearsal_namespace=args.rehearsal_namespace,
                 verify_objects=True,
+            )
+        elif args.command == "sync-dataset-card":
+            cfg = load_catalog(catalog_path)
+            bucket_client = _build_client(args, anonymous=args.dry_run)
+            repo_client = None if args.dry_run else _build_dataset_repo_client(args)
+            out = sync_dataset_card(
+                bucket_client=bucket_client,
+                dataset_repo_client=repo_client,
+                config=cfg,
+                repo_root=repo_root,
+                version=args.version,
+                stage_dir=args.stage_dir.resolve() if args.stage_dir else None,
+                output_dir=args.output_dir.resolve() if args.output_dir else None,
+                dry_run=args.dry_run,
             )
         elif args.command == "clean-rehearsal":
             cfg = load_catalog(catalog_path)
@@ -2252,6 +3363,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValidationError("--sample-limit must be >= 0")
             cfg = load_catalog(catalog_path)
             client = _build_client(args, anonymous=True)
+            repo_client = (
+                None
+                if args.skip_dataset_card or args.rehearsal_namespace or not cfg.dataset_repo
+                else _build_dataset_repo_client(args, anonymous=True)
+            )
             out = verify_public(
                 client=client,
                 bucket_id=cfg.public_bucket,
@@ -2262,6 +3378,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 verify_signatures=not args.skip_signature_check,
                 cosign_identity=args.cosign_identity,
                 sample_limit=args.sample_limit,
+                dataset_repo=cfg.dataset_repo,
+                dataset_repo_client=repo_client,
             )
         else:
             raise ValidationError(f"unsupported command: {args.command}")

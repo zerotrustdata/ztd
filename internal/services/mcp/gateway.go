@@ -170,6 +170,15 @@ type receiptTaintRecorder interface {
 	RecordSignedReceipt(investigationID, toolName, argsJSON string, receipt *operatorv1.EventReceipt)
 }
 
+// envelopeDoctrineValidator is optionally satisfied by ThreatScanner
+// implementations (such as *governance.L1Doctrine) so Gateway MCP admission can
+// avoid invoking expensive L2 consensus deliberation on envelopes already
+// rejected by deterministic L1 doctrine or DataFlowPolicyGuard rules. L4Warden
+// still independently enforces L1 and signs the authoritative rejection receipt.
+type envelopeDoctrineValidator interface {
+	ValidateEnvelope(envelope *commonv1.GovernanceEnvelope, decodedPayload proto.Message) error
+}
+
 // AuditEventRecorder records audit events. Implemented by storage.LocalFirstEventsStore
 // in production. NewGatewayService rejects a nil EventsStore at construction
 // (constants.ErrLocalFirstEventsStoreRequired) — a missing local-first events store is a wiring bug
@@ -1109,20 +1118,35 @@ func (g *GatewayService) processGatewayTransaction(ctx context.Context, opts pro
 	// not configured, the envelope proceeds without L2 votes and will fail-closed at L4
 	// verification.
 	if governance.L2Enforced(env, g.posture) && g.l2ConsensusDeliberator != nil {
-		// A call that needs L3 suspends this envelope for a human decision
-		// bounded by ApprovalRequestTTL; the deliberation leaves that share
-		// of its lifetime unspent.
-		deliberateCtx := ctx
-		if governance.L3Required(constants.ActionType(env.GetActionType()), g.posture) {
-			deliberateCtx = governance.WithAdmissionReserve(ctx, ApprovalRequestTTL)
+		// Pre-screen with deterministic L1 doctrine / DataFlowPolicyGuard before
+		// invoking L2 consensus deliberation so doomed envelopes skip multi-member
+		// LLM voting and fail immediately at L4Warden with a signed L1 rejection receipt.
+		skipL2 := false
+		if val, ok := g.threatScanner.(envelopeDoctrineValidator); ok {
+			if decoded, decErr := governance.DecodePayloadForAction(constants.ActionType(env.GetActionType()), env.GetPayload()); decErr == nil {
+				if valErr := val.ValidateEnvelope(env, decoded); valErr != nil {
+					skipL2 = true
+					g.logger.Debug("Skipping L2 consensus deliberation after deterministic L1 pre-screen rejection",
+						"tx_hash", hash, "action_type", env.GetActionType(), "error", valErr)
+				}
+			}
 		}
-		deliberatedBytes, err := g.l2ConsensusDeliberator.Deliberate(deliberateCtx, envelopeBytes)
-		if err != nil {
-			g.logger.Error("L2 consensus deliberation failed", "tx_hash", hash, "error", err)
-			return "", nil, "", nil, fmt.Errorf("gateway: l2 consensus deliberation: %w", err)
+		if !skipL2 {
+			// A call that needs L3 suspends this envelope for a human decision
+			// bounded by ApprovalRequestTTL; the deliberation leaves that share
+			// of its lifetime unspent.
+			deliberateCtx := ctx
+			if governance.L3Required(constants.ActionType(env.GetActionType()), g.posture) {
+				deliberateCtx = governance.WithAdmissionReserve(ctx, ApprovalRequestTTL)
+			}
+			deliberatedBytes, err := g.l2ConsensusDeliberator.Deliberate(deliberateCtx, envelopeBytes)
+			if err != nil {
+				g.logger.Error("L2 consensus deliberation failed", "tx_hash", hash, "error", err)
+				return "", nil, "", nil, fmt.Errorf("gateway: l2 consensus deliberation: %w", err)
+			}
+			envelopeBytes = deliberatedBytes.Envelope
+			inferences = deliberatedBytes.Inferences
 		}
-		envelopeBytes = deliberatedBytes.Envelope
-		inferences = deliberatedBytes.Inferences
 	}
 
 	return hash, envelopeBytes, stateRoot, inferences, nil

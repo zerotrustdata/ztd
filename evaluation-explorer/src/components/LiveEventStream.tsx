@@ -583,6 +583,9 @@ function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | und
         if (activity.usage_reported && activity.thinking_tokens !== undefined && activity.thinking_tokens > 0) {
           metrics.push(`${formatNumber(activity.thinking_tokens)} think tok`);
         }
+        if (activity.usage_reported && activity.cache_tokens !== undefined && activity.cache_tokens > 0) {
+          metrics.push(`${formatNumber(activity.cache_tokens)} cache tok`);
+        }
         if (
           activity.usage_reported &&
           activity.completion_tokens !== undefined &&
@@ -677,6 +680,7 @@ function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | und
   const metricSummary: string[] = [];
   if (metrics?.output_tokens?.value !== undefined) metricSummary.push(`${formatNumber(metrics.output_tokens.value)} out tok`);
   if (metrics?.thinking_tokens?.value !== undefined && metrics.thinking_tokens.value > 0) metricSummary.push(`${formatNumber(metrics.thinking_tokens.value)} think tok`);
+  if (metrics?.cache_tokens?.value !== undefined && metrics.cache_tokens.value > 0) metricSummary.push(`${formatNumber(metrics.cache_tokens.value)} cache tok`);
   if (metrics?.tokens_per_second?.value !== undefined) metricSummary.push(`${formatNumber(metrics.tokens_per_second.value, 1)} tok/s`);
   if (metrics?.latency_ms?.value !== undefined) metricSummary.push(`${formatNumber(metrics.latency_ms.value)} ms`);
   return {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
@@ -385,4 +386,116 @@ func TestAgentConversation_ToolUsePromptFollowsDeclaredTools(t *testing.T) {
 	noTools := (&agentRun{designated: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, tools: noToolsScope, persona: sage}).systemPrompt()
 	assert.NotContains(t, noTools, constants.AgentToolUsePrompt)
 	assert.Contains(t, noTools, "No tools are available")
+}
+
+func TestRecordInferenceResponseAndModelInferenceRecords_PropagateThinkingAndCacheTokens(t *testing.T) {
+	probe := InferenceProbeRequest{
+		ProviderAttemptID: "attempt-1",
+		Model:             "qwen3:32b",
+		RetryCount:        0,
+	}
+	makeResponse := func(usageReported bool, prompt, completion int32, thinking, cache *int32) *operatorv1.InferenceDispatchResponse {
+		result := &operatorv1.InferenceResult{
+			ProviderAttemptId:    probe.ProviderAttemptID,
+			RequestedModel:       probe.Model,
+			ResultDigest:         "digest-1",
+			UsageReported:        usageReported,
+			PromptTokens:         prompt,
+			CompletionTokens:     completion,
+			TotalTokens:          prompt + completion,
+			ThinkingTokens:       thinking,
+			CacheTokens:          cache,
+			GenerationDurationNs: proto.Int64(int64(2 * time.Second)),
+			FinishReason:         "stop",
+		}
+		return &operatorv1.InferenceDispatchResponse{
+			TransactionId: "tx-1",
+			Result:        result,
+			Receipt:       &operatorv1.EventReceipt{ResultSummary: result.GetResultDigest()},
+		}
+	}
+
+	t.Run("positive and explicit zero thinking and cache tokens propagate to live metric delta and resource summary", func(t *testing.T) {
+		var turn1, turn2 AgentModelCall
+		turn1.Purpose = agentModelCallPurposeTurn
+		turn1.ProviderAttemptID = probe.ProviderAttemptID
+		require.NoError(t, recordInferenceResponse(&turn1, probe, makeResponse(true, 400, 120, proto.Int32(45), proto.Int32(0))))
+		require.NotNil(t, turn1.ThinkingTokens)
+		assert.Equal(t, uint32(45), *turn1.ThinkingTokens)
+		require.NotNil(t, turn1.CacheTokens)
+		assert.Equal(t, uint32(0), *turn1.CacheTokens)
+
+		turn2.Purpose = agentModelCallPurposeTurn
+		turn2.ProviderAttemptID = "attempt-2"
+		probe2 := probe
+		probe2.ProviderAttemptID = "attempt-2"
+		resp2 := makeResponse(true, 500, 80, proto.Int32(15), proto.Int32(320))
+		resp2.Result.ProviderAttemptId = "attempt-2"
+		require.NoError(t, recordInferenceResponse(&turn2, probe2, resp2))
+		require.NotNil(t, turn2.ThinkingTokens)
+		assert.Equal(t, uint32(15), *turn2.ThinkingTokens)
+		require.NotNil(t, turn2.CacheTokens)
+		assert.Equal(t, uint32(320), *turn2.CacheTokens)
+
+		req := heterogeneousLiteRequest(t)
+		req.Assignment.GetHeterogeneous().DesignatedRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+		turn1.ModelRole = operatorv1.ModelRole_MODEL_ROLE_PRIMARY.String()
+		turn2.ModelRole = operatorv1.ModelRole_MODEL_ROLE_PRIMARY.String()
+		trace := &AgentTrace{
+			EvaluationAttemptID: "eval-attempt-1",
+			DesignatedRole:      "primary",
+			ModelCalls:          []AgentModelCall{turn1, turn2},
+		}
+		records, span, err := modelInferenceRecordsFromAgentTrace(req, trace, func(prefix string) string { return prefix })
+		require.NoError(t, err)
+		require.Len(t, records, 2)
+		require.NotNil(t, span)
+		require.NotNil(t, records[0].ThinkingTokens)
+		assert.Equal(t, uint32(45), *records[0].ThinkingTokens)
+		require.NotNil(t, records[0].CacheTokens)
+		assert.Equal(t, uint32(0), *records[0].CacheTokens)
+		require.NotNil(t, records[1].ThinkingTokens)
+		assert.Equal(t, uint32(15), *records[1].ThinkingTokens)
+		require.NotNil(t, records[1].CacheTokens)
+		assert.Equal(t, uint32(320), *records[1].CacheTokens)
+
+		delta, err := modelInferencesMetricDelta(records)
+		require.NoError(t, err)
+		require.NotNil(t, delta["thinking_tokens"])
+		require.NotNil(t, delta["thinking_tokens"].Value)
+		assert.InDelta(t, float64(60), *delta["thinking_tokens"].Value, 0)
+		require.NotNil(t, delta["cache_tokens"])
+		require.NotNil(t, delta["cache_tokens"].Value)
+		assert.InDelta(t, float64(320), *delta["cache_tokens"].Value, 0)
+
+		summary, err := BuildPublicResourceSummary(&evalv1.EvaluationAssignmentResult{
+			ModelInferences:          records,
+			ScoredInferenceSpanNanos: span,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, summary.ThinkingTokens.Value)
+		assert.InDelta(t, float64(60), *summary.ThinkingTokens.Value, 0)
+		require.NotNil(t, summary.CacheTokens.Value)
+		assert.InDelta(t, float64(320), *summary.CacheTokens.Value, 0)
+	})
+
+	t.Run("absent optional counters stay nil and negative values fail closed", func(t *testing.T) {
+		var absent AgentModelCall
+		require.NoError(t, recordInferenceResponse(&absent, probe, makeResponse(true, 100, 50, nil, nil)))
+		assert.Nil(t, absent.ThinkingTokens)
+		assert.Nil(t, absent.CacheTokens)
+
+		var unreported AgentModelCall
+		require.NoError(t, recordInferenceResponse(&unreported, probe, makeResponse(false, 0, 0, proto.Int32(5), proto.Int32(10))))
+		assert.Nil(t, unreported.ThinkingTokens)
+		assert.Nil(t, unreported.CacheTokens)
+
+		var negThinking AgentModelCall
+		err := recordInferenceResponse(&negThinking, probe, makeResponse(true, 100, 50, proto.Int32(-1), nil))
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+
+		var negCache AgentModelCall
+		err = recordInferenceResponse(&negCache, probe, makeResponse(true, 100, 50, nil, proto.Int32(-2)))
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+	})
 }

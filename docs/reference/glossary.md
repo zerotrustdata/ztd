@@ -3,8 +3,8 @@ doc_id: glossary
 title: ztd Glossary
 audience: developers, maintainers, and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.17.1
+last_updated: 2026-12-22
 owners:
   - protocol/
   - internal/services/
@@ -563,6 +563,12 @@ A SPIFFE URI Subject Alternative Name encoded in an X.509 certificate under the 
 - **Gateway Peer**: `spiffe://ztd.local/gateway/<gateway_id>`
 
 The transport and authorization layers match these URI SANs against session records, role definitions, and envelope identity fields.
+
+---
+
+## ZTD Engine
+
+The built-in single-binary in-process `llama.cpp` inference engine (`internal/services/engine/`, `internal/services/inference/engine_backend.go`), registered under the local provider class `ztd-engine` (`constants.InferenceProviderZTDEngine`). It runs either as an enrolled Operator or Gateway inference provider (`--inference-engine`, with jump-forward tool-call decoding, unified multi-slot KV sharing, and a signed `ztd-kv-cache-v2` prefix-tree prompt cache under `.ztd/engine-prompt-cache` inside the full L1–L5 governance pipeline) or as a standalone loopback OpenAI-compatible server (`ztd engine serve`) with four-point tool-call governance and an Ed25519-signed `tool-policy-v1` decision ledger. See [In-Process Inference Engine Architecture](../architecture/engine.md).
 
 ---
 

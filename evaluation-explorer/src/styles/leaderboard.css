@@ -97,6 +97,103 @@
   color: var(--fg-muted);
 }
 
+.leaderboard-category-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.formation-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.formation-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.formation-comp-badge,
+.glance-comp-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: 1.3;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.formation-comp-badge.is-blended,
+.glance-comp-tag.is-blended {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.glance-kicker .glance-comp-tag {
+  margin-left: 8px;
+}
+
+.glance-ladder-name .glance-comp-tag {
+  margin-left: 6px;
+}
+
+.glance-formation-roles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.glance-formation-roles > div {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.glance-formation-roles dt {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.glance-formation-roles dd {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glance-tooltip-roles {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--fg);
+}
+
+.formation-role-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .leaderboard-meta {
   color: var(--fg-dim);
   font-size: var(--fs-label);
@@ -853,6 +950,7 @@
 [data-series="nebius"] { --series-color: var(--series-nebius); }
 [data-series="baseten"] { --series-color: var(--series-baseten); }
 [data-series="openrouter"] { --series-color: var(--series-openrouter); }
+[data-series="multi"] { --series-color: var(--series-multi); }
 
 .glance-svg-point {
   fill: var(--series-color, var(--fg-dim));

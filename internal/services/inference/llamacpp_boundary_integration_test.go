@@ -185,7 +185,7 @@ func TestLlamaCppProvider_DecideUsesTypedRequestAndRouterResidency(t *testing.T)
 		}
 	}))
 	t.Cleanup(server.Close)
-	provider, err := NewProvider(config.InferenceConfig{Provider: constants.InferenceProviderLlamaCpp, LlamaCppEndpoint: server.URL + "/llama", LlamaCppModelRoot: root}, nil, testutil.NewTestLogger())
+	provider, err := NewProvider(config.InferenceConfig{Provider: constants.InferenceProviderLlamaCpp, LlamaCppEndpoint: server.URL + "/llama", LlamaCppModelRoot: root}, nil, nil, testutil.NewTestLogger())
 	require.NoError(t, err)
 	ctx := testutil.Context(t)
 	input := models.DecisionRequest{Model: "qwen3", ModelDigest: digest, Input: decisionInput(), KeepAlive: "0"}

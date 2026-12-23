@@ -43,7 +43,7 @@ describe.each([
 
   it.each([
     'fg', 'fg-muted', 'fg-dim', 'accent', 'accent-dim', 'tone-ok', 'tone-info', 'tone-warn', 'tone-critical', 'tone-neutral',
-    'series-local', 'series-openai', 'series-gemini', 'series-anthropic', 'series-mistral', 'series-meta', 'series-nebius', 'series-baseten', 'series-openrouter',
+    'series-local', 'series-openai', 'series-gemini', 'series-anthropic', 'series-mistral', 'series-meta', 'series-nebius', 'series-baseten', 'series-openrouter', 'series-multi',
   ])(
     '%s holds 4.5:1 on every surface',
     (tone) => {

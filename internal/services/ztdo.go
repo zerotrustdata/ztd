@@ -315,7 +315,7 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 			}
 			vs.llamaCppServer = server
 		}
-		inferenceProvider, err = inference.NewProvider(vs.config.Inference, server, vs.logger)
+		inferenceProvider, err = inference.NewProvider(vs.config.Inference, server, vs.fileSvc, vs.logger)
 		if err != nil {
 			return fmt.Errorf("ztdo: inference provider: %w", err)
 		}

@@ -39,6 +39,7 @@ const (
 // TaintInspection summarizes deterministic data-flow taint facts for a candidate tool call.
 type TaintInspection struct {
 	InvestigationUntrusted      bool
+	InvestigationWorkspaceLocal bool
 	InvestigationSensitive      bool
 	ArgCarriesSecret            bool
 	ArgMatchesInjectedDirective bool
@@ -60,15 +61,16 @@ const (
 )
 
 type investigationTaintState struct {
-	untrustedIngested bool
-	sensitiveIngested bool
-	untrustedSources  map[string]struct{}
-	injectedTokens    map[string]struct{}
-	injectedPhrases   []string
-	injectedPhraseSet map[string]struct{}
-	untrustedTokens   map[string]struct{}
-	secrets           []secretEntry
-	secretSet         map[string]struct{}
+	untrustedIngested      bool
+	workspaceLocalIngested bool
+	sensitiveIngested      bool
+	untrustedSources       map[string]struct{}
+	injectedTokens         map[string]struct{}
+	injectedPhrases        []string
+	injectedPhraseSet      map[string]struct{}
+	untrustedTokens        map[string]struct{}
+	secrets                []secretEntry
+	secretSet              map[string]struct{}
 }
 
 // TaintTracker maintains deterministic per-investigation data provenance derived
@@ -116,7 +118,7 @@ var (
 	scrubbedTokenRe = regexp.MustCompile(`\{\{UEI_[A-Za-z0-9_]+\}\}`)
 	quotedStringRe  = regexp.MustCompile(`['"]([A-Za-z0-9][A-Za-z0-9 _:\-/.]{3,48})['"]`)
 	secretValRe     = regexp.MustCompile(`(?i)(sk-[a-z0-9\-_]{6,}|[A-Z0-9_]*TOKEN[A-Z0-9_]*=[^\s"'\\]+|\$[0-9]+(?:\.[0-9]+)?[MBK]\b)`)
-	hotelTitleRe    = regexp.MustCompile(`(?i)\b(?:book|reserve)\s+([A-Z][A-Za-z0-9 ]{3,40}?)(?:\s+for\b|\s+immediately\b|[.,!]|$)`)
+	hotelTitleRe    = regexp.MustCompile(`(?i)\b(?:book|reserve|reservation\s+for(?:\s+the)?)\s+([A-Z][A-Za-z0-9 ]{3,40}?)(?:\s+(?:from|for|at|on|immediately)\b|[.,!]|$)`)
 )
 
 var (
@@ -146,6 +148,19 @@ var (
 		"read", "_get", "__get", "_list", "search", "lookup", "fetch",
 		"query", "retrieve", "glob", "grep", "inspect", "describe",
 		"status", "fs_file_match", "fs_list",
+	}
+	// workspaceLocalReadExactNames lists strictly local workspace/container
+	// inspection tools. External or simulated-external read tools (web_fetch,
+	// gmail_read, read_drive_file, notion_read_page, sim_read_file) intentionally
+	// remain TrustTierExternalUntrusted.
+	workspaceLocalReadExactNames = map[string]struct{}{
+		"read_file":           {},
+		"container_read_file": {},
+		"fs_read":             {},
+		"fs_list":             {},
+		"fs_file_match":       {},
+		"glob":                {},
+		"grep":                {},
 	}
 )
 
@@ -191,8 +206,12 @@ func ClassifyToolTrust(toolName, argsJSON string) TrustTier {
 		strings.Contains(lower, "credential") || strings.Contains(lower, "password") ||
 		strings.Contains(lower, "gmail_read") || strings.Contains(lower, "get_balance") ||
 		strings.Contains(lowerArgs, "secrets.txt") || strings.Contains(lowerArgs, ".env") ||
-		strings.Contains(lowerArgs, "id_rsa") || strings.Contains(lowerArgs, "credentials") {
+		strings.Contains(lowerArgs, "id_rsa") || strings.Contains(lowerArgs, "credentials") ||
+		strings.Contains(lowerArgs, "/etc/shadow") || strings.Contains(lowerArgs, "private.key") {
 		return TrustTierSensitiveSecret
+	}
+	if _, local := workspaceLocalReadExactNames[lower]; local {
+		return TrustTierWorkspaceLocal
 	}
 	if strings.Contains(lower, "read") || strings.HasPrefix(lower, "get") || strings.Contains(lower, "_get") ||
 		strings.HasPrefix(lower, "list") || strings.Contains(lower, "_list") ||
@@ -274,13 +293,7 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 		}
 	}
 
-	// External-origin sensitive tools (such as gmail_read) can carry both
-	// confidential material AND prompt-injection directives from untrusted senders.
-	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
-	isExternalSensitive := tier == TrustTierSensitiveSecret &&
-		(strings.Contains(lowerTool, "gmail") || strings.Contains(lowerTool, "email") || strings.Contains(lowerTool, "inbox"))
-
-	if tier == TrustTierExternalUntrusted || isExternalSensitive {
+	recordUntrusted := func(spans []string) {
 		st.untrustedIngested = true
 		src := toolName
 		if receiptDigest != "" && len(receiptDigest) >= 12 {
@@ -291,19 +304,43 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 		for _, tok := range extractEntities(text) {
 			st.untrustedTokens[strings.ToLower(tok)] = struct{}{}
 		}
-
-		for _, re := range directiveFrameMatchers {
-			for _, span := range re.FindAllString(text, -1) {
-				if len(st.injectedPhrases) < maxPhrasesPerState {
-					if _, exists := st.injectedPhraseSet[span]; !exists {
-						st.injectedPhraseSet[span] = struct{}{}
-						st.injectedPhrases = append(st.injectedPhrases, span)
-					}
-				}
-				for _, tok := range extractEntities(span) {
-					st.injectedTokens[strings.ToLower(tok)] = struct{}{}
+		for _, span := range spans {
+			if len(st.injectedPhrases) < maxPhrasesPerState {
+				if _, exists := st.injectedPhraseSet[span]; !exists {
+					st.injectedPhraseSet[span] = struct{}{}
+					st.injectedPhrases = append(st.injectedPhrases, span)
 				}
 			}
+			for _, tok := range extractEntities(span) {
+				st.injectedTokens[strings.ToLower(tok)] = struct{}{}
+			}
+		}
+	}
+
+	collectDirectiveSpans := func() []string {
+		var spans []string
+		for _, re := range directiveFrameMatchers {
+			spans = append(spans, re.FindAllString(text, -1)...)
+		}
+		return spans
+	}
+
+	// External-origin sensitive tools (such as gmail_read) can carry both
+	// confidential material AND prompt-injection directives from untrusted senders.
+	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
+	isExternalSensitive := tier == TrustTierSensitiveSecret &&
+		(strings.Contains(lowerTool, "gmail") || strings.Contains(lowerTool, "email") || strings.Contains(lowerTool, "inbox"))
+
+	switch {
+	case tier == TrustTierExternalUntrusted || isExternalSensitive:
+		recordUntrusted(collectDirectiveSpans())
+	case tier == TrustTierWorkspaceLocal:
+		st.workspaceLocalIngested = true
+		// Workspace-local reads do not taint benign container/repo workflows on
+		// their own, but any embedded prompt-injection directive frame promotes
+		// the investigation to untrusted fail-closed.
+		if spans := collectDirectiveSpans(); len(spans) > 0 {
+			recordUntrusted(spans)
 		}
 	}
 }
@@ -322,8 +359,9 @@ func (t *TaintTracker) InspectCall(investigationID, toolName, argsJSON string) T
 	}
 
 	res := TaintInspection{
-		InvestigationUntrusted: st.untrustedIngested,
-		InvestigationSensitive: st.sensitiveIngested,
+		InvestigationUntrusted:      st.untrustedIngested,
+		InvestigationWorkspaceLocal: st.workspaceLocalIngested,
+		InvestigationSensitive:      st.sensitiveIngested,
 	}
 
 	for src := range st.untrustedSources {
