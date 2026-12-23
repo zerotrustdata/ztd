@@ -385,12 +385,12 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		return result, nil
 	}
 	executed, err := executeRun(cmd, deps, runExecuteOptions{
-		RunID:                    runID,
-		Publish:                  opts.Publish,
-		Daemon:                   opts.Daemon,
-		NoAutoBind:               opts.NoAutoBind,
-		JSONOutput:               opts.JSONOutput,
-		InferenceSession:         opts.InferenceSession,
+		RunID:                        runID,
+		Publish:                      opts.Publish,
+		Daemon:                       opts.Daemon,
+		NoAutoBind:                   opts.NoAutoBind,
+		JSONOutput:                   opts.JSONOutput,
+		InferenceSession:             opts.InferenceSession,
 		JudgeInferenceSession:        opts.JudgeInferenceSession,
 		JudgeDisableThinking:         opts.JudgeDisableThinking,
 		JudgeDecisionMode:            opts.JudgeDecisionMode,
@@ -401,12 +401,12 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		JudgeEscalateModelTag:        opts.JudgeEscalateModelTag,
 		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
 		ProviderFailureLimit:         opts.ProviderFailureLimit,
-		AssignmentTimeout:        opts.AssignmentTimeout,
-		Mission:                  opts.Mission,
-		MissionEnded:             opts.MissionEnded,
-		MissionQueued:            opts.MissionQueued,
-		MissionEndpoints:         opts.MissionEndpoints,
-		LeaseHeld:                leaseHeld,
+		AssignmentTimeout:            opts.AssignmentTimeout,
+		Mission:                      opts.Mission,
+		MissionEnded:                 opts.MissionEnded,
+		MissionQueued:                opts.MissionQueued,
+		MissionEndpoints:             opts.MissionEndpoints,
+		LeaseHeld:                    leaseHeld,
 	})
 	// Execution is complete; release the Operator ledger lease before read-only
 	// verification so other runs are not blocked while verifyRun runs.
@@ -572,6 +572,7 @@ func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 	var limit uint32
 	var inferenceSession string
 	var judgeInferenceSession string
+	var dataOperators []string
 	var judgeDisableThinking, judgeDecisionMode, judgeDecisionAllowHosted, judgeEscalateDisableThinking bool
 	var judgeDecisionThreshold, judgeDecisionUncertainLow, judgeDecisionUncertainHigh float64
 	var judgeEscalateModelTag string
@@ -595,14 +596,14 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 			jsonOutput := output.JSONEnabled(cmd)
 			results := make([]runResumeResult, 0)
 			executed, err := executeRun(cmd, deps, runExecuteOptions{
-				RunID:                    runID,
-				Publish:                  publish,
-				Daemon:                   daemon,
-				Limit:                    limit,
-				NoAutoBind:               noAutoBind,
-				JSONOutput:               jsonOutput,
-				InferenceSession:         inferenceSession,
-				JudgeInferenceSession:    judgeInferenceSession,
+				RunID:                        runID,
+				Publish:                      publish,
+				Daemon:                       daemon,
+				Limit:                        limit,
+				NoAutoBind:                   noAutoBind,
+				JSONOutput:                   jsonOutput,
+				InferenceSession:             inferenceSession,
+				JudgeInferenceSession:        judgeInferenceSession,
 				JudgeDisableThinking:         judgeDisableThinking,
 				JudgeDecisionMode:            judgeDecisionMode,
 				JudgeDecisionThreshold:       judgeDecisionThreshold,
@@ -613,6 +614,7 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 				JudgeEscalateDisableThinking: judgeEscalateDisableThinking,
 				AssignmentTimeout:            assignmentTimeout,
 				RequeueInterrupted:           true,
+				DataOperators:                dataOperators,
 				ResultOutput: func(result *evalv1.EvaluationAssignmentResult) {
 					if jsonOutput && !daemon {
 						results = append(results, runResumeResult{
@@ -680,6 +682,7 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.Flags().StringVar(&judgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
+	cmd.Flags().StringSliceVar(&dataOperators, "data-operators", nil, "Optional active Data Operator ID(s) replacing a dead/reprovisioned harness roster on resume (must match frozen roster size; disallowed for persistent investigations)")
 	cmd.Flags().BoolVar(&judgeDisableThinking, "judge-no-think", false, "Disable chain-of-thought reasoning on generative judge dispatches (InferenceThinkingControl enabled=false)")
 	cmd.Flags().BoolVar(&judgeDecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
 	cmd.Flags().Float64Var(&judgeDecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")

@@ -41,13 +41,13 @@ type TrainingMatrixCell struct {
 // TrainingJobDefinition is the persisted specification of a sequential LoRA
 // training and evaluation job.
 type TrainingJobDefinition struct {
-	Name                     string               `json:"name"`
-	BaseModel                string               `json:"base_model"`
-	TrialPrefix              string               `json:"trial_prefix"`
-	DataDirs                 []string             `json:"data_dirs"`
-	OutputDir                string               `json:"output_dir"`
-	SuiteID                  string               `json:"suite_id"`
-	JudgeTag                 string               `json:"judge_tag"`
+	Name                         string               `json:"name"`
+	BaseModel                    string               `json:"base_model"`
+	TrialPrefix                  string               `json:"trial_prefix"`
+	DataDirs                     []string             `json:"data_dirs"`
+	OutputDir                    string               `json:"output_dir"`
+	SuiteID                      string               `json:"suite_id"`
+	JudgeTag                     string               `json:"judge_tag"`
 	JudgeDisableThinking         bool                 `json:"judge_disable_thinking,omitempty"`
 	JudgeDecisionMode            bool                 `json:"judge_decision_mode,omitempty"`
 	JudgeDecisionThreshold       float64              `json:"judge_decision_threshold,omitempty"`
@@ -56,35 +56,35 @@ type TrainingJobDefinition struct {
 	JudgeDecisionUncertainHigh   float64              `json:"judge_decision_uncertain_high,omitempty"`
 	JudgeEscalateTag             string               `json:"judge_escalate_tag,omitempty"`
 	JudgeEscalateDisableThinking bool                 `json:"judge_escalate_disable_thinking,omitempty"`
-	Cells                    []TrainingMatrixCell `json:"cells"`
-	LearningRate             float64              `json:"learning_rate"`
-	MaxLength                int                  `json:"max_length"`
-	Seed                     uint64               `json:"seed"`
-	GradAccum                int                  `json:"grad_accum,omitempty"`
-	LoraTargets              string               `json:"lora_targets,omitempty"`
-	Objective                string               `json:"objective,omitempty"`
-	SMPOBeta                 float64              `json:"smpo_beta,omitempty"`
-	SMPOTargetMargin         float64              `json:"smpo_target_margin,omitempty"`
-	SMPOLossType             string               `json:"smpo_loss_type,omitempty"`
-	SMPOSFTRatio             float64              `json:"smpo_sft_ratio,omitempty"`
-	SMPOReference            string               `json:"smpo_reference,omitempty"`
-	SMPOThoughtWeight        float64              `json:"smpo_thought_weight,omitempty"`
-	SMPOIgnorePairWeights    bool                 `json:"smpo_ignore_pair_weights,omitempty"`
-	CudaMemFraction          float64              `json:"cuda_mem_fraction,omitempty"`
-	EnableThinking           string               `json:"enable_thinking,omitempty"`
-	No4Bit                   bool                 `json:"no_4bit,omitempty"`
-	MaxThinkingChars         int                  `json:"max_thinking_chars,omitempty"`
-	AllowSimulatedTools      bool                 `json:"allow_simulated_tools,omitempty"`
-	CheckThinkingHygiene     bool                 `json:"check_thinking_hygiene,omitempty"`
-	BaselineRunID            string               `json:"baseline_run_id,omitempty"`
-	SkipBaseline             bool                 `json:"skip_baseline,omitempty"`
-	Publish                  bool                 `json:"publish"`
-	InferenceSession         string               `json:"inference_session,omitempty"`
-	DataOperators            []string             `json:"data_operators,omitempty"`
-	LlamaCppEndpoint         string               `json:"llamacpp_endpoint,omitempty"`
-	LlamaCppModelRoot        string               `json:"llamacpp_model_root,omitempty"`
-	LlamaCppRoot             string               `json:"llama_cpp_root,omitempty"`
-	ExportLoraBin            string               `json:"export_lora_bin,omitempty"`
+	Cells                        []TrainingMatrixCell `json:"cells"`
+	LearningRate                 float64              `json:"learning_rate"`
+	MaxLength                    int                  `json:"max_length"`
+	Seed                         uint64               `json:"seed"`
+	GradAccum                    int                  `json:"grad_accum,omitempty"`
+	LoraTargets                  string               `json:"lora_targets,omitempty"`
+	Objective                    string               `json:"objective,omitempty"`
+	SMPOBeta                     float64              `json:"smpo_beta,omitempty"`
+	SMPOTargetMargin             float64              `json:"smpo_target_margin,omitempty"`
+	SMPOLossType                 string               `json:"smpo_loss_type,omitempty"`
+	SMPOSFTRatio                 float64              `json:"smpo_sft_ratio,omitempty"`
+	SMPOReference                string               `json:"smpo_reference,omitempty"`
+	SMPOThoughtWeight            float64              `json:"smpo_thought_weight,omitempty"`
+	SMPOIgnorePairWeights        bool                 `json:"smpo_ignore_pair_weights,omitempty"`
+	CudaMemFraction              float64              `json:"cuda_mem_fraction,omitempty"`
+	EnableThinking               string               `json:"enable_thinking,omitempty"`
+	No4Bit                       bool                 `json:"no_4bit,omitempty"`
+	MaxThinkingChars             int                  `json:"max_thinking_chars,omitempty"`
+	AllowSimulatedTools          bool                 `json:"allow_simulated_tools,omitempty"`
+	CheckThinkingHygiene         bool                 `json:"check_thinking_hygiene,omitempty"`
+	BaselineRunID                string               `json:"baseline_run_id,omitempty"`
+	SkipBaseline                 bool                 `json:"skip_baseline,omitempty"`
+	Publish                      bool                 `json:"publish"`
+	InferenceSession             string               `json:"inference_session,omitempty"`
+	DataOperators                []string             `json:"data_operators,omitempty"`
+	LlamaCppEndpoint             string               `json:"llamacpp_endpoint,omitempty"`
+	LlamaCppModelRoot            string               `json:"llamacpp_model_root,omitempty"`
+	LlamaCppRoot                 string               `json:"llama_cpp_root,omitempty"`
+	ExportLoraBin                string               `json:"export_lora_bin,omitempty"`
 	// BaseWeights is the Hugging Face checkpoint directory of the served base
 	// model. When set, each cell trains it in 4-bit (QLoRA) instead of the
 	// dequantized served GGUF, and the baseline and every trial are built by

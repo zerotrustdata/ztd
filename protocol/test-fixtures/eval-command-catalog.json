@@ -856,6 +856,7 @@
     "flags": {
       "assignment-timeout": "duration",
       "daemon": "bool",
+      "data-operators": "strings",
       "inference-session": "string",
       "judge-decision": "bool",
       "judge-decision-allow-hosted": "bool",

@@ -484,7 +484,7 @@ func TestRecordAndVerifyContentJudgments_UncertainBandEscalatesAndVerifiesOfflin
 	skipped.ContentJudgments = append([]AgentContentJudgment(nil), trace.ContentJudgments...)
 	skipped.ContentJudgments[1].Escalation = nil
 	skipped.ContentJudgments[1].Met = true
-	assert.ErrorIs(t, verifyContentJudgments(req, &skipped), constants.ErrEvaluationContentJudgmentMismatch)
+	require.ErrorIs(t, verifyContentJudgments(req, &skipped), constants.ErrEvaluationContentJudgmentMismatch)
 
 	// Tamper check 2: dropping the :decision companion GraderModelCallRecord must fail offline verification.
 	missingCompanion := &evalv1.EvaluationAssignmentResult{

@@ -61,7 +61,7 @@ type runExecuteOptions struct {
 	JudgeEscalateModelTag string
 	// JudgeEscalateDisableThinking disables thinking on generative escalation judge dispatches.
 	JudgeEscalateDisableThinking bool
-	ResultOutput             func(*evalv1.EvaluationAssignmentResult)
+	ResultOutput                 func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
@@ -86,6 +86,10 @@ type runExecuteOptions struct {
 	// persisted result back to QUEUED after acquiring the exclusive run lease,
 	// allowing interrupted runs (e.g. after process crash or SIGKILL) to resume.
 	RequeueInterrupted bool
+	// DataOperators optionally replaces the frozen Data Operator roster IDs when
+	// resuming a non-persistent-investigation run whose ephemeral Data Operator
+	// was restarted or reprovisioned. Must match the frozen roster cardinality.
+	DataOperators []string
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -372,6 +376,15 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	fleet, err := evaluation.FrozenRosterSelection(summary.Run.GetCampaignBinding())
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if len(opts.DataOperators) > 0 {
+		if pinned := spec.GetInvestigation().GetDataOperatorId(); pinned != "" {
+			return 0, fmt.Errorf("evaluation: run execute: cannot override Data Operator for persistent investigation pinned to %s: %w", pinned, constants.ErrEvaluationInvestigationInvalid)
+		}
+		if len(opts.DataOperators) != len(fleet.OperatorIDs) {
+			return 0, fmt.Errorf("evaluation: run execute: --data-operators count %d does not match frozen roster size %d: %w", len(opts.DataOperators), len(fleet.OperatorIDs), constants.ErrHarnessRosterMismatch)
+		}
+		fleet = evaluation.DataFleetSelection{OperatorIDs: opts.DataOperators}
 	}
 	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 	if err != nil {
