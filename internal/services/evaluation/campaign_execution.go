@@ -217,6 +217,9 @@ func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant
 			classes = append(classes, class)
 		}
 	}
+	if named[constants.InferenceProviderTypeSafe] {
+		classes = append(classes, constants.InferenceProviderTypeSafe)
+	}
 	return classes
 }
 

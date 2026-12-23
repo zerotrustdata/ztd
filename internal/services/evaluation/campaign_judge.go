@@ -21,11 +21,52 @@ import (
 // the model registry when the campaign freezes, never from this tag.
 const DefaultJudgeServedModelTag = "gemma4:e4b"
 
+// HostedJevJudgeVariant constructs the canonical digest-free ModelVariant for
+// an explicitly opted-in hosted System One Jev decision judge (`jev-X.Y.Z`).
+// Unpinned or non-Jev tags fail closed.
+func HostedJevJudgeVariant(servedModelTag string) (*evalv1.ModelVariant, error) {
+	tag := strings.TrimSpace(servedModelTag)
+	if !models.IsPinnedJevModel(tag) {
+		return nil, fmt.Errorf("evaluation: hosted decision judge %q must be a version-pinned jev-X.Y.Z tag: %w", servedModelTag, constants.ErrEvaluationCampaignJudgeInvalid)
+	}
+	return &evalv1.ModelVariant{
+		VariantId:      "hosted-decision-" + tag,
+		ProviderClass:  constants.InferenceProviderTypeSafe,
+		ServedModelTag: tag,
+	}, nil
+}
+
+// IsHostedJevJudge reports whether judge and policy together select hosted
+// System One Jev decision inference (decision_mode + decision_allow_hosted +
+// version-pinned jev-X.Y.Z tag + typesafe provider class + empty weight digest).
+func IsHostedJevJudge(judge *evalv1.ModelVariant, policy *evalv1.EvaluationJudgePolicy) bool {
+	if judge == nil || policy == nil || !policy.GetDecisionMode() || !policy.GetDecisionAllowHosted() {
+		return false
+	}
+	return judge.GetVariantId() != "" &&
+		judge.GetProviderClass() == constants.InferenceProviderTypeSafe &&
+		models.IsPinnedJevModel(judge.GetServedModelTag()) &&
+		judge.GetModelDigest() == ""
+}
+
 // ResolveCampaignJudge returns the registry variant a campaign freezes as its
 // judge: the one serving servedModelTag, or DefaultJudgeServedModelTag when it
 // is empty. A tag the registry does not serve fails closed; the judge never
 // falls back to a scored model.
 func ResolveCampaignJudge(registry []*evalv1.ModelVariant, servedModelTag string) (*evalv1.ModelVariant, error) {
+	return ResolveCampaignJudgeForPolicy(registry, servedModelTag, nil)
+}
+
+// ResolveCampaignJudgeForPolicy resolves the campaign judge under policy. When
+// policy enables hosted System One Jev decision judging (decision_mode and
+// decision_allow_hosted), servedModelTag must be a version-pinned jev-X.Y.Z
+// model and is resolved as a digest-free hosted TypeSafe variant (mirroring
+// Tribunal decision binding); all other policies require a digest-pinned model
+// from registry.
+func ResolveCampaignJudgeForPolicy(registry []*evalv1.ModelVariant, servedModelTag string, policy *evalv1.EvaluationJudgePolicy) (*evalv1.ModelVariant, error) {
+	if policy.GetDecisionMode() && policy.GetDecisionAllowHosted() {
+		return HostedJevJudgeVariant(servedModelTag)
+	}
 	if servedModelTag == "" {
 		servedModelTag = DefaultJudgeServedModelTag
 	}
@@ -68,7 +109,13 @@ func IsSelfJudging(judge *evalv1.ModelVariant, subjects []*evalv1.ModelVariant) 
 // did not pass an explicit --judge flag and the default judge matches a scored
 // subject variant, it fails closed and asks for an explicit independent judge.
 func ResolveCampaignJudgeForSubjects(registry []*evalv1.ModelVariant, servedModelTag string, explicit bool, subjects []*evalv1.ModelVariant) (*evalv1.ModelVariant, error) {
-	judge, err := ResolveCampaignJudge(registry, servedModelTag)
+	return ResolveCampaignJudgeForSubjectsAndPolicy(registry, servedModelTag, explicit, subjects, nil)
+}
+
+// ResolveCampaignJudgeForSubjectsAndPolicy resolves the campaign judge under
+// policy while keeping the default-judge self-judging guard.
+func ResolveCampaignJudgeForSubjectsAndPolicy(registry []*evalv1.ModelVariant, servedModelTag string, explicit bool, subjects []*evalv1.ModelVariant, policy *evalv1.EvaluationJudgePolicy) (*evalv1.ModelVariant, error) {
+	judge, err := ResolveCampaignJudgeForPolicy(registry, servedModelTag, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +138,20 @@ func ValidateCampaignJudge(judge *evalv1.ModelVariant) error {
 	return nil
 }
 
+// ValidateCampaignJudgeForPolicy validates judge under policy: hosted System
+// One Jev decision mode requires a digest-free version-pinned jev-X.Y.Z
+// typesafe variant, while every other mode requires a SHA-256 digest-pinned
+// variant.
+func ValidateCampaignJudgeForPolicy(judge *evalv1.ModelVariant, policy *evalv1.EvaluationJudgePolicy) error {
+	if policy.GetDecisionMode() && policy.GetDecisionAllowHosted() {
+		if !IsHostedJevJudge(judge, policy) {
+			return fmt.Errorf("evaluation: validate hosted decision judge: %w", constants.ErrEvaluationCampaignJudgeInvalid)
+		}
+		return nil
+	}
+	return ValidateCampaignJudge(judge)
+}
+
 // JudgeModelRegistry is the single-entry inference registry, and its digest,
 // that every judge dispatch of a campaign runs under. It keeps the judge out
 // of the scored model registry, so a campaign's subject stays its only scored
@@ -106,6 +167,19 @@ func JudgeModelRegistry(campaignID string, judge *evalv1.ModelVariant) ([]*opera
 		return nil, "", fmt.Errorf("evaluation: judge model registry: %w", err)
 	}
 	return registry, digest, nil
+}
+
+// JudgeModelRegistryForPolicy returns the single-entry inference registry for
+// digest-pinned judges, or an empty registry and digest for hosted System One
+// Jev judges (whose hosted-unpinned attestation requires empty digests).
+func JudgeModelRegistryForPolicy(campaignID string, judge *evalv1.ModelVariant, policy *evalv1.EvaluationJudgePolicy) ([]*operatorv1.InferenceModelVariant, string, error) {
+	if policy.GetDecisionMode() && policy.GetDecisionAllowHosted() {
+		if err := ValidateCampaignJudgeForPolicy(judge, policy); err != nil {
+			return nil, "", err
+		}
+		return nil, "", nil
+	}
+	return JudgeModelRegistry(campaignID, judge)
 }
 
 // NormalizeAndValidateJudgePolicy validates an EvaluationJudgePolicy and

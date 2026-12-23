@@ -186,7 +186,11 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 	if req.CampaignID == "" || req.Catalog == nil || req.Inventory == nil {
 		return nil, fmt.Errorf("evaluation: create campaign: %w", constants.ErrMissingRequiredField)
 	}
-	if err := ValidateCampaignJudge(req.Judge); err != nil {
+	normalizedJudgePolicy, err := NormalizeAndValidateJudgePolicy(req.JudgePolicy)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
+	}
+	if err := ValidateCampaignJudgeForPolicy(req.Judge, normalizedJudgePolicy); err != nil {
 		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
 	}
 	spec, err := MaterializeCampaignSpecWithInvestigation(req.CampaignID, req.Catalog, req.Inventory, req.RepetitionCount, req.HoldContext, req.Platform, req.Investigation)
@@ -195,10 +199,6 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 	}
 	spec.JudgeVariant = proto.Clone(req.Judge).(*evalv1.ModelVariant)
 	spec.RoleThinkingPolicy = CurrentRoleThinkingPolicy
-	normalizedJudgePolicy, err := NormalizeAndValidateJudgePolicy(req.JudgePolicy)
-	if err != nil {
-		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
-	}
 	spec.JudgePolicy = normalizedJudgePolicy
 	if req.Mission != nil {
 		spec.Mission = proto.Clone(req.Mission).(*evalv1.EvaluationMissionSpec)

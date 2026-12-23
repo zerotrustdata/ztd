@@ -228,7 +228,11 @@ func campaignJudgeConfig(req AssignmentExecutionRequest, newID func(string) stri
 	if err != nil {
 		return judge.Config{}, err
 	}
-	registry, digest, err := JudgeModelRegistry(req.Assignment.GetCampaignId(), variant)
+	policy := &evalv1.EvaluationJudgePolicy{
+		DecisionMode:        req.Binding.JudgeDecisionMode,
+		DecisionAllowHosted: req.Binding.JudgeDecisionAllowHosted,
+	}
+	registry, digest, err := JudgeModelRegistryForPolicy(req.Assignment.GetCampaignId(), variant, policy)
 	if err != nil {
 		return judge.Config{}, fmt.Errorf("evaluation: judge config: %w", err)
 	}

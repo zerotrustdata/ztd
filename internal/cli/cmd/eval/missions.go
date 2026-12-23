@@ -89,7 +89,11 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: target: %w", err)
 	}
-	judge, err := evaluation.ResolveCampaignJudge(registry, req.JudgeTag)
+	frozenJudgePolicy, err := req.JudgePolicy.toProto(registry)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: %w", err)
+	}
+	judge, err := evaluation.ResolveCampaignJudgeForPolicy(registry, req.JudgeTag, frozenJudgePolicy)
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: --judge: %w", err)
 	}
@@ -107,10 +111,6 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 		MaxTurns:       req.MaxTurns,
 		TargetAgent:    req.Agent,
 	})
-	if err != nil {
-		return fmt.Errorf("evaluation: missions create: %w", err)
-	}
-	frozenJudgePolicy, err := req.JudgePolicy.toProto(registry)
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: %w", err)
 	}

@@ -794,13 +794,13 @@ Examples:
 			if !formationsSet {
 				judgeSubjects = create.Variants
 			}
-			judge, err := evaluation.ResolveCampaignJudgeForSubjects(registry, judgeTag, cmd.Flags().Changed("judge"), judgeSubjects)
-			if err != nil {
-				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
-			}
 			frozenJudgePolicy, err := judgePolicy.toProto(registry)
 			if err != nil {
 				return fmt.Errorf("evaluation: campaigns create: %w", err)
+			}
+			judge, err := evaluation.ResolveCampaignJudgeForSubjectsAndPolicy(registry, judgeTag, cmd.Flags().Changed("judge"), judgeSubjects, frozenJudgePolicy)
+			if err != nil {
+				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
 			}
 			create.Judge = judge
 			create.JudgePolicy = frozenJudgePolicy

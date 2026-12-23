@@ -126,6 +126,11 @@ const (
 	InferenceProviderOpenRouter = "openrouter"
 	InferenceProviderMistral    = "mistral"
 	InferenceProviderMeta       = "meta"
+	// InferenceProviderTypeSafe names the hosted System One Jev decision
+	// provider (https://api.typesafe.ai/v1/systemone). It is NOT a chat
+	// HostedInferenceProvider; an Operator serves it only when enrolled with
+	// --allow-hosted-decision and a sealed typesafe_jev_api_key vault secret.
+	InferenceProviderTypeSafe = "typesafe"
 )
 
 // HostedInferenceProviders lists every hosted provider class in canonical

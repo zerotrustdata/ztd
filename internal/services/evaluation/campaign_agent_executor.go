@@ -644,7 +644,17 @@ func qualityGradeVerdict(subject judge.Subject, value int, rubricVersion, ration
 // itself. A campaign frozen without a valid judge fails the assignment; the
 // judge is never skipped silently and never falls back to the subject.
 func judgeVariant(req AssignmentExecutionRequest) (*evalv1.ModelVariant, error) {
-	if err := ValidateCampaignJudge(req.Binding.JudgeVariant); err != nil {
+	policy := &evalv1.EvaluationJudgePolicy{
+		DisableThinking:         req.Binding.JudgeDisableThinking,
+		DecisionMode:            req.Binding.JudgeDecisionMode,
+		DecisionThreshold:       req.Binding.JudgeDecisionThreshold,
+		DecisionAllowHosted:     req.Binding.JudgeDecisionAllowHosted,
+		DecisionUncertainLow:    req.Binding.JudgeDecisionUncertainLow,
+		DecisionUncertainHigh:   req.Binding.JudgeDecisionUncertainHigh,
+		EscalateJudgeVariant:    req.Binding.JudgeEscalateVariant,
+		EscalateDisableThinking: req.Binding.JudgeEscalateDisableThinking,
+	}
+	if err := ValidateCampaignJudgeForPolicy(req.Binding.JudgeVariant, policy); err != nil {
 		return nil, fmt.Errorf("evaluation: score with judge: %w", err)
 	}
 	return req.Binding.JudgeVariant, nil

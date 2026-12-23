@@ -157,12 +157,12 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			if !constants.IsLocalInferenceProvider(baseVariant.GetProviderClass()) {
 				return fmt.Errorf("evaluation: jobs create: %w: %s runs on %q", constants.ErrEvaluationTrainingModelUnsupported, baseVariant.GetServedModelTag(), baseVariant.GetProviderClass())
 			}
-			if _, err := evaluation.ResolveCampaignJudgeForSubjects(variants, flags.judgeTag, cmd.Flags().Changed("judge"), []*evalv1.ModelVariant{baseVariant}); err != nil {
-				return fmt.Errorf("evaluation: jobs create: --judge: %w", err)
-			}
 			frozenJudgePolicy, err := flags.judgePolicy.toProto(variants)
 			if err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if _, err := evaluation.ResolveCampaignJudgeForSubjectsAndPolicy(variants, flags.judgeTag, cmd.Flags().Changed("judge"), []*evalv1.ModelVariant{baseVariant}, frozenJudgePolicy); err != nil {
+				return fmt.Errorf("evaluation: jobs create: --judge: %w", err)
 			}
 			if _, _, err := evaluation.NewStore(files).LoadSuiteCatalog(cmd.Context(), flags.suiteID); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --suite: %w", err)
@@ -728,10 +728,6 @@ func runTrainingCampaignStep(
 	if err != nil {
 		return err
 	}
-	judge, err := evaluation.ResolveCampaignJudge(variants, judgeTag)
-	if err != nil {
-		return err
-	}
 	campaignID := step.CampaignID
 	jobJudgePolicy, err := (judgePolicyFlags{
 		DisableThinking:         job.JudgeDisableThinking,
@@ -743,6 +739,10 @@ func runTrainingCampaignStep(
 		EscalateModelTag:        job.JudgeEscalateTag,
 		EscalateDisableThinking: job.JudgeEscalateDisableThinking,
 	}).toProto(variants)
+	if err != nil {
+		return err
+	}
+	judge, err := evaluation.ResolveCampaignJudgeForPolicy(variants, judgeTag, jobJudgePolicy)
 	if err != nil {
 		return err
 	}

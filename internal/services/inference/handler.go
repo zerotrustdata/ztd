@@ -315,8 +315,13 @@ func (h *InferenceExecutionHandler) authorizeInferenceModel(req models.Inference
 }
 
 func authorizeGovernedCampaignModel(req models.InferenceRequestPayload) (string, error) {
-	if req.CampaignID == "" || !models.IsSHA256Hex(req.ModelRegistryDigest) ||
-		req.RunID == "" || req.AssignmentID == "" || req.EvaluationAttemptID == "" || req.ScenarioID == "" {
+	if req.CampaignID == "" || req.RunID == "" || req.AssignmentID == "" || req.EvaluationAttemptID == "" || req.ScenarioID == "" {
+		return "", constants.ErrInferenceCampaignBindingInvalid
+	}
+	if IsHostedDecisionCampaignRequest(req.Decision, req.Model, req.ModelDigest, req.ModelRegistryDigest, req.ModelRegistry) {
+		return req.Model, nil
+	}
+	if !models.IsSHA256Hex(req.ModelRegistryDigest) {
 		return "", constants.ErrInferenceCampaignBindingInvalid
 	}
 	if req.Model == "" || !models.IsSHA256Hex(req.ModelDigest) || len(req.ModelRegistry) == 0 {
