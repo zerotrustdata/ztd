@@ -3,8 +3,8 @@ doc_id: agents
 title: AI Agents and the ztd Governance Boundary
 audience: maintainers and coding agents
 status: current
-version: v1.15.0
-last_updated: 2026-12-17
+version: v1.17.1
+last_updated: 2026-12-22
 owners:
   - internal/cli/agent/
   - internal/cli/cmd/mcp/
@@ -148,7 +148,7 @@ ztd gw start --mcp-downstream-url http://localhost:3000/mcp
 `ztd mcp agent run` and hosted inference providers serve complementary roles across the governance boundary:
 
 - **Agent model calls stay outside ztd**: Under `ztd mcp agent run <agent>`, the agent CLI sends its own model requests directly to its vendor using credentials from the process environment or `.env`. Only the agent's MCP tool calls traverse the Gateway (`L1`–`L5`, signed receipts).
-- **Hosted inference is governed, not trusted**: An Inference Operator started with a hosted class's API key set in its environment or `.env` (full list in [Operator Architecture](operator.md) `INV-OP-CAP-05`) routes that vendor's model calls through the governed dispatch path for evaluation rollouts, judges, and Tribunal deliberation. Every hosted call carries a signed result digest and egress attestation, and digest-pinned hosted calls record a `HOSTED_PROVIDER_REPORTED` provenance window ([Evaluation Architecture](evals.md), [Model Provenance](model-provenance.md#hosted-provider-provenance)). The governance applies to the exchange, not to the vendor: prompts and outputs leave the deployment, and the window holds the vendor's reported identity, never a weight digest. Local providers (llama.cpp, Ollama) are the primary path; see the [Local Models Guide](../guides/local_models.md).
+- **Hosted inference is governed, not trusted**: An Inference Operator started with a hosted class's API key set in its environment or `.env` (full list in [Operator Architecture](operator.md) `INV-OP-CAP-05`) routes that vendor's model calls through the governed dispatch path for evaluation rollouts, judges, and Tribunal deliberation. Every hosted call carries a signed result digest and egress attestation, and digest-pinned hosted calls record a `HOSTED_PROVIDER_REPORTED` provenance window ([Evaluation Architecture](evals.md), [Model Provenance](model-provenance.md#hosted-provider-provenance)). The governance applies to the exchange, not to the vendor: prompts and outputs leave the deployment, and the window holds the vendor's reported identity, never a weight digest. Local providers (ZTD Engine, llama.cpp, Ollama) are the primary path; see the [Local Models Guide](../guides/local_models.md).
 - **Shared key variables, decoupled code paths**: Each vendor uses one standard API key variable (for example `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) in the environment or `.env` (`constants.HostedInferenceProviderAPIKeyEnv` in `internal/constants/inference.go`). The agent launcher and hosted inference clients share no code path into the Gateway, keystore, or vault.
 
 `constants.AgentHostedInferenceProvider` (`internal/constants/inference.go`) maps each vendor-backed agent to its hosted provider class:

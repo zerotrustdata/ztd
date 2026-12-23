@@ -3,7 +3,7 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.17.0
+version: v1.17.1
 last_updated: 2026-12-22
 owners:
   - VERSION
@@ -115,6 +115,7 @@ make release
 - you are on `main`, and `HEAD` equals `origin/main`;
 - version sync leaves the tree clean;
 - the release notes file exists;
+- `make datasets-check` passes;
 - the tag does not already exist.
 
 It then tags `vX.Y.Z` and pushes. The tag triggers `release-binary.yml`, which runs these jobs in order. Nothing public changes until `publish`:

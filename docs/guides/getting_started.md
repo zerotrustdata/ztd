@@ -3,7 +3,7 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.17.0
+version: v1.17.1
 last_updated: 2026-12-22
 owners:
   - docs/guides/getting_started.md
@@ -130,7 +130,7 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 
 | Key | Set it when |
 | :--- | :--- |
-| `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when none of `--inference-llamacpp-endpoint`, `--inference-llamacpp-managed`, or `--inference-engine` selects llama.cpp. |
+| `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when none of `--inference-llamacpp-endpoint`, `--inference-llamacpp-managed`, or `--inference-engine` selects ZTD Engine or llama.cpp. |
 | `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` ([Cloudflare Tunnel](cloudflare_tunnel.md)). |
 | `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance ([Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary)). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
 

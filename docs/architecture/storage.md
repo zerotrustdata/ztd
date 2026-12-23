@@ -3,8 +3,8 @@ doc_id: storage
 title: Storage Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.17.1
+last_updated: 2026-12-22
 owners:
   - internal/services/storage/
   - internal/constants/paths.go
@@ -267,7 +267,7 @@ RuntimeFileService ([internal/services/fs/](../../internal/services/fs/)) is the
 
 Explicit PKI, secrets, and CA-bundle paths in Gateway security validation, outbound Operator startup, and MCP connections follow the same boundary. `fs.RuntimeRelativePath` normalizes working-directory-relative paths before classifying them against the runtime root. Paths inside that root use `RuntimeFileService.FileExists` and `ReadFile`; a runtime path rejected by `Rel`, including an escaping symlink, fails rather than falling back to raw filesystem access. Explicit paths outside the root retain direct filesystem reads. The source guard `TestNoRawOSAccessToRuntimePaths` covers runtime directory, database, vault, and sealed master-key constants.
 
-Scratch space is `.ztd/tmp/`: `RuntimeFileService.MkdirTemp` creates a private (`0700`) directory there and returns its runtime-relative path. Throwaway local Operators deployed with `ztd operator deploy --local` default to `.ztd/operators/op-NNNNN`, each with its own isolated runtime root. Nothing is staged in the OS temp directory or the user's home directory (INV-FS-11 in [devs.md](../devs/devs.md)).
+Scratch space is `.ztd/tmp/`: `RuntimeFileService.MkdirTemp` creates a private (`0700`) directory there and returns its runtime-relative path. Throwaway local Operators deployed with `ztd operator deploy --local` default to `.ztd/operators/op-NNNNN`, each with its own isolated runtime root. When `--inference-engine` runs, `EngineBackend` stores its Ed25519-signed (`ztd-kv-cache-v2`) prefix-tree prompt cache under `.ztd/engine-prompt-cache/` (`constants.EnginePromptCacheDirname`, key `cache.key`) via `RuntimeFileService`; those cache files are owner-only (`0600`) and integrity-verified but unencrypted derived KV state ([In-Process Inference Engine Architecture](engine.md#prompt-cache-unified-kv-slots-and-reuse)). Nothing is staged in the OS temp directory or the user's home directory (INV-FS-11 in [devs.md](../devs/devs.md)).
 
 All SQLite services resolve their database paths through RuntimeFileService before opening them. Under default configuration, relative database paths resolve beneath `.ztd/data/`. RuntimeFileService owns directory creation and directory modes; `sqliteutil.OpenDB` tightens the database file and its sidecars to `0600`. `WriteFile` writes atomically through a temporary file in the target directory and a rename; on Windows it clears the read-only attribute on an existing destination before the rename and restores the previous mode if the rename fails.
 

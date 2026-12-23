@@ -3,7 +3,7 @@ doc_id: engine
 title: In-Process Inference Engine Architecture
 audience: maintainers, operators, security reviewers, and coding agents
 status: current
-version: v1.17.0
+version: v1.17.1
 last_updated: 2026-12-22
 owners:
   - internal/services/engine/
