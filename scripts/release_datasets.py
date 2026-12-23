@@ -2703,7 +2703,41 @@ def stage_local(
     def _staged_file_intact(remote_path: str, file_rec: dict[str, Any]) -> bool:
         if client is None:
             return True
-        return existing_staging_sizes.get(remote_path) == file_rec.get("size_bytes")
+        expected_size = file_rec.get("size_bytes")
+        if not isinstance(expected_size, int) or isinstance(expected_size, bool):
+            return False
+        return existing_staging_sizes.get(remote_path) == expected_size
+
+    def _stage_or_verify_object(local_path: Path, remote_rel: str, label: str) -> tuple[str, int]:
+        local_size = local_path.stat().st_size
+        local_sha = sha256_file(local_path)
+        if remote_rel not in existing_staging or replace_existing:
+            upload_queue.append((local_path, remote_rel))
+            return local_sha, local_size
+        if existing_staging_sizes[remote_rel] != local_size:
+            raise DatasetReleaseError(
+                f"existing staging object {config.staging_bucket}/{remote_rel} size "
+                f"({existing_staging_sizes[remote_rel]}) differs from {label} ({local_size}); "
+                "refusing to record mismatched digest"
+            )
+        if client is not None:
+            check_path = safe_join(stage_root, "_staging-verify.bin")
+            try:
+                if not client.download_file(config.staging_bucket, remote_rel, check_path):
+                    raise DatasetReleaseError(
+                        f"existing staging object disappeared: {config.staging_bucket}/{remote_rel}"
+                    )
+                remote_sha = sha256_file(check_path)
+                if remote_sha != local_sha:
+                    raise DatasetReleaseError(
+                        f"existing staging object {config.staging_bucket}/{remote_rel} sha256 "
+                        f"({remote_sha}) differs from {label} ({local_sha}); "
+                        "refusing to record mismatched digest"
+                    )
+            finally:
+                if check_path.exists():
+                    check_path.unlink()
+        return local_sha, local_size
 
     # Pre-compute preserved runs, post-training datasets, & tables so repeat
     # stage-local runs never overwrite already-pinned immutable digests (e.g.
@@ -2808,134 +2842,118 @@ def stage_local(
             raise DatasetReleaseError(
                 f"command failed ({export_proc.returncode}): ztd eval runs export {run_id}\nstderr: {export_proc.stderr.strip()}"
             )
-        summary_path = export_abs / "run_summary.json"
-        if not summary_path.is_file():
-            skipped_runs.append({"run_id": run_id, "reason": "missing_run_summary"})
-            continue
-        summary = _expect_dict(json.loads(summary_path.read_text(encoding="utf-8")), str(summary_path))
-        catalog_id = str(summary.get("catalog_id") or "")
-        if is_excluded_catalog(catalog_id, config):
-            skipped_runs.append({"run_id": run_id, "reason": f"excluded_catalog:{catalog_id}"})
-            safe_rmtree(export_abs, protected=(repo_root,))
-            continue
+        try:
+            summary_path = export_abs / "run_summary.json"
+            if not summary_path.is_file():
+                skipped_runs.append({"run_id": run_id, "reason": "missing_run_summary"})
+                continue
+            summary = _expect_dict(json.loads(summary_path.read_text(encoding="utf-8")), str(summary_path))
+            catalog_id = str(summary.get("catalog_id") or "")
+            if is_excluded_catalog(catalog_id, config):
+                skipped_runs.append({"run_id": run_id, "reason": f"excluded_catalog:{catalog_id}"})
+                continue
 
-        models = _extract_models_from_run_export(export_abs)
-        excluded_models = [m for m in models if is_excluded_model(m, config)]
-        if excluded_models:
-            skipped_runs.append({"run_id": run_id, "reason": f"excluded_model:{','.join(excluded_models)}"})
-            safe_rmtree(export_abs, protected=(repo_root,))
-            continue
+            models = _extract_models_from_run_export(export_abs)
+            excluded_models = [m for m in models if is_excluded_model(m, config)]
+            if excluded_models:
+                skipped_runs.append({"run_id": run_id, "reason": f"excluded_model:{','.join(excluded_models)}"})
+                continue
 
-        # Prepare publishable run bundle directory (excluding .sqlite)
-        prev_run = preserved_runs.get(run_id)
-        prev_run_files = {f["path"]: f for f in prev_run.get("files", [])} if prev_run is not None else {}
-        export_files = [fpath for fpath in sorted(export_abs.iterdir()) if fpath.is_file() and not fpath.name.endswith(".sqlite")]
-        expected_run_names = {fpath.name for fpath in export_files}
-        if write_parquet:
-            expected_run_names |= {f"{fpath.stem}.parquet" for fpath in export_files if fpath.suffix == ".jsonl"}
+            # Prepare publishable run bundle directory (excluding .sqlite)
+            prev_run = preserved_runs.get(run_id)
+            prev_run_files = {f["path"]: f for f in prev_run.get("files", [])} if prev_run is not None else {}
+            export_files = [
+                fpath for fpath in sorted(export_abs.iterdir()) if fpath.is_file() and not fpath.name.endswith(".sqlite")
+            ]
+            expected_run_names = {fpath.name for fpath in export_files}
+            if write_parquet:
+                expected_run_names |= {f"{fpath.stem}.parquet" for fpath in export_files if fpath.suffix == ".jsonl"}
 
-        rollup_source_dir = export_abs
-        if prev_run is not None and expected_run_names <= set(prev_run_files):
-            _log(f"eval run {run_id} is already staged; preserving pinned digests (collecting rollup rows only)")
-        else:
-            run_stage_dir = safe_join(stage_root, f"eval-runs/runs/{run_id}")
-            run_stage_dir.mkdir(parents=True, exist_ok=True)
-            rollup_source_dir = run_stage_dir
-            run_files: list[dict[str, Any]] = []
-            for fpath in export_files:
-                validate_publishable_path(fpath.name)
-                findings = scan_file_for_leaks(fpath, check_host_paths=True)
-                if findings:
-                    raise DatasetReleaseError(f"run {run_id} failed leak scan:\n" + "\n".join(findings))
-                dst = safe_join(run_stage_dir, fpath.name)
-                shutil.copyfile(fpath, dst)
-                remote_rel = f"eval-runs/runs/{run_id}/{fpath.name}"
-                if fpath.name in prev_run_files and _staged_file_intact(remote_rel, prev_run_files[fpath.name]):
-                    run_files.append(prev_run_files[fpath.name])
-                else:
-                    rows_cnt = _count_jsonl_rows(dst) if dst.suffix == ".jsonl" else None
-                    local_size = dst.stat().st_size
-                    if remote_rel in existing_staging and existing_staging_sizes[remote_rel] != local_size:
-                        if not replace_existing:
-                            raise DatasetReleaseError(
-                                f"existing staging object {config.staging_bucket}/{remote_rel} size "
-                                f"({existing_staging_sizes[remote_rel]}) differs from locally staged file ({local_size}); "
-                                "refusing to record mismatched digest"
-                            )
-                        upload_queue.append((dst, remote_rel))
-                    elif remote_rel not in existing_staging:
-                        upload_queue.append((dst, remote_rel))
-                    run_files.append(
-                        {
-                            "path": fpath.name,
-                            "sha256": sha256_file(dst),
-                            "size_bytes": local_size,
-                            **({"rows": rows_cnt} if rows_cnt is not None else {}),
-                        }
-                    )
-
-                if write_parquet and dst.suffix == ".jsonl":
-                    pq_name = f"{dst.stem}.parquet"
-                    pq_remote = f"eval-runs/runs/{run_id}/{pq_name}"
-                    if pq_name in prev_run_files and _staged_file_intact(pq_remote, prev_run_files[pq_name]):
-                        run_files.append(prev_run_files[pq_name])
+            rollup_source_dir = export_abs
+            if prev_run is not None and expected_run_names <= set(prev_run_files):
+                _log(f"eval run {run_id} is already staged; preserving pinned digests (collecting rollup rows only)")
+            else:
+                run_stage_dir = safe_join(stage_root, f"eval-runs/runs/{run_id}")
+                run_stage_dir.mkdir(parents=True, exist_ok=True)
+                rollup_source_dir = run_stage_dir
+                run_files: list[dict[str, Any]] = []
+                for fpath in export_files:
+                    validate_publishable_path(fpath.name)
+                    findings = scan_file_for_leaks(fpath, check_host_paths=True)
+                    if findings:
+                        raise DatasetReleaseError(f"run {run_id} failed leak scan:\n" + "\n".join(findings))
+                    dst = safe_join(run_stage_dir, fpath.name)
+                    shutil.copyfile(fpath, dst)
+                    remote_rel = f"eval-runs/runs/{run_id}/{fpath.name}"
+                    if fpath.name in prev_run_files and _staged_file_intact(remote_rel, prev_run_files[fpath.name]):
+                        run_files.append(prev_run_files[fpath.name])
                     else:
-                        pq_path = safe_join(run_stage_dir, pq_name)
-                        pq_rows = _jsonl_to_parquet(dst, pq_path)
-                        pq_size = pq_path.stat().st_size
-                        if pq_remote in existing_staging and existing_staging_sizes[pq_remote] != pq_size:
-                            if not replace_existing:
-                                raise DatasetReleaseError(
-                                    f"existing staging object {config.staging_bucket}/{pq_remote} size "
-                                    f"({existing_staging_sizes[pq_remote]}) differs from locally generated parquet ({pq_size}); "
-                                    "refusing to record mismatched digest"
-                                )
-                            upload_queue.append((pq_path, pq_remote))
-                        elif pq_remote not in existing_staging:
-                            upload_queue.append((pq_path, pq_remote))
+                        rows_cnt = _count_jsonl_rows(dst) if dst.suffix == ".jsonl" else None
+                        local_sha, local_size = _stage_or_verify_object(dst, remote_rel, "locally staged file")
                         run_files.append(
                             {
-                                "path": pq_name,
-                                "sha256": sha256_file(pq_path),
-                                "size_bytes": pq_size,
-                                "rows": pq_rows,
+                                "path": fpath.name,
+                                "sha256": local_sha,
+                                "size_bytes": local_size,
+                                **({"rows": rows_cnt} if rows_cnt is not None else {}),
                             }
                         )
 
-            staged_runs.append(
-                {
-                    "run_id": run_id,
-                    "campaign_id": str(summary.get("campaign_id") or row.get("campaign_id") or ""),
-                    "catalog_id": catalog_id,
-                    "release": str(summary.get("release") or f"v{version}"),
-                    "models": list(models),
-                    "files": sorted(run_files, key=lambda x: x["path"]),
-                }
-            )
+                    if write_parquet and dst.suffix == ".jsonl":
+                        pq_name = f"{dst.stem}.parquet"
+                        pq_remote = f"eval-runs/runs/{run_id}/{pq_name}"
+                        if pq_name in prev_run_files and _staged_file_intact(pq_remote, prev_run_files[pq_name]):
+                            run_files.append(prev_run_files[pq_name])
+                        else:
+                            pq_path = safe_join(run_stage_dir, pq_name)
+                            pq_rows = _jsonl_to_parquet(dst, pq_path)
+                            pq_sha, pq_size = _stage_or_verify_object(
+                                pq_path, pq_remote, "locally generated parquet"
+                            )
+                            run_files.append(
+                                {
+                                    "path": pq_name,
+                                    "sha256": pq_sha,
+                                    "size_bytes": pq_size,
+                                    "rows": pq_rows,
+                                }
+                            )
 
-        rollup_runs.append(summary)
-        ms_file = rollup_source_dir / "model_summaries.jsonl"
-        if ms_file.is_file():
-            for raw_line in ms_file.read_text(encoding="utf-8").splitlines():
-                if raw_line.strip():
-                    rollup_leaderboard.append(json.loads(raw_line))
-        asgn_file = rollup_source_dir / "assignments.jsonl"
-        if asgn_file.is_file():
-            for raw_line in asgn_file.read_text(encoding="utf-8").splitlines():
-                if raw_line.strip():
-                    rec = json.loads(raw_line)
-                    # Keep compact rollup row without full multi-KB transcripts
-                    rollup_assignments.append(
-                        {
-                            "run_id": run_id,
-                            "campaign_id": summary.get("campaign_id"),
-                            "catalog_id": catalog_id,
-                            "projection": rec.get("projection"),
-                            "resource_summary": rec.get("resource_summary"),
-                        }
-                    )
+                staged_runs.append(
+                    {
+                        "run_id": run_id,
+                        "campaign_id": str(summary.get("campaign_id") or row.get("campaign_id") or ""),
+                        "catalog_id": catalog_id,
+                        "release": str(summary.get("release") or f"v{version}"),
+                        "models": list(models),
+                        "files": sorted(run_files, key=lambda x: x["path"]),
+                    }
+                )
 
-        safe_rmtree(export_abs, protected=(repo_root,))
+            rollup_runs.append(summary)
+            ms_file = rollup_source_dir / "model_summaries.jsonl"
+            if ms_file.is_file():
+                for raw_line in ms_file.read_text(encoding="utf-8").splitlines():
+                    if raw_line.strip():
+                        rollup_leaderboard.append(json.loads(raw_line))
+            asgn_file = rollup_source_dir / "assignments.jsonl"
+            if asgn_file.is_file():
+                for raw_line in asgn_file.read_text(encoding="utf-8").splitlines():
+                    if raw_line.strip():
+                        rec = json.loads(raw_line)
+                        # Keep compact rollup row without full multi-KB transcripts
+                        rollup_assignments.append(
+                            {
+                                "run_id": run_id,
+                                "campaign_id": summary.get("campaign_id"),
+                                "catalog_id": catalog_id,
+                                "projection": rec.get("projection"),
+                                "resource_summary": rec.get("resource_summary"),
+                            }
+                        )
+        finally:
+            if export_abs.exists():
+                safe_rmtree(export_abs, protected=(repo_root,))
         flush_uploads()
 
     # 2. Content-addressed public proofs (.ztd/public-proofs/<64-hex>)
@@ -2996,21 +3014,11 @@ def stage_local(
                 ds_files.append(prev_ds_files[fname])
             else:
                 rows_cnt = _count_jsonl_rows(dst) if dst.suffix == ".jsonl" else None
-                local_size = dst.stat().st_size
-                if remote_rel in existing_staging and existing_staging_sizes[remote_rel] != local_size:
-                    if not replace_existing:
-                        raise DatasetReleaseError(
-                            f"existing staging object {config.staging_bucket}/{remote_rel} size "
-                            f"({existing_staging_sizes[remote_rel]}) differs from locally staged file ({local_size}); "
-                            "refusing to record mismatched digest"
-                        )
-                    upload_queue.append((dst, remote_rel))
-                elif remote_rel not in existing_staging:
-                    upload_queue.append((dst, remote_rel))
+                local_sha, local_size = _stage_or_verify_object(dst, remote_rel, "locally staged file")
                 ds_files.append(
                     {
                         "path": fname,
-                        "sha256": sha256_file(dst),
+                        "sha256": local_sha,
                         "size_bytes": local_size,
                         **({"rows": rows_cnt} if rows_cnt is not None else {}),
                     }
@@ -3023,21 +3031,11 @@ def stage_local(
                 else:
                     pq_path = safe_join(ds_stage_dir, pq_name)
                     pq_rows = _jsonl_to_parquet(dst, pq_path)
-                    pq_size = pq_path.stat().st_size
-                    if pq_remote in existing_staging and existing_staging_sizes[pq_remote] != pq_size:
-                        if not replace_existing:
-                            raise DatasetReleaseError(
-                                f"existing staging object {config.staging_bucket}/{pq_remote} size "
-                                f"({existing_staging_sizes[pq_remote]}) differs from locally generated parquet ({pq_size}); "
-                                "refusing to record mismatched digest"
-                            )
-                        upload_queue.append((pq_path, pq_remote))
-                    elif pq_remote not in existing_staging:
-                        upload_queue.append((pq_path, pq_remote))
+                    pq_sha, pq_size = _stage_or_verify_object(pq_path, pq_remote, "locally generated parquet")
                     ds_files.append(
                         {
                             "path": pq_name,
-                            "sha256": sha256_file(pq_path),
+                            "sha256": pq_sha,
                             "size_bytes": pq_size,
                             "rows": pq_rows,
                         }
@@ -3064,18 +3062,8 @@ def stage_local(
                 ),
                 encoding="utf-8",
             )
-            card_size = card_path.stat().st_size
-            if card_remote in existing_staging and existing_staging_sizes[card_remote] != card_size:
-                if not replace_existing:
-                    raise DatasetReleaseError(
-                        f"existing staging object {config.staging_bucket}/{card_remote} size "
-                        f"({existing_staging_sizes[card_remote]}) differs from locally rendered README.md ({card_size}); "
-                        "refusing to record mismatched digest"
-                    )
-                upload_queue.append((card_path, card_remote))
-            elif card_remote not in existing_staging:
-                upload_queue.append((card_path, card_remote))
-            ds_files.append({"path": "README.md", "sha256": sha256_file(card_path), "size_bytes": card_size})
+            card_sha, card_size = _stage_or_verify_object(card_path, card_remote, "locally rendered README.md")
+            ds_files.append({"path": "README.md", "sha256": card_sha, "size_bytes": card_size})
 
         staged_posttrain.append(
             {

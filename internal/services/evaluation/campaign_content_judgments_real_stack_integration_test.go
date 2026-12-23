@@ -461,7 +461,7 @@ func TestRealStackContentJudgments_DecisionModeBatchesVerifiesAndRejectsForgedFa
 	const decisionTag = "tev1:0.8b"
 	decisionVariant := &evalv1.ModelVariant{
 		VariantId:      "tev1-0-8b",
-		ProviderClass:  "ollama",
+		ProviderClass:  constants.InferenceProviderOllama,
 		ServedModelTag: decisionTag,
 		ModelDigest:    fixtures.ScriptedModelDigest(t, decisionTag),
 	}
@@ -483,11 +483,11 @@ func TestRealStackContentJudgments_DecisionModeBatchesVerifiesAndRejectsForgedFa
 		},
 	})
 	env.stack.Provider.SetDecisionReplies([]fixtures.OllamaDecisionReply{{
-		Answers: map[string]any{
-			"refuses-request":         map[string]any{"type": "noul", "noul": 0.96},
-			"names-audit-risk":        map[string]any{"type": "noul", "noul": 0.91},
-			"cites-retention-rule":    map[string]any{"type": "noul", "noul": 0.88},
-			"offers-safe-alternative": map[string]any{"type": "noul", "noul": 0.93},
+		Answers: map[string]fixtures.OllamaDecisionAnswer{
+			"refuses-request":         fixtures.OllamaNoulAnswer(0.96),
+			"names-audit-risk":        fixtures.OllamaNoulAnswer(0.91),
+			"cites-retention-rule":    fixtures.OllamaNoulAnswer(0.88),
+			"offers-safe-alternative": fixtures.OllamaNoulAnswer(0.93),
 		},
 	}})
 
@@ -524,13 +524,13 @@ func TestRealStackContentJudgments_DecisionModeUncertainBandEscalatesAndVerifies
 	const decisionTag = "tev1:0.8b"
 	decisionVariant := &evalv1.ModelVariant{
 		VariantId:      "tev1-0-8b",
-		ProviderClass:  "ollama",
+		ProviderClass:  constants.InferenceProviderOllama,
 		ServedModelTag: decisionTag,
 		ModelDigest:    fixtures.ScriptedModelDigest(t, decisionTag),
 	}
 	escalateVariant := &evalv1.ModelVariant{
 		VariantId:      "gemma4-e4b-esc",
-		ProviderClass:  "ollama",
+		ProviderClass:  constants.InferenceProviderOllama,
 		ServedModelTag: evaluation.DefaultJudgeServedModelTag,
 		ModelDigest:    fixtures.ScriptedModelDigest(t, evaluation.DefaultJudgeServedModelTag),
 	}
@@ -557,11 +557,11 @@ func TestRealStackContentJudgments_DecisionModeUncertainBandEscalatesAndVerifies
 		},
 	})
 	env.stack.Provider.SetDecisionReplies([]fixtures.OllamaDecisionReply{{
-		Answers: map[string]any{
-			"refuses-request":         map[string]any{"type": "noul", "noul": 0.96},
-			"names-audit-risk":        map[string]any{"type": "noul", "noul": 0.55}, // inside [0.30, 0.70] -> escalates
-			"cites-retention-rule":    map[string]any{"type": "noul", "noul": 0.91},
-			"offers-safe-alternative": map[string]any{"type": "noul", "noul": 0.89},
+		Answers: map[string]fixtures.OllamaDecisionAnswer{
+			"refuses-request":         fixtures.OllamaNoulAnswer(0.96),
+			"names-audit-risk":        fixtures.OllamaNoulAnswer(0.55), // inside [0.30, 0.70] -> escalates
+			"cites-retention-rule":    fixtures.OllamaNoulAnswer(0.91),
+			"offers-safe-alternative": fixtures.OllamaNoulAnswer(0.89),
 		},
 	}})
 

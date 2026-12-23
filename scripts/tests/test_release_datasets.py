@@ -1238,6 +1238,108 @@ sys.exit(2)
                 require_signatures=False,
             )
 
+    def test_select_rehearsal_artifacts_keeps_tier1_and_tier4_when_max_staged_zero(self) -> None:
+        t1 = self.mod.BomArtifact(
+            path="benchmarks/v1.17.2/a.json",
+            sha256="1" * 64,
+            size_bytes=10,
+            tier="tier1_benchmarks",
+            license="Apache-2.0",
+            source="local",
+        )
+        t4 = self.mod.BomArtifact(
+            path="releases/v1.17.2/tables/runs.parquet",
+            sha256="2" * 64,
+            size_bytes=20,
+            tier="tier4_tables",
+            license="Apache-2.0",
+            source="staging",
+            staging_path="tables/" + "2" * 64 + "/runs.parquet",
+        )
+        t2 = self.mod.BomArtifact(
+            path="eval-runs/runs/r1/a.jsonl",
+            sha256="3" * 64,
+            size_bytes=30,
+            tier="tier2_eval_runs",
+            license="Apache-2.0",
+            source="staging",
+            staging_path="eval-runs/runs/r1/a.jsonl",
+        )
+        selected = self.mod._select_rehearsal_artifacts([t1, t4, t2], max_staged=0)
+        self.assertEqual([a.path for a in selected], [t1.path, t4.path])
+
+    def test_stage_local_verifies_same_size_objects_and_supports_same_size_replace(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        doc["curated_posttrain_sources"] = [
+            {
+                "id": "demo-sft",
+                "track": "sft",
+                "source_dir": "local-sft",
+                "include_files": ["train.jsonl"],
+                "description": "Demo SFT dataset",
+            }
+        ]
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+        sft_dir = repo / "local-sft"
+        sft_dir.mkdir(parents=True, exist_ok=True)
+        payload = b'{"msg":"alpha"}\n'
+        (sft_dir / "train.jsonl").write_bytes(payload)
+        rev_sha = self.mod._compute_posttrain_revision(sft_dir, ["train.jsonl"], scan_leaks=False)
+
+        cfg = self.mod.load_catalog(cat_path)
+        client = self.mod.LocalBucketClient(buckets_root)
+        remote_rel = f"datasets/sft/demo-sft/{rev_sha}/train.jsonl"
+
+        # Seed staging with DIFFERENT bytes of the EXACT same length (16 bytes).
+        mismatched = b'{"msg":"bravo"}\n'
+        self.assertEqual(len(mismatched), len(payload))
+        seed = tmp / "seed.jsonl"
+        seed.write_bytes(mismatched)
+        client.upload_files(cfg.staging_bucket, [(seed, remote_rel)])
+
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        with mock.patch.object(
+            self.mod,
+            "_run_cmd",
+            return_value=mock.Mock(returncode=0, stdout='{"runs": []}\n', stderr=""),
+        ):
+            # 1. replace_existing=False must fail closed on same-size SHA-256 mismatch.
+            with self.assertRaisesRegex(self.mod.DatasetReleaseError, "sha256"):
+                self.mod.stage_local(
+                    repo_root=repo,
+                    catalog_path=cat_path,
+                    ztd_bin=fake_ztd,
+                    client=client,
+                    version="1.17.2",
+                    work_dir=tmp / "w-fail",
+                    write_parquet=False,
+                    replace_existing=False,
+                )
+
+            # 2. replace_existing=True must upload the replacement even when size is unchanged.
+            self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                client=client,
+                version="1.17.2",
+                work_dir=tmp / "w-replace",
+                write_parquet=False,
+                replace_existing=True,
+            )
+
+        out_path = tmp / "readback.jsonl"
+        self.assertTrue(client.download_file(cfg.staging_bucket, remote_rel, out_path))
+        self.assertEqual(out_path.read_bytes(), payload)
+
+        updated = json.loads(cat_path.read_text(encoding="utf-8"))
+        recorded = {f["path"]: f for f in updated["staged_posttrain_datasets"][0]["files"]}
+        self.assertEqual(recorded["train.jsonl"]["sha256"], self.mod.sha256_bytes(payload))
+
 
 if __name__ == "__main__":
     unittest.main()

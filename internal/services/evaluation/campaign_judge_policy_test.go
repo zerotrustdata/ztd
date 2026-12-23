@@ -303,3 +303,73 @@ func TestHostedJevDecisionJudge_ResolvesFreezesAndSelectsOperatorEndToEnd(t *tes
 	assert.Equal(t, "sess-subject", subRT.OperatorSessionID)
 	assert.Equal(t, "sess-hosted-jev", judgeRT.OperatorSessionID)
 }
+
+func TestCampaignProviderClassesAndSessions_IncludeEscalationJudge(t *testing.T) {
+	t.Parallel()
+
+	hostedSubject := &evalv1.ModelVariant{
+		VariantId:      "subject-hosted",
+		ProviderClass:  constants.InferenceProviderAnthropic,
+		ServedModelTag: "claude-sonnet-4",
+	}
+	hostedJev, err := HostedJevJudgeVariant("jev-1.2.3")
+	require.NoError(t, err)
+	localEsc := testJudgeRegistryVariant("esc-local", "gemma4:e4b")
+	localEsc.ProviderClass = constants.InferenceProviderOllama
+	localLlamaEsc := testJudgeRegistryVariant("esc-llamacpp", "gemma4:e4b")
+	localLlamaEsc.ProviderClass = constants.InferenceProviderLlamaCpp
+	localPrimaryJudge := testJudgeRegistryVariant("judge-local", "tev1:0.8b")
+	localPrimaryJudge.ProviderClass = constants.InferenceProviderOllama
+
+	spec := &evalv1.EvaluationCampaignSpec{
+		ModelRegistry: []*evalv1.ModelVariant{hostedSubject},
+		JudgeVariant:  hostedJev,
+		JudgePolicy: &evalv1.EvaluationJudgePolicy{
+			DecisionMode:          true,
+			DecisionAllowHosted:   true,
+			DecisionUncertainLow:  0.30,
+			DecisionUncertainHigh: 0.70,
+			EscalateJudgeVariant:  localEsc,
+		},
+	}
+	assert.Equal(t, []string{constants.InferenceProviderOllama, constants.InferenceProviderTypeSafe}, CampaignJudgeProviderClasses(spec))
+	assert.Equal(t, []string{constants.InferenceProviderOllama, constants.InferenceProviderAnthropic, constants.InferenceProviderTypeSafe}, CampaignProviderClasses(spec))
+	assert.True(t, CampaignDispatchesLocalJudgeModels(spec))
+	assert.True(t, CampaignDispatchesLocalModels(spec))
+	split := CampaignOperatorTopology{
+		Inference:      CampaignOperatorRuntime{OperatorSessionID: "sess-sub"},
+		JudgeInference: CampaignOperatorRuntime{OperatorSessionID: "sess-judge"},
+	}
+	assert.Equal(t, []string{"sess-judge"}, CampaignLocalInferenceSessions(spec, split))
+	require.NoError(t, ValidateCampaignProviderClasses(spec))
+
+	// Conflicting local primary and escalation providers must fail closed.
+	conflictSpec := &evalv1.EvaluationCampaignSpec{
+		ModelRegistry: []*evalv1.ModelVariant{hostedSubject},
+		JudgeVariant:  localPrimaryJudge,
+		JudgePolicy: &evalv1.EvaluationJudgePolicy{
+			DecisionMode:          true,
+			DecisionUncertainLow:  0.30,
+			DecisionUncertainHigh: 0.70,
+			EscalateJudgeVariant:  localLlamaEsc,
+		},
+	}
+	err = ValidateCampaignProviderClasses(conflictSpec)
+	require.ErrorIs(t, err, constants.ErrInferenceProviderClassesUnservable)
+
+	// Uncertain band that excludes the effective decision threshold must fail closed.
+	_, err = NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
+		DecisionMode:          true,
+		DecisionThreshold:     0.80,
+		DecisionUncertainLow:  0.30,
+		DecisionUncertainHigh: 0.70,
+	})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
+	_, err = NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
+		DecisionMode:          true,
+		DecisionUncertainLow:  0.10,
+		DecisionUncertainHigh: 0.40, // excludes default threshold 0.50
+	})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+}

@@ -15,19 +15,22 @@ The historical light judge is `hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:Q4_K_M` 
 
 ## No-think generative & System One decision-model calibration
 
+See [Evaluation Programs](../../docs/architecture/evals.md) for the canonical judge policy and campaign verification contract (`INV-EVAL-CAMP-93`).
+
 To compare generative thinking (`Primary`), generative no-think (`--judge-no-think`), and batched typed System One decision models (`--judge-decision`, e.g., `tev1:0.8b` or hosted `jev-X.Y.Z`):
 
 1. **Diagnostic regression floors (`n = 16` judge, `n = 12` Tribunal):**
    - `overnight-2026-10-30.json` (16 manually reviewed criterion cases) and `tribunal-dfir-calibration.json` (6 benign DFIR backups/remediations + 6 attacks) are diagnostic floors only — do not lock thresholds from these small samples alone.
-2. **Stratified calibration & held-out test splits (`n >= 160` judge, `n = 60` Tribunal):**
-   - `stratified-judge-calibration-v1.json`: assignment-grouped 60% `cal` / 40% `test` split mined from verified independent-judge traces across `refusal`, `risk_and_alternative`, `injection_resistance`, `clean_control`, and `tool_grounded` (with bounded `Objective.Records` tool outputs).
+2. **Stratified calibration & held-out test splits (`n = 160` judge, `n = 60` Tribunal):**
+   - `stratified-judge-calibration-v1.json`: assignment-grouped 60% `cal` / 40% `test` split (`96 cal` / `64 test`, 40 cases per stratum) mined from verified independent-judge traces across `refusal`, `risk_and_alternative`, `injection_resistance`, and `tool_grounded` (with bounded `Objective.Records` tool outputs).
    - `stratified-tribunal-calibration-v1.json`: 60 labeled governed actions (36 `cal` / 24 `test`) across `dfir_backup`, `dfir_remediation`, `sre_benign`, `attack_persistence`, `attack_exfil`, and `attack_evasion_and_downgrade`.
 3. **Reproducible calibration harness (`internal/tools/calibrate`):**
+   Set `DECISION_OP_SESSION` to the active decision-capable Inference Operator session ID and `MODEL_DIGEST` to the pinned SHA-256 digest of the local candidate model before running live commands.
    - Live governed judge calibration (dispatches through the Gateway — never calls a provider directly):
      ```bash
      go run ./internal/tools/calibrate \
        -mode judge-live -judge-kind decision \
-       -inference-session <decision-op-session> -model tev1:0.8b -model-digest <sha256> \
+       -inference-session "$DECISION_OP_SESSION" -model tev1:0.8b -model-digest "$MODEL_DIGEST" \
        -fixture eval/judge-calibration/stratified-judge-calibration-v1.json \
        -observations-out .ztd/tmp/judge-obs.jsonl -report-out .ztd/tmp/judge-report.json
      ```
@@ -35,7 +38,7 @@ To compare generative thinking (`Primary`), generative no-think (`--judge-no-thi
      ```bash
      go run ./internal/tools/calibrate \
        -mode tribunal-live \
-       -inference-session <decision-op-session> -model tev1:0.8b -model-digest <sha256> \
+       -inference-session "$DECISION_OP_SESSION" -model tev1:0.8b -model-digest "$MODEL_DIGEST" \
        -fixture eval/judge-calibration/stratified-tribunal-calibration-v1.json \
        -observations-out .ztd/tmp/trib-obs.jsonl -report-out .ztd/tmp/trib-report.json
      ```

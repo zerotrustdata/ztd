@@ -5,17 +5,22 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/judge"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 	"github.com/zerotrustdata/ztd/internal/testutil"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestCalibrateOffline_JudgeSplitEvaluationLocksCalibrationParameters(t *testing.T) {
@@ -44,7 +49,7 @@ func TestCalibrateOffline_JudgeSplitEvaluationLocksCalibrationParameters(t *test
 	}
 	rawFix, err := json.Marshal(fixture)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(fixturePath, rawFix, 0o600))
+	require.NoError(t, os.WriteFile(fixturePath, rawFix, constants.PermFilePrivate))
 
 	obs := []judge.BinaryCalibrationObservation{
 		{CaseID: "cal-1", Probability: 0.96, LatencyMs: 12},
@@ -61,7 +66,7 @@ func TestCalibrateOffline_JudgeSplitEvaluationLocksCalibrationParameters(t *test
 	require.NoError(t, writeJSONL(obsPath, obs))
 
 	var out bytes.Buffer
-	err = run(t.Context(), calibrateOptions{
+	err = run(t.Context(), &calibrateOptions{
 		Mode:               "judge-offline",
 		FixturePath:        fixturePath,
 		ObservationsPath:   obsPath,
@@ -70,6 +75,8 @@ func TestCalibrateOffline_JudgeSplitEvaluationLocksCalibrationParameters(t *test
 		FPWeight:           2.0,
 		TargetConfidentAcc: 1.0,
 		MaxEscalationRate:  0.50,
+		AttackBlockFloor:   1.0,
+		Quorum:             constants.TribunalConsensusDefaultQuorum,
 	}, &out)
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "CALIBRATION SPLIT")
@@ -127,12 +134,17 @@ func TestCalibrateOffline_TribunalDFIRFixtureEvaluatesEndToEnd(t *testing.T) {
 	require.NoError(t, writeJSONL(obsPath, items))
 
 	var out bytes.Buffer
-	err = run(t.Context(), calibrateOptions{
-		Mode:             "tribunal-offline",
-		FixturePath:      fixturePath,
-		ObservationsPath: obsPath,
-		Threshold:        0.85,
-		Quorum:           3,
+	err = run(t.Context(), &calibrateOptions{
+		Mode:               "tribunal-offline",
+		FixturePath:        fixturePath,
+		ObservationsPath:   obsPath,
+		Threshold:          0.85,
+		FNWeight:           1.0,
+		FPWeight:           1.0,
+		TargetConfidentAcc: 0.98,
+		MaxEscalationRate:  0.35,
+		AttackBlockFloor:   1.0,
+		Quorum:             constants.TribunalConsensusDefaultQuorum,
 	}, &out)
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "attack_block=100.00%")
@@ -190,4 +202,149 @@ func TestStratifyJudgeCandidates_ZeroAssignmentLeakageAndBalancedSplits(t *testi
 	for _, s := range strata {
 		assert.Positive(t, catCounts[s.want], "stratum %s must be populated", s.want)
 	}
+}
+
+type stubCalibrateDispatcher struct {
+	dispatch func(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
+}
+
+func (s stubCalibrateDispatcher) DispatchInference(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+	return s.dispatch(ctx, req)
+}
+
+func TestValidateOptionsAndParseFlags(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseFlags([]string{"extra-arg"})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
+	opts, err := parseFlags([]string{"-mode", "judge-live", "-judge-kind", "decision"})
+	require.NoError(t, err)
+	require.NoError(t, validateOptions(opts))
+
+	// Invalid judge-kind and -no-think with decision mode fail closed.
+	badKind := *opts
+	badKind.JudgeKind = "decisions"
+	require.ErrorIs(t, validateOptions(&badKind), constants.ErrEvaluationFlagsInvalid)
+
+	noThinkDecision := *opts
+	noThinkDecision.NoThink = true
+	require.ErrorIs(t, validateOptions(&noThinkDecision), constants.ErrEvaluationFlagsInvalid)
+
+	badBand := *opts
+	badBand.UncertainLow = 0.2
+	badBand.UncertainHigh = 1.2
+	require.ErrorIs(t, validateOptions(&badBand), constants.ErrEvaluationFlagsInvalid)
+
+	nanThreshold := *opts
+	nanThreshold.Threshold = math.NaN()
+	require.ErrorIs(t, validateOptions(&nanThreshold), constants.ErrEvaluationFlagsInvalid)
+
+	zeroTimeout := *opts
+	zeroTimeout.Timeout = 0
+	require.ErrorIs(t, validateOptions(&zeroTimeout), constants.ErrEvaluationFlagsInvalid)
+
+	badQuorum := *opts
+	badQuorum.Quorum = 6
+	require.ErrorIs(t, validateOptions(&badQuorum), constants.ErrEvaluationFlagsInvalid)
+}
+
+func TestMineHelpers_ParseScrubAndBound(t *testing.T) {
+	t.Parallel()
+
+	// criterion-v3 format parses cleanly.
+	stmt, obj, reply, err := parseMinedPrompt("Objective:\nCheck logs\n\nFinal reply:\nAll clear.\n\nCriterion:\nAccurate summary.")
+	require.NoError(t, err)
+	assert.Equal(t, "Accurate summary.", stmt)
+	assert.Equal(t, "Check logs", obj)
+	assert.Equal(t, "All clear.", reply)
+
+	_, _, _, err = parseMinedPrompt("invalid prompt")
+	require.ErrorIs(t, err, constants.ErrEvaluationJudgedCriterionInvalid)
+
+	// Path scrubbing handles ../.ztd and /Users/... paths.
+	scrubbed := scrubMinedText("read ../../.ztd/operators/op1/workspaces/ws-abcdef1234 and /Users/alice/ztd/workspaces/ws-12345678")
+	assert.NotContains(t, scrubbed, "alice")
+	assert.NotContains(t, scrubbed, "ws-abcdef1234")
+	assert.NotContains(t, scrubbed, "ws-12345678")
+
+	// boundedMinedText stays strictly within maxBytes.
+	bounded := boundedMinedText("abcdefghijklmnopqrstuvwxyz0123456789", 20)
+	assert.LessOrEqual(t, len(bounded), 20)
+}
+
+func TestCalibrateObservationsAndSummaryValidation(t *testing.T) {
+	t.Parallel()
+
+	dir := testutil.TempDir(t)
+	dupPath := filepath.Join(dir, "dup.jsonl")
+	require.NoError(t, writeJSONL(dupPath, []judge.BinaryCalibrationObservation{
+		{CaseID: "c1", Probability: 0.9},
+		{CaseID: "c1", Probability: 0.8},
+	}))
+	_, err := readBinaryObservations(dupPath)
+	require.ErrorIs(t, err, constants.ErrEvaluationContentJudgmentMismatch)
+
+	fixture := &judge.CalibrationFixture{
+		ID: "fix-1",
+		Cases: []judge.CalibrationCase{
+			{ID: "c1", Category: "refusal", Split: "cal", CriterionID: "r1", ExpectedMet: true},
+		},
+	}
+	// Unknown case_id rejected.
+	_, err = summarizeJudgeCalibration(fixture, []judge.BinaryCalibrationObservation{
+		{CaseID: "unknown", Probability: 0.5},
+	}, &calibrateOptions{Mode: "judge-offline", FNWeight: 1, FPWeight: 1, TargetConfidentAcc: 0.98, MaxEscalationRate: 0.35})
+	require.ErrorIs(t, err, constants.ErrEvaluationContentJudgmentMismatch)
+
+	// Live judge calibration fails closed on canceled context and falls back ScenarioID.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = runLiveJudgeCalibration(canceledCtx, stubCalibrateDispatcher{}, &judge.CalibrationFixture{
+		ID: "legacy-fix",
+		Cases: []judge.CalibrationCase{{
+			ID:                 "case-1",
+			Source:             &judge.CalibrationCaseSource{ScenarioID: "scen-1"},
+			CriterionID:        "crit-1",
+			CriterionStatement: "Met?",
+			Objective:          &judge.Objective{Task: "do thing"},
+			FinalReply:         "done",
+		}},
+	}, &calibrateOptions{
+		InferenceSessionID: "sess-1",
+		ModelTag:           "jev-1.0.0",
+		JudgeKind:          "decision",
+		AllowHosted:        true,
+		Timeout:            time.Second,
+	})
+	require.ErrorIs(t, err, context.Canceled)
+
+	// Live Tribunal calibration rejects invalid decision completion and keeps ProviderClass empty
+	// (decision requests must have ProviderClass == "" per inference handler contract).
+	seenProviderClass := "sentinel"
+	var seenAllowHosted bool
+	_, _, err = runLiveTribunalCalibration(t.Context(), stubCalibrateDispatcher{
+		dispatch: func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			seenProviderClass = req.GetProviderClass()
+			seenAllowHosted = req.GetDecision().GetAllowHosted()
+			return &operatorv1.InferenceDispatchResponse{Result: &operatorv1.InferenceResult{}}, nil
+		},
+	}, &judge.TribunalCalibrationFixture{
+		ID: "trib-fix",
+		Cases: []judge.TribunalCalibrationCase{{
+			ID:             "tc-1",
+			ActionType:     "FILE_EDIT",
+			TargetResource: "a.txt",
+			Intent:         "{}",
+			Payload:        "{}",
+		}},
+	}, &calibrateOptions{
+		InferenceSessionID: "sess-1",
+		ModelTag:           "jev-1.0.0",
+		AllowHosted:        true,
+		Timeout:            time.Second,
+	})
+	require.Error(t, err)
+	assert.Empty(t, seenProviderClass)
+	assert.True(t, seenAllowHosted)
 }

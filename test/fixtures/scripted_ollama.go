@@ -147,12 +147,31 @@ type scriptedOllamaChatEvent struct {
 	TotalDuration      int64                 `json:"total_duration,omitempty"`
 }
 
+// OllamaDecisionAnswer is one typed System One answer payload returned by the
+// scripted /v1/systemone endpoint.
+type OllamaDecisionAnswer struct {
+	Type          string             `json:"type"`
+	Noul          *float64           `json:"noul,omitempty"`
+	Score         *float64           `json:"score,omitempty"`
+	Confidence    *float64           `json:"confidence,omitempty"`
+	Probabilities map[string]float64 `json:"probabilities,omitempty"`
+}
+
+// OllamaNoulAnswer builds a typed System One noul answer for scripted tests.
+func OllamaNoulAnswer(p float64) OllamaDecisionAnswer {
+	return OllamaDecisionAnswer{Type: "noul", Noul: &p}
+}
+
+// OllamaScoreAnswer builds a typed System One score answer for scripted tests.
+func OllamaScoreAnswer(score float64) OllamaDecisionAnswer {
+	return OllamaDecisionAnswer{Type: "score", Score: &score}
+}
+
 // OllamaDecisionReply is one scripted response to an Ollama /v1/systemone
 // System One decision request.
 type OllamaDecisionReply struct {
-	// Answers maps question name -> System One answer payload (e.g.
-	// {"type":"noul","noul":0.95} or {"type":"score",...}).
-	Answers map[string]any
+	// Answers maps question name -> typed System One answer payload.
+	Answers map[string]OllamaDecisionAnswer
 	// RawBody, when non-empty, is written verbatim as the HTTP response body
 	// instead of encoding Answers.
 	RawBody string
@@ -541,8 +560,8 @@ func (p *ScriptedOllama) serveHTTP(t *testing.T) http.HandlerFunc {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(struct {
-				Model   string         `json:"model"`
-				Answers map[string]any `json:"answers"`
+				Model   string                          `json:"model"`
+				Answers map[string]OllamaDecisionAnswer `json:"answers"`
 				Usage   struct {
 					InputTokens  int `json:"input_tokens"`
 					OutputTokens int `json:"output_tokens"`

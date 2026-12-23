@@ -140,8 +140,9 @@ func fitDecisionState(prefix, toolsBlock, replyBlock string, maxBytes int) strin
 			return truncateUTF8(prefix, headBudget) + sep + toolsBlock + replyBlock
 		}
 	}
-	// Both prefix and toolsBlock compete for the remaining budget: split evenly
-	// after accounting for truncation markers.
+	// Both prefix and toolsBlock compete for the remaining budget. If prefix
+	// already fits under half, lend its unused budget to toolsBlock without
+	// emitting a truncation marker after an untruncated prefix.
 	half := (remaining - 2*len(sep)) / 2
 	if half <= 0 {
 		headBudget := remaining - len(sep)
@@ -149,6 +150,13 @@ func fitDecisionState(prefix, toolsBlock, replyBlock string, maxBytes int) strin
 			return replyBlock
 		}
 		return truncateUTF8(prefix, headBudget) + sep + replyBlock
+	}
+	if len(prefix) <= half {
+		toolsBudget := remaining - len(prefix) - len(sep)
+		if toolsBudget <= 0 {
+			return prefix + replyBlock
+		}
+		return prefix + truncateUTF8(toolsBlock, toolsBudget) + sep + replyBlock
 	}
 	return truncateUTF8(prefix, half) + sep + truncateUTF8(toolsBlock, half) + sep + replyBlock
 }

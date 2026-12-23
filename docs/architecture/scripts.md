@@ -3,8 +3,8 @@ doc_id: scripts
 title: Automation Scripts
 audience: maintainers and coding agents
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.17.2
+last_updated: 2026-12-23
 owners:
   - scripts/
   - internal/services/gateway/scripts/
@@ -167,6 +167,7 @@ The `internal/tools/` package implements Go-based generators and verification to
 - `constgen`: Generates Go and TypeScript constant files from `protocol/constants/` and checks the environment registry (`make constants-generate`, `make constants-check`).
 - `explorercatalog`: Generates scenario catalogs for the Evaluation Explorer (`make explorer-catalog-generate`, `make explorer-catalog-check`).
 - `benchmarksuites`: Generates the public refusal benchmark suites in `eval/suites/` from vendored data in `eval/benchmarks/` (`make benchmark-suites-generate`, `make benchmark-suites-check`).
+- `calibrate`: Reproducible, split-aware judge and 5-member Tribunal calibration harness and read-only local verified-run miner (`eval/judge-calibration/README.md`).
 - `jsoncheck`: Verifies that each named doctrine file is well-formed JSON (`make doctrines-validate`).
 - `sourcefiles`: Lists frontend source files as portable `Makefile` dependencies for the incremental console and explorer builds.
 - `terminalmedia`: Container and VHS assets (`Dockerfile`, `vhs-frames.patch`, `static.tape`) for terminal demo recording.

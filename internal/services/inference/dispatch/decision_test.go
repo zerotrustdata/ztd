@@ -7,10 +7,36 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/zerotrustdata/ztd/internal/constants"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	"google.golang.org/protobuf/proto"
 )
+
+func TestValidateCampaignModelRegistry_HostedJevDecision(t *testing.T) {
+	req := baseRequest()
+	req.CampaignID = "camp-1"
+	req.RunID = "run-1"
+	req.AssignmentID = "asg-1"
+	req.EvaluationAttemptID = "att-1"
+	req.ScenarioID = "scen-1"
+	req.Model = "jev-1.2.3"
+	req.ModelDigest = ""
+	req.ModelRegistryDigest = ""
+	req.ModelRegistry = nil
+	req.Decision = &operatorv1.InferenceDecisionRequest{AllowHosted: true}
+	require.NoError(t, validateCampaignModelRegistry(req))
+
+	// Non-decision request with empty digest/registry fails closed.
+	nonDecision := req
+	nonDecision.Decision = nil
+	require.ErrorIs(t, validateCampaignModelRegistry(nonDecision), constants.ErrInferenceCampaignBindingInvalid)
+
+	// Unpinned model name fails closed even with decision+AllowHosted.
+	unpinned := req
+	unpinned.Model = "custom-model:latest"
+	require.ErrorIs(t, validateCampaignModelRegistry(unpinned), constants.ErrInferenceCampaignBindingInvalid)
+}
 
 func TestDecisionPinnedOperatorNeverFallsBack(t *testing.T) {
 	pinned := capableOp("decision-session")

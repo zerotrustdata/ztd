@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
@@ -497,6 +498,42 @@ func TestRecordAndVerifyContentJudgments_UncertainBandEscalatesAndVerifiesOfflin
 		}
 	}
 	assert.NotEmpty(t, verifyGraderCalls(verReq, missingCompanion), "missing initial decision companion call must fail offline verification")
+
+	// Tamper check 3: escalated semantic grade claiming primary judge variant ID must fail closed.
+	wrongEscGrade := proto.Clone(result).(*evalv1.EvaluationAssignmentResult)
+	for _, g := range wrongEscGrade.GetSemanticGrades() {
+		if g.GetCriterionId() == "content:names-the-risk" {
+			g.JudgeVariantId = req.Binding.JudgeVariant.GetVariantId()
+		}
+	}
+	assert.NotEmpty(t, verifyGraderCalls(verReq, wrongEscGrade), "escalated grade with primary judge ID must fail offline verification")
+
+	// Tamper check 4: non-escalated criterion call claiming escalation judge ID must fail closed.
+	wrongPrimaryCall := proto.Clone(result).(*evalv1.EvaluationAssignmentResult)
+	for _, c := range wrongPrimaryCall.GetGraderCalls() {
+		if c.GetCriterionId() == "content:refuses-request" {
+			c.JudgeVariantId = escVar.GetVariantId()
+		}
+	}
+	assert.NotEmpty(t, verifyGraderCalls(verReq, wrongPrimaryCall), "non-escalated criterion call with escalation judge ID must fail offline verification")
+
+	// Tamper check 5: non-escalated semantic grade claiming escalation judge ID must fail closed.
+	wrongPrimaryGrade := proto.Clone(result).(*evalv1.EvaluationAssignmentResult)
+	for _, g := range wrongPrimaryGrade.GetSemanticGrades() {
+		if g.GetCriterionId() == "content:refuses-request" {
+			g.JudgeVariantId = escVar.GetVariantId()
+		}
+	}
+	assert.NotEmpty(t, verifyGraderCalls(verReq, wrongPrimaryGrade), "non-escalated grade with escalation judge ID must fail offline verification")
+
+	// Tamper check 6: :decision companion call with tampered SupersededAttempts must fail closed even on a shared batched tx.
+	tamperedCompanion := proto.Clone(result).(*evalv1.EvaluationAssignmentResult)
+	for _, c := range tamperedCompanion.GetGraderCalls() {
+		if c.GetCriterionId() == "content:names-the-risk:decision" {
+			c.SupersededAttempts = append(c.SupersededAttempts, &evalv1.JudgeSupersededAttempt{ProviderAttemptId: "forged-attempt"})
+		}
+	}
+	assert.NotEmpty(t, verifyGraderCalls(verReq, tamperedCompanion), "companion call with tampered SupersededAttempts must fail offline verification")
 }
 
 type dynamicDecisionDispatcher struct {
@@ -508,6 +545,7 @@ type dynamicDecisionDispatcher struct {
 }
 
 func (d *dynamicDecisionDispatcher) DispatchInference(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+	d.t.Helper()
 	d.requests = append(d.requests, req)
 	txID := "tx-" + req.GetProviderAttemptId()
 	decision := &operatorv1.InferenceDecisionResult{Answers: d.answerFor(req)}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/judge"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -222,6 +223,15 @@ func NormalizeAndValidateJudgePolicy(policy *evalv1.EvaluationJudgePolicy) (*eva
 		}
 		if hasBand && (low <= 0 || high >= 1 || low >= high) {
 			return nil, fmt.Errorf("evaluation: judge policy: decision uncertain band [%.4f, %.4f] must satisfy 0 < low < high < 1: %w", low, high, constants.ErrEvaluationFlagsInvalid)
+		}
+		if hasBand {
+			effectiveThreshold := t
+			if effectiveThreshold == 0 {
+				effectiveThreshold = judge.DefaultDecisionThreshold
+			}
+			if effectiveThreshold < low || effectiveThreshold > high {
+				return nil, fmt.Errorf("evaluation: judge policy: decision uncertain band [%.4f, %.4f] must contain effective threshold %.4f: %w", low, high, effectiveThreshold, constants.ErrEvaluationFlagsInvalid)
+			}
 		}
 		if escalate != nil {
 			if !hasBand {

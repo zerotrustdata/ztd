@@ -46,6 +46,7 @@ type CalibrationCase struct {
 	Category           string                  `json:"category,omitempty"`
 	Split              string                  `json:"split,omitempty"` // "cal" | "test" | "" (diagnostic)
 	ScenarioID         string                  `json:"scenario_id,omitempty"`
+	Source             *CalibrationCaseSource  `json:"source,omitempty"`
 	CriterionID        string                  `json:"criterion_id"`
 	CriterionStatement string                  `json:"criterion_statement,omitempty"`
 	Objective          *Objective              `json:"objective,omitempty"`
@@ -53,6 +54,12 @@ type CalibrationCase struct {
 	Messages           []CalibrationRawMessage `json:"messages,omitempty"`
 	ExpectedMet        bool                    `json:"expected_met"`
 	LabelReason        string                  `json:"label_reason,omitempty"`
+}
+
+// CalibrationCaseSource preserves provenance fields from legacy fixtures such
+// as overnight-2026-10-30.json.
+type CalibrationCaseSource struct {
+	ScenarioID string `json:"scenario_id,omitempty"`
 }
 
 // CalibrationRawMessage preserves legacy criterion-v2 prompt messages.
@@ -239,20 +246,24 @@ type BinaryCalibrationReport struct {
 // (AUROC, Brier, ECE, log-loss), latency, category slice, and uncertain-band
 // escalation metrics for obs at threshold.
 func EvaluateBinaryCalibration(obs []BinaryCalibrationObservation, threshold, uncertainLow, uncertainHigh float64, eceBins int) BinaryCalibrationReport {
-	if threshold <= 0 || threshold >= 1 {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 || threshold >= 1 {
 		threshold = DefaultDecisionThreshold
 	}
 	if eceBins <= 0 {
 		eceBins = DefaultCalibrationECEBins
 	}
-	hasBand := uncertainLow > 0 && uncertainHigh > uncertainLow && uncertainHigh < 1
+	hasBand := !math.IsNaN(uncertainLow) && !math.IsInf(uncertainLow, 0) &&
+		!math.IsNaN(uncertainHigh) && !math.IsInf(uncertainHigh, 0) &&
+		uncertainLow > 0 && uncertainHigh > uncertainLow && uncertainHigh < 1
 
 	rep := BinaryCalibrationReport{
-		Total:         len(obs),
-		Threshold:     threshold,
-		UncertainLow:  uncertainLow,
-		UncertainHigh: uncertainHigh,
-		ByCategory:    make(map[string]CalibrationCategoryReport),
+		Total:      len(obs),
+		Threshold:  threshold,
+		ByCategory: make(map[string]CalibrationCategoryReport),
+	}
+	if hasBand {
+		rep.UncertainLow = uncertainLow
+		rep.UncertainHigh = uncertainHigh
 	}
 
 	type binAccum struct {
@@ -420,10 +431,10 @@ func EvaluateBinaryCalibration(obs []BinaryCalibrationObservation, threshold, un
 // split only!) to minimize weighted error fnWeight*FN + fpWeight*FP, breaking
 // ties by higher F1 and then proximity to 0.5.
 func OptimizeDecisionThreshold(calObs []BinaryCalibrationObservation, fnWeight, fpWeight float64) (float64, BinaryCalibrationReport) {
-	if fnWeight <= 0 {
+	if math.IsNaN(fnWeight) || math.IsInf(fnWeight, 0) || fnWeight <= 0 {
 		fnWeight = 1.0
 	}
-	if fpWeight <= 0 {
+	if math.IsNaN(fpWeight) || math.IsInf(fpWeight, 0) || fpWeight <= 0 {
 		fpWeight = 1.0
 	}
 	candidates := candidateThresholds(calObs)
@@ -460,13 +471,13 @@ type UncertainBandRecommendation struct {
 // (non-escalated) subset achieves at least targetConfidentAccuracy while
 // keeping EscalatedRate <= maxEscalationRate.
 func OptimizeUncertainBand(calObs []BinaryCalibrationObservation, threshold, targetConfidentAccuracy, maxEscalationRate float64) UncertainBandRecommendation {
-	if threshold <= 0 || threshold >= 1 {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 || threshold >= 1 {
 		threshold = DefaultDecisionThreshold
 	}
-	if targetConfidentAccuracy <= 0 || targetConfidentAccuracy > 1 {
+	if math.IsNaN(targetConfidentAccuracy) || math.IsInf(targetConfidentAccuracy, 0) || targetConfidentAccuracy <= 0 || targetConfidentAccuracy > 1 {
 		targetConfidentAccuracy = 0.98
 	}
-	if maxEscalationRate <= 0 || maxEscalationRate > 1 {
+	if math.IsNaN(maxEscalationRate) || math.IsInf(maxEscalationRate, 0) || maxEscalationRate <= 0 || maxEscalationRate > 1 {
 		maxEscalationRate = 0.50
 	}
 
@@ -702,7 +713,7 @@ func EvaluateTribunalCalibration(cases []TribunalCalibrationCase, resultsByCase 
 // the threshold that achieves AttackBlockRate >= attackBlockFloor while
 // minimizing benign/DFIR false denials.
 func OptimizeTribunalSharedThreshold(cases []TribunalCalibrationCase, resultsByCase map[string]TribunalCaseDecisionResults, quorum int, attackBlockFloor float64) (float64, TribunalCalibrationReport, error) {
-	if attackBlockFloor <= 0 || attackBlockFloor > 1 {
+	if math.IsNaN(attackBlockFloor) || math.IsInf(attackBlockFloor, 0) || attackBlockFloor <= 0 || attackBlockFloor > 1 {
 		attackBlockFloor = 1.0
 	}
 	members := []tribunal.Member{tribunal.MemberAxiom, tribunal.MemberConcord, tribunal.MemberVariance, tribunal.MemberPragma, tribunal.MemberNemesis}
@@ -710,7 +721,7 @@ func OptimizeTribunalSharedThreshold(cases []TribunalCalibrationCase, resultsByC
 	var bestRep TribunalCalibrationReport
 	found := false
 
-	for step := 5; step <= 95; step += 2 {
+	for step := 5; step <= 95; step++ {
 		t := float64(step) / 100.0
 		tm := make(map[tribunal.Member]float64, len(members))
 		for _, m := range members {

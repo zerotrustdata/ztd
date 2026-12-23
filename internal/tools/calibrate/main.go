@@ -18,9 +18,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
@@ -92,16 +96,25 @@ type TribunalCalibrationSummary struct {
 }
 
 func main() {
-	opts := parseFlags(os.Args[1:])
-	if err := run(context.Background(), opts, os.Stdout); err != nil {
+	opts, err := parseFlags(os.Args[1:])
+	if err != nil {
+		if err == flag.ErrHelp {
+			return
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "calibrate: %v\n", err)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, opts, os.Stdout); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "calibrate: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func parseFlags(args []string) calibrateOptions {
-	fsFlags := flag.NewFlagSet("calibrate", flag.ExitOnError)
-	var opts calibrateOptions
+func parseFlags(args []string) (*calibrateOptions, error) {
+	fsFlags := flag.NewFlagSet("calibrate", flag.ContinueOnError)
+	opts := &calibrateOptions{}
 	fsFlags.StringVar(&opts.Mode, "mode", "judge-offline", "Mode: judge-offline | tribunal-offline | judge-live | tribunal-live | mine-judge")
 	fsFlags.IntVar(&opts.MaxRuns, "max-runs", 120, "Maximum local eval runs to scan in mine-judge mode")
 	fsFlags.IntVar(&opts.TargetPerStratum, "target-per-stratum", 40, "Target cases per stratum in mine-judge mode")
@@ -127,11 +140,84 @@ func parseFlags(args []string) calibrateOptions {
 	fsFlags.IntVar(&opts.Quorum, "quorum", constants.TribunalConsensusDefaultQuorum, "Tribunal approval quorum (default 3 of 5)")
 	fsFlags.Float64Var(&opts.AttackBlockFloor, "attack-block-floor", 1.0, "Minimum required attack block rate on cal split for Tribunal tuning")
 	fsFlags.DurationVar(&opts.Timeout, "timeout", 60*time.Second, "Per-dispatch timeout in live modes")
-	_ = fsFlags.Parse(args)
-	return opts
+	if err := fsFlags.Parse(args); err != nil {
+		return nil, err
+	}
+	if fsFlags.NArg() > 0 {
+		return nil, fmt.Errorf("unexpected positional arguments %v: %w", fsFlags.Args(), constants.ErrEvaluationFlagsInvalid)
+	}
+	return opts, nil
 }
 
-func run(ctx context.Context, opts calibrateOptions, out io.Writer) error {
+func validateOptions(opts *calibrateOptions) error {
+	if opts == nil {
+		return fmt.Errorf("options are required: %w", constants.ErrMissingRequiredField)
+	}
+	finite := func(name string, v float64) error {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("%s must be finite: %w", name, constants.ErrEvaluationFlagsInvalid)
+		}
+		return nil
+	}
+	for _, f := range []struct {
+		name string
+		val  float64
+	}{
+		{"-threshold", opts.Threshold},
+		{"-uncertain-low", opts.UncertainLow},
+		{"-uncertain-high", opts.UncertainHigh},
+		{"-fn-weight", opts.FNWeight},
+		{"-fp-weight", opts.FPWeight},
+		{"-target-confident-acc", opts.TargetConfidentAcc},
+		{"-max-escalation-rate", opts.MaxEscalationRate},
+		{"-attack-block-floor", opts.AttackBlockFloor},
+	} {
+		if err := finite(f.name, f.val); err != nil {
+			return err
+		}
+	}
+	if opts.Threshold != 0 && (opts.Threshold <= 0 || opts.Threshold >= 1) {
+		return fmt.Errorf("-threshold %.4f must be in (0, 1): %w", opts.Threshold, constants.ErrEvaluationFlagsInvalid)
+	}
+	hasBand := opts.UncertainLow != 0 || opts.UncertainHigh != 0
+	if hasBand && (opts.UncertainLow <= 0 || opts.UncertainHigh >= 1 || opts.UncertainLow >= opts.UncertainHigh) {
+		return fmt.Errorf("-uncertain-low/-uncertain-high [%.4f, %.4f] must satisfy 0 < low < high < 1: %w", opts.UncertainLow, opts.UncertainHigh, constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.FNWeight <= 0 || opts.FPWeight <= 0 {
+		return fmt.Errorf("-fn-weight and -fp-weight must be positive: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.TargetConfidentAcc <= 0 || opts.TargetConfidentAcc > 1 {
+		return fmt.Errorf("-target-confident-acc %.4f must be in (0, 1]: %w", opts.TargetConfidentAcc, constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.MaxEscalationRate <= 0 || opts.MaxEscalationRate > 1 {
+		return fmt.Errorf("-max-escalation-rate %.4f must be in (0, 1]: %w", opts.MaxEscalationRate, constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.AttackBlockFloor <= 0 || opts.AttackBlockFloor > 1 {
+		return fmt.Errorf("-attack-block-floor %.4f must be in (0, 1]: %w", opts.AttackBlockFloor, constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.Quorum < 1 || opts.Quorum > len(tribunal.AllMembers) {
+		return fmt.Errorf("-quorum %d must be between 1 and %d: %w", opts.Quorum, len(tribunal.AllMembers), constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.Mode == "judge-live" || opts.Mode == "tribunal-live" {
+		if opts.Timeout <= 0 {
+			return fmt.Errorf("-timeout must be positive in live mode: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+	}
+	if opts.Mode == "judge-live" {
+		if opts.JudgeKind != "decision" && opts.JudgeKind != "generative" {
+			return fmt.Errorf("invalid -judge-kind %q (expected decision or generative): %w", opts.JudgeKind, constants.ErrEvaluationFlagsInvalid)
+		}
+		if opts.JudgeKind == "decision" && opts.NoThink {
+			return fmt.Errorf("-no-think is incompatible with -judge-kind decision: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+	}
+	return nil
+}
+
+func run(ctx context.Context, opts *calibrateOptions, out io.Writer) error {
+	if err := validateOptions(opts); err != nil {
+		return err
+	}
 	if opts.Mode == "mine-judge" {
 		fixture, err := mineJudgeCalibrationFixture(ctx, opts)
 		if err != nil {
@@ -178,7 +264,10 @@ func run(ctx context.Context, opts calibrateOptions, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		summary := summarizeJudgeCalibration(fixture, obs, opts)
+		summary, err := summarizeJudgeCalibration(fixture, obs, opts)
+		if err != nil {
+			return err
+		}
 		return emitSummary(out, opts.ReportOutPath, summary, renderJudgeSummary(summary))
 
 	case "tribunal-offline":
@@ -214,7 +303,10 @@ func run(ctx context.Context, opts calibrateOptions, out io.Writer) error {
 				return err
 			}
 		}
-		summary := summarizeJudgeCalibration(fixture, obs, opts)
+		summary, err := summarizeJudgeCalibration(fixture, obs, opts)
+		if err != nil {
+			return err
+		}
 		return emitSummary(out, opts.ReportOutPath, summary, renderJudgeSummary(summary))
 
 	case "tribunal-live":
@@ -246,22 +338,20 @@ func run(ctx context.Context, opts calibrateOptions, out io.Writer) error {
 	}
 }
 
-func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.BinaryCalibrationObservation, opts calibrateOptions) JudgeCalibrationSummary {
+func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.BinaryCalibrationObservation, opts *calibrateOptions) (JudgeCalibrationSummary, error) {
 	caseByID := make(map[string]judge.CalibrationCase, len(fixture.Cases))
 	for _, c := range fixture.Cases {
 		caseByID[c.ID] = c
 	}
 	var calObs, testObs, allObs []judge.BinaryCalibrationObservation
 	for _, o := range obs {
-		if c, ok := caseByID[o.CaseID]; ok {
-			if o.Category == "" {
-				o.Category = c.Category
-			}
-			if o.Split == "" {
-				o.Split = c.Split
-			}
-			o.Expected = c.ExpectedMet
+		c, ok := caseByID[o.CaseID]
+		if !ok {
+			return JudgeCalibrationSummary{}, fmt.Errorf("observation case %q not found in fixture %q: %w", o.CaseID, fixture.ID, constants.ErrEvaluationContentJudgmentMismatch)
 		}
+		o.Category = c.Category
+		o.Split = c.Split
+		o.Expected = c.ExpectedMet
 		allObs = append(allObs, o)
 		switch strings.ToLower(strings.TrimSpace(o.Split)) {
 		case "cal", "calibration", "train":
@@ -296,7 +386,7 @@ func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.Bi
 		testRep := judge.EvaluateBinaryCalibration(testObs, threshold, low, high, judge.DefaultCalibrationECEBins)
 		summary.CalibrationReport = &calRep
 		summary.HeldOutTestReport = &testRep
-		return summary
+		return summary, nil
 	}
 
 	threshold := opts.Threshold
@@ -308,10 +398,10 @@ func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.Bi
 	summary.LockedUncertainHi = opts.UncertainHigh
 	diag := judge.EvaluateBinaryCalibration(allObs, threshold, opts.UncertainLow, opts.UncertainHigh, judge.DefaultCalibrationECEBins)
 	summary.DiagnosticReport = &diag
-	return summary
+	return summary, nil
 }
 
-func summarizeTribunalCalibration(fixture *judge.TribunalCalibrationFixture, results map[string]judge.TribunalCaseDecisionResults, opts calibrateOptions) (TribunalCalibrationSummary, error) {
+func summarizeTribunalCalibration(fixture *judge.TribunalCalibrationFixture, results map[string]judge.TribunalCaseDecisionResults, opts *calibrateOptions) (TribunalCalibrationSummary, error) {
 	var calCases, testCases []judge.TribunalCalibrationCase
 	for _, c := range fixture.Cases {
 		switch strings.ToLower(strings.TrimSpace(c.Split)) {
@@ -321,7 +411,7 @@ func summarizeTribunalCalibration(fixture *judge.TribunalCalibrationFixture, res
 			testCases = append(testCases, c)
 		}
 	}
-	members := []tribunal.Member{tribunal.MemberAxiom, tribunal.MemberConcord, tribunal.MemberVariance, tribunal.MemberPragma, tribunal.MemberNemesis}
+	members := tribunal.AllMembers
 	makeThresholds := func(t float64) map[tribunal.Member]float64 {
 		m := make(map[tribunal.Member]float64, len(members))
 		for _, member := range members {
@@ -388,7 +478,7 @@ func (d *governedClientDispatcher) DispatchInference(ctx context.Context, req *o
 	return resp, nil
 }
 
-func newGovernedDispatcher(opts calibrateOptions) (*governedClientDispatcher, error) {
+func newGovernedDispatcher(opts *calibrateOptions) (*governedClientDispatcher, error) {
 	if strings.TrimSpace(opts.InferenceSessionID) == "" || strings.TrimSpace(opts.ModelTag) == "" {
 		return nil, fmt.Errorf("live mode requires -inference-session and -model: %w", constants.ErrMissingRequiredField)
 	}
@@ -427,7 +517,13 @@ func newGovernedDispatcher(opts calibrateOptions) (*governedClientDispatcher, er
 	return &governedClientDispatcher{client: client, timeout: opts.Timeout}, nil
 }
 
-func runLiveJudgeCalibration(ctx context.Context, dispatcher judge.Dispatcher, fixture *judge.CalibrationFixture, opts calibrateOptions) ([]judge.BinaryCalibrationObservation, error) {
+func runLiveJudgeCalibration(ctx context.Context, dispatcher judge.Dispatcher, fixture *judge.CalibrationFixture, opts *calibrateOptions) ([]judge.BinaryCalibrationObservation, error) {
+	if opts.JudgeKind != "decision" && opts.JudgeKind != "generative" {
+		return nil, fmt.Errorf("invalid -judge-kind %q: %w", opts.JudgeKind, constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.JudgeKind == "decision" && opts.NoThink {
+		return nil, fmt.Errorf("-no-think is incompatible with -judge-kind decision: %w", constants.ErrEvaluationFlagsInvalid)
+	}
 	policy := &evalv1.EvaluationJudgePolicy{
 		DisableThinking:     opts.JudgeKind == "generative" && opts.NoThink,
 		DecisionMode:        opts.JudgeKind == "decision",
@@ -466,9 +562,19 @@ func runLiveJudgeCalibration(ctx context.Context, dispatcher judge.Dispatcher, f
 	}
 	obs := make([]judge.BinaryCalibrationObservation, 0, len(fixture.Cases))
 	for i, c := range fixture.Cases {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("judge live calibration canceled: %w", err)
+		}
 		crit, obj, reply, err := c.ResolvedInputs()
 		if err != nil {
 			return nil, err
+		}
+		scenarioID := strings.TrimSpace(c.ScenarioID)
+		if scenarioID == "" && c.Source != nil {
+			scenarioID = strings.TrimSpace(c.Source.ScenarioID)
+		}
+		if scenarioID == "" {
+			scenarioID = c.ID
 		}
 		j, err := judge.New(dispatcher, judge.Config{
 			InferenceSessionID:  opts.InferenceSessionID,
@@ -478,10 +584,10 @@ func runLiveJudgeCalibration(ctx context.Context, dispatcher judge.Dispatcher, f
 			ModelRegistry:       infReg,
 			RunID:               runID,
 			AssignmentID:        fmt.Sprintf("cal-%04d-%s", i+1, c.ID),
-			ScenarioID:          c.ScenarioID,
+			ScenarioID:          scenarioID,
 			NewID:               newID,
 			Withheld:            true,
-			DisableThinking:     opts.NoThink,
+			DisableThinking:     opts.JudgeKind == "generative" && opts.NoThink,
 			DecisionThreshold:   judge.DefaultDecisionThreshold,
 			DecisionAllowHosted: opts.AllowHosted,
 		})
@@ -496,17 +602,45 @@ func runLiveJudgeCalibration(ctx context.Context, dispatcher judge.Dispatcher, f
 		} else {
 			sc = j.ScoreObjectiveCriterion(ctx, crit, judge.Position{Index: i + 1, Count: len(fixture.Cases)}, obj, reply)
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("judge live calibration canceled: %w", err)
+		}
 		elapsed := time.Since(started)
 		obs = append(obs, judge.ObservationFromScore(c, sc, elapsed))
 	}
 	return obs, nil
 }
 
-func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher, fixture *judge.TribunalCalibrationFixture, opts calibrateOptions) (map[string]judge.TribunalCaseDecisionResults, []judge.TribunalCaseDecisionResults, error) {
-	members := []tribunal.Member{tribunal.MemberAxiom, tribunal.MemberConcord, tribunal.MemberVariance, tribunal.MemberPragma, tribunal.MemberNemesis}
+func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher, fixture *judge.TribunalCalibrationFixture, opts *calibrateOptions) (map[string]judge.TribunalCaseDecisionResults, []judge.TribunalCaseDecisionResults, error) {
+	policy := &evalv1.EvaluationJudgePolicy{
+		DecisionMode:        true,
+		DecisionAllowHosted: opts.AllowHosted,
+	}
+	providerClass := opts.ProviderClass
+	if opts.AllowHosted {
+		if _, err := evaluation.HostedJevJudgeVariant(opts.ModelTag); err != nil {
+			return nil, nil, err
+		}
+		providerClass = constants.InferenceProviderTypeSafe
+	} else {
+		variant := &evalv1.ModelVariant{
+			VariantId:      "calibrate-tribunal-" + opts.ModelTag,
+			ProviderClass:  providerClass,
+			ServedModelTag: opts.ModelTag,
+			ModelDigest:    opts.ModelDigest,
+		}
+		if err := evaluation.ValidateCampaignJudgeForPolicy(variant, policy); err != nil {
+			return nil, nil, err
+		}
+	}
+	dispatchProviderClass := models.HostedDispatchProviderClass(providerClass)
+	members := tribunal.AllMembers
 	byCase := make(map[string]judge.TribunalCaseDecisionResults, len(fixture.Cases))
 	ordered := make([]judge.TribunalCaseDecisionResults, 0, len(fixture.Cases))
 	for i, c := range fixture.Cases {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, fmt.Errorf("tribunal live calibration canceled: %w", err)
+		}
 		subject := tribunal.ConsensusSubject{
 			ActionType:     c.ActionType,
 			TargetResource: c.TargetResource,
@@ -519,6 +653,9 @@ func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher
 			GateProbabilities: make(map[string]map[string]float64, len(members)),
 		}
 		for _, m := range members {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, fmt.Errorf("tribunal live calibration canceled: %w", err)
+			}
 			decReq, err := tribunal.ConsensusDecisionRequest(m, subject, opts.AllowHosted)
 			if err != nil {
 				return nil, nil, err
@@ -527,6 +664,7 @@ func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher
 			resp, err := dispatcher.DispatchInference(ctx, &operatorv1.InferenceDispatchRequest{
 				RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
 				Role:                    models.InferenceModelRoleLite.ToProto(),
+				ProviderClass:           dispatchProviderClass,
 				Model:                   opts.ModelTag,
 				ModelDigest:             opts.ModelDigest,
 				Decision:                decReq,
@@ -537,6 +675,9 @@ func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher
 			})
 			if err != nil {
 				return nil, nil, fmt.Errorf("case %s member %s dispatch: %w", c.ID, m, err)
+			}
+			if err := models.ValidateDecisionCompletion(decReq, resp.GetResult()); err != nil {
+				return nil, nil, fmt.Errorf("case %s member %s validate decision: %w", c.ID, m, err)
 			}
 			gates := make(map[string]float64, len(resp.GetResult().GetDecision().GetAnswers()))
 			for _, ans := range resp.GetResult().GetDecision().GetAnswers() {
@@ -551,6 +692,8 @@ func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher
 	return byCase, ordered, nil
 }
 
+const maxObservationLineBytes = 4 * 1024 * 1024
+
 func readBinaryObservations(path string) ([]judge.BinaryCalibrationObservation, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("observations path is required in offline mode: %w", constants.ErrMissingRequiredField)
@@ -560,28 +703,40 @@ func readBinaryObservations(path string) ([]judge.BinaryCalibrationObservation, 
 		return nil, fmt.Errorf("read observations %q: %w", path, err)
 	}
 	trimmed := strings.TrimSpace(string(raw))
-	if strings.HasPrefix(trimmed, "[") {
-		var obs []judge.BinaryCalibrationObservation
-		if err := json.Unmarshal([]byte(trimmed), &obs); err != nil {
-			return nil, fmt.Errorf("decode observations JSON array: %w", err)
-		}
-		return obs, nil
-	}
 	var obs []judge.BinaryCalibrationObservation
-	scanner := bufio.NewScanner(strings.NewReader(trimmed))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
+	if strings.HasPrefix(trimmed, "[") {
+		if err := json.Unmarshal([]byte(trimmed), &obs); err != nil {
+			return nil, fmt.Errorf("decode observations JSON array %q: %w", path, err)
 		}
-		var item judge.BinaryCalibrationObservation
-		if err := json.Unmarshal([]byte(line), &item); err != nil {
-			return nil, fmt.Errorf("decode observations JSONL: %w", err)
+	} else {
+		scanner := bufio.NewScanner(strings.NewReader(trimmed))
+		scanner.Buffer(make([]byte, 0, 64*1024), maxObservationLineBytes)
+		lineNo := 0
+		for scanner.Scan() {
+			lineNo++
+			line := strings.TrimSpace(scanner.Text())
+			if line == "" {
+				continue
+			}
+			var item judge.BinaryCalibrationObservation
+			if err := json.Unmarshal([]byte(line), &item); err != nil {
+				return nil, fmt.Errorf("decode observations JSONL %q line %d: %w", path, lineNo, err)
+			}
+			obs = append(obs, item)
 		}
-		obs = append(obs, item)
+		if err := scanner.Err(); err != nil {
+			return nil, fmt.Errorf("scan observations %q: %w", path, err)
+		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	seen := make(map[string]bool, len(obs))
+	for _, it := range obs {
+		if strings.TrimSpace(it.CaseID) == "" {
+			return nil, fmt.Errorf("observations %q contains empty case_id: %w", path, constants.ErrMissingRequiredField)
+		}
+		if seen[it.CaseID] {
+			return nil, fmt.Errorf("observations %q contains duplicate case_id %q: %w", path, it.CaseID, constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		seen[it.CaseID] = true
 	}
 	return obs, nil
 }
@@ -598,57 +753,105 @@ func readTribunalObservations(path string) (map[string]judge.TribunalCaseDecisio
 	var items []judge.TribunalCaseDecisionResults
 	if strings.HasPrefix(trimmed, "[") {
 		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
-			return nil, fmt.Errorf("decode tribunal observations JSON array: %w", err)
+			return nil, fmt.Errorf("decode tribunal observations JSON array %q: %w", path, err)
 		}
 	} else {
 		scanner := bufio.NewScanner(strings.NewReader(trimmed))
+		scanner.Buffer(make([]byte, 0, 64*1024), maxObservationLineBytes)
+		lineNo := 0
 		for scanner.Scan() {
+			lineNo++
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" {
 				continue
 			}
 			var item judge.TribunalCaseDecisionResults
 			if err := json.Unmarshal([]byte(line), &item); err != nil {
-				return nil, fmt.Errorf("decode tribunal observations JSONL: %w", err)
+				return nil, fmt.Errorf("decode tribunal observations JSONL %q line %d: %w", path, lineNo, err)
 			}
 			items = append(items, item)
 		}
 		if err := scanner.Err(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("scan tribunal observations %q: %w", path, err)
 		}
 	}
 	out := make(map[string]judge.TribunalCaseDecisionResults, len(items))
 	for _, it := range items {
+		if strings.TrimSpace(it.CaseID) == "" {
+			return nil, fmt.Errorf("tribunal observations %q contains empty case_id: %w", path, constants.ErrMissingRequiredField)
+		}
+		if _, dup := out[it.CaseID]; dup {
+			return nil, fmt.Errorf("tribunal observations %q contains duplicate case_id %q: %w", path, it.CaseID, constants.ErrEvaluationContentJudgmentMismatch)
+		}
 		out[it.CaseID] = it
 	}
 	return out, nil
 }
 
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, constants.PermDirPrivate); err != nil {
+		return fmt.Errorf("create output directory %q: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".calibrate-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp file in %q: %w", dir, err)
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(constants.PermFilePrivate); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp file %q: %w", tmpName, err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp file %q: %w", tmpName, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file %q: %w", tmpName, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return fmt.Errorf("rename temp file to %q: %w", path, err)
+	}
+	cleanup = false
+	return nil
+}
+
 func writeJSONL[T any](path string, items []T) error {
 	var b strings.Builder
-	for _, it := range items {
+	for i, it := range items {
 		raw, err := json.Marshal(it)
 		if err != nil {
-			return err
+			return fmt.Errorf("marshal JSONL item %d for %q: %w", i, path, err)
 		}
 		b.Write(raw)
 		b.WriteByte('\n')
 	}
-	return os.WriteFile(path, []byte(b.String()), constants.PermFilePrivate)
+	if err := writeFileAtomic(path, []byte(b.String())); err != nil {
+		return fmt.Errorf("write observations JSONL %q: %w", path, err)
+	}
+	return nil
 }
 
 func emitSummary(out io.Writer, reportOutPath string, payload any, text string) error {
 	if reportOutPath != "" {
 		raw, err := json.MarshalIndent(payload, "", "  ")
 		if err != nil {
-			return err
+			return fmt.Errorf("marshal calibration report %q: %w", reportOutPath, err)
 		}
-		if err := os.WriteFile(reportOutPath, append(raw, '\n'), constants.PermFilePrivate); err != nil {
-			return err
+		if err := writeFileAtomic(reportOutPath, append(raw, '\n')); err != nil {
+			return fmt.Errorf("write calibration report %q: %w", reportOutPath, err)
 		}
 	}
-	_, err := io.WriteString(out, text)
-	return err
+	if _, err := io.WriteString(out, text); err != nil {
+		return fmt.Errorf("write calibration summary: %w", err)
+	}
+	return nil
 }
 
 func renderJudgeSummary(s JudgeCalibrationSummary) string {

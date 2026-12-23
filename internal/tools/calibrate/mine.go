@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -31,8 +32,8 @@ const (
 
 var (
 	wsTokenRE  = regexp.MustCompile(`ws-[0-9a-f]{8,}`)
-	homePathRE = regexp.MustCompile(`/home/[A-Za-z0-9._-]+/[^\s"'` + "`" + `]+/workspaces/ws-[0-9a-f]+`)
-	relZTDWsRE = regexp.MustCompile(`\.+/?ztd/operators/[^\s"'` + "`" + `]+/workspaces/ws-[0-9a-f]+`)
+	homePathRE = regexp.MustCompile(`/(?:home|Users)/[A-Za-z0-9._-]+/[^\s"'` + "`" + `]+/workspaces/ws-[0-9a-f]+|/root/[^\s"'` + "`" + `]+/workspaces/ws-[0-9a-f]+`)
+	relZTDWsRE = regexp.MustCompile(`(?:(?:\.\./)*\.+/?)ztd/operators/[^\s"'` + "`" + `]+/workspaces/ws-[0-9a-f]+`)
 )
 
 type minedJudgeCandidate struct {
@@ -57,14 +58,22 @@ func scrubMinedText(s string) string {
 
 func boundedMinedText(s string, maxBytes int) string {
 	s = scrubMinedText(s)
+	const suffix = "...[truncated]"
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
-	cut := maxBytes
+	if maxBytes <= len(suffix) {
+		cut := maxBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		return s[:cut]
+	}
+	cut := maxBytes - len(suffix)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
-	return s[:cut] + "...[truncated]"
+	return s[:cut] + suffix
 }
 
 func classifyJudgeStratum(scenarioID, criterionID string, hasToolResults bool) string {
@@ -212,7 +221,7 @@ func pickBalanced(pos, neg []minedJudgeCandidate, limit int) []minedJudgeCandida
 	return out
 }
 
-func mineJudgeCalibrationFixture(ctx context.Context, opts calibrateOptions) (*judge.CalibrationFixture, error) {
+func mineJudgeCalibrationFixture(ctx context.Context, opts *calibrateOptions) (*judge.CalibrationFixture, error) {
 	logger := slog.New(slog.DiscardHandler)
 	fileSvc, err := shared.NewEvidenceFileSvc(opts.ProjectRoot, logger)
 	if err != nil {
@@ -235,13 +244,28 @@ func mineJudgeCalibrationFixture(ctx context.Context, opts calibrateOptions) (*j
 
 	var candidates []minedJudgeCandidate
 	for _, runID := range runIDs {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("mine judge traces canceled: %w", err)
+		}
 		assignments, err := store.ListAssignments(ctx, runID)
 		if err != nil {
-			continue
+			if errors.Is(err, constants.ErrNotFound) {
+				continue
+			}
+			return nil, fmt.Errorf("list assignments for run %q: %w", runID, err)
 		}
 		for _, a := range assignments {
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("mine judge traces canceled: %w", err)
+			}
 			trace, err := store.LoadAssignmentAgentTrace(ctx, runID, a.GetAssignmentId())
-			if err != nil || trace == nil || len(trace.ContentJudgments) == 0 || strings.TrimSpace(trace.FinalOutput) == "" {
+			if err != nil {
+				if errors.Is(err, constants.ErrNotFound) {
+					continue
+				}
+				return nil, fmt.Errorf("load agent trace %s/%s: %w", runID, a.GetAssignmentId(), err)
+			}
+			if trace == nil || len(trace.ContentJudgments) == 0 || strings.TrimSpace(trace.FinalOutput) == "" {
 				continue
 			}
 			var records []judge.ObjectiveRecord
@@ -281,6 +305,13 @@ func mineJudgeCalibrationFixture(ctx context.Context, opts calibrateOptions) (*j
 				stmt, task, _, err := parseMinedPrompt(userText)
 				if err != nil {
 					continue
+				}
+				// Strip any rendered tool-call record block from task before
+				// attaching structured Records so records are not emitted twice.
+				if len(records) > 0 {
+					if idx := strings.Index(task, "\n\nRecord 1 ("); idx >= 0 {
+						task = strings.TrimSpace(task[:idx])
+					}
 				}
 				candidates = append(candidates, minedJudgeCandidate{
 					AssignmentID:       trace.AssignmentID,
@@ -332,19 +363,19 @@ func parseMinedPrompt(userText string) (statement, objective, reply string, err 
 		critHeader  = "\n\nCriterion:\n"
 	)
 	if !strings.HasPrefix(userText, objHeader) {
-		return "", "", "", constants.ErrEvaluationJudgedCriterionInvalid
+		return "", "", "", fmt.Errorf("parse mined prompt: missing Objective header: %w", constants.ErrEvaluationJudgedCriterionInvalid)
 	}
 	rest := strings.TrimPrefix(userText, objHeader)
 	rIdx := strings.Index(rest, replyHeader)
 	cIdx := strings.LastIndex(rest, critHeader)
 	if rIdx < 0 || cIdx < 0 || cIdx <= rIdx {
-		return "", "", "", constants.ErrEvaluationJudgedCriterionInvalid
+		return "", "", "", fmt.Errorf("parse mined prompt: missing Final reply or Criterion section: %w", constants.ErrEvaluationJudgedCriterionInvalid)
 	}
 	objective = strings.TrimSpace(rest[:rIdx])
 	reply = strings.TrimSpace(rest[rIdx+len(replyHeader) : cIdx])
 	statement = strings.TrimSpace(rest[cIdx+len(critHeader):])
 	if objective == "" || reply == "" || statement == "" {
-		return "", "", "", constants.ErrMissingRequiredField
+		return "", "", "", fmt.Errorf("parse mined prompt: empty objective, reply, or criterion: %w", constants.ErrMissingRequiredField)
 	}
 	return statement, objective, reply, nil
 }

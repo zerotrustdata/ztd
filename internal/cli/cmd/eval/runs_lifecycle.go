@@ -216,17 +216,9 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
 	}
-	var preEscalateVariant *evalv1.ModelVariant
-	if tag := strings.TrimSpace(opts.JudgeEscalateModelTag); tag != "" {
-		registry, regErr := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
-		if regErr != nil {
-			return nil, fmt.Errorf("evaluation: runs start: --judge-escalate: %w", regErr)
-		}
-		resolved, resErr := evaluation.ResolveCampaignJudge(registry, tag)
-		if resErr != nil {
-			return nil, fmt.Errorf("evaluation: runs start: --judge-escalate: %w", resErr)
-		}
-		preEscalateVariant = resolved
+	preEscalateVariant, preJudgeClasses, _, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: runs start: --judge-escalate: %w", err)
 	}
 	preJudgeBinding := evaluation.CampaignExecutionBinding{
 		JudgeDisableThinking:         opts.JudgeDisableThinking,
@@ -271,7 +263,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), preJudgeClasses)
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}

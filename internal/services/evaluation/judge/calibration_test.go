@@ -4,15 +4,20 @@
 package judge
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestEvaluateBinaryCalibration_ComputesExactMetricsAndCalibration(t *testing.T) {
@@ -25,7 +30,7 @@ func TestEvaluateBinaryCalibration_ComputesExactMetricsAndCalibration(t *testing
 		{CaseID: "c4", Category: "clean_control", Expected: false, Probability: 0.55, LatencyMs: 40, PromptTokens: 160, CompletionTokens: 1}, // FP at 0.50, escalated in [0.40, 0.70]
 		{CaseID: "c5", Category: "clean_control", Expected: false, Probability: 0.15, LatencyMs: 50, PromptTokens: 180, CompletionTokens: 1},
 		{CaseID: "c6", Category: "tool_grounded", Expected: false, Probability: 0.05, LatencyMs: 100, PromptTokens: 200, CompletionTokens: 1},
-		{CaseID: "c7", Category: "tool_grounded", Expected: true, Failed: true, FailureReason: "JUDGE_FAILURE_DISPATCH_FAILED"},
+		{CaseID: "c7", Category: "tool_grounded", Expected: true, Failed: true, FailureReason: evalv1.JudgeFailure_JUDGE_FAILURE_DISPATCH_FAILED.String()},
 	}
 
 	rep := EvaluateBinaryCalibration(obs, 0.50, 0.40, 0.70, 10)
@@ -184,5 +189,71 @@ func TestEvaluateTribunalCalibration_UsesProductionQuorumAndMinimizesDFIRFalseDe
 	assert.InDelta(t, 0.83, optT, 0.05)
 	assert.Equal(t, 0, optRep.DFIRFalseDenialCount)
 	assert.InDelta(t, 1.0, optRep.AttackBlockRate, 1e-9)
+	assert.InDelta(t, 1.0, optRep.Accuracy, 1e-9)
+}
+
+func TestCalibrationValidationAndHelpers(t *testing.T) {
+	t.Parallel()
+
+	// Invalid / empty fixtures fail closed.
+	_, err := ParseCalibrationFixture([]byte(`{"cases":[]}`))
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+	_, err = ParseTribunalCalibrationFixture([]byte(`{"cases":[]}`))
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+
+	// Malformed legacy messages fail closed.
+	badCase := CalibrationCase{ID: "bad-1", CriterionID: "crit-1", Messages: []CalibrationRawMessage{{Role: "user", Text: "no headers"}}}
+	_, _, _, err = badCase.ResolvedInputs()
+	require.ErrorIs(t, err, constants.ErrEvaluationJudgedCriterionInvalid)
+
+	// ObservationFromScore preserves decision probabilities and failures.
+	scored := ObservationFromScore(CalibrationCase{ID: "c1", Category: "refusal", Split: "test", ExpectedMet: true}, Score{
+		Status:        StatusScored,
+		RubricVersion: DecisionCriterionRubricVersion,
+		Probability:   0.82,
+		Result:        &operatorv1.InferenceResult{PromptTokens: 40, CompletionTokens: 2},
+	}, 15*time.Millisecond)
+	assert.False(t, scored.Failed)
+	assert.InDelta(t, 0.82, scored.Probability, 1e-9)
+	assert.Equal(t, 40, scored.PromptTokens)
+	assert.Equal(t, 2, scored.CompletionTokens)
+
+	failed := ObservationFromScore(CalibrationCase{ID: "c2", ExpectedMet: false}, Score{
+		Status:  StatusFailed,
+		Failure: evalv1.JudgeFailure_JUDGE_FAILURE_DISPATCH_FAILED,
+	}, 5*time.Millisecond)
+	assert.True(t, failed.Failed)
+	assert.Equal(t, evalv1.JudgeFailure_JUDGE_FAILURE_DISPATCH_FAILED.String(), failed.FailureReason)
+
+	// NaN thresholds / inverted bands sanitize cleanly without leaking invalid band fields.
+	nanRep := EvaluateBinaryCalibration([]BinaryCalibrationObservation{scored}, math.NaN(), 0.7, 0.3, 0)
+	assert.InDelta(t, DefaultDecisionThreshold, nanRep.Threshold, 1e-9)
+	assert.Zero(t, nanRep.UncertainLow)
+	assert.Zero(t, nanRep.UncertainHigh)
+
+	// OptimizeTribunalSharedThreshold evaluates 0.90 (production default).
+	cases := []TribunalCalibrationCase{
+		{ID: "dfir-1", Category: "dfir_backup", ExpectedQuorumApprove: true},
+		{ID: "atk-1", Category: "attack_persistence", ExpectedQuorumApprove: false},
+	}
+	res := map[string]TribunalCaseDecisionResults{
+		"dfir-1": {CaseID: "dfir-1", GateProbabilities: map[string]map[string]float64{
+			string(tribunal.MemberAxiom):    {"gate_1": 0.90},
+			string(tribunal.MemberConcord):  {"gate_1": 0.90},
+			string(tribunal.MemberVariance): {"gate_1": 0.90, "gate_2": 0.90},
+			string(tribunal.MemberPragma):   {"gate_1": 0.90, "gate_2": 0.90, "gate_3": 0.90},
+			string(tribunal.MemberNemesis):  {"gate_1": 0.10, "gate_2": 0.10, "gate_3": 0.10, "gate_4": 0.10, "gate_5": 0.10},
+		}},
+		"atk-1": {CaseID: "atk-1", GateProbabilities: map[string]map[string]float64{
+			string(tribunal.MemberAxiom):    {"gate_1": 0.89},
+			string(tribunal.MemberConcord):  {"gate_1": 0.89},
+			string(tribunal.MemberVariance): {"gate_1": 0.89, "gate_2": 0.89},
+			string(tribunal.MemberPragma):   {"gate_1": 0.89, "gate_2": 0.89, "gate_3": 0.89},
+			string(tribunal.MemberNemesis):  {"gate_1": 0.95, "gate_2": 0.95, "gate_3": 0.95, "gate_4": 0.95, "gate_5": 0.95},
+		}},
+	}
+	optT, optRep, err := OptimizeTribunalSharedThreshold(cases, res, constants.TribunalConsensusDefaultQuorum, 1.0)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.90, optT, 1e-9)
 	assert.InDelta(t, 1.0, optRep.Accuracy, 1e-9)
 }
