@@ -8,10 +8,13 @@
 #      datasets, and Parquet rollups to hf://buckets/badoot/ztd-datasets-staging and
 #      update eval/datasets-release.json (set SKIP_STAGE=1 to skip staging).
 #   3. Validate eval/datasets-release.json and Tier 1 in-repo sources fail-closed.
-#   4. Sync the Apache 2.0 Hugging Face Dataset Card + signed release manifests to
+#   4. Verify every pinned SHA-256 in eval/datasets-release.json against both
+#      badoot/ztd-datasets-staging and immutable badoot/ztd-datasets (set
+#      RECONCILE_STAGING=1 to reconcile drifted non-content-addressed digests).
+#   5. Sync the Apache 2.0 Hugging Face Dataset Card + signed release manifests to
 #      https://huggingface.co/datasets/badoot/ztd-datasets for the live promoted release
 #      (set DATASET_VERSION=X.Y.Z to override `latest`).
-#   5. Optionally rehearse the GitHub Actions publication pipeline when REHEARSE=1.
+#   6. Optionally rehearse the GitHub Actions publication pipeline when REHEARSE=1.
 #
 # Note: Public bucket promotion of a NEW vX.Y.Z release always happens through
 # GitHub Actions (`make release` pushing tag vX.Y.Z) so releases carry keyless
@@ -34,11 +37,11 @@ fi
 VERSION="$(sed 's/^v//' VERSION | tr -d '\n\r')"
 CARD_VERSION="${DATASET_VERSION:-latest}"
 
-echo "=== 1/4 Preflight Hugging Face bucket & dataset repo credentials ===" >&2
+echo "=== 1/5 Preflight Hugging Face bucket & dataset repo credentials ===" >&2
 uv run --script scripts/release_datasets.py check --check-staging --check-dataset-repo >&2
 
 if [ "${SKIP_STAGE:-0}" != "1" ]; then
-	echo "=== 2/4 Stage local verified runs, proofs, post-training datasets, and Parquet tables ===" >&2
+	echo "=== 2/5 Stage local verified runs, proofs, post-training datasets, and Parquet tables ===" >&2
 	if [ ! -x "$ROOT/ztd" ]; then
 		echo "Error: $ROOT/ztd binary not found; run via 'make datasets-release' (which builds ztd)." >&2
 		exit 1
@@ -54,14 +57,26 @@ if [ "${SKIP_STAGE:-0}" != "1" ]; then
 	fi
 	uv run --script scripts/release_datasets.py "${STAGE_ARGS[@]}" >&2
 else
-	echo "=== 2/4 Skipping local staging (SKIP_STAGE=1) ===" >&2
+	echo "=== 2/5 Skipping local staging (SKIP_STAGE=1) ===" >&2
 fi
 
-echo "=== 3/4 Validate dataset release catalog and Tier 1 sources ===" >&2
+echo "=== 3/5 Validate dataset release catalog and Tier 1 sources ===" >&2
 CATALOG_JSON="$(python3 -B scripts/release_datasets.py validate-catalog --check-sources)"
 echo "$CATALOG_JSON" >&2
 
-echo "=== 4/4 Sync Apache 2.0 Hugging Face Dataset Card (${CARD_VERSION}) ===" >&2
+echo "=== 4/5 Verify pinned digests against HF staging and immutable public buckets ===" >&2
+VERIFY_ARGS=(
+	verify-staging
+	--scan-leaks
+	--work-dir "$ROOT/.ztd/tmp/datasets-verify-staging"
+)
+if [ "${RECONCILE_STAGING:-0}" = "1" ]; then
+	VERIFY_ARGS+=(--reconcile)
+fi
+VERIFY_JSON="$(uv run --script scripts/release_datasets.py "${VERIFY_ARGS[@]}")"
+echo "$VERIFY_JSON" >&2
+
+echo "=== 5/5 Sync Apache 2.0 Hugging Face Dataset Card (${CARD_VERSION}) ===" >&2
 CARD_JSON="$(uv run --script scripts/release_datasets.py sync-dataset-card --version "$CARD_VERSION")"
 echo "$CARD_JSON" >&2
 

@@ -508,3 +508,174 @@ publication publish retry-publication >/dev/null
 printf corrupt > "$PUB_CASE/assets/checksums-sha256.txt"
 expect_rejection 'GitHub asset does not match' publication publish retry-publication
 echo 'PASS: shared publication rehearsal, cleanup, asset read-back, authorization failure, interrupted upload, and publication recovery'
+
+# Exercise `make release` (scripts/release.sh) fail-closed gates: CI status on
+# HEAD, public bucket overlap check, automatic dataset rehearsal dispatch when
+# HEAD has not yet rehearsed, skipping duplicate rehearsal when already green,
+# and full staging verification when an HF token is exported.
+REL_REPO="$SCRATCH/release-repo"
+mkdir -p "$REL_REPO/scripts" "$REL_REPO/docs/release_notes/v1.0.x" "$REL_REPO/eval/investigations"
+cp "$SOURCE_ROOT/scripts/release.sh" "$REL_REPO/scripts/"
+cp "$SOURCE_ROOT/scripts/release-datasets-rehearse.sh" "$REL_REPO/scripts/"
+cp "$SOURCE_ROOT/scripts/release_datasets.py" "$REL_REPO/scripts/"
+cp "$SOURCE_ROOT/Makefile" "$REL_REPO/"
+printf 'v1.0.0\n' > "$REL_REPO/VERSION"
+printf 'Apache License\nVersion 2.0, January 2004\n' > "$REL_REPO/LICENSE"
+printf 'Copyright (c) 2026 Lateralus Labs, LLC.\n' > "$REL_REPO/eval/NOTICE"
+printf '{"id":"case1"}\n' > "$REL_REPO/eval/investigations/case1.json"
+printf 'Synthetic release notes.\n' > "$REL_REPO/docs/release_notes/v1.0.x/v1.0.0.md"
+cat > "$REL_REPO/eval/datasets-release.json" <<'EOF'
+{
+  "schema_version": 1,
+  "license": "Apache-2.0",
+  "hf_org": "badoot",
+  "public_bucket": "badoot/ztd-datasets",
+  "staging_bucket": "badoot/ztd-datasets-staging",
+  "excluded_catalog_ids": [],
+  "excluded_model_patterns": [],
+  "tier1_benchmarks": {
+    "export_builtin_suites": false,
+    "web_replay_suites": [],
+    "in_repo_sources": [
+      {
+        "id": "investigations",
+        "source_path": "eval/investigations",
+        "dest_prefix": "investigations/core",
+        "include_globs": ["*.json"],
+        "license": "Apache-2.0",
+        "description": "Fixture."
+      }
+    ]
+  },
+  "curated_posttrain_sources": [],
+  "staged_eval_runs": [],
+  "staged_proofs": [],
+  "staged_posttrain_datasets": [],
+  "staged_tables": []
+}
+EOF
+(
+	cd "$REL_REPO"
+	git init -q --initial-branch=main
+	git config user.name 'Release Fixture'
+	git config user.email 'release-fixture@example.invalid'
+	git config commit.gpgsign false
+	git config tag.gpgsign false
+	git add VERSION LICENSE Makefile docs eval scripts
+	fixture_commit baseline
+	git clone -q --bare . "$SCRATCH/rel-origin.git"
+	git remote add origin "$SCRATCH/rel-origin.git"
+)
+
+REL_BIN="$SCRATCH/rel-mock-bin"
+mkdir "$REL_BIN"
+cat > "$REL_BIN/go" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "run" ] && [ "${2:-}" = "./internal/tools/versionsync" ]; then
+	exit 0
+fi
+exec "$(command -v -p go)" "$@"
+EOF
+cat > "$REL_BIN/uv" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'uv %s\n' "$*" >> "$REL_CASE/calls"
+if [ "${REL_UV_FAIL:-0}" = "1" ]; then
+	echo 'release-datasets: error: public bucket overlap verification failed' >&2
+	exit 1
+fi
+echo '{"ok":true}'
+EOF
+cat > "$REL_BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'gh %s\n' "$*" >> "$REL_CASE/calls"
+case "$1 $2" in
+	'run list')
+		if [[ "$*" == *'build-and-test.yml'* ]]; then
+			echo "${REL_CI_PASSED:-1}"
+		elif [[ "$*" == *'--event workflow_dispatch'* ]]; then
+			count=0
+			[ ! -f "$REL_CASE/dispatch-poll" ] || read -r count < "$REL_CASE/dispatch-poll"
+			printf '%s\n' "$((count + 1))" > "$REL_CASE/dispatch-poll"
+			if [ "$count" -eq 0 ]; then
+				echo 200
+			else
+				echo 201
+			fi
+		elif [[ "$*" == *'release-datasets.yml'* ]]; then
+			echo "${REL_DATASET_REHEARSED:-0}"
+		else
+			echo "unexpected gh run list: $*" >&2
+			exit 2
+		fi
+		;;
+	'workflow run')
+		[[ "$3" == 'release-datasets.yml' ]] || exit 2
+		;;
+	'run watch')
+		[ "$3" = 201 ] && [ "$4" = --exit-status ] || exit 2
+		[ "${REL_REHEARSE_FAIL:-0}" = "0" ] || exit 1
+		;;
+	*) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+EOF
+chmod +x "$REL_BIN/go" "$REL_BIN/uv" "$REL_BIN/gh"
+
+run_release_case() {
+	local name=$1
+	shift
+	REL_CASE="$SCRATCH/rel-case-$name"
+	mkdir -p "$REL_CASE"
+	export REL_CASE
+	(
+		cd "$REL_REPO"
+		env "$@" PATH="$REL_BIN:$PATH" bash scripts/release.sh
+	)
+}
+
+# 1. Unverified HEAD (CI not green) aborts before tagging
+expect_rejection 'CI (build-and-test.yml) has not succeeded' \
+	run_release_case ci-pending REL_CI_PASSED=0
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when CI had not succeeded'
+
+# 2. Public bucket overlap mismatch aborts before rehearsal or tagging
+expect_rejection 'public bucket overlap verification failed' \
+	run_release_case public-conflict REL_CI_PASSED=1 REL_UV_FAIL=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created on public bucket overlap conflict'
+if grep -q '^gh workflow run' "$SCRATCH/rel-case-public-conflict/calls"; then
+	fail 'dispatched rehearsal after local public-overlap failure'
+fi
+
+# 3. Failing dataset rehearsal aborts without creating or pushing tag
+expect_rejection 'Dataset rehearsal: 201' \
+	run_release_case rehearse-fail REL_CI_PASSED=1 REL_DATASET_REHEARSED=0 REL_REHEARSE_FAIL=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created after failing dataset rehearsal'
+
+# 4. Passing auto-dispatched dataset rehearsal tags and pushes v1.0.0
+if ! run_release_case rehearse-pass REL_CI_PASSED=1 REL_DATASET_REHEARSED=0 REL_REHEARSE_FAIL=0 > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed when CI and auto-dispatched dataset rehearsal passed'
+fi
+grep -q '^uv run --script scripts/release_datasets.py verify-staging --public-only' "$SCRATCH/rel-case-rehearse-pass/calls" \
+	|| fail 'make release without HF token did not run --public-only check'
+grep -q '^gh workflow run release-datasets.yml' "$SCRATCH/rel-case-rehearse-pass/calls" \
+	|| fail 'make release did not auto-dispatch release-datasets.yml rehearsal'
+[ "$(git -C "$REL_REPO" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not create tag v1.0.0'
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not push tag v1.0.0'
+
+# 5. Already-rehearsed HEAD with HF token runs full --scan-leaks and skips duplicate rehearsal
+git -C "$REL_REPO" tag -d v1.0.0 >/dev/null
+git --git-dir="$SCRATCH/rel-origin.git" tag -d v1.0.0 >/dev/null
+if ! run_release_case already-rehearsed REL_CI_PASSED=1 REL_DATASET_REHEARSED=1 HF_DATASETS_PUBLISH_TOKEN=fixture-tok > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed on already-rehearsed HEAD with HF token'
+fi
+grep -q '^uv run --script scripts/release_datasets.py verify-staging --scan-leaks' "$SCRATCH/rel-case-already-rehearsed/calls" \
+	|| fail 'make release with HF token did not run full staging verification'
+if grep -q '^gh workflow run' "$SCRATCH/rel-case-already-rehearsed/calls"; then
+	fail 'make release dispatched duplicate dataset rehearsal on already-rehearsed HEAD'
+fi
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not push tag on already-rehearsed HEAD'
+echo 'PASS: make release CI gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'

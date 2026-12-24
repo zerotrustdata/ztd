@@ -46,6 +46,9 @@ class RecordingLocalBucketClient:
     def download_file(self, bucket_id: str, remote_path: str, local_path: Path) -> bool:
         return self.inner.download_file(bucket_id, remote_path, local_path)
 
+    def download_files(self, bucket_id: str, items, *, use_cached_metadata: bool = False) -> None:
+        self.inner.download_files(bucket_id, items, use_cached_metadata=use_cached_metadata)
+
     def upload_files(self, bucket_id: str, items) -> None:
         for _src, remote_path in items:
             self.upload_log.append((bucket_id, remote_path))
@@ -700,6 +703,8 @@ sys.exit(2)
             ],
             ["clean-rehearsal", "--rehearsal-namespace", "_rehearsal/123-1"],
             ["promote", "--version", "1.17.0"],
+            ["verify-staging", "--work-dir", "/tmp/work", "--scan-leaks", "--reconcile"],
+            ["verify-staging", "--work-dir", "/tmp/work", "--public-only"],
         ]
         for argv in invocations:
             ns = parser.parse_args(argv)
@@ -710,6 +715,7 @@ sys.exit(2)
             "validate-catalog",
             "check --check-staging --check-dataset-repo",
             "build-tier1",
+            "verify-staging",
             "publish",
             "verify-public",
             "clean-rehearsal",
@@ -721,9 +727,18 @@ sys.exit(2)
             "check --check-staging --check-dataset-repo",
             "stage-local",
             "validate-catalog --check-sources",
+            "verify-staging",
             "sync-dataset-card --version",
         ):
             self.assertIn(expected_sh, sh_text)
+
+        rel_sh_text = (REPO_ROOT / "scripts" / "release.sh").read_text(encoding="utf-8")
+        for expected_rel in (
+            "validate-catalog --check-sources",
+            "verify-staging",
+            "release-datasets-rehearse.sh",
+        ):
+            self.assertIn(expected_rel, rel_sh_text)
 
     def test_dataset_card_sync_rehearsal_isolation_and_public_verify(self) -> None:
         tmp = self._make_tempdir()
@@ -1339,6 +1354,271 @@ sys.exit(2)
         updated = json.loads(cat_path.read_text(encoding="utf-8"))
         recorded = {f["path"]: f for f in updated["staged_posttrain_datasets"][0]["files"]}
         self.assertEqual(recorded["train.jsonl"]["sha256"], self.mod.sha256_bytes(payload))
+
+    def test_verify_staging_detects_and_reconciles_same_size_eval_run_drift(self) -> None:
+        """Regression test for v1.17.2 dataset rehearsal failure: evaluation_summary.json
+        with same-size timestamp drift in staging must fail verify-staging and reconcile cleanly."""
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        cat_path = repo / "eval" / "datasets-release.json"
+        client = self.mod.LocalBucketClient(buckets_root)
+
+        # Simulate v1.17.2 drift: staging holds T1 bytes, catalog pins T2 bytes of exact same size.
+        t1_summary = b'{"kind":"evaluation_summary","observed_at":"2026-12-22T22:11:03Z"}\n'
+        t2_summary = b'{"kind":"evaluation_summary","observed_at":"2026-12-22T23:14:05Z"}\n'
+        self.assertEqual(len(t1_summary), len(t2_summary))
+        client.upload_files(
+            "badoot/ztd-datasets-staging",
+            [(t1_summary, "eval-runs/runs/run-001/evaluation_summary.json")],
+        )
+
+        # Also simulate a derived Parquet digest drift on a Tier 3 post-training dataset.
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        rev_sha = doc["staged_posttrain_datasets"][0]["revision_sha256"]
+        pq_actual = b"PAR1-actual-staging-bytes"
+        pq_pinned = b"PAR1-drifted-pinned-bytes"
+        self.assertEqual(len(pq_actual), len(pq_pinned))
+        client.upload_files(
+            "badoot/ztd-datasets-staging",
+            [(pq_actual, f"datasets/smpo/mini-smpo/{rev_sha}/smpo.parquet")],
+        )
+        doc["staged_eval_runs"][0]["files"].append(
+            {
+                "path": "evaluation_summary.json",
+                "sha256": self.mod.sha256_bytes(t2_summary),
+                "size_bytes": len(t2_summary),
+            }
+        )
+        doc["staged_posttrain_datasets"][0]["files"].append(
+            {
+                "path": "smpo.parquet",
+                "sha256": self.mod.sha256_bytes(pq_pinned),
+                "size_bytes": len(pq_pinned),
+                "rows": 1,
+            }
+        )
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+        # 1. Verify-only fails closed and points to make datasets-reconcile-staging.
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "evaluation_summary.json") as cm:
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-verify-fail",
+                scan_leaks=True,
+                reconcile=False,
+            )
+        self.assertIn("make datasets-reconcile-staging", str(cm.exception))
+
+        # 2. Reconcile updates both drifted files atomically and preserves rows metadata.
+        rec = self.mod.verify_staging(
+            client=client,
+            catalog_path=cat_path,
+            work_dir=tmp / "w-reconcile",
+            scan_leaks=True,
+            reconcile=True,
+        )
+        self.assertTrue(rec["ok"])
+        self.assertEqual(rec["reconciled_count"], 2)
+        self.assertIn("eval-runs/runs/run-001/evaluation_summary.json", rec["reconciled_paths"])
+
+        updated_cfg = self.mod.load_catalog(cat_path)
+        run_files = {f.path: f for f in updated_cfg.staged_eval_runs[0].files}
+        self.assertEqual(run_files["evaluation_summary.json"].sha256, self.mod.sha256_bytes(t1_summary))
+        pt_files = {f.path: f for f in updated_cfg.staged_posttrain_datasets[0].files}
+        self.assertEqual(pt_files["smpo.parquet"].sha256, self.mod.sha256_bytes(pq_actual))
+        self.assertEqual(pt_files["smpo.parquet"].rows, 1)
+
+        # 3. Subsequent verify-staging passes cleanly with 0 reconciled changes.
+        ok = self.mod.verify_staging(
+            client=client,
+            catalog_path=cat_path,
+            work_dir=tmp / "w-verify-ok",
+            scan_leaks=True,
+            reconcile=False,
+        )
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["reconciled_count"], 0)
+        self.assertEqual(ok["verified_ok"], 5)
+
+    def test_verify_staging_refuses_unsafe_reconcile_and_checks_public_only(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        cat_path = repo / "eval" / "datasets-release.json"
+        client = self.mod.LocalBucketClient(buckets_root)
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+
+        # --reconcile + --public-only must fail validation
+        with self.assertRaises(self.mod.ValidationError):
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-invalid",
+                public_only=True,
+                reconcile=True,
+            )
+
+        # 1. Publish v1.17.0 cleanly so public_bucket holds immutable objects + BOM
+        cfg = self.mod.load_catalog(cat_path)
+        stage_v1 = tmp / "stage-v1"
+        t1 = self.mod.build_tier1(
+            repo_root=repo, config=cfg, version="1.17.0", out_dir=stage_v1, ztd_bin=fake_ztd, work_dir=tmp / "w1"
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg, version="1.17.0", revision="a" * 40, stage_dir=stage_v1, tier1_artifacts=t1
+        )
+        self.mod.publish_release(
+            client=client,
+            config=cfg,
+            stage_dir=stage_v1,
+            version="1.17.0",
+            revision="a" * 40,
+            work_dir=tmp / "w1",
+            require_signatures=False,
+        )
+
+        # public_only passes via BOM fast path when catalog agrees with published v1.17.0
+        pub_ok = self.mod.verify_staging(
+            client=client,
+            catalog_path=cat_path,
+            work_dir=tmp / "w-pub-ok",
+            public_only=True,
+        )
+        self.assertTrue(pub_ok["ok"])
+        self.assertEqual(pub_ok["checked_via_bom"], 3)
+
+        # Drifting a catalog sha256 that overlaps an immutable public object fails public_only
+        orig_cat_text = cat_path.read_text(encoding="utf-8")
+        doc = json.loads(orig_cat_text)
+        doc["staged_eval_runs"][0]["files"][0]["sha256"] = "f" * 64
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "immutable public sha256"):
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-pub-fail",
+                public_only=True,
+            )
+        cat_path.write_text(orig_cat_text, encoding="utf-8")
+
+        # 2. Tampering a content-addressed proof in staging MUST NOT reconcile
+        proof_sha = doc["staged_proofs"][0]["sha256"]
+        proof_path = buckets_root / "badoot/ztd-datasets-staging" / "eval-runs/proofs" / proof_sha
+        orig_proof = proof_path.read_bytes()
+        proof_path.write_bytes(b'{"proof":"corrupt"}\n')
+        # Also remove from public so we isolate the content-addressed guard
+        (buckets_root / "badoot/ztd-datasets" / "eval-runs/proofs" / proof_sha).unlink()
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "content-addressed"):
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-proof-fail",
+                reconcile=True,
+            )
+        proof_path.write_bytes(orig_proof)
+
+        # 3. Tampering a revision-hashed Tier 3 source .jsonl MUST NOT reconcile
+        rev_sha = doc["staged_posttrain_datasets"][0]["revision_sha256"]
+        smpo_path = buckets_root / "badoot/ztd-datasets-staging" / f"datasets/smpo/mini-smpo/{rev_sha}/smpo.jsonl"
+        orig_smpo = smpo_path.read_bytes()
+        (buckets_root / "badoot/ztd-datasets" / f"datasets/smpo/mini-smpo/{rev_sha}/smpo.jsonl").unlink()
+        smpo_path.write_bytes(b'{"prompt":[],"chosen":"mutated","rejected":"no"}\n')
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "revision_sha256"):
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-src-fail",
+                reconcile=True,
+            )
+        smpo_path.write_bytes(orig_smpo)
+
+        # 4. Staging diverging from immutable public object MUST fail even with reconcile=True
+        run_staging = buckets_root / "badoot/ztd-datasets-staging" / "eval-runs/runs/run-001/assignments.jsonl"
+        orig_run = run_staging.read_bytes()
+        run_staging.write_bytes(b'{"assignment_id":"a1","passed":false}\n')
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "immutable public"):
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-pub-conflict",
+                reconcile=True,
+            )
+
+        # 5. Secret leak in a drifted staging run file MUST fail reconcile=True
+        (buckets_root / "badoot/ztd-datasets" / "eval-runs/runs/run-001/assignments.jsonl").unlink()
+        run_staging.write_bytes(f'{{"note":"hf_{"Q" * 28}"}}\n'.encode("utf-8"))
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "leak scan"):
+            self.mod.verify_staging(
+                client=client,
+                catalog_path=cat_path,
+                work_dir=tmp / "w-leak-fail",
+                reconcile=True,
+            )
+        run_staging.write_bytes(orig_run)
+
+    def test_publish_release_multi_batch_and_xet_hash_rehearsal_guard(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        cat_path = repo / "eval" / "datasets-release.json"
+        cfg = self.mod.load_catalog(cat_path)
+        client = self.mod.LocalBucketClient(buckets_root)
+
+        stage_v1 = tmp / "stage-v1"
+        t1 = self.mod.build_tier1(
+            repo_root=repo, config=cfg, version="1.17.0", out_dir=stage_v1, ztd_bin=fake_ztd, work_dir=tmp / "w1"
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg, version="1.17.0", revision="a" * 40, stage_dir=stage_v1, tier1_artifacts=t1
+        )
+
+        # Force tiny batches (max_files=1) to exercise multi-batch existing-check, streaming, and readback
+        with mock.patch.object(self.mod, "BATCH_MAX_FILES", 1):
+            pub1 = self.mod.publish_release(
+                client=client,
+                config=cfg,
+                stage_dir=stage_v1,
+                version="1.17.0",
+                revision="a" * 40,
+                work_dir=tmp / "w-mb1",
+                require_signatures=False,
+            )
+            self.assertGreater(pub1["uploaded"], 3)
+            pub2 = self.mod.publish_release(
+                client=client,
+                config=cfg,
+                stage_dir=stage_v1,
+                version="1.17.0",
+                revision="a" * 40,
+                work_dir=tmp / "w-mb2",
+                require_signatures=False,
+            )
+            self.assertEqual(pub2["uploaded"], 0)
+            self.assertGreater(pub2["verified_existing"], 3)
+
+        # Rehearsal catches same-size xet_hash divergence between public and staging without downloading
+        class XetDivergenceClient(RecordingLocalBucketClient):
+            def list_tree(self, bucket_id: str, prefix: str | None = None):
+                entries = super().list_tree(bucket_id, prefix=prefix)
+                tag = "pub-xet" if bucket_id == cfg.public_bucket else "stg-xet"
+                return [
+                    self.mod_entry(path=e.path, size_bytes=e.size_bytes, xet_hash=f"{tag}-{e.path}")
+                    for e in entries
+                ]
+
+        xet_client = XetDivergenceClient(client)
+        xet_client.mod_entry = self.mod.BucketEntry  # type: ignore[attr-defined]
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "xet_hash does not match"):
+            self.mod.publish_release(
+                client=xet_client,
+                config=cfg,
+                stage_dir=stage_v1,
+                version="1.17.0",
+                revision="a" * 40,
+                work_dir=tmp / "w-xet",
+                rehearsal_namespace="_rehearsal/42-1",
+                require_signatures=False,
+            )
 
 
 if __name__ == "__main__":
