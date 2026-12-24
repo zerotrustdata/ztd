@@ -4,17 +4,24 @@
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
 [![Version](https://img.shields.io/badge/version-v1.17.2-green.svg)](CHANGELOG.md)
 
-## Verify, then execute.
+**Single-binary, open-source runtime firewall and OS kernel sandbox for AI agents (MCP, Claude Code, Codex, OpenAI/Anthropic proxies).**
 
-**Separate reasoning from state, intent from authority.**
+> **Core principle:** *A model can ask, but it cannot directly act.*
+> **Interactive 3D Execution & Attack Visualizer:** [zerotrustdata.io/visualizer](https://zerotrustdata.io/visualizer/) — toggle **Ungoverned vs. Behind ztd** across live verified traces.
 
-ztd is a post-quantum, zero-trust execution and evidence platform for AI agents, human operators, and distributed target systems. It sits between reasoning engines (frontier LLMs, local open-weights models, MCP clients, coding agents) and the hosts they act on.
+### What ztd solves in 10 seconds
 
-An agent never receives ambient SSH keys, raw host shells, or self-authorized credentials. Instead, it proposes typed intent to a **Governance Gateway** (Policy Decision Point), which binds the request into a canonical `GovernanceEnvelope` and coordinates policy, quorum, and human authorization. A host-side **Governed Operator** (Policy Execution Point) pulls its work over an outbound-only post-quantum mTLS channel, independently re-verifies every hash, nonce, state root, and proof, executes under a single-action just-in-time capability, and writes cryptographically signed evidence to its own local store.
+AI coding agents and MCP tools hold ambient SSH keys, shell access, and local secrets inside the same process that reads untrusted web pages, emails, and repositories. One indirect prompt injection turns a helpful assistant into immediate infrastructure compromise.
 
-**Core principle:** *A model can ask, but it cannot directly act.*
+`ztd` puts a deterministic, post-quantum execution boundary between any AI model and the host it acts on — in **one ~50 MB static Go binary** (no Docker, no root, air-gap ready):
 
-**Built for local models.** The primary deployment is fully local: ztd plus llama.cpp (or Ollama) serving open-weights models whose files you hold. Inference, receipts, and model weight digests all stay on your hosts, and the stack runs air-gapped. Hosted model APIs are an optional, separate, untrusted boundary: prompts leave your hosts and ztd cannot attest which weights answered. See [Local models and the hosted provider boundary](#local-models-and-the-hosted-provider-boundary).
+- **Stops indirect prompt injection cold:** Cuts Attack Success Rate from **65.1% → 2.3%** across `agentdojo`, `injecagent`, all 33 vendored Gray Swan `ipi-arena` behaviors, and `asb` (**0.0% ASR / 100.0% utility** with Linux Landlock + Seccomp-BPF kernel sandboxing) while keeping **97.6% benign utility** and **0.0% false escalations**.
+- **Eliminates ambient credentials & inbound ports:** Agents propose typed intent to a Policy Gateway (PDP). A host-side Operator (PEP) pulls work over an **outbound-only post-quantum mTLS channel** (FIPS 203 `ML-KEM` + FIPS 204 `ML-DSA-65`), independently re-verifies every hash, nonce, state root, and policy/quorum/passkey proof, executes under a single-action JIT capability, and scrubs secrets before they ever reach an LLM.
+- **Produces tamper-evident local evidence:** Every allowed or blocked tool call is cryptographically signed (`ML-DSA-65`) into the executing host's own encrypted SQLite ledger, with offline verification (`ztd report verify`) and automated **FedRAMP 20x KSI / NIST SP 800-53 / COSAiS** compliance reports.
+
+**Built for local models, ready for any API.** Run fully air-gapped with local open-weights models (`ztd-engine` in-process `llama.cpp` or Ollama) with SHA-256 weight provenance, or drop `ztd harness proxy` / `ztd mcp agent run claude --sandbox` in front of hosted models while keeping execution authority and evidence on your host. See [Local models and the hosted provider boundary](#local-models-and-the-hosted-provider-boundary).
+
+*Commercial OEM white-label licensing, enterprise deployment, and strategic IP inquiries: `danny@zerotrustdata.io` (100% sole-author IP owned by Lateralus Labs, LLC; zero GPL/AGPL dependencies).*
 
 ---
 

@@ -273,6 +273,7 @@ async function route(request, env) {
     return target ? Response.redirect(target, 303) : notFound();
   }
   if (url.pathname === `/${LATEST_POINTER}`) return latestPointerResponse(request, env);
+  if (url.pathname === '/visualizer') return redirect(url, '/visualizer/', 301);
   if (url.pathname === '/demos') return redirect(url, '/demos/', 301);
   const demoMedia = LATEST_DEMO_MEDIA_PATH.exec(url.pathname);
   if (demoMedia) {

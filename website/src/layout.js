@@ -5,6 +5,7 @@
 // This module must stay free of Node.js imports because worker.js bundles it.
 
 export const ORIGIN = 'https://zerotrustdata.io';
+export const VISUALIZER_PATH = '/visualizer/';
 export const DEMOS_PATH = '/demos/';
 export const JOURNAL_PATH = '/build-in-public/';
 export const RELEASES_PATH = '/releases/';
@@ -15,6 +16,7 @@ export const REPOSITORY_URL = 'https://github.com/zerotrustdata/ztd';
 export const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 const NAV = [
+  { section: 'visualizer', href: VISUALIZER_PATH, label: '3D Sim' },
   { section: 'demos', href: DEMOS_PATH, label: 'Demos' },
   { section: 'releases', href: RELEASES_PATH, label: 'Releases' },
   { section: 'journal', href: JOURNAL_PATH, label: 'Journal' }

@@ -36,15 +36,11 @@ code,kbd,pre{font-family:var(--mono)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* ---------- background layers ---------- */
-#grid{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:.9}
-.fx-scan{position:fixed;inset:0;z-index:50;pointer-events:none;
-  background:repeating-linear-gradient(to bottom,rgba(255,255,255,.025) 0,rgba(255,255,255,.025) 1px,transparent 1px,transparent 3px);
-  mix-blend-mode:overlay}
-.fx-vig{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(ellipse at 50% 30%,transparent 40%,rgba(0,0,0,.65) 100%)}
-.fx-noise{position:fixed;inset:-50%;z-index:51;pointer-events:none;opacity:.05;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  animation:noise 1.2s steps(4) infinite}
-@keyframes noise{0%{transform:translate(0,0)}25%{transform:translate(-3%,2%)}50%{transform:translate(2%,-3%)}75%{transform:translate(-1%,3%)}100%{transform:translate(0,0)}}
+#grid{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:.45}
+.fx-scan{position:fixed;inset:0;z-index:50;pointer-events:none;opacity:0}
+.fx-vig{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(ellipse at 50% 30%,transparent 45%,rgba(0,0,0,.55) 100%)}
+.fx-noise{position:fixed;inset:-50%;z-index:51;pointer-events:none;opacity:0}
+@keyframes noise{0%{transform:none}100%{transform:none}}
 main,header,footer{position:relative;z-index:2}
 
 /* ---------- layout ---------- */
@@ -102,12 +98,9 @@ h3{font-size:20px;line-height:1.2}
 @keyframes pulse{50%{opacity:.35}}
 .wordmark{font:700 clamp(54px,8.6vw,124px)/.88 var(--head);text-transform:uppercase;letter-spacing:-.01em;margin:0;position:relative}
 .wordmark .ln{display:block}
-.glitch{position:relative;display:inline-block;color:var(--text);text-shadow:0 0 30px rgba(0,240,255,.25)}
-.glitch::before,.glitch::after{content:attr(data-text);position:absolute;inset:0;pointer-events:none}
-.glitch::before{color:var(--cyan);transform:translate(-2px,0);mix-blend-mode:screen;clip-path:inset(0 0 0 0);animation:g1 4.2s infinite steps(1)}
-.glitch::after{color:var(--mag);transform:translate(2px,0);mix-blend-mode:screen;clip-path:inset(0 0 0 0);animation:g2 4.2s infinite steps(1)}
-.glitch.accent{color:transparent;-webkit-text-stroke:1.5px var(--cyan);text-shadow:none}
-.glitch.accent::before,.glitch.accent::after{-webkit-text-stroke:0}
+.glitch{position:relative;display:inline-block;color:var(--text)}
+.glitch::before,.glitch::after{display:none}
+.glitch.accent{color:var(--cyan)}
 @keyframes g1{0%,86%,100%{clip-path:inset(0 0 100% 0);transform:none}87%{clip-path:inset(12% 0 62% 0);transform:translate(-6px,-1px)}89%{clip-path:inset(58% 0 18% 0);transform:translate(5px,1px)}91%{clip-path:inset(30% 0 44% 0);transform:translate(-3px,0)}93%{clip-path:inset(78% 0 4% 0);transform:translate(4px,0)}}
 @keyframes g2{0%,86%,100%{clip-path:inset(0 0 100% 0);transform:none}88%{clip-path:inset(66% 0 10% 0);transform:translate(6px,1px)}90%{clip-path:inset(8% 0 70% 0);transform:translate(-5px,-1px)}92%{clip-path:inset(40% 0 36% 0);transform:translate(3px,0)}94%{clip-path:inset(2% 0 84% 0);transform:translate(-4px,0)}}
 .tagline{font:600 clamp(22px,2.6vw,32px)/1.2 var(--head);margin:30px 0 0;color:var(--text)}
@@ -449,6 +442,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       <ul>
         <li><a href="#how">Platform</a></li>
         <li><a href="#start">Quick start</a></li>
+        <li class="nav-keep"><a href="/visualizer/">3D Sim</a></li>
         <li class="nav-keep"><a href="/demos/">Demos</a></li>
         <li class="nav-keep"><a href="#proofs">Proofs</a></li>
         <li><a href="#status">Record</a></li>
@@ -481,22 +475,22 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <span class="ln"><span class="glitch" data-text="Data">Data</span></span>
       </h1>
       <p class="tagline"><span class="v">Verify</span>, then <span class="x">execute</span>.</p>
-      <p class="pitch">We build <strong>ztd</strong>, a zero-trust execution layer for AI agents and the infrastructure they touch. AI systems propose actions; they never get direct control of real systems. <strong>The model can ask. The machine that owns the workload decides.</strong></p>
+      <p class="pitch"><strong>ztd</strong> is a single-binary, open-source <strong>runtime firewall and OS kernel sandbox for AI agents</strong> (MCP, Claude Code, Codex, OpenAI/Anthropic proxies). It cuts indirect prompt-injection attack success from <strong>65.1% to 2.3%</strong> (<strong>0.0% ASR</strong> in Linux Landlock + Seccomp-BPF) while keeping <strong>97.6% benign utility</strong> — and writes post-quantum signed receipts locally. <strong>The model can ask. The machine that owns the workload decides.</strong></p>
       <div class="cta-row">
-        <a class="btn solid" href="https://opendevops.ai/live">Watch it LIVE
+        <a class="btn solid" href="/visualizer/">Launch 3D Attack Visualizer
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
-        <a class="btn ghost" href="#proofs">Read a real receipt</a>
         <a class="btn ghost" href="#start">Run it locally</a>
+        <a class="btn ghost" href="#proofs">Read a real receipt</a>
         <a class="btn ghost" href="https://github.com/zerotrustdata/ztd" rel="noopener">Read the Source</a>
       </div>
 
       <div class="persona-jumps" aria-label="Select your track">
         <span class="lbl">// Jump to your track:</span>
-        <a class="p-amber" href="/demos/">00 · Guided demos</a>
-        <a href="#start">01 · Quick start</a>
-        <a class="p-acid" href="#proofs">02 · Signed evidence</a>
+        <a class="p-acid" href="/visualizer/">00 · 3D Live Visualizer</a>
+        <a class="p-amber" href="/demos/">01 · Guided demos</a>
+        <a href="#start">02 · Quick start</a>
         <a class="p-mag" href="#pipeline">03 · Five layers</a>
-        <a href="https://feed.opendevops.ai/pointer.json" rel="noopener">04 · Public catalog</a>
+        <a href="#contact">04 · OEM / Acquisition</a>
       </div>
 
       <p class="say">// <b>ztd</b> is Zero Trust Data: typed intent, independent verification, governed execution, and local evidence.</p>
@@ -1142,11 +1136,12 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 <!-- ================= CONTACT ================= -->
 <section class="contact" id="contact" aria-labelledby="contact-title">
   <div class="wrap">
-    <p class="eyebrow centered">10 / Contact</p>
-    <h2 id="contact-title">No SDRs. No discovery calls. <em>Just engineering.</em></h2>
-    <p class="lede">Send a short email with what you're building or what production fire you need fixed. You'll get a direct written response from Danny Barbour within one business day.</p>
+    <p class="eyebrow centered">10 / Commercial, OEM &amp; Acquisition</p>
+    <h2 id="contact-title">Direct engineering. <em>Zero middlemen.</em></h2>
+    <p class="lede">Evaluating <code>ztd</code> for OEM white-label licensing, strategic IP acquisition, a technical acqui-hire, or an enterprise AI agent security rollout? 100% sole-author IP owned by Lateralus Labs, LLC (zero GPL/AGPL dependencies). Email Danny Barbour directly for the technical diligence packet, SBOM, or a 20-minute architecture briefing.</p>
     <div class="cta-row">
-      <a class="btn solid contact-email" href="mailto:danny@zerotrustdata.io">danny@zerotrustdata.io</a>
+      <a class="btn solid contact-email" href="mailto:danny@zerotrustdata.io?subject=ztd%20Commercial%20%2F%20Technical%20Inquiry">danny@zerotrustdata.io</a>
+      <a class="btn ghost" href="/visualizer/">Open 3D Attack Visualizer</a>
     </div>
   </div>
 </section>

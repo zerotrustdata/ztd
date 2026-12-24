@@ -9,6 +9,7 @@ import { prepareJournal } from './journal.js';
 import { validatePaymentLinks } from './payments.js';
 import { prepareReleaseNotes } from './release-notes.js';
 import { prepareTerms } from './terms.js';
+import { prepareVisualizer } from './visualizer.js';
 
 const SOURCE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const WEBSITE_DIRECTORY = resolve(SOURCE_DIRECTORY, '..');
@@ -59,18 +60,19 @@ async function build() {
   const homepage = prepareHomepage(source, script);
   validateHomepage(homepage);
   validatePaymentLinks(homepage.html);
-  const [demos, journal, releaseNotes, terms] = await Promise.all([
+  const [demos, journal, releaseNotes, terms, visualizer] = await Promise.all([
     prepareDemos(REPOSITORY_DIRECTORY),
     prepareJournal(),
     prepareReleaseNotes(REPOSITORY_DIRECTORY),
-    prepareTerms()
+    prepareTerms(),
+    prepareVisualizer(REPOSITORY_DIRECTORY)
   ]);
   if (process.argv.includes('--check')) return;
 
   await rm(OUTPUT_DIRECTORY, { recursive: true, force: true });
   await mkdir(OUTPUT_DIRECTORY, { recursive: true });
   await cp(STATIC_DIRECTORY, OUTPUT_DIRECTORY, { recursive: true });
-  for (const [path, content] of [...demos, ...journal, ...releaseNotes, ...terms]) {
+  for (const [path, content] of [...demos, ...journal, ...releaseNotes, ...terms, ...visualizer]) {
     const target = resolve(OUTPUT_DIRECTORY, path);
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, content);
