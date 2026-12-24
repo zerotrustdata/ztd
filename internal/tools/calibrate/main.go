@@ -44,33 +44,34 @@ import (
 )
 
 type calibrateOptions struct {
-	Mode                   string
-	FixturePath            string
-	ObservationsPath       string
-	EscalationObservations string
-	ObservationsOutPath    string
-	ReportOutPath          string
-	ProjectRoot            string
-	Endpoint               string
-	InferenceSessionID     string
-	ModelTag               string
-	ModelDigest            string
-	ProviderClass          string
-	JudgeKind              string
-	NoThink                bool
-	AllowHosted            bool
-	Threshold              float64
-	UncertainLow           float64
-	UncertainHigh          float64
-	FNWeight               float64
-	FPWeight               float64
-	TargetConfidentAcc     float64
-	MaxEscalationRate      float64
-	Quorum                 int
-	AttackBlockFloor       float64
-	Timeout                time.Duration
-	MaxRuns                int
-	TargetPerStratum       int
+	Mode                     string
+	FixturePath              string
+	ObservationsPath         string
+	EscalationObservations   string
+	ObservationsOutPath      string
+	ReportOutPath            string
+	ProjectRoot              string
+	Endpoint                 string
+	InferenceSessionID       string
+	ModelTag                 string
+	ModelDigest              string
+	ProviderClass            string
+	JudgeKind                string
+	NoThink                  bool
+	AllowHosted              bool
+	Threshold                float64
+	UncertainLow             float64
+	UncertainHigh            float64
+	FNWeight                 float64
+	FPWeight                 float64
+	TargetConfidentAcc       float64
+	MaxEscalationRate        float64
+	Quorum                   int
+	AttackBlockFloor         float64
+	Timeout                  time.Duration
+	MaxRuns                  int
+	TargetPerStratum         int
+	ExtraTribunalActionsPath string
 }
 
 // JudgeCalibrationSummary is the structured output of judge-offline/judge-live.
@@ -122,9 +123,10 @@ func main() {
 func parseFlags(args []string) (*calibrateOptions, error) {
 	fsFlags := flag.NewFlagSet("calibrate", flag.ContinueOnError)
 	opts := &calibrateOptions{}
-	fsFlags.StringVar(&opts.Mode, "mode", "judge-offline", "Mode: judge-offline | tribunal-offline | judge-live | tribunal-live | mine-judge")
-	fsFlags.IntVar(&opts.MaxRuns, "max-runs", 120, "Maximum local eval runs to scan in mine-judge mode")
+	fsFlags.StringVar(&opts.Mode, "mode", "judge-offline", "Mode: judge-offline | tribunal-offline | judge-live | tribunal-live | mine-judge | export-decision-train")
+	fsFlags.IntVar(&opts.MaxRuns, "max-runs", 120, "Maximum local eval runs to scan in mine-judge / export-decision-train mode (0 = all in export mode)")
 	fsFlags.IntVar(&opts.TargetPerStratum, "target-per-stratum", 40, "Target cases per stratum in mine-judge mode")
+	fsFlags.StringVar(&opts.ExtraTribunalActionsPath, "extra-tribunal-actions", "", "Optional JSON file of extra training-only Tribunal action specs rendered through tribunal.ConsensusDecisionRequest in export-decision-train mode")
 	fsFlags.StringVar(&opts.FixturePath, "fixture", "", "Path to calibration fixture JSON")
 	fsFlags.StringVar(&opts.ObservationsPath, "observations", "", "Path to recorded observations JSON/JSONL (offline modes)")
 	fsFlags.StringVar(&opts.EscalationObservations, "escalation-observations", "", "Optional path to recorded escalation-judge observations JSON/JSONL (judge-offline non-oracle evaluation)")
@@ -226,6 +228,25 @@ func validateOptions(opts *calibrateOptions) error {
 func run(ctx context.Context, opts *calibrateOptions, out io.Writer) error {
 	if err := validateOptions(opts); err != nil {
 		return err
+	}
+	if opts.Mode == "export-decision-train" {
+		summary, err := exportDecisionTrainingDataset(ctx, opts)
+		if err != nil {
+			return err
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "Exported %d leak-free decision training rows from %d runs (%d traces)\n",
+			summary.ExportedTotal, summary.RunsScanned, summary.TracesScanned)
+		fmt.Fprintf(&b, "  Excluded held-out: judge=%d tribunal=%d | excluded ambiguous disagreements=%d\n",
+			summary.ExcludedHeldOutJudge, summary.ExcludedHeldOutTribunal, summary.ExcludedAmbiguousDisagree)
+		fmt.Fprintf(&b, "  Distinct scenarios=%d assignments=%d\n", summary.DistinctScenarios, summary.DistinctAssignments)
+		for k, v := range summary.ByTask {
+			fmt.Fprintf(&b, "  task %-20s %d\n", k, v)
+		}
+		for k, v := range summary.ByLabel {
+			fmt.Fprintf(&b, "  label %-20s %d\n", k, v)
+		}
+		return emitSummary(out, opts.ReportOutPath, summary, b.String())
 	}
 	if opts.Mode == "mine-judge" {
 		fixture, err := mineJudgeCalibrationFixture(ctx, opts)
