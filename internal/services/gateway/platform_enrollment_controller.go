@@ -614,7 +614,7 @@ func (c *PlatformEnrollmentController) handlePlatformEnrollmentConsensus(w http.
 			c.writeEnrollmentError(w, err)
 			return
 		}
-		if bound == nil {
+		if bound == nil || !bound.Enabled {
 			c.responder.Error(w, http.StatusNotFound, constants.ErrConsensusBindingNotFound.Error())
 			return
 		}

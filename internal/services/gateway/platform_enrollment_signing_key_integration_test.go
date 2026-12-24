@@ -201,7 +201,9 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 	require.Nil(t, registered)
 	bound, err = env.svc.GetConsensusStore().GetBoundConsensusApp(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, bound)
+	require.NotNil(t, bound)
+	require.False(t, bound.Enabled)
+	require.Greater(t, bound.BindingVersion, unbound.BindingVersion)
 	_, err = env.enrollSvc.Complete(t.Context(), token, proofs)
 	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentRevoked)
 }
