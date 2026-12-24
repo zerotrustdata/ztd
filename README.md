@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.17.2-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.17.3-green.svg)](CHANGELOG.md)
 
 **Single-binary, open-source runtime firewall and OS kernel sandbox for AI agents (MCP, Claude Code, Codex, OpenAI/Anthropic proxies).**
 
