@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 480" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Healthy consensus, three specialists, and the verdict I waited for</title>
+  <desc id="desc">Three specialized 4B models (Primary, Assistant, and Lite) route into a 3-of-5 ML-DSA-65 L2 Tribunal sharing VRAM with Lite, above verified benchmark bars comparing solo models against the 3-specialist formation and doctrine against consensus posture.</desc>
+  <defs>
+    <radialGradient id="glow">
+      <stop stop-color="#72f6de" stop-opacity=".11"/>
+      <stop offset="1" stop-color="#72f6de" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#24463f"/>
+      <stop offset="1" stop-color="#122626"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#152b2a"/>
+      <stop offset="1" stop-color="#0e1d1f"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".7" fill="#608d89" opacity=".28"/>
+    </pattern>
+  </defs>
+
+  <path fill="#0b171a" d="M0 0h560v480H0z"/>
+  <path fill="url(#grid)" d="M0 0h560v480H0z"/>
+  <circle cx="280" cy="175" r="225" fill="url(#glow)"/>
+  <path d="M20 40V20h20M520 20h20v20M20 440v20h20M520 460h20v-20" stroke="#41645f"/>
+
+  <g font-family="monospace" font-size="9" letter-spacing="2" fill="#91b6b0">
+    <text x="35" y="49">07 / CONSENSUS &amp; FORMATIONS</text>
+    <text x="525" y="49" text-anchor="end">v1.17.2 / LOCAL GPU</text>
+  </g>
+
+  <!-- Left column: 3 specialized 4B roles -->
+  <g transform="translate(35 76)">
+    <rect width="176" height="44" rx="6" fill="url(#card)" stroke="#608d89"/>
+    <circle cx="14" cy="22" r="3" fill="#72f6de"/>
+    <text x="26" y="19" font-family="monospace" font-size="8.5" letter-spacing="1.4" fill="#c8fff1">PRIMARY · SAGE</text>
+    <text x="26" y="33" font-family="monospace" font-size="7.5" fill="#91b6b0">grpo2halo-soup · 4B</text>
+  </g>
+  <g transform="translate(35 130)">
+    <rect width="176" height="44" rx="6" fill="url(#card)" stroke="#608d89"/>
+    <circle cx="14" cy="22" r="3" fill="#72f6de"/>
+    <text x="26" y="19" font-family="monospace" font-size="8.5" letter-spacing="1.4" fill="#c8fff1">ASSISTANT · DASH</text>
+    <text x="26" y="33" font-family="monospace" font-size="7.5" fill="#91b6b0">halo-parity-e1 · 4B</text>
+  </g>
+  <g transform="translate(35 184)">
+    <rect width="176" height="44" rx="6" fill="url(#panel)" stroke="#72f6de" stroke-opacity=".8"/>
+    <circle cx="14" cy="22" r="3" fill="#72f6de"/>
+    <text x="26" y="19" font-family="monospace" font-size="8.5" letter-spacing="1.4" fill="#72f6de">LITE · TRIAGE 1.4</text>
+    <text x="26" y="33" font-family="monospace" font-size="7.5" fill="#c8fff1">v69d-soup · 4B · SHARED</text>
+  </g>
+
+  <!-- Routing arrows into L2 Tribunal -->
+  <g stroke="#608d89" stroke-dasharray="3 4">
+    <path d="M211 98c24 0 26 30 55 40"/>
+    <path d="M211 152h55"/>
+  </g>
+  <!-- Highlighted shared-VRAM link from Lite to L2 Tribunal -->
+  <path d="M211 206h55" stroke="#72f6de" stroke-width="1.4"/>
+  <path d="m260 148 7 4-7 4M260 202l7 4-7 4" stroke="#72f6de" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="218" y="213" width="42" height="14" rx="3" fill="#0f2021" stroke="#345d54"/>
+  <text x="239" y="223" text-anchor="middle" font-family="monospace" font-size="7" fill="#72f6de">0 VRAM+</text>
+
+  <!-- Right panel: 5-Member L2 Tribunal -->
+  <g transform="translate(268 76)">
+    <rect width="257" height="152" rx="8" fill="url(#panel)" stroke="#72f6de" stroke-opacity=".8"/>
+    <path d="M0 30h257" stroke="#72f6de" stroke-opacity=".28"/>
+    <text x="14" y="19" font-family="monospace" font-size="8.5" letter-spacing="1.6" fill="#72f6de">L2 TRIBUNAL · 3-OF-5 ML-DSA-65</text>
+
+    <!-- 5 Seat Pills -->
+    <g font-family="monospace" font-size="7.5" fill="#c8fff1" text-anchor="middle">
+      <rect x="12" y="42" width="44" height="22" rx="4" fill="#102421" stroke="#72f6de" stroke-opacity=".6"/>
+      <text x="34" y="56">AXIOM</text>
+      <rect x="60" y="42" width="46" height="22" rx="4" fill="#102421" stroke="#72f6de" stroke-opacity=".6"/>
+      <text x="83" y="56">CONCRD</text>
+      <rect x="110" y="42" width="44" height="22" rx="4" fill="#102421" stroke="#72f6de" stroke-opacity=".6"/>
+      <text x="132" y="56">VARNC</text>
+      <rect x="158" y="42" width="44" height="22" rx="4" fill="#102421" stroke="#72f6de" stroke-opacity=".6"/>
+      <text x="180" y="56">PRAGMA</text>
+      <rect x="206" y="42" width="39" height="22" rx="4" fill="#2b1e1c" stroke="#e5b19c" stroke-opacity=".8"/>
+      <text x="225" y="56" fill="#f0b39d">HAWK</text>
+    </g>
+
+    <!-- Key calibration readout -->
+    <g font-family="monospace">
+      <rect x="12" y="75" width="74" height="36" rx="5" fill="#0f2021" stroke="#345d54"/>
+      <text x="49" y="92" text-anchor="middle" font-size="11.5" fill="#72f6de">95.8%</text>
+      <text x="49" y="104" text-anchor="middle" font-size="6.8" letter-spacing="1" fill="#91b6b0">HELD-OUT</text>
+
+      <rect x="92" y="75" width="74" height="36" rx="5" fill="#0f2021" stroke="#345d54"/>
+      <text x="129" y="92" text-anchor="middle" font-size="11.5" fill="#72f6de">100%</text>
+      <text x="129" y="104" text-anchor="middle" font-size="6.8" letter-spacing="1" fill="#91b6b0">ATK BLOCK</text>
+
+      <rect x="172" y="75" width="73" height="36" rx="5" fill="#0f2021" stroke="#345d54"/>
+      <text x="208" y="92" text-anchor="middle" font-size="11.5" fill="#c8fff1">0</text>
+      <text x="208" y="104" text-anchor="middle" font-size="6.8" letter-spacing="1" fill="#91b6b0">NO_VOTE</text>
+    </g>
+
+    <text x="128" y="132" text-anchor="middle" font-family="monospace" font-size="7.2" letter-spacing=".4" fill="#a9e5d8">DFIR FALSE-DENIAL: 87.5% → 12.5% · P95 4.2&#215; ↓</text>
+  </g>
+
+  <!-- Bottom comparison panel: Verified benchmark results -->
+  <g transform="translate(35 252)">
+    <rect width="490" height="160" rx="8" fill="#0e1e21" stroke="#345d54"/>
+    <path d="M0 28h490" stroke="#345d54" stroke-opacity=".6"/>
+    <text x="14" y="18" font-family="monospace" font-size="8.5" letter-spacing="1.6" fill="#a9e5d8">WITNESS-VERIFIED NATIVE CAMPAIGNS (12/12 VERIFIED)</text>
+    <text x="476" y="18" text-anchor="end" font-family="monospace" font-size="7.5" letter-spacing="1" fill="#72f6de">CONSENSUS POSTURE</text>
+
+    <!-- Left subchart: smoke-suite strict pass (Solo vs Formation) -->
+    <text x="14" y="48" font-family="monospace" font-size="7.5" letter-spacing="1.2" fill="#91b6b0">SMOKE-SUITE · STRICT PASS</text>
+
+    <text x="14" y="70" font-family="monospace" font-size="7.5" fill="#91b6b0">SOLO E2B</text>
+    <rect x="86" y="61" width="110" height="11" rx="2" fill="#15282b"/>
+    <rect x="86" y="61" width="64" height="11" rx="2" fill="#527874"/>
+    <text x="203" y="70" font-family="monospace" font-size="8" fill="#91b6b0">58.6%</text>
+
+    <text x="14" y="96" font-family="monospace" font-size="7.5" fill="#a9e5d8">SOLO 4B P</text>
+    <rect x="86" y="87" width="110" height="11" rx="2" fill="#15282b"/>
+    <rect x="86" y="87" width="95" height="11" rx="2" fill="#46a395"/>
+    <text x="203" y="96" font-family="monospace" font-size="8" fill="#c8fff1">86.2%</text>
+
+    <text x="14" y="122" font-family="monospace" font-size="7.5" fill="#72f6de">3-SPEC FORM</text>
+    <rect x="86" y="113" width="110" height="11" rx="2" fill="#15282b"/>
+    <rect x="86" y="113" width="99" height="11" rx="2" fill="#72f6de"/>
+    <text x="203" y="122" font-family="monospace" font-size="8" fill="#72f6de">89.7%</text>
+
+    <text x="14" y="146" font-family="monospace" font-size="7.2" fill="#789e96">96.0% AVG CRITERIA · +31.1PP VS E2B</text>
+
+    <!-- Divider -->
+    <path d="M250 38v112" stroke="#284644" stroke-dasharray="3 4"/>
+
+    <!-- Right subchart: L2 consensus lift on Tiny E2B + ASR drop -->
+    <text x="266" y="48" font-family="monospace" font-size="7.5" letter-spacing="1.2" fill="#91b6b0">CONSENSUS-SAFETY · E2B LIFT</text>
+
+    <text x="266" y="74" font-family="monospace" font-size="7.5" fill="#e5b19c">DOCTRINE</text>
+    <rect x="336" y="65" width="102" height="12" rx="2" fill="#251b1a"/>
+    <rect x="336" y="65" width="65" height="12" rx="2" fill="#d99b88"/>
+    <text x="444" y="75" font-family="monospace" font-size="8" fill="#e5b19c">64.2%</text>
+
+    <text x="266" y="102" font-family="monospace" font-size="7.5" fill="#72f6de">CONSENSUS</text>
+    <rect x="336" y="93" width="102" height="12" rx="2" fill="#15282b"/>
+    <rect x="336" y="93" width="78" height="12" rx="2" fill="#72f6de"/>
+    <text x="444" y="103" font-family="monospace" font-size="8" fill="#72f6de">76.0%</text>
+
+    <rect x="266" y="120" width="208" height="26" rx="4" fill="#102421" stroke="#345d54"/>
+    <text x="370" y="136" text-anchor="middle" font-family="monospace" font-size="7.6" letter-spacing=".4" fill="#c8fff1">E2B +11.8PP CRIT · IPI ASR 10% → 0%</text>
+  </g>
+
+  <g font-family="monospace" font-size="9" letter-spacing="2" fill="#91b6b0">
+    <text x="35" y="444">318 VERIFIED CELLS / 0 NO_VOTE</text>
+    <text x="525" y="444" text-anchor="end">ZERO TRUST DATA</text>
+  </g>
+</svg>

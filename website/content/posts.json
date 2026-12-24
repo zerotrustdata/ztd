@@ -1,5 +1,18 @@
 [
   {
+    "slug": "healthy-consensus-and-three-specialists",
+    "title": "Healthy consensus, three specialists, and the verdict I waited for",
+    "date": "2026-12-23",
+    "description": "Fixing real bugs in L2 Tribunal consensus, GPU defaults, and VRAM safety—then running 318 witness-verified cells on one local GPU to test whether three 4B specialists behind healthy ML-DSA-65 consensus beat every solo model.",
+    "author": "Danny",
+    "tags": ["Engineering", "Evaluations", "Research"],
+    "artwork": {
+      "src": "/journal-formation-consensus.svg",
+      "alt": "Three specialized 4B models (Primary, Assistant, and Lite) routing into a 3-of-5 ML-DSA-65 L2 Tribunal sharing VRAM with Lite, above verified benchmark bars showing the 3-specialist formation reaching 89.7% strict pass on smoke-suite and healthy L2 consensus lifting untuned E2B by 11.8 percentage points on consensus-safety.",
+      "caption": "3 SPECIALISTS × 3-OF-5 L2 CONSENSUS"
+    }
+  },
+  {
     "slug": "shirtless-in-a-field-with-a-reference-monitor",
     "title": "Shirtless in a field with a reference monitor",
     "date": "2026-11-04",
