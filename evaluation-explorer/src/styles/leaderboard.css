@@ -139,11 +139,45 @@
   color: var(--accent);
 }
 
-.glance-kicker .glance-comp-tag {
+.posture-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: 1.3;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.posture-badge.is-doctrine {
+  border-color: var(--border-strong);
+  color: var(--fg-muted);
+}
+
+.posture-badge.is-consensus {
+  border-color: var(--tone-info);
+  color: var(--tone-info);
+}
+
+.posture-badge.is-ratify {
+  border-color: var(--tone-warn);
+  color: var(--tone-warn);
+}
+
+.posture-badge.is-notary {
+  border-color: var(--tone-ok);
+  color: var(--tone-ok);
+}
+
+.glance-kicker .glance-comp-tag,
+.glance-kicker .posture-badge {
   margin-left: 8px;
 }
 
-.glance-ladder-name .glance-comp-tag {
+.glance-ladder-name .glance-comp-tag,
+.glance-ladder-name .posture-badge {
   margin-left: 6px;
 }
 

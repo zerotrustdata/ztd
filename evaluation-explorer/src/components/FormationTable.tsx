@@ -9,7 +9,12 @@ import { MODEL_ROLE_WIRE_ORDER } from '../content/roles';
 import { formatParameterCount, resolveModelProfile } from '../content/framework-catalog';
 import { formatCostPer1kTasks } from '../content/model-cost';
 import { formatProviderClassLabel, isHostedProviderClass } from '../content/provider';
-import { LEADERBOARD_ACCURACY_DESCRIPTION, roleLabel } from '../views/derived';
+import {
+  governancePostureDescription,
+  governancePostureShortLabel,
+  LEADERBOARD_ACCURACY_DESCRIPTION,
+  roleLabel,
+} from '../views/derived';
 import {
   formationCompositionLabel,
   formationHostingLabel,
@@ -60,6 +65,14 @@ export function FormationTable({
               <span className={`formation-comp-badge is-${group.composition}`}>
                 {formationCompositionLabel(group.composition)}
               </span>
+              {group.posture ? (
+                <span
+                  className={`posture-badge is-${group.posture}`}
+                  title={governancePostureDescription(group.posture)}
+                >
+                  {governancePostureShortLabel(group.posture)}
+                </span>
+              ) : null}
             </div>
             <span className="eval-cell-detail">
               {runCount} {runCount === 1 ? 'run' : 'runs'} · {formatNumber(group.summary.pass_rate?.denominator ?? 0)} judged assignments

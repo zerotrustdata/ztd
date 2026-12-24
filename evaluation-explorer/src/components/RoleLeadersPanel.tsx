@@ -24,6 +24,8 @@ import {
 } from './shared';
 import { formatCompact } from '../utils/format';
 import {
+  governancePostureDescription,
+  governancePostureShortLabel,
   LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
@@ -617,10 +619,11 @@ export function RoleLeadersPanel({
       const modelHref = `/models/${row.model.dataset_id}/${row.model.variant_id}`;
       const profile = resolveModelProfile(row.model);
       return {
-        key: `${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}`,
+        key: `${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}:${row.posture ?? ''}`,
         href: isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`,
         rank: row.rank,
         model: row.model,
+        posture: row.posture,
         modelFamily: profile.family_known ? profile.family : undefined,
         modelFamilyGroup: profile.family_group,
         modelFamilyKey: profile.family_group_key,
@@ -645,6 +648,7 @@ export function RoleLeadersPanel({
       href: formationHref(row),
       rank: row.rank,
       displayName: row.display_name,
+      posture: row.posture,
       modelFamily: row.model_family,
       modelFamilyGroup: row.model_family_group,
       modelFamilyKey: row.model_family_key,
@@ -981,14 +985,24 @@ export function RoleLeadersPanel({
                       ? coverage.roles.map((role) => `${roleLabel(role)}: ${formatNumber(row.role_scores[role]!, 1)}`).join(' · ')
                       : undefined;
                     return (
-                      <tr key={`${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}`}>
+                      <tr key={`${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}:${row.posture ?? ''}`}>
                         <td className="leaderboard-rank-cell">
                           <RankBadge rank={displayRankFor(row, index)} />
                         </td>
                         <td>
-                          <Link to={isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`}>
-                            {row.model.display_name}
-                          </Link>
+                          <div className="formation-name-row">
+                            <Link to={isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`}>
+                              {row.model.display_name}
+                            </Link>
+                            {row.posture ? (
+                              <span
+                                className={`posture-badge is-${row.posture}`}
+                                title={governancePostureDescription(row.posture)}
+                              >
+                                {governancePostureShortLabel(row.posture)}
+                              </span>
+                            ) : null}
+                          </div>
                           <div className="model-identity-sub" title="All qualified run assignments contribute; repetitions add observations, not total-time penalties. Frozen versions remain available in run details.">
                             {new Set(row.sources.map((source) => source.dataset_id)).size} runs · {formatNumber(row.sources.reduce((sum, source) => sum + (source.pass_rate?.denominator ?? 0), 0))} judged assignments
                           </div>

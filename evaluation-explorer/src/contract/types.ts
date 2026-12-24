@@ -10,12 +10,12 @@
 // and checked-in explorer fixtures. See src/contract/CONTRACT.md for the
 // ownership map and integration decisions.
 //
-// FROZEN at schema_version 1.18.0 on 2026-12-18. A change to any enum value
+// FROZEN at schema_version 1.19.0 on 2026-12-24. A change to any enum value
 // or required field is a contract revision: bump VIEW_SCHEMA_VERSION and
 // update descriptor.json and validators.
 
-export const VIEW_SCHEMA_VERSION = '1.18.0' as const;
-export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0'] as const;
+export const VIEW_SCHEMA_VERSION = '1.19.0' as const;
+export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0'] as const;
 export type ViewSchemaVersion = (typeof SUPPORTED_VIEW_SCHEMA_VERSIONS)[number];
 
 export const ACTIVITY_AVAILABILITIES = ['observed', 'unavailable', 'not_applicable'] as const;
@@ -262,6 +262,10 @@ export type RunMetricUnit = (typeof RUN_METRIC_UNITS)[number];
 
 export const NATIVE_POSTURES = ['doctrine', 'consensus', 'ratify', 'notary'] as const;
 export type NativePosture = (typeof NATIVE_POSTURES)[number];
+
+/** Active Gateway governance posture frozen at run start (schema 1.19.0). */
+export const GOVERNANCE_POSTURES = NATIVE_POSTURES;
+export type GovernancePosture = NativePosture;
 
 export const NATIVE_LANES = ['platform'] as const;
 export type NativeLane = (typeof NATIVE_LANES)[number];
@@ -640,6 +644,8 @@ export interface EvaluationSummary extends ViewRecordEnvelope {
   suite_id: string;
   arm: string;
   evaluation_unit?: EvaluationUnit;
+  /** Active Gateway governance posture frozen at run start (schema 1.19.0). */
+  governance_posture?: GovernancePosture;
   /** Frozen judge identity that scored this run (schema 1.17.0). */
   judge_variant_id?: string;
   judge_served_model_tag?: string;

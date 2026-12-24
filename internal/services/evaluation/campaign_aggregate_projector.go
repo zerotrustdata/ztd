@@ -1330,6 +1330,7 @@ type evaluationSummaryRecord struct {
 	SuiteID                string                             `json:"suite_id"`
 	Arm                    string                             `json:"arm"`
 	EvaluationUnit         string                             `json:"evaluation_unit"`
+	GovernancePosture      string                             `json:"governance_posture,omitempty"`
 	JudgeVariantID         string                             `json:"judge_variant_id,omitempty"`
 	JudgeServedModelTag    string                             `json:"judge_served_model_tag,omitempty"`
 	ModelRoleMapping       map[string]string                  `json:"model_role_mapping"`
@@ -1393,6 +1394,7 @@ func buildEvaluationSummaryRecord(input evaluationSummaryInput) (*evaluationSumm
 		SuiteID:                suiteForRun(run, state).SuiteID,
 		Arm:                    armForRun(run),
 		EvaluationUnit:         evaluationUnitForRun(run),
+		GovernancePosture:      governancePostureForRun(run),
 		JudgeVariantID:         state.JudgeVariantID,
 		JudgeServedModelTag:    state.JudgeServedModelTag,
 		ModelRoleMapping:       buildModelRoleMapping(state),
@@ -1784,6 +1786,21 @@ func evaluationUnitForRun(run *evalv1.EvaluationRun) string {
 		return "system"
 	}
 	return "model"
+}
+
+func governancePostureForRun(run *evalv1.EvaluationRun) string {
+	switch run.GetActivePosture() {
+	case evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE:
+		return string(constants.PostureDoctrine)
+	case evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS:
+		return string(constants.PostureConsensus)
+	case evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_RATIFY:
+		return string(constants.PostureRatify)
+	case evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY:
+		return string(constants.PostureNotary)
+	default:
+		return ""
+	}
 }
 
 // displayNameForModel names a model by its served tag, the same rule formation

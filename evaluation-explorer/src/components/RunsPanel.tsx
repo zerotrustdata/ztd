@@ -7,7 +7,13 @@ import { releaseLabel } from '../content/release';
 import { useStoreState } from '../state/store';
 import { formatNumber } from './shared';
 import { formatDuration, formatRelativeTime, formatTimestamp } from '../utils/format';
-import { recentCampaignRows, roleLabel, terminalOutcomeBreakdown } from '../views/derived';
+import {
+  governancePostureDescription,
+  governancePostureShortLabel,
+  recentCampaignRows,
+  roleLabel,
+  terminalOutcomeBreakdown,
+} from '../views/derived';
 
 function formatClock(iso: string | undefined): string {
   if (!iso) return 'Unavailable';
@@ -105,6 +111,14 @@ export function RunsPanel() {
                     <Link to={href}>{campaign.runId ?? campaign.label}</Link>
                   </span>
                   <span>{campaign.detail}</span>
+                  {campaign.governancePosture ? (
+                    <span
+                      className={`posture-badge is-${campaign.governancePosture}`}
+                      title={governancePostureDescription(campaign.governancePosture)}
+                    >
+                      {governancePostureShortLabel(campaign.governancePosture)}
+                    </span>
+                  ) : null}
                   <span>{releaseLabel(campaign)}</span>
                 </div>
                 {isFormation ? (

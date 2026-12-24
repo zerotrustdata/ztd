@@ -29,7 +29,7 @@ function validate(record: unknown): void {
 
 describe('contract schema version', () => {
   it('exposes the frozen schema version', () => {
-    expect(VIEW_SCHEMA_VERSION).toBe('1.18.0');
+    expect(VIEW_SCHEMA_VERSION).toBe('1.19.0');
   });
 });
 
@@ -118,6 +118,49 @@ describe('guards reject unknown fields and bad enums', () => {
     };
     expect(() => validate(base)).not.toThrow();
     expect(() => validate({ ...base, schema_version: '1.16.0' })).toThrowError(ValidationError);
+  });
+
+  it('accepts governance_posture on 1.19.0 evaluation_summary and rejects invalid enums or schemas below 1.19.0', () => {
+    const base = {
+      schema_version: '1.19.0',
+      kind: 'evaluation_summary',
+      dataset_id: 'ds-posture-test',
+      observed_at: '2026-12-24T00:00:00Z',
+      quality_state: 'exploratory_verified',
+      run_id: 'run-posture-test',
+      suite_id: 'default-suite',
+      arm: 'platform',
+      evaluation_unit: 'model',
+      governance_posture: 'consensus',
+      model_role_mapping: {},
+      release: 'v1.18.0',
+      release_basis: 'recorded',
+      lifecycle_state: 'completed',
+      assignment_total: 10,
+      assignment_completed: 10,
+      assignment_failed: 0,
+      terminal_outcomes: {
+        completed: 10,
+        model_failed: 0,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      verifier_state: 'not_applicable',
+      headline_metrics: {
+        pass_rate: { value: 0.85, unit: 'ratio', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        latency_p50_ms: { value: 900, unit: 'milliseconds', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        output_throughput_p50_tokens_per_second: { value: 60, unit: 'tokens_per_second', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+      },
+    };
+    for (const posture of ['doctrine', 'consensus', 'ratify', 'notary'] as const) {
+      expect(() => validate({ ...base, governance_posture: posture })).not.toThrow();
+    }
+    expect(() => validate({ ...base, governance_posture: 'unknown' })).toThrowError(ValidationError);
+    expect(() => validate({ ...base, schema_version: '1.18.0' })).toThrowError(ValidationError);
   });
 });
 

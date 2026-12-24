@@ -358,6 +358,53 @@ func TestBuildRunAggregateViewRecordsEmitsJudgeMetadata(t *testing.T) {
 	assert.Equal(t, "deepseek-ai/DeepSeek-V4.1-Flash", summary.JudgeServedModelTag)
 }
 
+func TestBuildRunAggregateViewRecordsEmitsGovernancePosture(t *testing.T) {
+	cases := []struct {
+		name    string
+		posture evalv1.EvaluationGovernancePosture
+		want    string
+	}{
+		{name: "doctrine", posture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE, want: "doctrine"},
+		{name: "consensus", posture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, want: "consensus"},
+		{name: "ratify", posture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_RATIFY, want: "ratify"},
+		{name: "notary", posture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY, want: "notary"},
+		{name: "unspecified omitted", posture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_UNSPECIFIED, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assignments := []*evalv1.EvaluationAssignment{
+				homogeneousAssignment("assign-1", "qwen3-4b", evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY),
+			}
+			state, err := CollectRunAggregateState(assignments, nil)
+			require.NoError(t, err)
+			run := &evalv1.EvaluationRun{
+				RunId:         "run-posture-" + tc.name,
+				ActivePosture: tc.posture,
+				StartedAt:     timestamppb.New(time.Unix(1_700_000_000, 0).UTC()),
+				CampaignBinding: &evalv1.ModelCampaignBinding{
+					CampaignId: "eval-smoke-mini",
+				},
+			}
+			records, err := BuildRunAggregateViewRecords(run, state, nil, time.Unix(1_700_000_050, 0).UTC(), "")
+			require.NoError(t, err)
+			require.NotEmpty(t, records)
+
+			var summary evaluationSummaryRecord
+			require.NoError(t, json.Unmarshal(records[0].Body, &summary))
+			assert.Equal(t, constants.ExplorerViewSchemaVersion, summary.SchemaVersion)
+			assert.Equal(t, tc.want, summary.GovernancePosture)
+
+			var raw map[string]any
+			require.NoError(t, json.Unmarshal(records[0].Body, &raw))
+			if tc.want == "" {
+				assert.NotContains(t, raw, "governance_posture")
+			} else {
+				assert.Equal(t, tc.want, raw["governance_posture"])
+			}
+		})
+	}
+}
+
 func TestBuildRunAggregateViewRecordsScheduledNoProgress(t *testing.T) {
 	assignments := []*evalv1.EvaluationAssignment{
 		homogeneousAssignment("assign-1", "qwen3-4b", evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY),

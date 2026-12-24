@@ -24,7 +24,7 @@ import {
   formatPercent,
   formatNumber,
 } from '../components/shared';
-import type { EvaluationSummary } from '../contract/types';
+import { GOVERNANCE_POSTURES, type EvaluationSummary } from '../contract/types';
 import {
   availableQualityFilterOptions,
   EVALUATION_QUALITY_FILTER_STATES,
@@ -32,6 +32,11 @@ import {
 } from '../utils/feed-state';
 import {
   campaignTerminalProgress,
+  evaluationPostureKey,
+  governancePostureDescription,
+  governancePostureLabel,
+  governancePostureShortLabel,
+  governancePostureTone,
   nativeResultTone,
   verifierStateTone,
 } from './derived';
@@ -62,6 +67,7 @@ export function EvaluationsView() {
     ? (requestedTab as EvaluationsTab)
     : 'runs';
   const suiteFilter = params.get('suite') ?? 'all';
+  const postureFilter = params.get('posture') ?? 'all';
   const statusFilter = params.get('status') ?? 'all';
   const qualityFilter = params.get('quality') ?? 'all';
   const releaseFilter = useSelectedRelease('all');
@@ -93,11 +99,12 @@ export function EvaluationsView() {
   const filtered = useMemo(() => {
     return releaseEvaluations.filter((e) => {
       if (suiteFilter !== 'all' && e.suite_id !== suiteFilter) return false;
+      if (postureFilter !== 'all' && evaluationPostureKey(e) !== postureFilter) return false;
       if (statusFilter !== 'all' && e.lifecycle_state !== statusFilter) return false;
       if (effectiveQualityFilter !== 'all' && e.quality_state !== effectiveQualityFilter) return false;
       return true;
     });
-  }, [releaseEvaluations, suiteFilter, statusFilter, effectiveQualityFilter]);
+  }, [releaseEvaluations, suiteFilter, postureFilter, statusFilter, effectiveQualityFilter]);
 
   const campaignGroups = useMemo(() => deriveCampaignSummaries(filtered), [filtered]);
 
@@ -121,7 +128,7 @@ export function EvaluationsView() {
   };
 
   const hasFilters =
-    releaseFilter !== 'all' || suiteFilter !== 'all' || statusFilter !== 'all' || effectiveQualityFilter !== 'all';
+    releaseFilter !== 'all' || suiteFilter !== 'all' || postureFilter !== 'all' || statusFilter !== 'all' || effectiveQualityFilter !== 'all';
   const resetFiltersUrl = `/evaluations?release=all${activeTab === 'runs' ? '' : `&view=${activeTab}`}`;
 
   const columns = useMemo<DataTableColumn<EvaluationSummary>[]>(
@@ -137,6 +144,19 @@ export function EvaluationsView() {
         ),
       },
       { id: 'suite', header: 'Suite', accessorKey: 'suite_id' },
+      {
+        id: 'posture',
+        header: 'Posture',
+        accessorFn: (run: EvaluationSummary) => evaluationPostureKey(run) ?? '',
+        cell: ({ row }) => {
+          const posture = evaluationPostureKey(row.original);
+          return posture ? (
+            <TonePill tone={governancePostureTone(posture)} title={governancePostureDescription(posture)}>
+              {governancePostureShortLabel(posture)}
+            </TonePill>
+          ) : '—';
+        },
+      },
       { id: 'status', header: 'Status', accessorKey: 'lifecycle_state' },
       {
         id: 'progress',
@@ -287,6 +307,12 @@ export function EvaluationsView() {
               <option value="all">All suites</option>
               {Array.from(new Set(evaluations.map((e) => e.suite_id))).map((s) => (
                 <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <select aria-label="Filter by posture" value={postureFilter} onChange={(e) => setFilter('posture', e.target.value)}>
+              <option value="all">All postures</option>
+              {GOVERNANCE_POSTURES.map((posture) => (
+                <option key={posture} value={posture}>{governancePostureLabel(posture)}</option>
               ))}
             </select>
             <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setFilter('status', e.target.value)}>

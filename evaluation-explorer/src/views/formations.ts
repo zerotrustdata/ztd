@@ -6,6 +6,7 @@ import {
   type ConfidenceInterval,
   type EvaluationSummary,
   type FormationSummary,
+  type GovernancePosture,
   type MetricValue,
   type ModelRole,
   type ModelSummary,
@@ -27,6 +28,7 @@ import { formatProviderClassLabel, isHostedProviderClass } from '../content/prov
 import { MODEL_ROLE_WIRE_ORDER } from '../content/roles';
 import {
   compareOptionalParameterCount,
+  evaluationPostureKey,
   leaderboardAccuracy,
   leaderboardCoverage,
   leaderboardEvidence,
@@ -75,6 +77,8 @@ export interface FormationGroup {
   display_name: string;
   origin: FormationOrigin;
   composition: FormationComposition;
+  /** Recorded governance posture of contributing runs, when published (schema 1.19.0). */
+  posture?: GovernancePosture;
   summary: FormationSummary;
   sources: FormationSource[];
   /** Contributing standalone per-role summaries for model_run homogeneous formations. */
@@ -149,13 +153,14 @@ export function formationCompositionLabel(composition: FormationComposition): st
   return composition === 'homogeneous' ? 'Single-model' : 'Blended';
 }
 
-/** Suites and frozen stack definitions stay separate, including project overrides. */
+/** Suites, frozen stack definitions, and governance postures stay separate, including project overrides. */
 export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
   const groups = new Map<string, FormationSource[]>();
   for (const run of runs) {
     if (run.native_result || run.evaluation_unit !== 'system') continue;
+    const posture = evaluationPostureKey(run);
     for (const summary of run.formations ?? []) {
-      const key = JSON.stringify([run.suite_id, summary.stack_id, summary.stack_digest]);
+      const key = JSON.stringify([run.suite_id, summary.stack_id, summary.stack_digest, posture ?? '']);
       const sources = groups.get(key) ?? [];
       sources.push({ run, summary });
       groups.set(key, sources);
@@ -165,6 +170,7 @@ export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
     sources.sort((a, b) => b.run.observed_at.localeCompare(a.run.observed_at));
     const first = sources[0]!;
     const composition = formationComposition(first.summary.model_role_mapping);
+    const posture = evaluationPostureKey(first.run);
     if (sources.length === 1) {
       return {
         key,
@@ -172,6 +178,7 @@ export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
         display_name: first.summary.stack_id,
         origin: 'system_run',
         composition,
+        posture,
         sources,
         summary: first.summary,
       };
@@ -205,6 +212,7 @@ export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
       display_name: first.summary.stack_id,
       origin: 'system_run',
       composition,
+      posture,
       sources,
       summary: {
         ...first.summary,
@@ -293,18 +301,21 @@ export function homogeneousFormationGroups(
   );
   if (evidence.length === 0) return [];
 
-  const bySuiteMap = new Map<string, ModelSummary[]>();
+  const bySuitePostureMap = new Map<string, { suiteId: string; posture?: GovernancePosture; models: ModelSummary[] }>();
   for (const model of evidence) {
-    const suiteId = runByDataset.get(model.dataset_id)?.suite_id ?? '';
-    const bucket = bySuiteMap.get(suiteId) ?? [];
-    bucket.push(model);
-    bySuiteMap.set(suiteId, bucket);
+    const run = runByDataset.get(model.dataset_id);
+    const suiteId = run?.suite_id ?? '';
+    const posture = evaluationPostureKey(run);
+    const bucketKey = JSON.stringify([suiteId, posture ?? '']);
+    const bucket = bySuitePostureMap.get(bucketKey) ?? { suiteId, posture, models: [] };
+    bucket.models.push(model);
+    bySuitePostureMap.set(bucketKey, bucket);
   }
 
-  const singleSuite = bySuiteMap.size === 1;
+  const singleSuite = new Set(Array.from(bySuitePostureMap.values(), (b) => b.suiteId)).size === 1;
   const groups: FormationGroup[] = [];
 
-  for (const [suiteId, suiteModels] of bySuiteMap.entries()) {
+  for (const { suiteId, posture, models: suiteModels } of bySuitePostureMap.values()) {
     const requiredRoles = singleSuite && coverage.roles.length > 0
       ? coverage.roles
       : MODEL_ROLE_WIRE_ORDER.filter((role) => suiteModels.some((model) => model.role === role));
@@ -421,11 +432,12 @@ export function homogeneousFormationGroups(
         .sort((a, b) => b.run.observed_at.localeCompare(a.run.observed_at));
 
       groups.push({
-        key: JSON.stringify([suiteId, 'model_run', variantId]),
+        key: JSON.stringify([suiteId, 'model_run', variantId, posture ?? '']),
         suite_id: suiteId,
         display_name: latest.display_name,
         origin: 'model_run',
         composition: 'homogeneous',
+        posture,
         summary,
         sources,
         model_sources: sortedContributors,

@@ -682,8 +682,8 @@ func validateLiveAgentActivityEvent(event *evalv1.PublicLiveEvent) error {
 		}
 		return nil
 	}
-	if event.GetSchemaVersion() != constants.ExplorerViewSchemaVersion {
-		return publicFeedSchemaError("agent_activity event requires schema_version >= " + constants.ExplorerViewSchemaVersion)
+	if !publicFeedViewSchemaAtLeast(event.GetSchemaVersion(), "1.18.0") {
+		return publicFeedSchemaError("agent_activity event requires schema_version >= 1.18.0")
 	}
 	if activity == nil || event.GetAssignmentId() == "" || event.GetTaskId() == "" || event.GetVariantId() == "" || event.GetRole() == "" {
 		return publicFeedSchemaError("agent_activity event requires agent_activity, assignment, task, variant, and role")
@@ -1106,13 +1106,29 @@ func validatePublicFeedKeyRevocation(recordBytes []byte) error {
 	return nil
 }
 
-func publicFeedViewSchemaVersion(value string) bool {
-	switch value {
-	case "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", constants.ExplorerViewSchemaVersion:
-		return true
-	default:
-		return false
+var publicFeedViewSchemaOrder = []string{
+	"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0",
+	"1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0",
+	constants.ExplorerViewSchemaVersion,
+}
+
+func publicFeedViewSchemaIndex(value string) int {
+	for i, v := range publicFeedViewSchemaOrder {
+		if v == value {
+			return i
+		}
 	}
+	return -1
+}
+
+func publicFeedViewSchemaVersion(value string) bool {
+	return publicFeedViewSchemaIndex(value) >= 0
+}
+
+func publicFeedViewSchemaAtLeast(value, minimum string) bool {
+	idx := publicFeedViewSchemaIndex(value)
+	minIdx := publicFeedViewSchemaIndex(minimum)
+	return idx >= 0 && minIdx >= 0 && idx >= minIdx
 }
 
 func publicFeedSnapshotKind(value string) bool {

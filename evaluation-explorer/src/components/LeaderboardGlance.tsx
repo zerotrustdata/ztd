@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link } from 'react-router-dom';
-import type { ModelRole, ModelSummary } from '../contract/types';
+import type { GovernancePosture, ModelRole, ModelSummary } from '../contract/types';
 import { familyColorSlot, formatParameterCount, resolveModelProfile } from '../content/framework-catalog';
 import {
   formatCostAxisTick,
@@ -23,7 +23,11 @@ import {
 import { formatProviderClassLabel } from '../content/provider';
 import { MODEL_ROLE_WIRE_ORDER, roleScopeFor } from '../content/roles';
 import { formatLatency, formatNumber, formatPercent, splitModelName } from '../utils/format';
-import { roleLabel } from '../views/derived';
+import {
+  governancePostureDescription,
+  governancePostureShortLabel,
+  roleLabel,
+} from '../views/derived';
 import { formationCompositionLabel, type FormationComposition } from '../views/formations';
 
 export interface GlanceFormationInfo {
@@ -41,6 +45,8 @@ export interface GlanceRow {
   rank: number;
   model?: ModelSummary;
   displayName?: string;
+  /** Recorded governance posture of contributing runs, when published (schema 1.19.0). */
+  posture?: GovernancePosture;
   /** Specific model family label (e.g. "DeepSeek V4", "Gemma 4", "Nemotron"); never a hosting provider. */
   modelFamily?: string;
   /** Canonical top-level model family group (e.g. "DeepSeek", "Gemma", "Nemotron", or "Blended"). */
@@ -245,6 +251,14 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
             {formationCompositionLabel(leader.formation.composition)}
           </span>
         ) : null}
+        {leader.posture ? (
+          <span
+            className={`posture-badge is-${leader.posture}`}
+            title={governancePostureDescription(leader.posture)}
+          >
+            {governancePostureShortLabel(leader.posture)}
+          </span>
+        ) : null}
       </p>
       <Link to={leader.href} className="glance-spotlight-name" aria-label={rankedLinkName(leader)}>
         <RowName row={leader} as="h3" />
@@ -423,6 +437,14 @@ function ScoreLadder({
                 {row.formation ? (
                   <span className={`glance-comp-tag is-${row.formation.composition}`}>
                     {formationCompositionLabel(row.formation.composition)}
+                  </span>
+                ) : null}
+                {row.posture ? (
+                  <span
+                    className={`posture-badge is-${row.posture}`}
+                    title={governancePostureDescription(row.posture)}
+                  >
+                    {governancePostureShortLabel(row.posture)}
                   </span>
                 ) : null}
               </Link>
@@ -1470,6 +1492,7 @@ function ParetoFrontier({
                     active.familyKnown ? `Family: ${active.familySpecific ?? active.familyGroup}` : undefined,
                     `Provider: ${rowHostingText(active.row)}`,
                   ].filter(Boolean).join(' · ')}
+              {active.row.posture ? ` · ${governancePostureShortLabel(active.row.posture)}` : ''}
               {active.frontier ? ' · Frontier' : ''}
             </span>
             {active.row.formation ? (

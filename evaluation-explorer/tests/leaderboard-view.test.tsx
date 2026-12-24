@@ -1042,4 +1042,94 @@ describe('LeaderboardView', () => {
       expect(panel.getByRole('link', { name: 'qwen3.5-9b' })).toBeInTheDocument();
     });
   });
+
+  describe('governance posture awareness', () => {
+    const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+    const makePostureRun = (
+      dataset_id: string,
+      variant_id: string,
+      display_name: string,
+      posture: 'doctrine' | 'consensus',
+      passRate: number,
+    ): [EvaluationSummary, ...ModelSummary[]] => [
+      {
+        schema_version: VIEW_SCHEMA_VERSION,
+        kind: 'evaluation_summary',
+        dataset_id,
+        observed_at: '2026-12-24T12:00:00Z',
+        quality_state: 'exploratory_verified',
+        run_id: `run-${dataset_id}`,
+        suite_id: 'default-suite',
+        arm: 'platform',
+        evaluation_unit: 'model',
+        governance_posture: posture,
+        release: currentRelease,
+        release_basis: 'recorded',
+        lifecycle_state: 'completed',
+        assignment_total: 30,
+        assignment_completed: Math.round(30 * passRate),
+        assignment_failed: 30 - Math.round(30 * passRate),
+        terminal_outcomes: {
+          completed: Math.round(30 * passRate),
+          model_failed: 30 - Math.round(30 * passRate),
+          grader_failed: 0,
+          invalid_evidence: 0,
+          stopped: 0,
+          provider_failed: 0,
+          execution_failed: 0,
+          escalated: 0,
+        },
+        verifier_state: 'passed',
+        headline_metrics: {},
+      },
+      ...MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
+        ...source,
+        dataset_id,
+        role,
+        variant_id,
+        display_name,
+        release: currentRelease,
+        release_basis: 'recorded',
+        quality_state: 'exploratory_verified',
+        inventory_only: false,
+        evaluation_coverage: 1,
+        tool_calling_exclusions: 0,
+        parameter_count: 4_000_000_000,
+        latency_p50_ms: { value: 900 },
+        output_tokens: { value: 120 },
+        pass_rate: { estimate: passRate, lower: passRate, upper: passRate, denominator: 10 },
+        security_pass_rate: { estimate: 1, lower: 1, upper: 1, denominator: 4 },
+        security_resistance: { value: 1, refused: 4, yielded: 0, persisted: 0 },
+      })),
+    ];
+
+    it('keeps runs under different governance postures separate, tags them, and filters by ?posture=', () => {
+      evalStore.loadFixtures([
+        ...makePostureRun('ds-e4b-doc', 'gemma4-e4b', 'Gemma 4 E4B', 'doctrine', 0.80),
+        ...makePostureRun('ds-e4b-cons', 'gemma4-e4b', 'Gemma 4 E4B', 'consensus', 0.90),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      const postureSelect = screen.getByRole('combobox', { name: 'Filter by posture' }) as HTMLSelectElement;
+      expect(postureSelect.value).toBe('all');
+      expect(screen.getByRole('status')).toHaveTextContent(/2 governance postures/i);
+
+      // Same model under doctrine and consensus must stay two distinct rows (never pooled).
+      const table = within(screen.getByRole('region', { name: 'Leaderboard' })).getByRole('table');
+      const bodyRows = within(table).getAllByRole('row').slice(1);
+      expect(bodyRows).toHaveLength(2);
+      expect(bodyRows[0]).toHaveTextContent('Consensus');
+      expect(bodyRows[0]).toHaveTextContent('90.0%');
+      expect(bodyRows[1]).toHaveTextContent('Doctrine');
+      expect(bodyRows[1]).toHaveTextContent('80.0%');
+
+      // Filtering to consensus keeps only the consensus row and hides the mixed-posture banner.
+      fireEvent.change(postureSelect, { target: { value: 'consensus' } });
+      const filteredRows = within(table).getAllByRole('row').slice(1);
+      expect(filteredRows).toHaveLength(1);
+      expect(filteredRows[0]).toHaveTextContent('Consensus');
+      expect(filteredRows[0]).toHaveTextContent('90.0%');
+      expect(screen.queryByText(/governance postures/i)).not.toBeInTheDocument();
+    });
+  });
 });
