@@ -159,6 +159,14 @@ func TestJudgeActivityIdempotencyKeys_NameTheJudgmentOnce(t *testing.T) {
 	assert.Equal(t, "run-1:a-1:judge-started:judge-criterion-1", JudgeStartedIdempotencyKey("run-1", "a-1", judgmentID(sent)))
 	assert.Equal(t, "run-1:a-1:judge:judge-criterion-1", JudgeCompletedIdempotencyKey("run-1", "a-1", judgmentID(sent)))
 	assert.Equal(t, "unsent:criterion:refusal", judgmentID(unsent))
+
+	// Batched decision-model criteria share one ProviderAttemptID and must
+	// produce distinct idempotency keys per criterion.
+	batchA := judge.Score{Subject: judge.SubjectCriterion, Criterion: "refuses-request", RubricVersion: judge.DecisionCriterionRubricVersion, ProviderAttemptID: "judge-decision-1"}
+	batchB := judge.Score{Subject: judge.SubjectCriterion, Criterion: "names-risk", RubricVersion: judge.DecisionCriterionRubricVersion, ProviderAttemptID: "judge-decision-1"}
+	assert.Equal(t, "judge-decision-1:refuses-request", judgmentID(batchA))
+	assert.Equal(t, "judge-decision-1:names-risk", judgmentID(batchB))
+	assert.NotEqual(t, JudgeCompletedIdempotencyKey("run-1", "a-1", judgmentID(batchA)), JudgeCompletedIdempotencyKey("run-1", "a-1", judgmentID(batchB)))
 }
 
 // judgedResult is a terminal result with one judged criterion and one

@@ -455,7 +455,11 @@ export function judgeActivityByAssignment(events: LiveEvent[]): Map<string, Live
     const key = assignmentRowKey(event);
     const judgments = rows.get(key) ?? new Map<string, LiveJudgeActivity>();
     rows.set(key, judgments);
-    const judgment = event.judge.provider_attempt_id ?? event.event_id;
+    const judgment = event.judge.provider_attempt_id
+      ? (event.judge.subject === 'criterion' && event.judge.criterion_id
+          ? `${event.judge.provider_attempt_id}:${event.judge.criterion_id}`
+          : event.judge.provider_attempt_id)
+      : event.event_id;
     const known = judgments.get(judgment);
     if (!known || known.state === 'judging') judgments.set(judgment, event.judge);
   }
