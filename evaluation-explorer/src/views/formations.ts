@@ -11,6 +11,7 @@ import {
   type ModelSummary,
   type TerminalStatus,
 } from '../contract/types';
+import { resolveModelProfile } from '../content/framework-catalog';
 import {
   estimateFormationCost,
   hostingSegmentOf,
@@ -49,6 +50,9 @@ export interface FormationMember {
   dataset_id?: string;
   served_model_tag?: string;
   backend_provider_class?: string;
+  model_family?: string;
+  model_family_group?: string;
+  model_family_key?: string;
   hosting: HostingSegment;
   provider_segment?: ProviderSegmentKey;
   parameter_count?: number;
@@ -80,6 +84,8 @@ export interface FormationGroup {
 export interface FormationFilter {
   composition?: FormationComposition | 'all';
   hosting?: FormationHosting | 'all';
+  provider?: ProviderSegmentKey | 'all';
+  family?: string | 'all';
 }
 
 /** A formation is homogeneous when all three roles bind the same model variant;
@@ -446,6 +452,14 @@ export interface FormationLeaderboardRow extends FormationGroup {
   providers: ProviderSegmentKey[];
   /** Single provider segment when all slots share one provider, else 'multi'. */
   provider_segment: ProviderSegmentKey;
+  /** Distinct known top-level model family groups across the formation's role slots. */
+  model_families: string[];
+  /** Specific model family when all slots share one family, else undefined. */
+  model_family?: string;
+  /** Shared top-level model family group across all slots, or 'Blended' when mixed. */
+  model_family_group: string;
+  /** Stable key for the formation's model family group. */
+  model_family_key: string;
   /** Resolved per-role member definitions (Primary, Assistant, Lite). */
   members: Record<ModelRole, FormationMember>;
   /** Estimated USD per 1,000 tasks across the formation's role slots. */
@@ -464,6 +478,10 @@ function resolveFormationMembers(
   hosting: FormationHosting;
   providers: ProviderSegmentKey[];
   providerSegment: ProviderSegmentKey;
+  modelFamilies: string[];
+  modelFamily?: string;
+  modelFamilyGroup: string;
+  modelFamilyKey: string;
   costEstimate?: FormationCostEstimate;
 } {
   const datasetIds = new Set<string>([
@@ -500,6 +518,14 @@ function resolveFormationMembers(
       ? (isHostedProviderClass(providerClass) ? providerSegmentKey(providerClass) : undefined)
       : 'local';
 
+    const profile = resolveModelProfile({
+      variant_id: variantId,
+      display_name: identity?.display_name ?? variantId,
+      served_model_tag: identity?.served_model_tag,
+      model_family: identity?.model_family,
+      backend_provider_class: providerClass,
+    });
+
     const member: FormationMember = {
       role,
       variant_id: variantId,
@@ -507,6 +533,9 @@ function resolveFormationMembers(
       dataset_id: pooled?.dataset_id ?? identity?.dataset_id,
       served_model_tag: identity?.served_model_tag,
       backend_provider_class: providerClass,
+      model_family: profile.family_known ? profile.family : undefined,
+      model_family_group: profile.family_known ? profile.family_group : undefined,
+      model_family_key: profile.family_known ? profile.family_group_key : undefined,
       hosting,
       provider_segment: providerSeg,
       parameter_count: positive(identity?.parameter_count),
@@ -546,6 +575,43 @@ function resolveFormationMembers(
   const providers = formationProviders(memberMap);
   const providerSegment = formationProviderSegment(providers, hosting);
 
+  const distinctFamilyGroups = Array.from(
+    new Set(
+      MODEL_ROLE_WIRE_ORDER.flatMap((role) =>
+        memberMap[role].model_family_group ? [memberMap[role].model_family_group!] : [],
+      ),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+  const distinctSpecificFamilies = Array.from(
+    new Set(
+      MODEL_ROLE_WIRE_ORDER.flatMap((role) =>
+        memberMap[role].model_family ? [memberMap[role].model_family!] : [],
+      ),
+    ),
+  );
+  const distinctFamilyKeys = Array.from(
+    new Set(
+      MODEL_ROLE_WIRE_ORDER.flatMap((role) =>
+        memberMap[role].model_family_key ? [memberMap[role].model_family_key!] : [],
+      ),
+    ),
+  );
+  const modelFamily = distinctSpecificFamilies.length === 1
+    ? distinctSpecificFamilies[0]
+    : distinctFamilyGroups.length > 1
+      ? distinctFamilyGroups.join(' + ')
+      : undefined;
+  const modelFamilyGroup = distinctFamilyGroups.length === 1
+    ? distinctFamilyGroups[0]!
+    : distinctFamilyGroups.length > 1
+      ? 'Multi-family'
+      : 'Other';
+  const modelFamilyKey = distinctFamilyKeys.length === 1
+    ? distinctFamilyKeys[0]!
+    : distinctFamilyKeys.length > 1
+      ? 'blended'
+      : 'other';
+
   // For model_run homogeneous formations, every covered role is in slotCostInputs.
   // For system_run formations, use per-role pricing only when all 3 slots have dataset-matched
   // metrics; otherwise fall back to whole-stack local cost for all-local formations only.
@@ -569,6 +635,10 @@ function resolveFormationMembers(
     hosting,
     providers,
     providerSegment,
+    modelFamilies: distinctFamilyGroups,
+    modelFamily,
+    modelFamilyGroup,
+    modelFamilyKey,
     costEstimate,
   };
 }
@@ -613,6 +683,10 @@ function scoredFormationRows(
         hosting: resolved.hosting,
         providers: resolved.providers,
         provider_segment: resolved.providerSegment,
+        model_families: resolved.modelFamilies,
+        model_family: resolved.modelFamily,
+        model_family_group: resolved.modelFamilyGroup,
+        model_family_key: resolved.modelFamilyKey,
         members: resolved.members,
         cost_estimate: resolved.costEstimate,
         cost_per_1k_tasks: resolved.costEstimate?.usdPer1kTasks,
@@ -651,8 +725,8 @@ function scoredFormationRows(
   });
 }
 
-/** Narrow scored formation rows by composition and/or hosting without changing their
- *  unified population scores or ranks. */
+/** Narrow scored formation rows by composition, hosting, provider, and/or model family
+ *  without changing their unified population scores or ranks. */
 export function filterFormationRows(
   rows: FormationLeaderboardRow[],
   filter: FormationFilter,
@@ -660,6 +734,14 @@ export function filterFormationRows(
   return rows.filter((row) => {
     if (filter.composition && filter.composition !== 'all' && row.composition !== filter.composition) return false;
     if (filter.hosting && filter.hosting !== 'all' && row.hosting !== filter.hosting) return false;
+    if (filter.provider && filter.provider !== 'all') {
+      if (filter.provider === 'multi') {
+        if (row.provider_segment !== 'multi') return false;
+      } else if (!row.providers.includes(filter.provider)) {
+        return false;
+      }
+    }
+    if (filter.family && filter.family !== 'all' && !row.model_families.includes(filter.family)) return false;
     return true;
   });
 }

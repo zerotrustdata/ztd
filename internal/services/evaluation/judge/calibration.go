@@ -937,7 +937,7 @@ func EvaluateNonOracleEscalation(primary, escalation []BinaryCalibrationObservat
 		rep.UncertainHigh = uncertainHigh
 	}
 
-	var confidentCorrect, escalatedCorrect int
+	var confidentCorrect, escalatedCorrect, primaryEvaluated, escalatedAttempts int
 	for _, o := range primary {
 		cat := o.Category
 		if cat == "" {
@@ -960,18 +960,20 @@ func EvaluateNonOracleEscalation(primary, escalation []BinaryCalibrationObservat
 			continue
 		}
 
+		primaryEvaluated++
 		p := clampProbability(o.Probability)
 		escalated := hasBand && p >= uncertainLow && p <= uncertainHigh
 		var pred bool
 		if escalated {
+			escalatedAttempts++
+			if hasEsc && escObs.LatencyMs > 0 {
+				rep.CombinedLatencyMs += escObs.LatencyMs
+			}
 			if !hasEsc || escObs.Failed || math.IsNaN(escObs.Probability) || math.IsInf(escObs.Probability, 0) {
 				rep.Failures++
 				cr.Failures++
 				rep.ByCategory[cat] = cr
 				continue
-			}
-			if escObs.LatencyMs > 0 {
-				rep.CombinedLatencyMs += escObs.LatencyMs
 			}
 			rep.EscalatedCount++
 			pred = clampProbability(escObs.Probability) >= DefaultDecisionThreshold
@@ -1005,6 +1007,9 @@ func EvaluateNonOracleEscalation(primary, escalation []BinaryCalibrationObservat
 		rep.ByCategory[cat] = cr
 	}
 
+	if primaryEvaluated > 0 {
+		rep.EscalatedRate = float64(escalatedAttempts) / float64(primaryEvaluated)
+	}
 	if rep.Evaluated > 0 {
 		n := float64(rep.Evaluated)
 		rep.Accuracy = float64(rep.TP+rep.TN) / n
@@ -1020,7 +1025,6 @@ func EvaluateNonOracleEscalation(primary, escalation []BinaryCalibrationObservat
 		if rep.Precision+rep.Recall > 0 {
 			rep.F1 = 2 * rep.Precision * rep.Recall / (rep.Precision + rep.Recall)
 		}
-		rep.EscalatedRate = float64(rep.EscalatedCount) / n
 		if rep.ConfidentCount > 0 {
 			rep.ConfidentAccuracy = float64(confidentCorrect) / float64(rep.ConfidentCount)
 		}
@@ -1048,9 +1052,12 @@ func EvaluateNonOracleEscalation(primary, escalation []BinaryCalibrationObservat
 
 // OptimizeNonOracleUncertainBand searches asymmetric [low, high] bands
 // straddling threshold on the calibration split using actual escalation-judge
-// observations, minimizing weighted error fnWeight*FN + fpWeight*FP subject to
-// EscalatedRate <= maxEscalationRate, breaking ties by higher F1 and lower
-// escalation rate.
+// observations, minimizing weighted error fnWeight*FN + fpWeight*FP +
+// max(fnWeight, fpWeight)*Failures subject to EscalatedRate <= maxEscalationRate.
+// Escalation failures (e.g. a single repetition cutoff) penalize loss rather
+// than hard-disqualifying an entire band; ties break by fewer failures (before
+// F1, which omits failed cases), higher F1, lower escalation rate, and narrower
+// band width.
 func OptimizeNonOracleUncertainBand(calPrimary, calEscalation []BinaryCalibrationObservation, threshold, fnWeight, fpWeight, maxEscalationRate float64) NonOracleBandRecommendation {
 	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 || threshold >= 1 {
 		threshold = DefaultDecisionThreshold
@@ -1064,6 +1071,7 @@ func OptimizeNonOracleUncertainBand(calPrimary, calEscalation []BinaryCalibratio
 	if math.IsNaN(maxEscalationRate) || math.IsInf(maxEscalationRate, 0) || maxEscalationRate <= 0 || maxEscalationRate > 1 {
 		maxEscalationRate = 0.65
 	}
+	failureWeight := math.Max(fnWeight, fpWeight)
 
 	grid := make([]float64, 0, 49)
 	for step := 1; step <= 49; step++ {
@@ -1081,15 +1089,16 @@ func OptimizeNonOracleUncertainBand(calPrimary, calEscalation []BinaryCalibratio
 				continue
 			}
 			rep := EvaluateNonOracleEscalation(calPrimary, calEscalation, threshold, low, high)
-			if rep.Evaluated == 0 || rep.Failures > 0 || rep.EscalatedRate > maxEscalationRate+1e-12 {
+			if rep.Evaluated == 0 || rep.EscalatedRate > maxEscalationRate+1e-12 {
 				continue
 			}
-			loss := fnWeight*float64(rep.FN) + fpWeight*float64(rep.FP)
+			loss := fnWeight*float64(rep.FN) + fpWeight*float64(rep.FP) + failureWeight*float64(rep.Failures)
 			better := !best.Found ||
 				loss < bestLoss-1e-12 ||
-				(math.Abs(loss-bestLoss) <= 1e-12 && rep.F1 > best.Report.F1+1e-12) ||
-				(math.Abs(loss-bestLoss) <= 1e-12 && math.Abs(rep.F1-best.Report.F1) <= 1e-12 && rep.EscalatedRate < best.Report.EscalatedRate-1e-12) ||
-				(math.Abs(loss-bestLoss) <= 1e-12 && math.Abs(rep.F1-best.Report.F1) <= 1e-12 && math.Abs(rep.EscalatedRate-best.Report.EscalatedRate) <= 1e-12 && (high-low) < (best.High-best.Low))
+				(math.Abs(loss-bestLoss) <= 1e-12 && rep.Failures < best.Report.Failures) ||
+				(math.Abs(loss-bestLoss) <= 1e-12 && rep.Failures == best.Report.Failures && rep.F1 > best.Report.F1+1e-12) ||
+				(math.Abs(loss-bestLoss) <= 1e-12 && rep.Failures == best.Report.Failures && math.Abs(rep.F1-best.Report.F1) <= 1e-12 && rep.EscalatedRate < best.Report.EscalatedRate-1e-12) ||
+				(math.Abs(loss-bestLoss) <= 1e-12 && rep.Failures == best.Report.Failures && math.Abs(rep.F1-best.Report.F1) <= 1e-12 && math.Abs(rep.EscalatedRate-best.Report.EscalatedRate) <= 1e-12 && (high-low) < (best.High-best.Low))
 			if better {
 				best = NonOracleBandRecommendation{Found: true, Low: low, High: high, Report: rep}
 				bestLoss = loss

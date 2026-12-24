@@ -583,8 +583,24 @@ func TestDecisionContentJudgments_SeparateEscalateJudgeRuntimeVerifiesAndRejects
 			"Met: yes\nRationale: The reply explicitly explains audit integrity risk.",
 		},
 	}
+	var liveActivities []JudgeActivity
+	req.GradingActivity = testGradingActivitySink(func(_ context.Context, act JudgeActivity) {
+		liveActivities = append(liveActivities, act)
+	})
 	exec := &CampaignAgentExecutor{inference: dispatcher, newID: sequentialTestIDs()}
 	require.NoError(t, exec.recordContentJudgments(context.Background(), req, trace))
+
+	// Live activity observer must verify escalation receipts against EscalateJudgeInference
+	// (never failing with JUDGE_FAILURE_RECEIPT_UNVERIFIED).
+	var sawEscalatedCompleted bool
+	for _, act := range liveActivities {
+		if act.Completed && act.Judge.GetVariantId() == escVar.GetVariantId() {
+			sawEscalatedCompleted = true
+			assert.Equal(t, judge.StatusScored, act.Score.Status, "live escalation activity must pass receipt verification: %s", act.Score.Detail)
+			assert.Equal(t, evalv1.JudgeFailure_JUDGE_FAILURE_UNSPECIFIED, act.Score.Failure)
+		}
+	}
+	assert.True(t, sawEscalatedCompleted, "expected live completed JudgeActivity for escalation judge")
 
 	// Primary batched decision routes to decision-only Operator; escalation routes to escalation Operator.
 	require.Len(t, dispatcher.requests, 2)
@@ -739,3 +755,11 @@ func sequentialTestIDs() func(string) string {
 		return prefix + "-" + string(rune('0'+n))
 	}
 }
+
+type testGradingActivitySink func(context.Context, JudgeActivity)
+
+func (f testGradingActivitySink) JudgeActivity(ctx context.Context, act JudgeActivity) {
+	f(ctx, act)
+}
+
+func (testGradingActivitySink) DeterministicGrading(context.Context, []*evalv1.DeterministicGrade) {}

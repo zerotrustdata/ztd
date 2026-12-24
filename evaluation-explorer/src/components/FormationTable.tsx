@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { DataTable, type DataTableColumn } from './DataTable';
 import { useStoreState } from '../state/store';
 import { MODEL_ROLE_WIRE_ORDER } from '../content/roles';
-import { formatParameterCount } from '../content/framework-catalog';
+import { formatParameterCount, resolveModelProfile } from '../content/framework-catalog';
 import { formatCostPer1kTasks } from '../content/model-cost';
 import { formatProviderClassLabel, isHostedProviderClass } from '../content/provider';
 import { LEADERBOARD_ACCURACY_DESCRIPTION, roleLabel } from '../views/derived';
@@ -114,6 +114,16 @@ export function FormationTable({
           (source && models.find((m) => m.dataset_id === source.run.dataset_id && m.variant_id === variant && m.role === role));
         const label = model?.display_name ?? member?.display_name ?? variant;
         const providerClass = model?.backend_provider_class ?? member?.backend_provider_class;
+        const family = member?.model_family ?? (() => {
+          const profile = resolveModelProfile({
+            variant_id: variant,
+            display_name: label,
+            served_model_tag: model?.served_model_tag ?? member?.served_model_tag,
+            model_family: model?.model_family,
+            backend_provider_class: providerClass,
+          });
+          return profile.family_known ? profile.family : undefined;
+        })();
         return (
           <div className="formation-role-cell">
             {model ? (
@@ -121,8 +131,13 @@ export function FormationTable({
             ) : (
               <span>{label}</span>
             )}
-            {isHostedProviderClass(providerClass) ? (
-              <span className="model-provider-tag">{formatProviderClassLabel(providerClass)}</span>
+            {family || isHostedProviderClass(providerClass) ? (
+              <div className="formation-role-meta">
+                {family ? <span className="formation-role-family">{family}</span> : null}
+                {isHostedProviderClass(providerClass) ? (
+                  <span className="model-provider-tag">{formatProviderClassLabel(providerClass)}</span>
+                ) : null}
+              </div>
             ) : null}
           </div>
         );

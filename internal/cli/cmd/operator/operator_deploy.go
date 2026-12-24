@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
@@ -407,9 +408,16 @@ func operatorDeployStartArgs(cmd *cobra.Command) ([]string, error) {
 	var args []string
 	for _, name := range operatorDeployForwardFlags {
 		flag := cmd.Flags().Lookup(name)
-		if flag.Changed {
-			args = append(args, "--"+name+"="+flag.Value.String())
+		if !flag.Changed {
+			continue
 		}
+		if sv, ok := flag.Value.(pflag.SliceValue); ok {
+			for _, item := range sv.GetSlice() {
+				args = append(args, "--"+name+"="+item)
+			}
+			continue
+		}
+		args = append(args, "--"+name+"="+flag.Value.String())
 	}
 	heartbeat, _ := cmd.Flags().GetInt("heartbeat-interval")
 	if err := validateHeartbeatInterval(heartbeat); err != nil {

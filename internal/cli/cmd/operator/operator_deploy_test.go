@@ -938,6 +938,22 @@ func TestOperatorDeploy_ForwardsManagedLlamaCppFlagsVerbatim(t *testing.T) {
 	assert.Contains(t, args, "--inference-llamacpp-device=CUDA0")
 }
 
+func TestOperatorDeploy_ForwardsDecisionModelSliceWithoutBrackets(t *testing.T) {
+	cmd := operatorDeployCmd()
+	require.NoError(t, cmd.ParseFlags([]string{
+		"--decision-only",
+		"--decision-model", "tev1-4b,tev1-0.8b",
+	}))
+	args, err := operatorDeployStartArgs(cmd)
+	require.NoError(t, err)
+	assert.Contains(t, args, "--decision-only=true")
+	assert.Contains(t, args, "--decision-model=tev1-4b")
+	assert.Contains(t, args, "--decision-model=tev1-0.8b")
+	for _, arg := range args {
+		assert.NotContains(t, arg, "[", "pflag SliceValue.String() brackets must not be forwarded literally")
+	}
+}
+
 func TestIsWindowsPath_WSLDetection(t *testing.T) {
 	windowsPaths := []string{
 		`C:\Users\admin`,

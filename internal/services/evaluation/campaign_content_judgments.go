@@ -703,7 +703,7 @@ func (e *CampaignAgentExecutor) recordDecisionContentJudgments(ctx context.Conte
 		if score.Uncertain && req.Binding.JudgeEscalateVariant != nil {
 			if escJudge == nil {
 				var err error
-				escCfg, err = e.executionEscalationJudgeConfig(ctx, req, newJudgeReceiptCheck(trace))
+				escCfg, err = e.executionEscalationJudgeConfig(ctx, req, newEscalateJudgeReceiptCheck(trace))
 				if err != nil {
 					return err
 				}

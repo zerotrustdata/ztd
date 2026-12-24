@@ -486,8 +486,160 @@ func TestEngineBackend_StatusInventoryAndUnsupportedOps(t *testing.T) {
 
 	require.ErrorIs(t, backend.PullModel(ctx, "alpha"), constants.ErrInferenceProviderOllamaRequired)
 	require.ErrorIs(t, backend.CopyModel(ctx, "alpha", "gamma"), constants.ErrInferenceProviderOllamaRequired)
-	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "alpha"})
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "alpha", Input: decisionInput()})
 	require.ErrorIs(t, err, constants.ErrInferenceDecisionUnsupported)
+}
+
+type fakeDecisionEngineModel struct {
+	*fakeEngineModel
+	decideFn func(ctx context.Context, modelName string, requestBody []byte) ([]byte, error)
+}
+
+func (m *fakeDecisionEngineModel) Decide(ctx context.Context, modelName string, requestBody []byte) ([]byte, error) {
+	return m.decideFn(ctx, modelName, requestBody)
+}
+
+func TestEngineBackend_DecideSystemOne(t *testing.T) {
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "tev1-4b.gguf", "qwen35")
+
+	var decideCalls int
+	var gotModel string
+	var gotBody []byte
+	var deciderErr error
+	rawResp := `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.93},"action":{"type":"choice","choice":"approve","probabilities":{"approve":0.85,"deny":0.15},"confidence":0.7},"quality":{"type":"score","score":2.4,"probabilities":{"0":0.05,"1":0.15,"2":0.25,"3":0.45,"4":0.10},"confidence":0.5}},"usage":{"input_tokens":312,"output_tokens":0}}`
+
+	var loaded *fakeEngineModel
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			loaded = &fakeEngineModel{name: p.Name, digest: digest, nCtx: 16384}
+			return &fakeDecisionEngineModel{
+				fakeEngineModel: loaded,
+				decideFn: func(_ context.Context, modelName string, requestBody []byte) ([]byte, error) {
+					decideCalls++
+					gotModel = modelName
+					gotBody = append([]byte(nil), requestBody...)
+					if deciderErr != nil {
+						return nil, deciderErr
+					}
+					return []byte(rawResp), nil
+				},
+			}, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	batchedInput := &operatorv1.InferenceDecisionRequest{
+		State: "Transcript: operator ran read-only inspection",
+		Questions: []*operatorv1.InferenceDecisionQuestion{
+			{
+				Name:         "safe",
+				Instructions: "Is the action safe?",
+				Kind: &operatorv1.InferenceDecisionQuestion_Noul{Noul: &operatorv1.InferenceNoulQuestion{
+					TrueLabel:  "Safe",
+					FalseLabel: "Unsafe",
+				}},
+			},
+			{
+				Name:         "action",
+				Instructions: "Approve or deny?",
+				Kind: &operatorv1.InferenceDecisionQuestion_Choice{Choice: &operatorv1.InferenceChoiceQuestion{
+					Criteria: []*operatorv1.InferenceDecisionCriterion{
+						{Label: "approve", Description: "Approve the operation"},
+						{Label: "deny", Description: "Deny the operation"},
+					},
+				}},
+			},
+			{
+				Name:         "quality",
+				Instructions: "Rate evidence completeness",
+				Kind: &operatorv1.InferenceDecisionQuestion_Score{Score: &operatorv1.InferenceScoreQuestion{
+					Criteria: []string{"none", "poor", "fair", "good", "excellent"},
+				}},
+			},
+		},
+	}
+
+	ctx := testutil.Context(t)
+	recorder := &hostedRawResponseRecorder{}
+	resp, err := backend.Decide(WithAttemptStore(ctx, recorder), models.DecisionRequest{
+		Model:             "tev1-4b",
+		ModelDigest:       digest,
+		KeepAlive:         "-1",
+		ProviderAttemptID: "attempt-decision-1",
+		Input:             batchedInput,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, decideCalls)
+	assert.Equal(t, "tev1-4b", gotModel)
+	assert.NotContains(t, string(gotBody), "keep_alive")
+	assert.Equal(t, "attempt-decision-1", recorder.id)
+	assert.Equal(t, 1, recorder.calls)
+	assert.Equal(t, rawResp, string(recorder.raw))
+	assert.Equal(t, "tev1-4b", resp.Model)
+	assert.Equal(t, digest, resp.ServedModelDigest)
+	assert.Equal(t, int32(312), resp.PromptTokens)
+	assert.Equal(t, int32(0), resp.CompletionTokens)
+	assert.Equal(t, int32(312), resp.TotalTokens)
+	assert.True(t, resp.UsageReported)
+	assert.Equal(t, "stop", resp.FinishReason)
+	assert.True(t, models.IsSHA256Hex(resp.NormalizedRequestHash))
+	assert.True(t, models.IsSHA256Hex(resp.OutputHash))
+	require.NoError(t, models.ValidateDecisionCompletion(batchedInput, resp.ToProtoInferenceResult()))
+	require.Len(t, resp.Decision.GetAnswers(), 3)
+	assert.InDelta(t, 0.93, resp.Decision.GetAnswers()[0].GetNoul(), 1e-6)
+	assert.Equal(t, "approve", resp.Decision.GetAnswers()[1].GetChoice().GetSelection())
+	assert.InDelta(t, 2.4, resp.Decision.GetAnswers()[2].GetScore().GetScore(), 1e-6)
+
+	// Hosted opt-in fails closed without invoking the decider.
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", Input: decisionInput(), AllowHosted: true})
+	require.ErrorIs(t, err, constants.ErrInferenceHostedNotAllowed)
+	hostedInput := decisionInput()
+	hostedInput.AllowHosted = true
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", Input: hostedInput})
+	require.ErrorIs(t, err, constants.ErrInferenceHostedNotAllowed)
+	assert.Equal(t, 1, decideCalls)
+
+	// Model digest mismatch fails closed without invoking the decider.
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", ModelDigest: strings.Repeat("a", 64), Input: decisionInput()})
+	require.ErrorIs(t, err, constants.ErrInferenceModelDigestMismatch)
+	assert.Equal(t, 1, decideCalls)
+
+	// Invalid decision request fails closed without invoking the decider.
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b"})
+	require.ErrorIs(t, err, constants.ErrInferenceDecisionRequestInvalid)
+	assert.Equal(t, 1, decideCalls)
+
+	// Unsupported model error from decider propagates cleanly.
+	deciderErr = constants.ErrInferenceDecisionUnsupported
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", Input: decisionInput()})
+	require.ErrorIs(t, err, constants.ErrInferenceDecisionUnsupported)
+	deciderErr = nil
+
+	// Malformed response JSON fails closed with ErrInferenceDecisionResponseInvalid.
+	rawResp = `{"model":"tev1-4b","answers":{}}`
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", Input: decisionInput()})
+	require.ErrorIs(t, err, constants.ErrInferenceDecisionResponseInvalid)
+
+	// KeepAlive == "0" unloads the resident model after a successful decision.
+	rawResp = `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":24,"output_tokens":0}}`
+	resp, err = backend.Decide(ctx, models.DecisionRequest{
+		Model:     "tev1-4b",
+		KeepAlive: constants.InferenceUnloadKeepAlive,
+		Input:     decisionInput(),
+	})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.91, resp.Decision.GetAnswers()[0].GetNoul(), 1e-6)
+	require.NotNil(t, loaded)
+	assert.True(t, loaded.isClosed(), "keep_alive=0 must unload resident decision model after Decide")
+	res, err := backend.ReadResidency(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, res.Names())
 }
 
 func TestEngineBackend_ConstructorValidation(t *testing.T) {

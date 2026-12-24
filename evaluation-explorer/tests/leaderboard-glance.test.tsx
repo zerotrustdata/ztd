@@ -11,6 +11,7 @@ import { PREF } from '../src/state/dataset';
 import {
   LeaderboardGlance,
   costFrontierKeys,
+  metricRingTone,
   sizeFrontierKeys,
   yLogDomain,
   type GlanceRow,
@@ -97,6 +98,18 @@ describe('yLogDomain', () => {
   it('widens a single value and floors values below 1', () => {
     expect(yLogDomain(80, 80)).toMatchObject({ lo: 70, hi: 90 });
     expect(yLogDomain(0, 60).lo).toBe(1);
+  });
+});
+
+describe('metricRingTone', () => {
+  it('classifies accuracy and security rates into heatmap tone tiers', () => {
+    expect(metricRingTone(0.95)).toBe('ok');
+    expect(metricRingTone(0.8)).toBe('ok');
+    expect(metricRingTone(0.79)).toBe('warn');
+    expect(metricRingTone(0.5)).toBe('warn');
+    expect(metricRingTone(0.49)).toBe('critical');
+    expect(metricRingTone(0)).toBe('critical');
+    expect(metricRingTone(undefined)).toBe('unscored');
   });
 });
 
@@ -457,5 +470,135 @@ describe('LeaderboardView glance', () => {
     // Hybrid hosting filter isolates hybrid formations cleanly.
     fireEvent.click(within(frontier.getByRole('group', { name: 'Hosting overlay filter' })).getByRole('button', { name: 'Hybrid' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 1 formations');
+  });
+
+  it('overlays concentric accuracy and security heatmap rings onto Score dots and adapts across Y metrics', () => {
+    const { container } = renderGlance([
+      row(1, 84, {
+        key: 'strong-both',
+        model: model('deepseek-ai/DeepSeek-V4-Pro-0813', { backend_provider_class: 'baseten', model_family: 'deepseek' }),
+        costPer1kTasks: 4.5,
+        accuracy: 0.92,
+        security: 0.88,
+      }),
+      row(2, 52, {
+        key: 'acc-ok-sec-low',
+        model: model('Qwen/Qwen3.8-27B', { backend_provider_class: 'nebius', model_family: 'qwen3.8' }),
+        costPer1kTasks: 1.8,
+        accuracy: 0.85,
+        security: 0.35,
+      }),
+      row(3, 38, {
+        key: 'acc-warn-sec-unscored',
+        model: model('zai-org/GLM-5.4', { backend_provider_class: 'baseten', model_family: 'glm' }),
+        costPer1kTasks: 2.2,
+        accuracy: 0.64,
+        security: undefined,
+      }),
+    ]);
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
+    expect(frontier.getByText('Rings: inner = accuracy %, outer = security %')).toBeInTheDocument();
+
+    // Score view: 3 unmuted points -> 3 inner accuracy arcs + 3 outer security arcs.
+    const innerArcs = container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-layer="inner"]');
+    const outerArcs = container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-layer="outer"]');
+    expect(innerArcs).toHaveLength(3);
+    expect(outerArcs).toHaveLength(3);
+    expect(Array.from(innerArcs).map((el) => el.getAttribute('data-ring-tone')).sort()).toEqual(['ok', 'ok', 'warn']);
+    expect(Array.from(outerArcs).map((el) => el.getAttribute('data-ring-tone')).sort()).toEqual(['critical', 'ok', 'unscored']);
+
+    // Muting points below ≥75% security removes rings from muted points (only strong-both retains rings).
+    fireEvent.click(frontier.getByRole('button', { name: '≥75%' }));
+    expect(container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-layer="inner"]')).toHaveLength(1);
+    expect(container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-layer="outer"]')).toHaveLength(1);
+    fireEvent.click(frontier.getByRole('button', { name: 'Any' }));
+
+    // Accuracy view: outer security arc only (no redundant inner accuracy ring).
+    fireEvent.click(frontier.getByRole('button', { name: 'Accuracy' }));
+    expect(frontier.getByText('Outer arc = security %')).toBeInTheDocument();
+    expect(container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-layer="inner"]')).toHaveLength(0);
+    expect(container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-metric="security"]')).toHaveLength(3);
+
+    // Security view: outer accuracy arc only (2 points have security values).
+    fireEvent.click(frontier.getByRole('button', { name: 'Security' }));
+    expect(frontier.getByText('Outer arc = accuracy %')).toBeInTheDocument();
+    expect(container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-layer="inner"]')).toHaveLength(0);
+    expect(container.querySelectorAll('circle.glance-svg-ring-arc[data-ring-metric="accuracy"]')).toHaveLength(2);
+  });
+
+  it('separates model family from provider on Pareto controls so Nebius and Baseten never appear as model families', () => {
+    const { container } = renderGlance([
+      row(1, 82, {
+        key: 'baseten-deepseek',
+        model: model('deepseek-ai/DeepSeek-V4-Pro-0813', {
+          served_model_tag: 'deepseek-ai/DeepSeek-V4-Pro-0813',
+          backend_provider_class: 'baseten',
+          model_family: 'deepseek',
+        }),
+        costPer1kTasks: 4.5,
+      }),
+      row(2, 76, {
+        key: 'nebius-qwen',
+        model: model('Qwen/Qwen3.8-27B', {
+          served_model_tag: 'Qwen/Qwen3.8-27B',
+          backend_provider_class: 'nebius',
+          model_family: 'qwen3.8',
+        }),
+        costPer1kTasks: 1.9,
+      }),
+      row(3, 71, {
+        key: 'baseten-nemotron',
+        model: model('nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B', {
+          served_model_tag: 'nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B',
+          backend_provider_class: 'baseten',
+          model_family: 'nvidia',
+        }),
+        costPer1kTasks: 2.6,
+      }),
+      row(4, 60, {
+        key: 'local-qwen',
+        model: model('qwen3.5-9b', {
+          served_model_tag: 'qwen3.5:9b',
+          backend_provider_class: 'llamacpp',
+          model_family: 'qwen35',
+        }),
+        costPer1kTasks: 0.25,
+        parameterCount: 9e9,
+      }),
+    ]);
+
+    const spotlight = within(screen.getByRole('article', { name: 'Top ranked' }));
+    expect(spotlight.getByText('DeepSeek V4')).toBeInTheDocument();
+    expect(spotlight.getByText('baseten (hosted)')).toBeInTheDocument();
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
+    const familyGroup = within(frontier.getByRole('group', { name: 'Model family segments' }));
+    const providerGroup = within(frontier.getByRole('group', { name: 'Provider segments' }));
+
+    // Family group lists real model families only (Qwen groups both local and Nebius Qwen models).
+    expect(familyGroup.getByRole('button', { name: /Qwen\s*2/ })).toBeInTheDocument();
+    expect(familyGroup.getByRole('button', { name: /DeepSeek\s*1/ })).toBeInTheDocument();
+    expect(familyGroup.getByRole('button', { name: /Nemotron\s*1/ })).toBeInTheDocument();
+    expect(familyGroup.queryByRole('button', { name: /Nebius/i })).not.toBeInTheDocument();
+    expect(familyGroup.queryByRole('button', { name: /Baseten/i })).not.toBeInTheDocument();
+
+    // Provider group lists hosting providers only.
+    expect(providerGroup.getByRole('button', { name: /Baseten\s*2/ })).toBeInTheDocument();
+    expect(providerGroup.getByRole('button', { name: /Nebius\s*1/ })).toBeInTheDocument();
+    expect(providerGroup.getByRole('button', { name: /Self-hosted\s*1/ })).toBeInTheDocument();
+    expect(providerGroup.queryByRole('button', { name: /DeepSeek/i })).not.toBeInTheDocument();
+
+    // Defaults to coloring dots by Model family; switching to Provider drops data-family-slot.
+    expect(container.querySelectorAll('g.glance-svg-node[data-family-slot]')).toHaveLength(4);
+    const colorGroup = within(frontier.getByRole('group', { name: 'Color dots by' }));
+    fireEvent.click(colorGroup.getByRole('button', { name: 'Provider' }));
+    expect(container.querySelectorAll('g.glance-svg-node[data-family-slot]')).toHaveLength(0);
+
+    // Toggling the Qwen family hides both Nebius Qwen3.8 and self-hosted Qwen3.5.
+    fireEvent.click(familyGroup.getByRole('button', { name: /Qwen\s*2/ }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 2 models');
+    fireEvent.click(familyGroup.getByRole('button', { name: 'Reset' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 4 models');
   });
 });

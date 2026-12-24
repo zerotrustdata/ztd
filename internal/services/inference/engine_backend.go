@@ -31,12 +31,13 @@ import (
 )
 
 const (
-	engineBackendComponent        = "engine_backend"
-	engineBackendPromptCacheScope = "ztd-engine-operator-v1"
-	enginePromptCacheMaxBytes     = 16 << 30 // 16 GiB disk cap matching ztd engine serve
-	enginePromptCacheRAMBytes     = 4 << 30  // 4 GiB RAM tier matching ztd engine serve
-	enginePromptCacheMinTokens    = 1024
-	engineDefaultKVSlots          = 4
+	engineBackendComponent         = "engine_backend"
+	engineBackendPromptCacheScope  = "ztd-engine-operator-v1"
+	enginePromptCacheMaxBytes      = 16 << 30 // 16 GiB disk cap matching ztd engine serve
+	enginePromptCacheRAMBytes      = 4 << 30  // 4 GiB RAM tier matching ztd engine serve
+	enginePromptCacheMinTokens     = 1024
+	engineDefaultKVSlots           = 4
+	maxEngineDecisionResponseBytes = 1 << 20
 )
 
 // engineModel is the in-process model contract consumed by EngineBackend.
@@ -998,10 +999,53 @@ func (b *EngineBackend) flushResident(res *engineResident) {
 	}
 }
 
-// Decide fails closed: the in-process generative engine does not serve System
-// One decision endpoints.
-func (b *EngineBackend) Decide(context.Context, models.DecisionRequest) (*models.DecisionResponse, error) {
-	return nil, constants.ErrInferenceDecisionUnsupported
+// Decide evaluates a local System One decision request directly in-process via
+// the loaded ZTD Engine GGUF model, verifying the frozen model digest before
+// and after inference and failing closed for non-decision models or hosted opt-ins.
+func (b *EngineBackend) Decide(ctx context.Context, req models.DecisionRequest) (*models.DecisionResponse, error) {
+	if req.AllowHosted || req.Input.GetAllowHosted() {
+		return nil, constants.ErrInferenceHostedNotAllowed
+	}
+	unload, err := llamaCppUnloadAfterRequest(req.KeepAlive)
+	if err != nil {
+		return nil, err
+	}
+	req.KeepAlive = "" // residency is controlled by EngineBackend, matching LlamaCppBackend
+	body, err := decisionBody(req)
+	if err != nil {
+		return nil, err
+	}
+	if req.ModelDigest != "" {
+		if err := b.verifyModelDigest(ctx, req.Model, req.ModelDigest); err != nil {
+			return nil, err
+		}
+	}
+
+	resident, _, releaseLease, err := b.acquireModel(ctx, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		releaseLease()
+		if unload {
+			b.unloadAfterRequest(ctx, req.Model)
+		}
+	}()
+
+	decider, ok := resident.model.(engine.Decider)
+	if !ok {
+		return nil, constants.ErrInferenceDecisionUnsupported
+	}
+	raw, err := decider.Decide(ctx, req.Model, body)
+	if err != nil {
+		return nil, err
+	}
+	if req.ModelDigest != "" {
+		if err := b.verifyModelDigest(ctx, req.Model, req.ModelDigest); err != nil {
+			return nil, err
+		}
+	}
+	return decodeSystemOneResponse(ctx, raw, body, req, maxEngineDecisionResponseBytes)
 }
 
 // Status lists every GGUF model currently resolved beneath the model root.
