@@ -65,6 +65,8 @@ type engineLoadParams struct {
 
 type engineModelLoader func(ctx context.Context, p engineLoadParams) (engineModel, error)
 
+type engineDeviceMemoryFunc func(device string) (freeBytes, totalBytes uint64, ok bool)
+
 type engineResident struct {
 	id        string
 	digest    string
@@ -79,13 +81,14 @@ type engineResident struct {
 // llama.cpp --models-dir layout and SHA-256 digest rules as LlamaCppBackend,
 // and served under constants.InferenceProviderZTDEngine ("ztd-engine").
 type EngineBackend struct {
-	modelRoot   string
-	tuning      config.LlamaCppTuning
-	modelsMax   int
-	logger      *slog.Logger
-	digester    *llamaCppModelDigester
-	loader      engineModelLoader
-	promptCache *engine.PromptCache
+	modelRoot    string
+	tuning       config.LlamaCppTuning
+	modelsMax    int
+	logger       *slog.Logger
+	digester     *llamaCppModelDigester
+	loader       engineModelLoader
+	deviceMemory engineDeviceMemoryFunc
+	promptCache  *engine.PromptCache
 
 	// loadSlot serializes model load, eviction, and unload transitions.
 	loadSlot chan struct{}
@@ -164,15 +167,16 @@ func newEngineBackendWithLoader(modelRoot string, tuning config.LlamaCppTuning, 
 		modelsMax = 1
 	}
 	return &EngineBackend{
-		modelRoot:   modelRoot,
-		tuning:      tuning,
-		modelsMax:   modelsMax,
-		logger:      logger,
-		digester:    newLlamaCppModelDigester(modelRoot, logger),
-		loader:      loader,
-		promptCache: promptCache,
-		loadSlot:    make(chan struct{}, 1),
-		resident:    make(map[string]*engineResident),
+		modelRoot:    modelRoot,
+		tuning:       tuning,
+		modelsMax:    modelsMax,
+		logger:       logger,
+		digester:     newLlamaCppModelDigester(modelRoot, logger),
+		loader:       loader,
+		deviceMemory: defaultEngineDeviceMemory,
+		promptCache:  promptCache,
+		loadSlot:     make(chan struct{}, 1),
+		resident:     make(map[string]*engineResident),
 	}, nil
 }
 
@@ -756,6 +760,11 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 	if err != nil {
 		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", err)
 	}
+	if gpuLayers != 0 {
+		if err := b.ensureVRAMHeadroom(modelID, modelSpec.Shards, b.tuning.CtxSize); err != nil {
+			return nil, loadedModel{}, nil, err
+		}
+	}
 	loadedEngine, err := b.loader(ctx, engineLoadParams{
 		Path:      modelSpec.Shards[0],
 		Name:      modelID,
@@ -816,6 +825,101 @@ func (b *EngineBackend) removeLRULocked(modelID string) {
 			return
 		}
 	}
+}
+
+const (
+	engineVRAMDefaultCtxSize   = 8192
+	engineVRAMMinOverheadBytes = 512 << 20 // 512 MiB compute graph / allocator overhead floor
+	engineVRAMSafetyMargin     = 512 << 20 // 512 MiB driver / fragmentation headroom floor
+	engineVRAMKVBytesPerToken  = 192 << 10 // conservative SWA-full unified KV allowance per context token
+)
+
+// estimateModelVRAMBytes returns a conservative GPU VRAM budget (in bytes) for
+// loading a GGUF model whose on-disk weight shards total weightsBytes with the
+// configured context size.
+func estimateModelVRAMBytes(weightsBytes uint64, ctxSize int) uint64 {
+	if weightsBytes == 0 {
+		return 0
+	}
+	if ctxSize <= 0 {
+		ctxSize = engineVRAMDefaultCtxSize
+	}
+	overhead := weightsBytes / 5
+	if overhead < engineVRAMMinOverheadBytes {
+		overhead = engineVRAMMinOverheadBytes
+	}
+	kvEstimate := uint64(ctxSize) * engineVRAMKVBytesPerToken
+	return weightsBytes + overhead + kvEstimate + engineVRAMSafetyMargin
+}
+
+func modelShardsTotalBytes(shards []string) uint64 {
+	var total uint64
+	for _, shard := range shards {
+		info, err := os.Stat(shard)
+		if err != nil || info.Size() <= 0 {
+			continue
+		}
+		total += uint64(info.Size())
+	}
+	return total
+}
+
+// ensureVRAMHeadroom checks live GPU free memory before calling into native
+// llama.cpp. When free VRAM is below the conservative budget for modelID, it
+// proactively drains and evicts least-recently-used resident models (even when
+// modelsMax > 1) and re-checks. If free VRAM is still insufficient after all
+// resident models have been evicted, it fails closed with a typed Go error
+// instead of risking a native CUDA/GGML abort.
+func (b *EngineBackend) ensureVRAMHeadroom(modelID string, shards []string, ctxSize int) error {
+	if b.deviceMemory == nil {
+		return nil
+	}
+	weightsBytes := modelShardsTotalBytes(shards)
+	requiredBytes := estimateModelVRAMBytes(weightsBytes, ctxSize)
+	if requiredBytes == 0 {
+		return nil
+	}
+	freeBytes, totalBytes, ok := b.deviceMemory(b.tuning.Device)
+	if !ok || totalBytes == 0 {
+		return nil
+	}
+
+	for freeBytes < requiredBytes {
+		var victim *engineResident
+		b.mu.Lock()
+		if len(b.lru) > 0 {
+			victimID := b.lru[0]
+			b.lru = b.lru[1:]
+			if existing, exists := b.resident[victimID]; exists {
+				delete(b.resident, victimID)
+				victim = existing
+			}
+		}
+		b.mu.Unlock()
+		if victim == nil {
+			break
+		}
+		b.logger.Warn("Evicting resident model to reclaim GPU VRAM headroom before load",
+			"evicted_model", victim.id,
+			"next_model", modelID,
+			"required_mib", requiredBytes>>20,
+			"free_mib", freeBytes>>20,
+			"total_mib", totalBytes>>20)
+		victim.active.Wait()
+		b.flushResident(victim)
+		victim.model.Close()
+
+		freeBytes, totalBytes, ok = b.deviceMemory(b.tuning.Device)
+		if !ok || totalBytes == 0 {
+			return nil
+		}
+	}
+
+	if freeBytes < requiredBytes {
+		return fmt.Errorf("engine_backend: load model %q: insufficient GPU VRAM (need ~%d MiB, %d MiB free of %d MiB total): %w",
+			modelID, requiredBytes>>20, freeBytes>>20, totalBytes>>20, constants.ErrInferenceModelLoadFailed)
+	}
+	return nil
 }
 
 func parseEngineGPULayers(value string) (int, error) {

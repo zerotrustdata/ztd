@@ -503,3 +503,83 @@ func TestEngineBackend_ConstructorValidation(t *testing.T) {
 	_, err = newEngineBackendWithLoader("/models", config.LlamaCppTuning{Parallel: 2}, nil, logger, loader)
 	require.ErrorIs(t, err, constants.ErrInferenceLlamaCppTuningInvalid)
 }
+
+func TestEngineBackend_VRAMHeadroomProactiveEvictionAndFailClosed(t *testing.T) {
+	root := testutil.TempDir(t)
+	d1 := writeEngineTestGGUF(t, root, "model-a.gguf", "gemma4")
+	d2 := writeEngineTestGGUF(t, root, "model-b.gguf", "gemma4")
+
+	const totalVRAM uint64 = 16 << 30 // 16 GiB
+	const lowFree uint64 = 1 << 30    // 1 GiB free while model-a is resident (below ~2.5 GiB estimate)
+	const ampleFree uint64 = 14 << 30 // 14 GiB free once model-a is evicted
+
+	modelsByID := map[string]*fakeEngineModel{}
+	var loadCalls int
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{ModelsMax: 2, CtxSize: 8192, Device: "CUDA0", GPULayers: "all"},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			loadCalls++
+			answer := "ok"
+			m := &fakeEngineModel{
+				name:   p.Name,
+				digest: map[string]string{"model-a": d1, "model-b": d2}[p.Name],
+				nCtx:   8192,
+				makeStm: func(engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: "ok", content: "ok", done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &answer},
+						stats:    engine.Stats{PromptTokens: 4, CompletionTokens: 1, FinishReason: "stop"},
+					}
+				},
+			}
+			modelsByID[p.Name] = m
+			return m, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	// Simulate GPU VRAM dropping to lowFree while model-a is loaded and recovering to ampleFree after eviction.
+	backend.deviceMemory = func(string) (uint64, uint64, bool) {
+		if m, ok := modelsByID["model-a"]; ok && !m.isClosed() {
+			return lowFree, totalVRAM, true
+		}
+		return ampleFree, totalVRAM, true
+	}
+
+	ctx := testutil.Context(t)
+	msg := engineUserMsg("hi")
+
+	// 1. Load model-a cleanly when ample VRAM is free.
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-a", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, 1, loadCalls)
+	assert.False(t, modelsByID["model-a"].isClosed())
+
+	// 2. Loading model-b under ModelsMax=2 sees lowFree, proactively evicts model-a,
+	//    re-checks VRAM (now ampleFree), and loads model-b cleanly without aborting.
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-b", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, 2, loadCalls)
+	assert.True(t, modelsByID["model-a"].isClosed(), "model-a must be proactively evicted before loading model-b")
+	assert.False(t, modelsByID["model-b"].isClosed())
+
+	// 3. When VRAM remains insufficient even after evicting all resident models,
+	//    acquireModel fails closed with ErrInferenceModelLoadFailed and never invokes loader.
+	backend.deviceMemory = func(string) (uint64, uint64, bool) {
+		return lowFree, totalVRAM, true
+	}
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-a", Messages: msg})
+	require.ErrorIs(t, err, constants.ErrInferenceModelLoadFailed)
+	assert.Equal(t, 2, loadCalls, "loader must not be invoked when VRAM headroom remains insufficient")
+	assert.True(t, modelsByID["model-b"].isClosed(), "resident model-b must have been evicted before failing closed")
+
+	// 4. When GPULayers == 0 (CPU-only), VRAM check is bypassed and model loads cleanly.
+	backend.tuning.GPULayers = "0"
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "model-a", Messages: msg})
+	require.NoError(t, err)
+	assert.Equal(t, 3, loadCalls)
+}

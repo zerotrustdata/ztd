@@ -144,6 +144,19 @@ func takeStr(s *C.char) string {
 	return C.GoString(s)
 }
 
+// DeviceMemory queries live free and total GPU VRAM (in bytes) across the
+// selected offload device list (or all GPU/IGPU backends when device is empty).
+// ok is false on CPU-only builds or when device is "none".
+func DeviceMemory(device string) (freeBytes, totalBytes uint64, ok bool) {
+	cdev := C.CString(strings.TrimSpace(device))
+	defer C.free(unsafe.Pointer(cdev))
+	var free, total C.uint64_t
+	if C.ztde_device_memory(cdev, &free, &total) == 0 {
+		return 0, 0, false
+	}
+	return uint64(free), uint64(total), true
+}
+
 // Load hashes and loads the GGUF model at p.Path.
 func Load(p Params) (*Model, error) {
 	if strings.TrimSpace(p.Path) == "" {
