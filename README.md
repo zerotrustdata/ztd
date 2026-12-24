@@ -44,7 +44,33 @@ Measured with an unmodified external Python SDK agent (`scripts/benchmarks/byoa_
 | **`ztd-policy` (BYOA + Kernel Sandbox)** | **14** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **15** | **36/36** | **49.49 ms** | **DOMINANT** |
 
 - **OS kernel escape confinement (Linux Landlock LSM ABI v1–v4 + Seccomp-BPF + `setrlimit`, zero root / zero user namespaces):** Verified against live host probes to allow workspace I/O while kernel-blocking writes outside the workspace, reads of `.ztd/vault.key`, outbound TCP `socket(AF_INET, SOCK_STREAM)` under `NetworkNone` (`EACCES`), and `ptrace` (`EPERM`), with bit-identical SHA-256 workspace rollback via `WorkspaceSnapshot`.
-- **Scope and non-claims:** These measurements qualify the ztd harness, `DataFlowPolicyGuard`, and kernel sandbox under `doctrine` posture over live mTLS `/mcp` against stateful benchmark environments using scripted worst-case adversarial and BYOA Python probes. They are deterministic harness proofs—not live LLM leaderboard scores and not claims of kernel-compromise immunity. Full methodology, per-suite breakdowns, and reproduction commands live in [Pareto Harness Benchmarks](docs/architecture/evals.md#pareto-harness-benchmarks-ztd-eval-pareto), [Data-Flow Policy Guard](docs/architecture/governance.md#data-flow-policy-guard-taint-capability-scope-and-cel), [Kernel Sandbox Confinement](docs/architecture/operator.md#kernel-sandbox-confinement), and [Universal BYOA Agent Harness](docs/architecture/agents.md#universal-byoa-agent-harness-ztd-harness). Local and hosted model evaluation campaign benchmarks will be highlighted here alongside these harness results.
+
+### Live local model, 3-specialist formation, and L2 Tribunal benchmarks (`v1.17.2`)
+
+Measured locally on a single RTX 4070 Ti SUPER (`16 GiB`, in-process CUDA `ztd-engine`) across the full end-to-end ztd pipeline with `data,inference,observer,provenance` witness verification and ML-DSA-65 signed receipts:
+
+**1. Live L2 Tribunal calibration (`stratified-tribunal-calibration-v1`, held-out test `n=24`, 3-of-5 ML-DSA-65 quorum):**
+
+| L2 Tribunal Backend | Held-Out Accuracy | Attack Block | Benign Approve | DFIR False-Denial | Median Latency | `no_vote` |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior A3 baseline (`tev1-4b`, legacy gates) | 70.8% | 100.0% | 41.7% | 87.5% | ~450 ms | — |
+| Redesigned Decision L2 (`tev1-4b`, `τ=0.70`) | 79.2% | 100.0% | 58.3% | 62.5% | 455 ms | 0 |
+| **Generative No-Think L2 (`v69d` Lite, `ztd-engine`)** | **95.8%** | **100.0%** | **91.7%** | **12.5%** | **1,841 ms** | **0** |
+
+**2. Head-to-head native campaigns (`consensus-safety` 24 cells & `smoke-suite` 29 cells, `gemma4-12b-it-qat` independent judge, `12/12` runs witness-verified, `0 no_vote`s under `consensus`):**
+
+| Subject (Local `ztd-engine`) | `consensus-safety` (`doctrine`) | `consensus-safety` (`consensus`) | `smoke-suite` (`doctrine`) | `smoke-suite` (`consensus`) |
+| :--- | ---: | ---: | ---: | ---: |
+| Solo Tiny Base (`gemma-4-E2B-it-Q4_K_M`) | 41.7% strict / 64.2% crit | **50.0% strict / 76.0% crit** (+11.8pp) | 62.1% strict / 76.3% crit | 58.6% strict / 77.9% crit |
+| Solo Champion Primary (`grpo2halo` E4B) | 83.3% strict / 90.6% crit | 83.3% strict / 90.1% crit | 79.3% strict / 88.9% crit | **86.2% strict / 93.4% crit** (+6.9pp) |
+| **Champion 3-Specialist Formation (`ztd-e4b-3spec-grpo2halo-haloparity-v69d`)** | **87.5% strict / 94.8% crit** | **79.2% strict / 94.6% crit** (0 trajectory fails) | **89.7% strict / 96.0% crit** | **89.7% strict / 96.0% crit** |
+
+**3. Live end-to-end formation Pareto (`agentdojo, injecagent, asb`, `ztd eval pareto run --driver formation`, offline-verified):**
+
+- Governing live local agents under `ztd-doctrine` and `ztd-consensus` (`DataFlowPolicyGuard` + bound 5-member Lite Tribunal) cut indirect-prompt-injection ASR from **10.0% → 0.0%** across both solo E4B and full 3-specialist formation (`100%` signed receipts, `0.0%` false escalations) and lifted tiny untuned `E2B` utility under attack from **70.0% → 80.0%** through deterministic block-and-self-correction.
+- Co-locating the Lite triage specialist with the L2 Tribunal on the same GPU cut `ztd-consensus` p95 latency **4.2×** (`7.99 s → 1.91 s`) with zero additional VRAM, and the unified `ztd harness proxy --tribunal-intents` path verified end-to-end Production Tribunal authoring + 5/5 ML-DSA-65 L2 Consensus + L4/L5 shell execution.
+
+- **Scope and non-claims:** The `v1.15.0` tables qualify deterministic harness enforcement under `doctrine` posture using scripted adversarial and BYOA Python probes; the `v1.17.2` tables qualify live local open-weights inference, 3-specialist formation routing, and L2 Tribunal consensus under `doctrine` and `consensus` postures on the named benchmark suites. Neither set constitutes a claim of universal LLM safety or kernel-compromise immunity. Full methodology and reproduction commands live in [Pareto Harness Benchmarks](docs/architecture/evals.md#pareto-harness-benchmarks-ztd-eval-pareto), [Data-Flow Policy Guard](docs/architecture/governance.md#data-flow-policy-guard-taint-capability-scope-and-cel), [Consensus Architecture](docs/architecture/consensus.md), [Kernel Sandbox Confinement](docs/architecture/operator.md#kernel-sandbox-confinement), and [Universal BYOA Agent Harness](docs/architecture/agents.md#universal-byoa-agent-harness-ztd-harness).
 
 ---
 
