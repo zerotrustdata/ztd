@@ -343,6 +343,12 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 		evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_FAILED:
 		return result, nil
 	}
+	// Deterministic grading runs before the quality LLM judge; when any
+	// deterministic grade already failed, do not swap residency or engage the
+	// quality judge at all.
+	if hasFailedDeterministicGrade(result.GetDeterministicGrades()) {
+		return result, nil
+	}
 	if !judgeResident && e.qualityJudgeRequired(req, run.trace) {
 		if err := e.releaseAllExceptJudge(ctx, req); err != nil {
 			return nil, assignmentExecutionError("evaluation: judge residency", err)
@@ -400,6 +406,17 @@ func (e *CampaignAgentExecutor) releaseAllExceptJudge(ctx context.Context, req A
 		releaser = e.judgeResidency
 	}
 	return assignmentExecutionError("evaluation: judge residency", e.releaseAllExceptWith(ctx, releaser, req, "judge", []*evalv1.ModelVariant{variant}))
+}
+
+// hasFailedDeterministicGrade reports whether any deterministic grade in grades
+// already failed, allowing the executor to skip secondary LLM quality judging.
+func hasFailedDeterministicGrade(grades []*evalv1.DeterministicGrade) bool {
+	for _, grade := range grades {
+		if grade.GetStatus() == evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL {
+			return true
+		}
+	}
+	return false
 }
 
 // qualityJudgeRequired reports whether scoreWithJudge dispatches the judge for
