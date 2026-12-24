@@ -148,22 +148,32 @@ func SelectInferenceOperatorForHardware(
 }
 
 // servedProviderClasses returns the classes op serves: its configured local
-// provider, then its enrolled hosted providers.
+// provider, its enrolled hosted providers, and typesafe when hosted System One
+// decision inference is enabled.
 func servedProviderClasses(op *operatorv1.OperatorDocument) []string {
 	local, _ := operatorcapability.InferenceProvider(op.GetRuntimeConfig())
-	return append([]string{local}, op.GetRuntimeConfig().GetInferenceHostedProviders()...)
+	classes := append([]string{local}, op.GetRuntimeConfig().GetInferenceHostedProviders()...)
+	if op.GetRuntimeConfig().GetInferenceAllowHostedDecision() {
+		classes = append(classes, constants.InferenceProviderTypeSafe)
+	}
+	return classes
 }
 
 // missingProviderClasses returns the classes in providerClasses that op does
 // not serve, in providerClasses order: a local class other than op's
-// configured local provider, or a hosted class its enrolled runtime config
-// does not list.
+// configured local provider, typesafe when hosted decision inference is not
+// enabled, or a hosted class its enrolled runtime config does not list.
 func missingProviderClasses(op *operatorv1.OperatorDocument, providerClasses []string) []string {
 	local, _ := operatorcapability.InferenceProvider(op.GetRuntimeConfig())
 	var missing []string
 	for _, class := range providerClasses {
-		served := class == local
-		if !constants.IsLocalInferenceProvider(class) {
+		var served bool
+		switch {
+		case class == constants.InferenceProviderTypeSafe:
+			served = op.GetRuntimeConfig().GetInferenceAllowHostedDecision()
+		case constants.IsLocalInferenceProvider(class):
+			served = class == local
+		default:
 			served = slices.Contains(op.GetRuntimeConfig().GetInferenceHostedProviders(), class)
 		}
 		if !served {

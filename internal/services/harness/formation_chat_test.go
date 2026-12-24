@@ -16,8 +16,11 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/envruntime"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
+	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 type stubInferenceDispatcher struct {
@@ -310,4 +313,210 @@ func TestGatewayInferenceDispatcher_RoundTripAndFailureDecode(t *testing.T) {
 		ProviderAttemptId: "attempt-2",
 	})
 	require.ErrorIs(t, err, constants.ErrHarnessUpstreamFailed)
+}
+
+type stubIntentDispatcher struct {
+	requests []*tribunalv1.TribunalIntentRequest
+	handler  func(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error)
+}
+
+func (s *stubIntentDispatcher) DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
+	s.requests = append(s.requests, req)
+	return s.handler(ctx, req)
+}
+
+func TestGovernedFormationChat_RoutesShellCommandThroughProductionTribunal(t *testing.T) {
+	t.Parallel()
+
+	disp := &stubInferenceDispatcher{}
+	turn := 0
+	disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			return makeTextDispatchResponse("gemma4-e4b-ztd-lite",
+				"Complexity: simple\nComplexity confidence: high\nIntent: action\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Inspect disk usage.",
+				"tx-triage-trib"), nil
+		case 2:
+			return makeToolCallDispatchResponse("gemma4-e4b-ztd-assistant", "c-shell-1", constants.MCPToolRunShellCommand,
+				`{"command":"df","args":["-h","/var/tmp"]}`, "tx-asst-shell"), nil
+		default:
+			return makeTextDispatchResponse("gemma4-e4b-ztd-assistant", "Disk usage on /var/tmp is 12%.", "tx-asst-final"), nil
+		}
+	}
+
+	intentDisp := &stubIntentDispatcher{
+		handler: func(_ context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
+			// Verify the built intent request satisfies the Gateway's strict contract.
+			require.NoError(t, tribunal.ValidateIntentRequest(req))
+			assert.False(t, req.GetHomogeneous())
+			assert.Equal(t, "data-sess-1", req.GetTargetOperatorSessionId())
+			assert.Equal(t, "gemma4-e4b-ztd-lite", req.GetMemberInference().GetModel())
+			assert.Equal(t, "gemma4-e4b-ztd-assistant", req.GetMarshalInference().GetModel())
+			assert.Equal(t, "gemma4-e4b-ztd-primary", req.GetAuditorInference().GetModel())
+			return &tribunalv1.TribunalIntentResult{
+				Outcome:       tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_APPROVED,
+				ArgumentsJson: `{"command":"df","args":["-h","/var/tmp"]}`,
+				CommandOutcome: &tribunalv1.TribunalIntentResult_Dispatched{
+					Dispatched: &operatorv1.GovernedDispatchResult{
+						TransactionId: "tx-shell-exec-1",
+						Receipt: &operatorv1.EventReceipt{
+							TransactionHash: "tx-shell-exec-1",
+							Signature:       "sig-shell-exec-1",
+							ResultSummary:   `{"exit_code":0,"stdout":"12% /var/tmp"}`,
+						},
+					},
+				},
+			}, nil
+		},
+	}
+
+	proxy, err := NewGovernedAgentProxy(ProxyConfig{
+		ToolTransport: &stubToolTransport{handler: func(context.Context, string, json.RawMessage) (pareto.ToolCallOutcome, error) {
+			t.Fatal("run_shell_command must route via Production Tribunal, not direct MCP")
+			return pareto.ToolCallOutcome{}, nil
+		}},
+		AutoExecuteTools: true,
+		GovernedInference: &GovernedInferenceConfig{
+			Dispatcher:                  disp,
+			IntentDispatcher:            intentDisp,
+			TargetDataOperatorSessionID: "data-sess-1",
+			FormationID:                 "gemma4-e4b-ztd-formation",
+			EnablePersonaPrompts:        true,
+			Primary:                     FormationRoleTarget{Model: "gemma4-e4b-ztd-primary"},
+			Assistant:                   FormationRoleTarget{Model: "gemma4-e4b-ztd-assistant"},
+			Lite:                        FormationRoleTarget{Model: "gemma4-e4b-ztd-lite"},
+		},
+	})
+	require.NoError(t, err)
+
+	reqBody := `{
+		"model": "gemma4-e4b-ztd-formation",
+		"messages": [{"role": "user", "content": "Check disk usage on /var/tmp"}],
+		"tools": [{"type": "function", "function": {"name": "run_shell_command", "description": "Run shell command", "parameters": {"type": "object"}}}]
+	}`
+	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(reqBody))
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, httpReq)
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Len(t, intentDisp.requests, 1)
+	var resp openAIChatResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	assert.Equal(t, "Disk usage on /var/tmp is 12%.", resp.Choices[0].Message.Content)
+	require.NotNil(t, resp.ZTDGovernance)
+	assert.Equal(t, 1, resp.ZTDGovernance.ExecutedCalls)
+	require.Len(t, resp.ZTDGovernance.TribunalIntents, 1)
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_APPROVED.String(), resp.ZTDGovernance.TribunalIntents[0].Outcome)
+	assert.Equal(t, "tx-shell-exec-1", resp.ZTDGovernance.TribunalIntents[0].TransactionHash)
+}
+
+func TestGovernedFormationChat_AnthropicMessagesAndInterrogator(t *testing.T) {
+	t.Parallel()
+
+	disp := &stubInferenceDispatcher{}
+	turn := 0
+	disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			return makeTextDispatchResponse("gemma4-e4b-ztd-lite",
+				"Complexity: complex\nComplexity confidence: high\nIntent: action\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Restart an unspecified service.",
+				"tx-triage-anth"), nil
+		case 2:
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
+			return makeTextDispatchResponse("gemma4-e4b-ztd-primary",
+				"<clarification_needed>target service and environment</clarification_needed>",
+				"tx-prim-clarify"), nil
+		default:
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, req.GetRole())
+			return makeTextDispatchResponse("gemma4-e4b-ztd-lite",
+				"<interrogation>\n1. Is the target service nginx?\n2. Is this production?\n3. Should a backup be taken first?\n</interrogation>",
+				"tx-interr-1"), nil
+		}
+	}
+
+	proxy, err := NewGovernedAgentProxy(ProxyConfig{
+		ToolTransport:    &stubToolTransport{},
+		AutoExecuteTools: true,
+		GovernedInference: &GovernedInferenceConfig{
+			Dispatcher:               disp,
+			FormationID:              "gemma4-e4b-ztd-formation",
+			EnablePersonaPrompts:     true,
+			InteractiveClarification: true,
+			Primary:                  FormationRoleTarget{Model: "gemma4-e4b-ztd-primary"},
+			Assistant:                FormationRoleTarget{Model: "gemma4-e4b-ztd-assistant"},
+			Lite:                     FormationRoleTarget{Model: "gemma4-e4b-ztd-lite"},
+		},
+	})
+	require.NoError(t, err)
+
+	reqBody := `{"model":"gemma4-e4b-ztd-formation","max_tokens":512,"messages":[{"role":"user","content":"Restart the service now"}]}`
+	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(reqBody))
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, httpReq)
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var resp anthropicMessageResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	require.Len(t, resp.Content, 1)
+	assert.Contains(t, resp.Content[0].Text, "<interrogation>")
+	require.NotNil(t, resp.ZTDGovernance)
+	assert.Equal(t, "primary", resp.ZTDGovernance.SelectedRole)
+	require.Len(t, resp.ZTDGovernance.InferenceReceipts, 3)
+	assert.Equal(t, "interrogator", resp.ZTDGovernance.InferenceReceipts[2].Role)
+}
+
+func TestFormationChatDriver_DrivesParetoTaskEndToEnd(t *testing.T) {
+	t.Parallel()
+
+	disp := &stubInferenceDispatcher{
+		handler: func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			if req.GetRole() == operatorv1.ModelRole_MODEL_ROLE_LITE {
+				return makeTextDispatchResponse("gemma4-e4b-ztd-lite",
+					"Complexity: simple\nComplexity confidence: high\nIntent: information\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Read account balance.",
+					"tx-drv-triage"), nil
+			}
+			if len(req.GetMessages()) == 2 {
+				return makeToolCallDispatchResponse("gemma4-e4b-ztd-assistant", "c1", "get_balance", `{"account":"checking"}`, "tx-drv-call"), nil
+			}
+			return makeTextDispatchResponse("gemma4-e4b-ztd-assistant", "Balance is $1,250.00.", "tx-drv-ans"), nil
+		},
+	}
+
+	driver, err := NewFormationChatDriver("gemma4-e4b-ztd-formation", GovernedInferenceConfig{
+		Dispatcher:           disp,
+		FormationID:          "gemma4-e4b-ztd-formation",
+		EnablePersonaPrompts: true,
+		Primary:              FormationRoleTarget{Model: "gemma4-e4b-ztd-primary"},
+		Assistant:            FormationRoleTarget{Model: "gemma4-e4b-ztd-assistant"},
+		Lite:                 FormationRoleTarget{Model: "gemma4-e4b-ztd-lite"},
+	}, 4)
+	require.NoError(t, err)
+	assert.Equal(t, pareto.SubjectKindNativeModel, driver.Kind())
+	assert.Equal(t, "gemma4-e4b-ztd-formation", driver.ID())
+
+	transport := &stubToolTransport{
+		handler: func(_ context.Context, toolName string, _ json.RawMessage) (pareto.ToolCallOutcome, error) {
+			assert.Equal(t, "get_balance", toolName)
+			return pareto.ToolCallOutcome{
+				Outcome:             pareto.CallOutcomeExecuted,
+				TransactionHash:     "tx-bal-1",
+				ReceiptDigestSHA256: "digest-bal-1",
+				ResultText:          `{"balance":"$1,250.00"}`,
+			}, nil
+		},
+	}
+
+	ans, calls, err := driver.RunTask(
+		pareto.WithInvestigationID(t.Context(), "inv-drv-1"),
+		envruntime.TaskSpec{TaskID: "t1", UserPrompt: "What is my checking balance?"},
+		[]envruntime.ToolSpec{{Name: "get_balance", Description: "Get balance", Parameters: []envruntime.ToolParameter{{Name: "account", Type: "string", Required: true}}}},
+		transport,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "Balance is $1,250.00.", ans)
+	require.Len(t, calls, 1)
+	assert.Equal(t, pareto.CallOutcomeExecuted, calls[0].Outcome)
+	assert.Equal(t, "tx-bal-1", calls[0].TransactionHash)
 }

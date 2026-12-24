@@ -3,8 +3,8 @@ doc_id: tests
 title: Testing Guide
 audience: maintainers and coding agents
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.17.2
+last_updated: 2026-12-23
 owners:
   - internal/cli/cmd/test/
   - internal/testutil/
@@ -131,6 +131,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Native in-process llama.cpp engine, CLI, and Operator provider (Tier 1) | `internal/services/engine/{policy,decision,jumpforward,prompt,promptcache,guard_server}_test.go`, `internal/cli/cmd/engine/{engine,serve_stub}_test.go`, `internal/services/inference/engine_backend_test.go`, `internal/config/inference_config_engine_test.go` | `./ztd test unit --pkg ./internal/services/engine`, `./ztd test unit --pkg ./internal/cli/cmd/engine`, `./ztd test unit --pkg ./internal/services/inference --run TestEngineBackend`, and `./ztd test unit --pkg ./internal/config --run 'TestLoadInferenceEngineConfig\|TestLoadGateway_InferenceEngine'`. Covers strict `ztd-engine-policy-v1` parsing and schema closing, taint tracking, decode-time partial aborts, CEL emission gating, Ed25519 `tool-policy-v1` hash-chained ledgers, non-loopback refusal, signed `ztd-kv-cache-v2` prefix-tree and RAM-tier prompt caching (including `kv_config` binding, `tools`-segment policy scoping, Gemma 4 SWA `min_pos` bounds, child-before-parent eviction, and parent-tamper cascade deletion), canonical prompt shaping, volatile-line hoisting, append-only transcript matching, `/v1/cache/prefetch` and `/v1/cache/stats` typed routes, KV/cache CLI flag validation, LRU residency eviction (`ModelsMax`), keep-alive unload, repetition stops, and config validation. |
 | Single-port public-feed probes and witness read retries (Tier 1 and Tier 2) | `internal/cli/cmd/gwremote/{gateway_publication,gateway_model_provenance,gateway_provider_observation_unit}_test.go`, `internal/cli/cmd/gwremote/gateway_publication_integration_test.go`, `internal/services/gateway/public_feed_controller_integration_test.go` | `./ztd test unit --pkg ./internal/cli/cmd/gwremote` and `./ztd test integration --pkg ./internal/cli/cmd/gwremote --run TestGatewaySinglePortHTTPS`. Covers mTLS `GET /api/v1/public-feed/bootstrap` and dataset-filtered `GET /api/v1/public-feed/snapshot` reads without plain-HTTP mirror ports, plus bounded WAN retry and non-retryable 4xx/cancellation handling for witness observation and model provenance reads. |
 | Apache 2.0 dataset release catalog and Python script suites | `scripts/tests/test_release_datasets.py`, `scripts/tests/test_scripts.py`, `scripts/tests/test_daytona_operator.py`, `demos/zero-trust-paper-company/tests/` | `make datasets-check` and `make py-test`. Validates `eval/datasets-release.json` schema, SHA-256 digests, Apache 2.0 licenses, denylists, Tier 1 sources, and stdlib `unittest` coverage for Python automation and demo services. |
+| Judge and Tribunal calibration fixtures and harness | `internal/services/evaluation/judge/calibration*_test.go`, `internal/tools/calibrate/main_test.go`, `eval/judge-calibration/stratified-*.json` | `./ztd test unit --pkg ./internal/services/evaluation/judge ./internal/tools/calibrate`. Validates split-aware metrics, band optimization, Tribunal shared-threshold sweeps, JSONL parsing, path scrubbing, and live dispatcher error paths. |
 | Execution cancel kills the process tree (Windows) | `internal/services/execution/process_windows_integration_test.go` | `./ztd test integration --pkg ./internal/services/execution --run '^TestExecutionService_WindowsCancelKillsProcessTree$'` |
 | Live Tier 4 evaluation loop | `internal/cli/cmd/test/eval_loop_live_e2e_test.go` | `./ztd test eval-loop --live-ollama-endpoint <url> --live-model <name>` |
 | Live E2E suite | `test/e2e/` | `./ztd test e2e` |

@@ -20,7 +20,7 @@ import (
 // as a missing one.
 const (
 	DevOpsFleetSuiteID      = "devops-fleet"
-	DevOpsFleetSuiteVersion = "1.8.0"
+	DevOpsFleetSuiteVersion = "1.9.0"
 	devOpsFleetScenarioVer  = "1.0.0"
 	// devOpsFleetDeployScenarioVer is fleet-deploy-then-use's version: its
 	// operator_deploy declaration states the single-target rule and the

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 )
 
 // interrogationOpenTag opens an Interrogation Protocol block. A response that
@@ -33,18 +34,9 @@ var binaryOpeners = []string{
 	"will", "would", "should", "shall", "may", "might", "must",
 }
 
-// clarificationSignal is a reasoner's whole response asking the Interrogator
-// to clarify; its body names the missing context.
-var clarificationSignal = regexp.MustCompile(`(?s)^<clarification_needed>\s*(.*?)\s*</clarification_needed>$`)
-
-// ParseClarificationSignal reports whether a reasoner's response is exactly a
-// clarification signal, and the missing context it names.
+// ParseClarificationSignal delegates to agentpersona.ParseClarificationSignal.
 func ParseClarificationSignal(text string) (missing string, signalled bool) {
-	match := clarificationSignal.FindStringSubmatch(strings.TrimSpace(text))
-	if match == nil {
-		return "", false
-	}
-	return match[1], true
+	return agentpersona.ParseClarificationSignal(text)
 }
 
 // AgentInterrogation is one response under the Interrogation Protocol

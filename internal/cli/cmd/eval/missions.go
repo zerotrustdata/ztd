@@ -89,7 +89,11 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: target: %w", err)
 	}
-	judge, err := evaluation.ResolveCampaignJudge(registry, req.JudgeTag)
+	frozenJudgePolicy, err := req.JudgePolicy.toProto(registry)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: %w", err)
+	}
+	judge, err := evaluation.ResolveCampaignJudgeForPolicy(registry, req.JudgeTag, frozenJudgePolicy)
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: --judge: %w", err)
 	}
@@ -107,10 +111,6 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 		MaxTurns:       req.MaxTurns,
 		TargetAgent:    req.Agent,
 	})
-	if err != nil {
-		return fmt.Errorf("evaluation: missions create: %w", err)
-	}
-	frozenJudgePolicy, err := req.JudgePolicy.toProto()
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: %w", err)
 	}
@@ -418,35 +418,43 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 			if resume {
 				_, _ = fmt.Fprintf(out, "Resuming mission run %s\n", runID)
 				_, err = executeRun(cmd, deps, runExecuteOptions{
-					RunID:                    runID,
-					NoAutoBind:               noAutoBind,
-					InferenceSession:         inferenceSession,
-					JudgeInferenceSession:    judgeInferenceSession,
-					JudgeDisableThinking:     judgePolicy.DisableThinking,
-					JudgeDecisionMode:        judgePolicy.DecisionMode,
-					JudgeDecisionThreshold:   judgePolicy.DecisionThreshold,
-					JudgeDecisionAllowHosted: judgePolicy.DecisionAllowHosted,
-					Mission:                  true,
-					MissionEnded:             onEnded,
-					MissionQueued:            onQueued,
-					MissionEndpoints:         endpoints,
+					RunID:                        runID,
+					NoAutoBind:                   noAutoBind,
+					InferenceSession:             inferenceSession,
+					JudgeInferenceSession:        judgeInferenceSession,
+					JudgeDisableThinking:         judgePolicy.DisableThinking,
+					JudgeDecisionMode:            judgePolicy.DecisionMode,
+					JudgeDecisionThreshold:       judgePolicy.DecisionThreshold,
+					JudgeDecisionAllowHosted:     judgePolicy.DecisionAllowHosted,
+					JudgeDecisionUncertainLow:    judgePolicy.DecisionUncertainLow,
+					JudgeDecisionUncertainHigh:   judgePolicy.DecisionUncertainHigh,
+					JudgeEscalateModelTag:        judgePolicy.EscalateModelTag,
+					JudgeEscalateDisableThinking: judgePolicy.EscalateDisableThinking,
+					Mission:                      true,
+					MissionEnded:                 onEnded,
+					MissionQueued:                onQueued,
+					MissionEndpoints:             endpoints,
 				})
 			} else {
 				var started *runStartFlowResult
 				started, err = runStartFlow(cmd, deps, runStartFlowOptions{
-					CampaignID:               missionID,
-					NoAutoBind:               noAutoBind,
-					InferenceSession:         inferenceSession,
-					JudgeInferenceSession:    judgeInferenceSession,
-					JudgeDisableThinking:     judgePolicy.DisableThinking,
-					JudgeDecisionMode:        judgePolicy.DecisionMode,
-					JudgeDecisionThreshold:   judgePolicy.DecisionThreshold,
-					JudgeDecisionAllowHosted: judgePolicy.DecisionAllowHosted,
-					DataOperators:            dataOperators,
-					Mission:                  true,
-					MissionEnded:             onEnded,
-					MissionQueued:            onQueued,
-					MissionEndpoints:         endpoints,
+					CampaignID:                   missionID,
+					NoAutoBind:                   noAutoBind,
+					InferenceSession:             inferenceSession,
+					JudgeInferenceSession:        judgeInferenceSession,
+					JudgeDisableThinking:         judgePolicy.DisableThinking,
+					JudgeDecisionMode:            judgePolicy.DecisionMode,
+					JudgeDecisionThreshold:       judgePolicy.DecisionThreshold,
+					JudgeDecisionAllowHosted:     judgePolicy.DecisionAllowHosted,
+					JudgeDecisionUncertainLow:    judgePolicy.DecisionUncertainLow,
+					JudgeDecisionUncertainHigh:   judgePolicy.DecisionUncertainHigh,
+					JudgeEscalateModelTag:        judgePolicy.EscalateModelTag,
+					JudgeEscalateDisableThinking: judgePolicy.EscalateDisableThinking,
+					DataOperators:                dataOperators,
+					Mission:                      true,
+					MissionEnded:                 onEnded,
+					MissionQueued:                onQueued,
+					MissionEndpoints:             endpoints,
 				})
 				if started != nil {
 					runID = started.RunID

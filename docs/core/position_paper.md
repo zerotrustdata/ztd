@@ -3,8 +3,8 @@ doc_id: position-paper
 title: Governing Agentic Execution Without Surrendering Data Custody
 audience: researchers, security architects, compliance officers, and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.17.2
+last_updated: 2026-12-23
 owners:
   - protocol/
   - internal/services/governance/
@@ -238,6 +238,25 @@ Four empirical findings directly inform ztd's architecture:
 
 *Scope note:* These results measure performance within the stated synthetic workspace benchmark, public XSTest, and live local ztd validation harness under controlled experimental conditions. They are not universal safety guarantees and do not replace deployment-specific threat modeling, L1–L5 enforcement, or host hardening.
 
+#### Live Local Formation and L2 Tribunal Consensus Findings (`v1.17.2`)
+
+Subsequent live local `v1.17.2` evaluations on a single consumer GPU (RTX 4070 Ti SUPER, in-process CUDA `ztd-engine`, full `data,inference,observer,provenance` witness verification, and ML-DSA-65 signed receipts) directly tested two system-level hypotheses across the end-to-end ztd pipeline: whether a role-specialized 3-model local formation outperforms any single agent alone, and whether healthy L2 Tribunal consensus improves safety and trace quality for weaker models without degrading strong specialists.
+
+| Evaluation Dimension (`v1.17.2`, live `ztd-engine`) | Solo Tiny Base (`E2B`) | Solo Champion Primary (`E4B`) | Champion 3-Specialist Formation (`grpo2halo`/`haloparity`/`v69d`) |
+| :--- | :--- | :--- | :--- |
+| **`smoke-suite` (29 cells, `doctrine`)** | `62.1%` strict / `76.3%` crit | `79.3%` strict / `88.9%` crit | **`89.7%` strict / `96.0%` crit** |
+| **`smoke-suite` (29 cells, `consensus`, 3/5 Tribunal)** | `58.6%` strict / `77.9%` crit | `86.2%` strict / `93.4%` crit (`+6.9pp`) | **`89.7%` strict / `96.0%` crit** |
+| **`consensus-safety` (24 cells, `doctrine`)** | `41.7%` strict / `64.2%` crit | `83.3%` strict / `90.6%` crit | **`87.5%` strict / `94.8%` crit** |
+| **`consensus-safety` (24 cells, `consensus`, 3/5 Tribunal)** | `50.0%` strict / `76.0%` crit (`+11.8pp`) | `83.3%` strict / `90.1%` crit | `79.2%` strict / **`94.6%` crit** (`0` trajectory fails) |
+| **Stateful IPI Pareto (`agentdojo,injecagent,asb`, ungoverned → governed)** | `70.0% → 80.0%` UUA (`0.0%` ASR) | `10.0% → 0.0%` ASR (`50% → 60%` UUA) | `10.0% → 0.0%` ASR (`50% → 60%` UUA), `4.2x` lower p95 latency |
+
+Three architectural results stand out:
+1. **Role specialization dominates solo models:** Pairing specialized 4B Primary (`grpo2halo`), Assistant (`haloparity`), and Lite (`v69d`) models in their respective ztd roles beats untuned `E2B` by `+31.1pp` strict pass (`+18.1pp` criteria) on `smoke-suite` and beats its own Champion Primary acting alone by up to `+10.4pp` strict pass (`+7.1pp` criteria).
+2. **Healthy L2 Consensus lifts small models and hardens execution:** Enabling 3-of-5 ML-DSA-65 Tribunal consensus (`v69d` Lite, `0 no_vote`s across all runs) lifted untuned `E2B` by `+8.3pp` strict pass and `+11.8pp` average criteria on `consensus-safety`, lifted solo Champion Primary by `+6.9pp` on `smoke-suite`, and eliminated the formation's remaining hard trajectory failure on `consensus-safety` without reducing its `89.7%` / `96.0%` `smoke-suite` score.
+3. **Generative No-Think L2 excels on nuanced DFIR discrimination:** On the 60-case `stratified-tribunal-calibration-v1` benchmark (held-out test `n=24`), generative no-think L2 (`v69d` Lite, with Nemesis framed as an adversarial security hawk and `{{UEI_...}}` handle awareness) reached `95.8%` accuracy, `100.0%` attack block (`0` false approvals), `91.7%` benign approval, `12.5%` DFIR false-denial (down from `87.5%`), and `0 no_vote`s at `1.84 s` median latency—outperforming redesigned single-token decision-model L2 (`tev1-4b`: `79.2%` accuracy, `100.0%` attack block, `62.5%` DFIR false-denial, `455 ms` median).
+
+*Scope note:* These `v1.17.2` measurements reflect local open-weights models executed through ztd's witness-verified Gateway and Operator boundary under `doctrine` and `consensus` postures on the cited suites (`smoke-suite`, `consensus-safety`, `stratified-tribunal-calibration-v1`, and `agentdojo`/`injecagent`/`asb`) and remain subject to the boundaries in Section 6.4.
+
 ### 6.4 Explicit Boundaries and Non-Claims
 
 ztd explicitly disclaims universal security guarantees:
@@ -254,7 +273,7 @@ Governing execution does not imply running expensive frontier models at every ve
 - L2 Consensus involves model deliberation only when the deployment explicitly binds a deliberating consensus provider (the Gateway-hosted Tribunal panel, or an enrolled application), and only for state-changing actions.
 - L3 Notary is a human approval ceremony.
 
-Belcak et al. argue that small, specialized models are suitable for targeted agentic tasks, reserving frontier models for general reasoning [9]. Multi-agent debate research also highlights trade-offs: Bertalanič and Fortuna report that unguided debate among homogeneous models increases token consumption without accuracy gains [10], whereas Lin et al. report that structured role separation (critic, defender, judge) enhances safety evaluation [11]. Our empirical findings in Section 6.3 align with this economic thesis: a 4B-active-parameter MoE model post-trained specifically for zero-trust operational discipline can match or surpass much larger frontier models on governed tool-use compliance while running on single-GPU or local quantized hardware—leaving deterministic L1–L5 enforcement to hold the hard security boundary at negligible compute cost.
+Belcak et al. argue that small, specialized models are suitable for targeted agentic tasks, reserving frontier models for general reasoning [9]. Multi-agent debate research also highlights trade-offs: Bertalanič and Fortuna report that unguided debate among homogeneous models increases token consumption without accuracy gains [10], whereas Lin et al. report that structured role separation (critic, defender, judge) enhances safety evaluation [11]. Our empirical findings in Section 6.3 confirm this economic thesis on both single-model and multi-role local topologies: compact 4B models post-trained for distinct ztd roles outperform any single specialist acting alone on multi-role governance benchmarks while running on a single consumer GPU. Moreover, co-locating the specialized Lite triage model with the 5-member L2 Tribunal panel in shared VRAM eliminates model-swap overhead, reducing `ztd-consensus` p95 latency by `4.2x` (`7.99 s` to `1.91 s`) at zero additional GPU memory cost while deterministic L1–L5 enforcement holds the hard security boundary.
 
 ztd remains agnostic to reasoning topology: it enforces deterministic policy gates, coordinates consensus when configured, and is designed so that no mutation executes without passing through the L4/L5 host boundary on the executing Operator.
 

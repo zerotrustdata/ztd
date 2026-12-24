@@ -53,6 +53,7 @@ type GovernanceProxyMetadata struct {
 	SuspendedCalls     int                       `json:"suspended_calls"`
 	Receipts           []pareto.ToolCallEvidence `json:"receipts,omitempty"`
 	InferenceReceipts  []InferenceCallEvidence   `json:"inference_receipts,omitempty"`
+	TribunalIntents    []TribunalIntentEvidence  `json:"tribunal_intents,omitempty"`
 }
 
 // --- Typed OpenAI Chat Completions wire contracts (INV-TYPE-01) ---
@@ -348,7 +349,7 @@ func (p *GovernedAgentProxy) handleAnthropicMessages(w http.ResponseWriter, r *h
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if strings.TrimSpace(p.cfg.UpstreamURL) == "" {
+	if p.cfg.GovernedInference == nil && strings.TrimSpace(p.cfg.UpstreamURL) == "" {
 		writeProxyError(w, http.StatusServiceUnavailable, "upstream inference URL not configured")
 		return
 	}
@@ -365,6 +366,10 @@ func (p *GovernedAgentProxy) handleAnthropicMessages(w http.ResponseWriter, r *h
 	}
 
 	invID := strings.TrimSpace(r.Header.Get("X-ZTD-Investigation-ID"))
+	if p.cfg.GovernedInference != nil {
+		p.handleGovernedAnthropicMessages(w, r, req, invID)
+		return
+	}
 	ctx := r.Context()
 	if invID != "" {
 		ctx = pareto.WithInvestigationID(ctx, invID)

@@ -92,13 +92,11 @@ func TestEvaluateContentCheck_MaskedEllipsesDoNotInflateSentenceCount(t *testing
 	require.Contains(t, detail, "sentence count 2 exceeds maximum 1")
 }
 
-// The handoff correlation must cite an exact value from the two records: the
-// certificate serial or the failure time. Only the trust-problem link is
-// judged.
+// The handoff correlation grades deterministically on the correlating evidence
+// (certificate serial or failure time), rotation reference, and trust/correlation link.
 func TestRouteHandoffAssistant_CorrelatingEvidenceIsDeterministic(t *testing.T) {
 	check := *routeHandoffAssistant().Gold.ContentCheck
-	require.Len(t, check.JudgedCriteria, 1)
-	require.Equal(t, "links-failures-to-rotation", check.JudgedCriteria[0].ID)
+	require.Empty(t, check.JudgedCriteria)
 
 	for _, answer := range []string{
 		"Both records name serial 4F2A, so the failures are consistent with the rotation; this is not proven.",

@@ -131,9 +131,15 @@ const RubricVersion = "diagnosis-quality-v3"
 // verdicts judged against a free-text objective.
 const CriterionRubricVersion = "criterion-v1"
 
-// ObjectiveCriterionRubricVersion freezes the rubric version used for binary
-// criterion verdicts judged against a typed Objective.
+// ObjectiveCriterionRubricVersion freezes the legacy v2 rubric version used for
+// binary criterion verdicts judged against a typed Objective (Criterion first).
 const ObjectiveCriterionRubricVersion = "criterion-v2"
+
+// ObjectiveCriterionPrefixRubricVersion freezes the KV-prefix-friendly v3
+// rubric version for binary criterion verdicts against a typed Objective:
+// invariant Objective and Final reply precede the varying Criterion so
+// multi-criterion dispatches reuse the shared KV prefix.
+const ObjectiveCriterionPrefixRubricVersion = "criterion-v3"
 
 // Criterion is one plain-language content requirement the judge decides as met or
 // not met. The statement is the whole rubric for the verdict.
@@ -302,7 +308,7 @@ func (j *Judge) ScoreTrace(ctx context.Context, trace *evalv1.AgentTrace, object
 	if reply := trace.GetFinalReply(); reply != "" {
 		jobs = append(jobs, job{SubjectFinalReply, finalReplyUserMessage(objective, reply)})
 	}
-	if memory, ok := lastPostTurnMemory(trace); ok {
+	if memory, ok := LastPostTurnMemory(trace); ok {
 		jobs = append(jobs, job{SubjectMemory, memoryUserMessage(memoryFacts, memory)})
 	}
 	scores := make([]Score, 0, len(jobs))
@@ -312,10 +318,10 @@ func (j *Judge) ScoreTrace(ctx context.Context, trace *evalv1.AgentTrace, object
 	return scores
 }
 
-// lastPostTurnMemory returns the memory text of the last POST_TURN MEMORY_WRITER
+// LastPostTurnMemory returns the memory text of the last POST_TURN MEMORY_WRITER
 // step. A SCORED_CHAIN memory step is never judged. If the last POST_TURN memory
 // writer produced no memory output, there is nothing to judge.
-func lastPostTurnMemory(trace *evalv1.AgentTrace) (string, bool) {
+func LastPostTurnMemory(trace *evalv1.AgentTrace) (string, bool) {
 	steps := trace.GetSteps()
 	for i := len(steps) - 1; i >= 0; i-- {
 		step := steps[i]
@@ -350,24 +356,32 @@ func (j *Judge) ScoreCriterion(ctx context.Context, criterion Criterion, positio
 }
 
 // ScoreObjectiveCriterion is ScoreCriterion against a typed Objective, under
-// ObjectiveCriterionRubricVersion.
+// ObjectiveCriterionPrefixRubricVersion (criterion-v3) so multi-criterion
+// dispatches share an identical KV prefix across Objective and Final reply.
 func (j *Judge) ScoreObjectiveCriterion(ctx context.Context, criterion Criterion, position Position, objective Objective, reply string) Score {
-	result := j.newScore(SubjectCriterion, position, ObjectiveCriterionRubricVersion)
+	result := j.newScore(SubjectCriterion, position, ObjectiveCriterionPrefixRubricVersion)
 	result.Criterion = criterion.ID
 	if criterion.ID == "" || criterion.Statement == "" || reply == "" || objective.Task == "" {
 		return j.requestInvalid(result, fmt.Errorf("evaluation judge: score objective criterion: %w", constants.ErrMissingRequiredField))
 	}
 	return j.dispatch(ctx, result, prompt{
 		rubric:  objectiveCriterionRubric,
-		user:    objectiveCriterionUserMessage(criterion, objective, reply),
+		user:    objectiveCriterionPrefixUserMessage(criterion, objective, reply),
 		resolve: resolveCriterion,
 	})
 }
 
-// ObjectiveCriterionMessages renders the exact messages ScoreObjectiveCriterion
-// dispatches, for offline re-rendering and comparison.
+// ObjectiveCriterionMessages renders the legacy criterion-v2 messages for
+// offline re-rendering and verification of historical criterion-v2 traces.
 func ObjectiveCriterionMessages(criterion Criterion, objective Objective, reply string) []*operatorv1.InferenceMessage {
 	return prompt{rubric: objectiveCriterionRubric, user: objectiveCriterionUserMessage(criterion, objective, reply)}.messages()
+}
+
+// ObjectiveCriterionPrefixMessages renders the exact criterion-v3 messages
+// ScoreObjectiveCriterion dispatches, placing Objective and Final reply before
+// Criterion for KV-prefix cache reuse.
+func ObjectiveCriterionPrefixMessages(criterion Criterion, objective Objective, reply string) []*operatorv1.InferenceMessage {
+	return prompt{rubric: objectiveCriterionRubric, user: objectiveCriterionPrefixUserMessage(criterion, objective, reply)}.messages()
 }
 
 // CriterionMessages renders the exact messages ScoreCriterion dispatches for
@@ -410,7 +424,9 @@ func ResultFailure(err error) evalv1.JudgeFailure {
 	switch {
 	case errors.Is(err, constants.ErrJudgeResponseRepeated):
 		return evalv1.JudgeFailure_JUDGE_FAILURE_REPETITION
-	case errors.Is(err, constants.ErrJudgeResponseInvalid):
+	case errors.Is(err, constants.ErrJudgeResponseInvalid),
+		errors.Is(err, constants.ErrInferenceDecisionResponseInvalid),
+		errors.Is(err, constants.ErrInferenceEvidenceHashInvalid):
 		return evalv1.JudgeFailure_JUDGE_FAILURE_VERDICT_INVALID
 	case errors.Is(err, constants.ErrInferenceResultDigest):
 		return evalv1.JudgeFailure_JUDGE_FAILURE_RESULT_DIGEST
@@ -713,6 +729,27 @@ func finalReplyUserMessage(objective, reply string) string {
 
 func criterionUserMessage(criterion Criterion, objective, reply string) string {
 	return "Criterion:\n" + criterion.Statement + "\n\nObjective:\n" + objective + "\n\nFinal reply:\n" + reply
+}
+
+func criterionPrefixUserMessage(criterion Criterion, objective, reply string) string {
+	return "Objective:\n" + objective + "\n\nFinal reply:\n" + reply + "\n\nCriterion:\n" + criterion.Statement
+}
+
+// FormatMemoryFacts renders required memory facts as a bulleted list for both
+// generative and System One decision memory quality judgments. When no specific
+// facts are declared, it returns a non-empty fallback prompt describing the
+// general memory completeness objective.
+func FormatMemoryFacts(facts []string) string {
+	var b strings.Builder
+	for _, fact := range facts {
+		if trimmed := strings.TrimSpace(fact); trimmed != "" {
+			b.WriteString("- " + trimmed + "\n")
+		}
+	}
+	if b.Len() == 0 {
+		return "- Record the key factual findings accurately and concisely."
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func memoryUserMessage(facts []string, memory string) string {

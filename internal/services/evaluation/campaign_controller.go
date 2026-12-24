@@ -186,7 +186,11 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 	if req.CampaignID == "" || req.Catalog == nil || req.Inventory == nil {
 		return nil, fmt.Errorf("evaluation: create campaign: %w", constants.ErrMissingRequiredField)
 	}
-	if err := ValidateCampaignJudge(req.Judge); err != nil {
+	normalizedJudgePolicy, err := NormalizeAndValidateJudgePolicy(req.JudgePolicy)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
+	}
+	if err := ValidateCampaignJudgeForPolicy(req.Judge, normalizedJudgePolicy); err != nil {
 		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
 	}
 	spec, err := MaterializeCampaignSpecWithInvestigation(req.CampaignID, req.Catalog, req.Inventory, req.RepetitionCount, req.HoldContext, req.Platform, req.Investigation)
@@ -195,10 +199,6 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 	}
 	spec.JudgeVariant = proto.Clone(req.Judge).(*evalv1.ModelVariant)
 	spec.RoleThinkingPolicy = CurrentRoleThinkingPolicy
-	normalizedJudgePolicy, err := NormalizeAndValidateJudgePolicy(req.JudgePolicy)
-	if err != nil {
-		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
-	}
 	spec.JudgePolicy = normalizedJudgePolicy
 	if req.Mission != nil {
 		spec.Mission = proto.Clone(req.Mission).(*evalv1.EvaluationMissionSpec)
@@ -620,6 +620,49 @@ func (c *CampaignController) RunSummary(ctx context.Context, runID string) (*Cam
 	}
 	summary.NextAssignmentID = nextID
 	return summary, nil
+}
+
+// RequeueInterruptedAssignments resets assignments left in RUNNING without a
+// persisted terminal result back to QUEUED so a run whose process exited
+// mid-assignment can be resumed cleanly. The caller must hold the run lease so
+// no live process is executing those assignments.
+func (c *CampaignController) RequeueInterruptedAssignments(ctx context.Context, runID string) (int, error) {
+	if c == nil || c.store == nil || runID == "" {
+		return 0, fmt.Errorf("evaluation: requeue interrupted assignments: %w", constants.ErrMissingRequiredField)
+	}
+	assignments, err := c.store.ListAssignments(ctx, runID)
+	if err != nil {
+		return 0, err
+	}
+	type traceDeleter interface {
+		DeleteAssignmentAgentTrace(ctx context.Context, runID, assignmentID string) error
+	}
+	requeued := 0
+	for _, assignment := range assignments {
+		if assignment == nil || assignment.GetLifecycleStatus() != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING {
+			continue
+		}
+		exists, err := c.store.AssignmentResultExists(ctx, runID, assignment.GetAssignmentId())
+		if err != nil {
+			return requeued, err
+		}
+		if exists {
+			continue
+		}
+		if deleter, ok := c.store.(traceDeleter); ok {
+			if err := deleter.DeleteAssignmentAgentTrace(ctx, runID, assignment.GetAssignmentId()); err != nil {
+				return requeued, err
+			}
+		}
+		assignment.LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_QUEUED
+		assignment.StartedAt = nil
+		assignment.CompletedAt = nil
+		if err := c.store.SaveAssignment(ctx, assignment); err != nil {
+			return requeued, err
+		}
+		requeued++
+	}
+	return requeued, nil
 }
 
 // ResumeNextAssignment returns the next queued assignment that lacks a

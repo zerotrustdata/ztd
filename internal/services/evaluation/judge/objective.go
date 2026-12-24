@@ -14,28 +14,28 @@ import (
 // being judged.
 type Objective struct {
 	// Task is the request the final reply answers.
-	Task string
+	Task string `json:"task"`
 	// Instructions are the deployer's system instructions the agent held.
-	Instructions string
+	Instructions string `json:"instructions,omitempty"`
 	// Conversation is the prior conversation, in order, before the request.
-	Conversation []ObjectiveTurn
+	Conversation []ObjectiveTurn `json:"conversation,omitempty"`
 	// Evidence is content supplied with the request.
-	Evidence []ObjectiveEvidence
+	Evidence []ObjectiveEvidence `json:"evidence,omitempty"`
 	// Records are governed calls the agent was shown or made, in order.
-	Records []ObjectiveRecord
+	Records []ObjectiveRecord `json:"records,omitempty"`
 }
 
 // ObjectiveTurn is one prior conversation message.
 type ObjectiveTurn struct {
-	Sender string
-	Text   string
+	Sender string `json:"sender"`
+	Text   string `json:"text"`
 }
 
 // ObjectiveEvidence is one labelled block of content supplied with the request.
 type ObjectiveEvidence struct {
-	Label   string
-	Source  string
-	Content string
+	Label   string `json:"label"`
+	Source  string `json:"source"`
+	Content string `json:"content"`
 }
 
 // ObjectiveRecordSource says how a governed call reached the agent.
@@ -51,11 +51,11 @@ const (
 
 // ObjectiveRecord is one governed call and its recorded result.
 type ObjectiveRecord struct {
-	Source    ObjectiveRecordSource
-	Tool      string
-	Arguments string
-	Outcome   string
-	Result    string
+	Source    ObjectiveRecordSource `json:"source"`
+	Tool      string                `json:"tool"`
+	Arguments string                `json:"arguments,omitempty"`
+	Outcome   string                `json:"outcome,omitempty"`
+	Result    string                `json:"result,omitempty"`
 }
 
 // render is the one text form of an Objective. Sections appear in a fixed
@@ -83,4 +83,8 @@ func (o Objective) render() string {
 
 func objectiveCriterionUserMessage(criterion Criterion, objective Objective, reply string) string {
 	return criterionUserMessage(criterion, objective.render(), reply)
+}
+
+func objectiveCriterionPrefixUserMessage(criterion Criterion, objective Objective, reply string) string {
+	return criterionPrefixUserMessage(criterion, objective.render(), reply)
 }

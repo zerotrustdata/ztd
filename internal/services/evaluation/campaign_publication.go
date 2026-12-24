@@ -14,13 +14,15 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
-	"google.golang.org/protobuf/proto"
 )
 
 // CampaignPublicFeedRecord is one append-only public feed payload ready for
@@ -113,6 +115,8 @@ type CampaignPublicationCoordinator struct {
 	deferProofCatalogFlush bool
 	pendingProofMirrorPush bool
 	skipMirrorProbeRunID   string
+	exportMu               sync.Mutex
+	publicationStateMu     sync.Mutex
 	publicationStateCache  *CampaignPublicationState
 	aggregateCacheEnabled  bool
 	cachedAggregate        *cachedRunAggregateState
@@ -1003,7 +1007,9 @@ func (c *CampaignPublicationCoordinator) flushProofCatalog(ctx context.Context) 
 
 func (c *CampaignPublicationCoordinator) clearPublicationStateCache() {
 	if c != nil {
+		c.publicationStateMu.Lock()
 		c.publicationStateCache = nil
+		c.publicationStateMu.Unlock()
 		c.cachedAggregate = nil
 	}
 }
@@ -1040,14 +1046,20 @@ func (c *CampaignPublicationCoordinator) loadPublicationState(ctx context.Contex
 	if c == nil || c.publicationState == nil || runID == "" {
 		return nil, fmt.Errorf("evaluation: load publication state: %w", constants.ErrMissingRequiredField)
 	}
+	c.publicationStateMu.Lock()
 	if c.publicationStateCache != nil && c.publicationStateCache.RunID == runID {
-		return cloneCampaignPublicationState(c.publicationStateCache), nil
+		cached := cloneCampaignPublicationState(c.publicationStateCache)
+		c.publicationStateMu.Unlock()
+		return cached, nil
 	}
+	c.publicationStateMu.Unlock()
 	state, err := c.publicationState.Load(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
+	c.publicationStateMu.Lock()
 	c.publicationStateCache = cloneCampaignPublicationState(state)
+	c.publicationStateMu.Unlock()
 	return state, nil
 }
 
@@ -1058,7 +1070,9 @@ func (c *CampaignPublicationCoordinator) savePublicationState(ctx context.Contex
 	if err := c.publicationState.Save(ctx, state); err != nil {
 		return err
 	}
+	c.publicationStateMu.Lock()
 	c.publicationStateCache = cloneCampaignPublicationState(state)
+	c.publicationStateMu.Unlock()
 	return nil
 }
 
@@ -1303,6 +1317,8 @@ func (c *CampaignPublicationCoordinator) exportFeedRecords(ctx context.Context, 
 	if c.publicationState == nil {
 		return 0, fmt.Errorf("evaluation: export feed records: %w", constants.ErrMissingRequiredField)
 	}
+	c.exportMu.Lock()
+	defer c.exportMu.Unlock()
 	state, err := c.loadPublicationState(ctx, runID)
 	if err != nil {
 		return 0, err

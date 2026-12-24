@@ -16,6 +16,19 @@ func HasCampaignAuthority(campaignID, modelRegistryDigest string, modelRegistry 
 	return campaignID != "" || modelRegistryDigest != "" || len(modelRegistry) != 0
 }
 
+// IsHostedDecisionCampaignRequest reports whether a campaign-bound request
+// explicitly opts into hosted System One Jev decision inference, where the
+// model is version-pinned by tag (`jev-X.Y.Z`) and carries no SHA-256 weight
+// digest or local model registry entry.
+func IsHostedDecisionCampaignRequest(decision *operatorv1.InferenceDecisionRequest, model, modelDigest, modelRegistryDigest string, modelRegistry []*operatorv1.InferenceModelVariant) bool {
+	return decision != nil &&
+		decision.GetAllowHosted() &&
+		models.IsPinnedJevModel(model) &&
+		modelDigest == "" &&
+		modelRegistryDigest == "" &&
+		len(modelRegistry) == 0
+}
+
 // VerifyModelRegistryBinding verifies that every registry variant is
 // well-formed and unique by model, that the registry hashes to
 // modelRegistryDigest for campaignID, and that it contains exactly the

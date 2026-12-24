@@ -419,6 +419,31 @@ type AgentContentJudgment struct {
 	// Inference Operator's signed transient FAILED receipt and no result or
 	// verdict; none is ever a scored judge call.
 	SupersededAttempts []AgentJudgeSupersededAttempt `json:"superseded_attempts,omitempty"`
+	// Escalation records the secondary generative judge dispatch that
+	// adjudicated this criterion when DecisionUncertain was true under a
+	// campaign freezing EscalateJudgeVariant. Both the initial System One
+	// decision receipt (top-level) and the escalation generative receipt are
+	// verified offline.
+	Escalation *AgentContentJudgmentEscalation `json:"escalation,omitempty"`
+}
+
+// AgentContentJudgmentEscalation records the generative escalation dispatch
+// that resolved an uncertain System One decision-model criterion verdict.
+type AgentContentJudgmentEscalation struct {
+	ProviderAttemptID  string                        `json:"provider_attempt_id"`
+	TransactionID      string                        `json:"transaction_id"`
+	JudgeVariantID     string                        `json:"judge_variant_id"`
+	ServedModelTag     string                        `json:"served_model_tag"`
+	ModelDigest        string                        `json:"model_digest"`
+	RubricVersion      string                        `json:"rubric_version"`
+	Messages           []AgentTraceMessage           `json:"messages"`
+	Met                bool                          `json:"met"`
+	Rationale          string                        `json:"rationale"`
+	InferenceResult    *AgentTraceInferenceResult    `json:"inference_result"`
+	Receipt            *AgentTraceReceipt            `json:"receipt"`
+	Failure            string                        `json:"failure,omitempty"`
+	RetryCount         uint32                        `json:"retry_count,omitempty"`
+	SupersededAttempts []AgentJudgeSupersededAttempt `json:"superseded_attempts,omitempty"`
 }
 
 // AgentJudgeSupersededAttempt is one judge provider attempt a retry replaced:
@@ -1353,6 +1378,19 @@ func (s *Store) SaveAssignmentAgentTrace(ctx context.Context, runID, assignmentI
 	}
 	if err := s.files.WriteFile(ctx, path, body, constants.PermFileReadOnly); err != nil {
 		return fmt.Errorf("%w: write assignment agent trace: %w", constants.ErrEvaluationReportPersistFailed, err)
+	}
+	return nil
+}
+
+// DeleteAssignmentAgentTrace removes an orphaned agent trace for an
+// interrupted assignment that never reached a persisted terminal result.
+func (s *Store) DeleteAssignmentAgentTrace(ctx context.Context, runID, assignmentID string) error {
+	if err := s.validateAccess(constants.ErrEvaluationReportPersistFailed, runIDElement(runID), assignmentIDElement(assignmentID)); err != nil {
+		return err
+	}
+	path := s.layout.assignmentAgentTracePath(runID, assignmentID)
+	if err := s.files.Remove(ctx, path); err != nil {
+		return fmt.Errorf("%w: remove assignment agent trace: %w", constants.ErrEvaluationReportPersistFailed, err)
 	}
 	return nil
 }

@@ -41,10 +41,6 @@ func formationTribunalRoleForPurpose(purpose string) evalv1.ModelCampaignRole {
 	}
 }
 
-func formationTribunalRoleForTrace(_ *AgentTrace, purpose string) evalv1.ModelCampaignRole {
-	return formationTribunalRoleForPurpose(purpose)
-}
-
 // formationInterrogatorRole is the stack slot the Interrogator persona runs on
 // in a formation assignment; a homogeneous assignment's candidate runs it.
 const formationInterrogatorRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
@@ -52,12 +48,12 @@ const formationInterrogatorRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_L
 // formationSupportCallRole is the stack slot a formation assignment dispatches a
 // non-turn model call on: the Interrogator's, or a historical Tribunal stage's.
 // It is UNSPECIFIED for any other purpose.
-func formationSupportCallRole(trace *AgentTrace, purpose string) evalv1.ModelCampaignRole {
+func formationSupportCallRole(_ *AgentTrace, purpose string) evalv1.ModelCampaignRole {
 	switch {
 	case purpose == agentModelCallPurposeInterrogation:
 		return formationInterrogatorRole
 	case strings.HasPrefix(purpose, agentModelCallPurposeTribunalPrefix):
-		return formationTribunalRoleForTrace(trace, purpose)
+		return formationTribunalRoleForPurpose(purpose)
 	default:
 		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED
 	}

@@ -158,3 +158,34 @@ func TestBuildMTLSClient_ZeroTimeoutForSSEStreaming(t *testing.T) {
 	require.NotNil(t, client)
 	assert.Equal(t, time.Duration(0), client.Timeout)
 }
+
+func TestBuildCLISessionMTLSClient_AttachesCLISessionHeader(t *testing.T) {
+	fileSvc, cfg := newAuthTestEnv(t)
+	writeTestCLICert(t, fileSvc, cfg)
+
+	caCertPEM, _ := generateTestCertificateWithSPIFFE(t, "test-ca", time.Now().Add(time.Hour))
+	require.NoError(t, fileSvc.WriteFile(context.Background(), cfg.DefaultTrustBundleRelPath(), []byte(caCertPEM), constants.PermFilePublic))
+	require.NoError(t, SaveCredentials(fileSvc, cfg, &Credentials{
+		UserID:       "user-1",
+		CLISessionID: "cli-sess-mcp-42",
+	}))
+
+	client, err := BuildCLISessionMTLSClient(fileSvc, cfg, 30*time.Second)
+	require.NoError(t, err)
+	require.NotNil(t, client)
+
+	wrapped, ok := client.Transport.(*cliSessionHeaderTransport)
+	require.True(t, ok, "BuildCLISessionMTLSClient must wrap transport with CLI session header injector")
+	assert.Equal(t, "cli-sess-mcp-42", wrapped.cliSessionID)
+
+	var gotHeader string
+	wrapped.base = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		gotHeader = req.Header.Get(constants.HeaderCLISessionID)
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
+	})
+	resp, err := client.Get("https://127.0.0.1:8443/mcp")
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "cli-sess-mcp-42", gotHeader)
+}

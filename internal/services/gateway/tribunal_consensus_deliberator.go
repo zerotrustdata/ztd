@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -81,6 +82,9 @@ type TribunalConsensusDeliberator struct {
 	retry     dispatch.TransientRetry
 	logger    *slog.Logger
 	voteFeed  func() consensusVoteFeed
+
+	thinkingMu          sync.RWMutex
+	thinkingUnsupported map[string]bool
 }
 
 // NewTribunalConsensusDeliberator returns the Tribunal vote producer. signer
@@ -462,6 +466,11 @@ func (d *TribunalConsensusDeliberator) castVote(ctx context.Context, bound *mode
 			consensusVoteMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, system),
 			consensusVoteMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, user),
 		}
+		if !d.isThinkingDisableUnsupported(bound.ModelTag, bound.ModelProviderClass) {
+			request.Thinking = &operatorv1.InferenceThinkingControl{
+				Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false},
+			}
+		}
 	}
 	result, inference, err := d.dispatchVote(ctx, request, memberAppID, txHash, expiresAt)
 	if err != nil {
@@ -481,25 +490,48 @@ func (d *TribunalConsensusDeliberator) castVote(ctx context.Context, bound *mode
 		answer, evidence := tribunal.EvaluateConsensusDecision(member, request.Decision, result.Result.GetDecision(), threshold)
 		return memberVote{inference: inference, answer: answer, evidence: evidence, inferenceTxID: result.TransactionID, attemptID: inference.GetProviderAttemptId(), retryCount: inference.GetRetryCount()}
 	}
+	finishReason := result.Result.GetFinishReason()
 	return memberVote{inference: inference,
-		answer:        tribunal.ParseConsensusVote(models.InferenceResultText(result.Result)),
-		finishReason:  result.Result.GetFinishReason(),
+		answer:        tribunal.ParseConsensusVoteWithFinishReason(models.InferenceResultText(result.Result), finishReason),
+		finishReason:  finishReason,
 		inferenceTxID: result.TransactionID,
 		attemptID:     inference.GetProviderAttemptId(),
 		retryCount:    inference.GetRetryCount(),
 	}
 }
 
-// dispatchVote dispatches memberAppID's vote inference. When the Inference
-// Operator signed a FAILED receipt saying the provider asked to retry later
-// (governance.IsTransientFailureReceipt), the failed attempt is kept and the
-// vote is asked again as a new provider attempt with the next retry_count,
-// under the retry policy. A transient error without that receipt, any other
-// failure, and any decision-kind vote are never retried. It returns the final
-// attempt's result and record; the record carries every earlier attempt, in
-// order, as superseded_attempts.
+func (d *TribunalConsensusDeliberator) thinkingCacheKey(modelTag, providerClass string) string {
+	return providerClass + "\x00" + modelTag
+}
+
+func (d *TribunalConsensusDeliberator) isThinkingDisableUnsupported(modelTag, providerClass string) bool {
+	d.thinkingMu.RLock()
+	defer d.thinkingMu.RUnlock()
+	return d.thinkingUnsupported[d.thinkingCacheKey(modelTag, providerClass)]
+}
+
+func (d *TribunalConsensusDeliberator) markThinkingDisableUnsupported(modelTag, providerClass string) {
+	d.thinkingMu.Lock()
+	defer d.thinkingMu.Unlock()
+	if d.thinkingUnsupported == nil {
+		d.thinkingUnsupported = make(map[string]bool)
+	}
+	d.thinkingUnsupported[d.thinkingCacheKey(modelTag, providerClass)] = true
+}
+
+// dispatchVote dispatches memberAppID's vote inference. When a generative
+// provider rejects explicit thinking-disabled control (capability unsupported),
+// it caches that capability and immediately retries once with model-default
+// thinking. When the Inference Operator signed a FAILED receipt saying the
+// provider asked to retry later (governance.IsTransientFailureReceipt), the
+// failed attempt is kept and the vote is asked again as a new provider attempt
+// with the next retry_count, under the retry policy (for both generative and
+// decision votes). A transient error without that receipt or any other failure
+// is never retried. It returns the final attempt's result and record; the
+// record carries every earlier attempt, in order, as superseded_attempts.
 func (d *TribunalConsensusDeliberator) dispatchVote(ctx context.Context, request dispatch.DispatchInferenceRequest, memberAppID, txHash string, expiresAt time.Time) (*dispatch.DispatchInferenceResult, *operatorv1.ConsensusVoteInference, error) {
 	var superseded []*operatorv1.ConsensusVoteInference
+	var transientRetries uint32
 	for retryCount := uint32(0); ; retryCount++ {
 		attemptID := governance.ConsensusVoteAttemptID(txHash, memberAppID, retryCount)
 		request.ProviderAttemptID = attemptID
@@ -520,7 +552,16 @@ func (d *TribunalConsensusDeliberator) dispatchVote(ctx context.Context, request
 			inference.Receipt = inference.Failure.GetReceipt()
 			inference.TransactionId = inference.Receipt.GetTransactionId()
 			inference.ObservationReceipts = inference.Failure.GetObservationReceipts()
-			if request.Decision == nil && governance.IsTransientFailureReceipt(inference.Receipt) && d.awaitVoteRetry(ctx, retryCount+1, expiresAt) {
+			if request.Thinking != nil && errors.Is(err, constants.ErrInferenceCapabilityUnsupported) {
+				d.markThinkingDisableUnsupported(request.Model, request.ProviderClass)
+				request.Thinking = nil
+				d.logger.Info("tribunal consensus: provider does not support disabled thinking; retrying with model default",
+					slog.String("member_app_id", memberAppID), slog.String("model", request.Model), slog.String("provider_class", request.ProviderClass))
+				superseded = append(superseded, inference)
+				continue
+			}
+			if governance.IsTransientFailureReceipt(inference.Receipt) && d.awaitVoteRetry(ctx, transientRetries+1, expiresAt) {
+				transientRetries++
 				d.logger.Info("tribunal consensus: provider asked to retry later; asking the member again",
 					slog.String("member_app_id", memberAppID), slog.Uint64("retry_count", uint64(retryCount)+1), logging.ErrorKind(err))
 				superseded = append(superseded, inference)

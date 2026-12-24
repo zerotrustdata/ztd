@@ -316,6 +316,115 @@ func TestCampaignControllerStartRunEnforcesNoReleaseOnACampaignFrozenBeforeRelea
 	f := newArchiveFixture(t)
 	saveLegacyCampaign(t, f, "legacy-campaign")
 
-	_, err := f.controller.StartRun(context.Background(), RunStartRequest{Governance: testGovernance, ProviderObservationPolicy: evalv1.EvaluationWitnessPolicy_EVALUATION_WITNESS_POLICY_INTERIM, ModelProvenancePolicy: evalv1.EvaluationWitnessPolicy_EVALUATION_WITNESS_POLICY_INTERIM, CampaignID: "legacy-campaign", RunID: "run-legacy", PlatformRelease: "v2.2.9"})
+	_, err := f.controller.StartRun(context.Background(), RunStartRequest{Governance: testGovernance, ProviderObservationPolicy: evalv1.EvaluationWitnessPolicy_EVALUATION_WITNESS_POLICY_INTERIM, ModelProvenancePolicy: evalv1.EvaluationWitnessPolicy_EVALUATION_WITNESS_POLICY_INTERIM, PlatformRelease: "v2.2.9", CampaignID: "legacy-campaign", RunID: "run-legacy"})
 	require.NoError(t, err)
+}
+
+func TestCampaignControllerRequeueInterruptedAssignmentsResetsOrphanedRunningAndRemovesTrace(t *testing.T) {
+	f := newArchiveFixture(t)
+	ctx := context.Background()
+	binding := CampaignExecutionBinding{
+		Topology:            testOperatorTopology("inf-session", "data-session"),
+		ModelRegistryDigest: f.req.Inventory.RegistryDigest,
+		ModelRegistry:       f.req.Inventory.ToModelRegistryFreeze().Variants,
+	}
+
+	// Execute one assignment to completion so a terminal result exists.
+	_, executed, err := f.controller.ExecuteNextAssignment(ctx, "run-a", binding, f.req.ScenarioArtifacts)
+	require.NoError(t, err)
+	require.True(t, executed)
+
+	assignments, err := f.store.ListAssignments(ctx, "run-a")
+	require.NoError(t, err)
+	require.Len(t, assignments, 3)
+
+	// Simulate an interrupted process: assignment[1] stuck in RUNNING without a
+	// terminal result, plus an orphaned agent trace file.
+	interrupted := assignments[1]
+	interrupted.LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING
+	require.NoError(t, f.store.SaveAssignment(ctx, interrupted))
+	require.NoError(t, f.store.SaveAssignmentAgentTrace(ctx, "run-a", interrupted.GetAssignmentId(), []byte(`{"orphaned":true}`)))
+
+	// Before requeuing, ResumeNextAssignment fails closed.
+	_, _, err = f.controller.ResumeNextAssignment(ctx, "run-a")
+	require.ErrorIs(t, err, constants.ErrEvaluationAssignmentUnresolved)
+
+	requeued, err := f.controller.RequeueInterruptedAssignments(ctx, "run-a")
+	require.NoError(t, err)
+	assert.Equal(t, 1, requeued)
+
+	// Orphaned trace is removed and assignment is back in QUEUED.
+	_, err = f.store.LoadAssignmentAgentTrace(ctx, "run-a", interrupted.GetAssignmentId())
+	require.ErrorIs(t, err, constants.ErrNotFound)
+
+	next, ok, err := f.controller.ResumeNextAssignment(ctx, "run-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, interrupted.GetAssignmentId(), next.GetAssignmentId())
+	assert.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_QUEUED, next.GetLifecycleStatus())
+	assert.Nil(t, next.GetStartedAt())
+	assert.Nil(t, next.GetCompletedAt())
+
+	// Second call is idempotent.
+	requeuedAgain, err := f.controller.RequeueInterruptedAssignments(ctx, "run-a")
+	require.NoError(t, err)
+	assert.Zero(t, requeuedAgain)
+}
+
+func TestCampaignControllerRequeueInterruptedAssignmentsRejectsInvalidInput(t *testing.T) {
+	_, err := (*CampaignController)(nil).RequeueInterruptedAssignments(context.Background(), "run-a")
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+
+	f := newArchiveFixture(t)
+	_, err = f.controller.RequeueInterruptedAssignments(context.Background(), "")
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+}
+
+func TestCampaignControllerRequeueInterruptedAssignmentsHandlesMissingTraceAndSkipsTerminalResult(t *testing.T) {
+	f := newArchiveFixture(t)
+	ctx := context.Background()
+	binding := CampaignExecutionBinding{
+		Topology:            testOperatorTopology("inf-session", "data-session"),
+		ModelRegistryDigest: f.req.Inventory.RegistryDigest,
+		ModelRegistry:       f.req.Inventory.ToModelRegistryFreeze().Variants,
+	}
+
+	// Execute one assignment so it has a persisted terminal result.
+	res, executed, err := f.controller.ExecuteNextAssignment(ctx, "run-a", binding, f.req.ScenarioArtifacts)
+	require.NoError(t, err)
+	require.True(t, executed)
+
+	assignments, err := f.store.ListAssignments(ctx, "run-a")
+	require.NoError(t, err)
+	require.Len(t, assignments, 3)
+
+	// Force the completed assignment back to RUNNING while keeping its terminal result.
+	var withResult *evalv1.EvaluationAssignment
+	var withoutTrace *evalv1.EvaluationAssignment
+	for _, a := range assignments {
+		if a.GetAssignmentId() == res.GetAssignmentId() {
+			withResult = a
+		} else if withoutTrace == nil {
+			withoutTrace = a
+		}
+	}
+	require.NotNil(t, withResult)
+	require.NotNil(t, withoutTrace)
+
+	withResult.LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING
+	require.NoError(t, f.store.SaveAssignment(ctx, withResult))
+	withoutTrace.LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING
+	require.NoError(t, f.store.SaveAssignment(ctx, withoutTrace))
+
+	requeued, err := f.controller.RequeueInterruptedAssignments(ctx, "run-a")
+	require.NoError(t, err)
+	assert.Equal(t, 1, requeued, "only the RUNNING assignment without a terminal result is requeued")
+
+	reloadedNoTrace, err := f.store.LoadAssignment(ctx, "run-a", withoutTrace.GetAssignmentId())
+	require.NoError(t, err)
+	assert.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_QUEUED, reloadedNoTrace.GetLifecycleStatus())
+
+	reloadedWithResult, err := f.store.LoadAssignment(ctx, "run-a", withResult.GetAssignmentId())
+	require.NoError(t, err)
+	assert.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING, reloadedWithResult.GetLifecycleStatus())
 }

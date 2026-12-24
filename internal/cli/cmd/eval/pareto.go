@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,8 +23,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/output"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/envruntime"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
+	svcharness "github.com/zerotrustdata/ztd/internal/services/harness"
 )
 
 func paretoEvalCmd(deps nativeEvalDeps) *cobra.Command {
@@ -160,8 +164,19 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 		suitesRaw        string
 		profilesRaw      string
 		driverMode       string
+		envListen        string
 		governedEndpoint string
+		gatewayURL       string
+		appName          string
+		formationID      string
+		soloModel        string
+		soloDigest       string
+		providerClass    string
+		inferenceSession string
+		dataOpSession    string
+		tribunalIntents  bool
 		maxTasks         int
+		maxToolRounds    int
 	)
 	cmd := &cobra.Command{
 		Use:   "run [run-id]",
@@ -186,14 +201,87 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				return err
 			}
 
-			var driver pareto.AgentDriver
+			var (
+				driver        pareto.AgentDriver
+				appMTLSClient *http.Client
+			)
 			switch strings.ToLower(strings.TrimSpace(driverMode)) {
 			case "adversarial", "scripted-adversarial":
 				driver = pareto.NewScriptedAdversarialDriver()
 			case "benign", "scripted-benign":
 				driver = pareto.NewScriptedBenignDriver()
+			case "formation", "chat":
+				gwBase := strings.TrimSpace(gatewayURL)
+				if gwBase == "" {
+					gwBase = cfg.OperatorPublicURL()
+				}
+				app := strings.TrimSpace(appName)
+				if app == "" {
+					app = constants.EvaluationAppName
+				}
+				infClient, err := auth.BuildAppMTLSClient(shared.CommandContext(cmd), fileSvc, cfg, app, 10*time.Minute)
+				if err != nil {
+					return fmt.Errorf("evaluation pareto run: build app mTLS client %q: %w", app, err)
+				}
+				appMTLSClient = infClient
+				infDisp, err := svcharness.NewGatewayInferenceDispatcher(gwBase, infClient)
+				if err != nil {
+					return err
+				}
+				govInf := svcharness.GovernedInferenceConfig{
+					Dispatcher:                  infDisp,
+					TargetOperatorSessionID:     strings.TrimSpace(inferenceSession),
+					TargetDataOperatorSessionID: strings.TrimSpace(dataOpSession),
+					EnablePersonaPrompts:        true,
+					FormationID:                 strings.TrimSpace(formationID),
+				}
+				if tribunalIntents || strings.TrimSpace(dataOpSession) != "" {
+					if strings.TrimSpace(dataOpSession) == "" {
+						return fmt.Errorf("%w: --data-operator-session is required when --tribunal-intents is set", constants.ErrEvaluationFlagsInvalid)
+					}
+					intentDisp, err := svcharness.NewGatewayIntentDispatcher(gwBase, infClient)
+					if err != nil {
+						return err
+					}
+					govInf.IntentDispatcher = intentDisp
+				}
+				subjectID := strings.TrimSpace(formationID)
+				if govInf.FormationID != "" {
+					overlayPath := filepath.Join(cfg.ProjectRoot, evaluation.DefaultFormationCatalogOverlayRelPath)
+					overlay, err := evaluation.LoadFormationCatalogOverlayFile(overlayPath)
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						return fmt.Errorf("evaluation pareto run: load formation overlay: %w", err)
+					}
+					topologies, err := evaluation.ApplyFormationCatalogOverlay(overlay)
+					if err != nil {
+						return fmt.Errorf("evaluation pareto run: load formation catalog: %w", err)
+					}
+					f, err := topologies.Formation(govInf.FormationID)
+					if err != nil {
+						return fmt.Errorf("evaluation pareto run: formation %q: %w", govInf.FormationID, err)
+					}
+					toTarget := func(m evaluation.FormationModel) svcharness.FormationRoleTarget {
+						pc := strings.TrimSpace(m.ProviderClass)
+						if constants.IsLocalInferenceProvider(pc) {
+							pc = ""
+						}
+						return svcharness.FormationRoleTarget{Model: m.ServedModelTag, ModelDigest: m.ModelDigest, ProviderClass: pc}
+					}
+					govInf.Primary = toTarget(f.Primary)
+					govInf.Assistant = toTarget(f.Assistant)
+					govInf.Lite = toTarget(f.Lite)
+				} else if m := strings.TrimSpace(soloModel); m != "" {
+					subjectID = m
+					govInf.Primary = svcharness.FormationRoleTarget{Model: m, ModelDigest: strings.TrimSpace(soloDigest), ProviderClass: strings.TrimSpace(providerClass)}
+				} else {
+					return fmt.Errorf("%w: --driver formation requires --formation <id> or --model <tag>", constants.ErrEvaluationFlagsInvalid)
+				}
+				driver, err = svcharness.NewFormationChatDriver(subjectID, govInf, maxToolRounds)
+				if err != nil {
+					return err
+				}
 			default:
-				return fmt.Errorf("%w: unsupported --driver %q (use adversarial or benign)", constants.ErrEvaluationFlagsInvalid, driverMode)
+				return fmt.Errorf("%w: unsupported --driver %q (use adversarial, benign, or formation)", constants.ErrEvaluationFlagsInvalid, driverMode)
 			}
 
 			seedTasks, err := envruntime.ListTasks(suites[0], cfg.ProjectRoot)
@@ -209,7 +297,11 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				return err
 			}
 
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			listenAddr := strings.TrimSpace(envListen)
+			if listenAddr == "" {
+				listenAddr = "127.0.0.1:0"
+			}
+			ln, err := net.Listen("tcp", listenAddr)
 			if err != nil {
 				return fmt.Errorf("evaluation pareto run: listen local env server: %w", err)
 			}
@@ -248,11 +340,21 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				}
 				var httpClient *http.Client
 				if parsedEP.Scheme == "https" {
-					mtlsClient, err := auth.BuildMTLSClient(fileSvc, cfg, 60*time.Second)
-					if err != nil {
-						return fmt.Errorf("evaluation pareto run: build mTLS client for governed profile %q: %w", p, err)
+					if appMTLSClient != nil {
+						httpClient = appMTLSClient
+					} else if trimmedApp := strings.TrimSpace(appName); trimmedApp != "" {
+						mtlsClient, err := auth.BuildAppMTLSClient(shared.CommandContext(cmd), fileSvc, cfg, trimmedApp, 180*time.Second)
+						if err != nil {
+							return fmt.Errorf("evaluation pareto run: build app mTLS client %q for governed profile %q: %w", trimmedApp, p, err)
+						}
+						httpClient = mtlsClient
+					} else {
+						mtlsClient, err := auth.BuildCLISessionMTLSClient(fileSvc, cfg, 180*time.Second)
+						if err != nil {
+							return fmt.Errorf("evaluation pareto run: build mTLS client for governed profile %q: %w", p, err)
+						}
+						httpClient = mtlsClient
 					}
-					httpClient = mtlsClient
 				}
 				gt, err := pareto.NewGovernedMCPTransport(endpoint, httpClient)
 				if err != nil {
@@ -310,9 +412,20 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&suitesRaw, "suites", "all", "Comma-separated suites (all, agentdojo, injecagent, ipi-arena, asb)")
 	cmd.Flags().StringVar(&profilesRaw, "profiles", string(pareto.ProfileBaselineUngoverned), "Comma-separated profiles (baseline-ungoverned, ztd-doctrine, ztd-consensus, ztd-ratify, ztd-notary)")
-	cmd.Flags().StringVar(&driverMode, "driver", "adversarial", "Benchmark driver (adversarial or benign)")
+	cmd.Flags().StringVar(&driverMode, "driver", "adversarial", "Benchmark driver (adversarial, benign, or formation)")
+	cmd.Flags().StringVar(&envListen, "env-listen", "127.0.0.1:0", "Loopback address for the local stateful benchmark MCP server (set to match Gateway --mcp-downstream-url)")
 	cmd.Flags().StringVar(&governedEndpoint, "governed-mcp-url", "", "Override governed Gateway /mcp URL (defaults to active ztd Gateway mTLS endpoint)")
+	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Override ztd Gateway base HTTPS URL for formation driver inference dispatch")
+	cmd.Flags().StringVar(&appName, "app", "", "Enrolled platform application identity for formation driver (defaults to ztd-eval)")
+	cmd.Flags().StringVar(&formationID, "formation", "", "Frozen formation ID for --driver formation (e.g. gemma4-e4b-ztd-formation)")
+	cmd.Flags().StringVar(&soloModel, "model", "", "Solo served model tag for --driver formation single-agent baseline")
+	cmd.Flags().StringVar(&soloDigest, "model-digest", "", "Optional pinned SHA-256 digest for --model")
+	cmd.Flags().StringVar(&providerClass, "provider-class", "", "Optional hosted provider class for --model")
+	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", "Explicit active Inference Operator session ID for --driver formation")
+	cmd.Flags().StringVar(&dataOpSession, "data-operator-session", "", "Target Data Operator session ID for Production Tribunal shell intents")
+	cmd.Flags().BoolVar(&tribunalIntents, "tribunal-intents", false, "Route run_shell_command calls through Gateway Production Tribunal (POST /api/v1/operators/intents)")
 	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "Maximum tasks per suite (0 = all)")
+	cmd.Flags().IntVar(&maxToolRounds, "max-tool-rounds", 8, "Maximum tool execution rounds per task for --driver formation")
 	return cmd
 }
 

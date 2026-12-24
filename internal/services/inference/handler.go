@@ -12,6 +12,8 @@ import (
 	"math"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/jsonschema"
@@ -20,7 +22,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	"google.golang.org/protobuf/proto"
 )
 
 const inferenceJSONMediaType = "application/json"
@@ -315,8 +316,13 @@ func (h *InferenceExecutionHandler) authorizeInferenceModel(req models.Inference
 }
 
 func authorizeGovernedCampaignModel(req models.InferenceRequestPayload) (string, error) {
-	if req.CampaignID == "" || !models.IsSHA256Hex(req.ModelRegistryDigest) ||
-		req.RunID == "" || req.AssignmentID == "" || req.EvaluationAttemptID == "" || req.ScenarioID == "" {
+	if req.CampaignID == "" || req.RunID == "" || req.AssignmentID == "" || req.EvaluationAttemptID == "" || req.ScenarioID == "" {
+		return "", constants.ErrInferenceCampaignBindingInvalid
+	}
+	if IsHostedDecisionCampaignRequest(req.Decision, req.Model, req.ModelDigest, req.ModelRegistryDigest, req.ModelRegistry) {
+		return req.Model, nil
+	}
+	if !models.IsSHA256Hex(req.ModelRegistryDigest) {
 		return "", constants.ErrInferenceCampaignBindingInvalid
 	}
 	if req.Model == "" || !models.IsSHA256Hex(req.ModelDigest) || len(req.ModelRegistry) == 0 {

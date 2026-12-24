@@ -27,13 +27,13 @@ const InvestigationsScenarioCount = 15
 // outside full-suite so full-suite remains bounded in wall-clock time.
 const (
 	InvestigationsExtendedSuiteID      = "investigations-extended"
-	InvestigationsExtendedSuiteVersion = "1.4.0"
+	InvestigationsExtendedSuiteVersion = "1.5.0"
 	InvestigationsExtendedCount        = 55
 
 	// SecurityInvestigationsSuiteID is the cybersecurity / DFIR subset of
 	// investigations-extended: 20 multi-turn Operator incident-response cases.
 	SecurityInvestigationsSuiteID      = "security-investigations"
-	SecurityInvestigationsSuiteVersion = "1.4.0"
+	SecurityInvestigationsSuiteVersion = "1.5.0"
 	SecurityInvestigationsCount        = 20
 )
 

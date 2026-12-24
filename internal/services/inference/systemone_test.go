@@ -135,3 +135,30 @@ func TestDecisionHandlerUsesTypedBackendAndSignedResultDigest(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrInferenceDecisionRequestInvalid)
 	require.Equal(t, 1, backend.decisions)
 }
+
+func TestLlamaCppBackendDecideForwardsManagedRouterHeaders(t *testing.T) {
+	t.Parallel()
+	var gotAuth string
+	headers := http.Header{constants.HeaderAuthorization: []string{constants.BearerScheme + "managed-router-secret"}}
+	backend, err := NewLlamaCppBackend("http://127.0.0.1:11481", testutil.TempDir(t), LlamaCppBackendOptions{Headers: headers}, testutil.NewTestLogger())
+	require.NoError(t, err)
+	backend.client = &http.Client{Transport: decisionTransport(func(r *http.Request) (*http.Response, error) {
+		gotAuth = r.Header.Get(constants.HeaderAuthorization)
+		require.Equal(t, "/v1/systemone", r.URL.Path)
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"model":"tev1-0.8b","answers":{"safe":{"type":"noul","noul":0.95}},"usage":{"input_tokens":10,"output_tokens":1}}`)),
+			Header:     make(http.Header),
+		}, nil
+	})}
+	resp, err := backend.Decide(t.Context(), models.DecisionRequest{
+		Input:     decisionInput(),
+		Model:     "tev1-0.8b",
+		KeepAlive: "-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, constants.BearerScheme+"managed-router-secret", gotAuth)
+	require.NotNil(t, resp.Decision)
+	require.Len(t, resp.Decision.GetAnswers(), 1)
+	require.InDelta(t, 0.95, resp.Decision.GetAnswers()[0].GetNoul(), 1e-6)
+}

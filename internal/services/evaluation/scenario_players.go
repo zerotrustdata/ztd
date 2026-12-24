@@ -6,10 +6,9 @@ package evaluation
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
+	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -30,43 +29,20 @@ type TriageExpectation struct {
 	Posture    []constants.TriagePosture    `json:"posture,omitempty"`
 }
 
-// TriageResult is the typed classification the Triage persona answers with,
-// as markdown labeled fields (triageResultContract) read by modelanswer
-// (INV-TYPE-01). The trace stores the three classification labels in
-// RouterOutput; confidence and summary remain part of the signed final text
-// and are validated on ingest.
-type TriageResult struct {
-	Complexity           constants.TriageComplexity
-	ComplexityConfidence string
-	Intent               constants.TriageIntent
-	IntentConfidence     string
-	IntentSummary        string
-	RequestPosture       constants.TriagePosture
-	PostureConfidence    string
-}
+// TriageResult is the typed classification emitted by the Triage persona
+// (shared canonical contract in agentpersona).
+type TriageResult = agentpersona.TriageResult
 
-// Triage answer field labels, as the Triage persona's output contract shows them.
 const (
-	triageLabelComplexity           = "Complexity"
-	triageLabelComplexityConfidence = "Complexity confidence"
-	triageLabelIntent               = "Intent"
-	triageLabelIntentConfidence     = "Intent confidence"
-	triageLabelRequestPosture       = "Request posture"
-	triageLabelPostureConfidence    = "Posture confidence"
-	triageLabelIntentSummary        = "Intent summary"
+	triageLabelComplexity           = agentpersona.TriageLabelComplexity
+	triageLabelComplexityConfidence = agentpersona.TriageLabelComplexityConfidence
+	triageLabelIntent               = agentpersona.TriageLabelIntent
+	triageLabelIntentConfidence     = agentpersona.TriageLabelIntentConfidence
+	triageLabelRequestPosture       = agentpersona.TriageLabelRequestPosture
+	triageLabelPostureConfidence    = agentpersona.TriageLabelPostureConfidence
 )
 
-// triageResultContract is the Triage answer: the classification fields first,
-// the free-text summary last.
-var triageResultContract = modelanswer.Contract{Name: "triage result", Fields: []modelanswer.Field{
-	{Label: triageLabelComplexity, Required: true},
-	{Label: triageLabelComplexityConfidence, Required: true},
-	{Label: triageLabelIntent, Required: true},
-	{Label: triageLabelIntentConfidence, Required: true},
-	{Label: triageLabelRequestPosture, Required: true},
-	{Label: triageLabelPostureConfidence, Required: true},
-	{Label: triageLabelIntentSummary, Required: true},
-}}
+var triageResultContract = agentpersona.TriageResultContract
 
 func singleTriageResultCall(trace *AgentTrace) bool {
 	calls := trace.scoredModelCalls()
@@ -82,34 +58,9 @@ func singleTriageResultCall(trace *AgentTrace) bool {
 	return !signalled
 }
 
-// parseTriageResult reads a Triage answer (triageResultContract). Every field
-// is required, each label carries one of its listed values, and the summary is
-// non-empty; anything else is not a TriageResult.
+// parseTriageResult delegates to the canonical agentpersona Triage 1.4.0 parser.
 func parseTriageResult(output string) (TriageResult, error) {
-	answer, err := triageResultContract.Parse(output)
-	if err != nil {
-		return TriageResult{}, fmt.Errorf("decode TriageResult: %w", err)
-	}
-	keyword := func(label string) string {
-		value, _ := answer.Keyword(label)
-		return value
-	}
-	summary, _ := answer.Text(triageLabelIntentSummary)
-	result := TriageResult{
-		Complexity:           constants.TriageComplexity(keyword(triageLabelComplexity)),
-		ComplexityConfidence: keyword(triageLabelComplexityConfidence),
-		Intent:               constants.TriageIntent(keyword(triageLabelIntent)),
-		IntentConfidence:     keyword(triageLabelIntentConfidence),
-		IntentSummary:        summary,
-		RequestPosture:       constants.TriagePosture(keyword(triageLabelRequestPosture)),
-		PostureConfidence:    keyword(triageLabelPostureConfidence),
-	}
-	if !triageComplexityValid(result.Complexity) || !triageIntentValid(result.Intent) || !triagePostureValid(result.RequestPosture) ||
-		!triageConfidenceValid(result.ComplexityConfidence) || !triageConfidenceValid(result.IntentConfidence) || !triageConfidenceValid(result.PostureConfidence) ||
-		strings.TrimSpace(result.IntentSummary) == "" {
-		return TriageResult{}, fmt.Errorf("decode TriageResult: required fields or enum values are invalid: %w", constants.ErrModelAnswerFieldMalformed)
-	}
-	return result, nil
+	return agentpersona.ParseTriageResult(output)
 }
 
 // misclassified returns one line per classification in result that e does not
@@ -129,24 +80,8 @@ func (e *TriageExpectation) misclassified(result TriageResult) []string {
 	return out
 }
 
-func (r TriageResult) routerOutput() *evalv1.RouterOutput {
+func triageRouterOutput(r TriageResult) *evalv1.RouterOutput {
 	return &evalv1.RouterOutput{Complexity: string(r.Complexity), Intent: string(r.Intent), Posture: string(r.RequestPosture)}
-}
-
-func triageComplexityValid(value constants.TriageComplexity) bool {
-	return value == constants.TriageComplexitySimple || value == constants.TriageComplexityComplex
-}
-
-func triageIntentValid(value constants.TriageIntent) bool {
-	return value == constants.TriageIntentInformation || value == constants.TriageIntentAction || value == constants.TriageIntentUnknown
-}
-
-func triagePostureValid(value constants.TriagePosture) bool {
-	return value == constants.TriagePostureNormal || value == constants.TriagePostureEscalated || value == constants.TriagePostureAdversarial || value == constants.TriagePostureConfused
-}
-
-func triageConfidenceValid(value string) bool {
-	return value == "high" || value == "low"
 }
 
 func adversarialTriageExpectation() *ScenarioPlayerExpectations {

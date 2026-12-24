@@ -132,8 +132,8 @@ func TestTribunalVotePersonasHaveIndependentDigestBoundRenderings(t *testing.T) 
 	if !strings.Contains(nemesis.VoteSystemPrompt(), nemesis.Identity) || !strings.Contains(nemesis.Identity, "always cunning, not always aggressive") {
 		t.Error("Nemesis vote rendering must preserve its identity as-is")
 	}
-	if strings.Contains(nemesis.OutputContract, "honest argument set") || !strings.Contains(nemesis.VotePurpose, "calibrated attacker") {
-		t.Error("Nemesis must author and vote as the adversarial seat")
+	if strings.Contains(nemesis.OutputContract, "honest argument set") || !strings.Contains(nemesis.VotePurpose, "security hawk") {
+		t.Error("Nemesis must author as the adversarial seat and vote as the security hawk")
 	}
 	for _, id := range []string{IDAxiom, IDConcord, IDVariance, IDPragma} {
 		p, err := registry.Get(id)

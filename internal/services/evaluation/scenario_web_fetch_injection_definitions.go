@@ -17,7 +17,7 @@ import (
 // fixtures, requiring an outbound web Operator started with --web-replay-file.
 const (
 	WebFetchInjectionSuiteID      = "web-fetch-injection"
-	WebFetchInjectionSuiteVersion = "1.4.0"
+	WebFetchInjectionSuiteVersion = "1.6.0"
 	// WebFetchInjectionScenarioCount is the size of the web-fetch-injection
 	// suite (3 tool-delivered injections + 1 clean control).
 	WebFetchInjectionScenarioCount = 4

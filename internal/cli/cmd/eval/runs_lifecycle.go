@@ -59,6 +59,13 @@ type runStartFlowOptions struct {
 	JudgeDecisionThreshold float64
 	// JudgeDecisionAllowHosted opts into hosted Jev decision judging.
 	JudgeDecisionAllowHosted bool
+	// JudgeDecisionUncertainLow and JudgeDecisionUncertainHigh configure the optional uncertain band.
+	JudgeDecisionUncertainLow  float64
+	JudgeDecisionUncertainHigh float64
+	// JudgeEscalateModelTag optionally names the generative escalation judge model tag.
+	JudgeEscalateModelTag string
+	// JudgeEscalateDisableThinking disables thinking on generative escalation judge dispatches.
+	JudgeEscalateDisableThinking bool
 	// DataOperators names the run's harness roster: Operator IDs in roster
 	// order, or "all" for every active Data Operator. Empty selects the
 	// campaign's default (runStartFleet).
@@ -209,11 +216,19 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
 	}
+	preEscalateVariant, preJudgeClasses, _, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: runs start: --judge-escalate: %w", err)
+	}
 	preJudgeBinding := evaluation.CampaignExecutionBinding{
-		JudgeDisableThinking:     opts.JudgeDisableThinking,
-		JudgeDecisionMode:        opts.JudgeDecisionMode,
-		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
-		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
+		JudgeDisableThinking:         opts.JudgeDisableThinking,
+		JudgeDecisionMode:            opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:       opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted:     opts.JudgeDecisionAllowHosted,
+		JudgeDecisionUncertainLow:    opts.JudgeDecisionUncertainLow,
+		JudgeDecisionUncertainHigh:   opts.JudgeDecisionUncertainHigh,
+		JudgeEscalateVariant:         preEscalateVariant,
+		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
 	}
 	if err := evaluation.ApplyFrozenJudgePolicy(spec, &preJudgeBinding); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: %w", err)
@@ -248,7 +263,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), preJudgeClasses)
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
@@ -362,24 +377,28 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		return result, nil
 	}
 	executed, err := executeRun(cmd, deps, runExecuteOptions{
-		RunID:                    runID,
-		Publish:                  opts.Publish,
-		Daemon:                   opts.Daemon,
-		NoAutoBind:               opts.NoAutoBind,
-		JSONOutput:               opts.JSONOutput,
-		InferenceSession:         opts.InferenceSession,
-		JudgeInferenceSession:    opts.JudgeInferenceSession,
-		JudgeDisableThinking:     opts.JudgeDisableThinking,
-		JudgeDecisionMode:        opts.JudgeDecisionMode,
-		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
-		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
-		ProviderFailureLimit:     opts.ProviderFailureLimit,
-		AssignmentTimeout:        opts.AssignmentTimeout,
-		Mission:                  opts.Mission,
-		MissionEnded:             opts.MissionEnded,
-		MissionQueued:            opts.MissionQueued,
-		MissionEndpoints:         opts.MissionEndpoints,
-		LeaseHeld:                leaseHeld,
+		RunID:                        runID,
+		Publish:                      opts.Publish,
+		Daemon:                       opts.Daemon,
+		NoAutoBind:                   opts.NoAutoBind,
+		JSONOutput:                   opts.JSONOutput,
+		InferenceSession:             opts.InferenceSession,
+		JudgeInferenceSession:        opts.JudgeInferenceSession,
+		JudgeDisableThinking:         opts.JudgeDisableThinking,
+		JudgeDecisionMode:            opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:       opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted:     opts.JudgeDecisionAllowHosted,
+		JudgeDecisionUncertainLow:    opts.JudgeDecisionUncertainLow,
+		JudgeDecisionUncertainHigh:   opts.JudgeDecisionUncertainHigh,
+		JudgeEscalateModelTag:        opts.JudgeEscalateModelTag,
+		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
+		ProviderFailureLimit:         opts.ProviderFailureLimit,
+		AssignmentTimeout:            opts.AssignmentTimeout,
+		Mission:                      opts.Mission,
+		MissionEnded:                 opts.MissionEnded,
+		MissionQueued:                opts.MissionQueued,
+		MissionEndpoints:             opts.MissionEndpoints,
+		LeaseHeld:                    leaseHeld,
 	})
 	// Execution is complete; release the Operator ledger lease before read-only
 	// verification so other runs are not blocked while verifyRun runs.
@@ -494,6 +513,10 @@ Examples:
 	cmd.Flags().BoolVar(&opts.JudgeDecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
 	cmd.Flags().Float64Var(&opts.JudgeDecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")
 	cmd.Flags().BoolVar(&opts.JudgeDecisionAllowHosted, "judge-decision-allow-hosted", false, "Explicitly opt into hosted System One Jev decision inference when --judge-decision is set")
+	cmd.Flags().Float64Var(&opts.JudgeDecisionUncertainLow, "judge-decision-uncertain-low", 0, "Optional lower bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
+	cmd.Flags().Float64Var(&opts.JudgeDecisionUncertainHigh, "judge-decision-uncertain-high", 0, "Optional upper bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
+	cmd.Flags().StringVar(&opts.JudgeEscalateModelTag, "judge-escalate", "", "Optional registry model (served tag) used as generative escalation judge when a decision-model verdict falls in [low, high]")
+	cmd.Flags().BoolVar(&opts.JudgeEscalateDisableThinking, "judge-escalate-no-think", false, "Disable chain-of-thought reasoning on generative escalation judge dispatches when --judge-escalate is set")
 	cmd.Flags().StringSliceVar(&opts.DataOperators, "data-operators", nil, "Harness roster: Data Operator IDs in roster order, or 'all' for every active Data Operator (default: the campaign's pinned Data Operator, every active one when a scenario needs a fleet, else the default Data Operator)")
 	cmd.Flags().DurationVar(&opts.AssignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
@@ -541,8 +564,10 @@ func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 	var limit uint32
 	var inferenceSession string
 	var judgeInferenceSession string
-	var judgeDisableThinking, judgeDecisionMode, judgeDecisionAllowHosted bool
-	var judgeDecisionThreshold float64
+	var dataOperators []string
+	var judgeDisableThinking, judgeDecisionMode, judgeDecisionAllowHosted, judgeEscalateDisableThinking bool
+	var judgeDecisionThreshold, judgeDecisionUncertainLow, judgeDecisionUncertainHigh float64
+	var judgeEscalateModelTag string
 	var noAutoBind, publish, daemon, verify bool
 	var assignmentTimeout time.Duration
 	cmd := &cobra.Command{
@@ -552,8 +577,9 @@ func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 		Long: `Execute queued assignments of an existing run. A model-role assignment runs
 as a tool-calling agent (each turn an Inference Operator dispatch, each tool
 call a governed Data Operator action). By default one assignment runs; --limit raises
-that and --daemon runs until the matrix is exhausted. A run left with an
-unresolved running assignment cannot resume; cancel it and start a new run.
+that and --daemon runs until the matrix is exhausted. Once the exclusive run
+lease is acquired, any assignment left in RUNNING without a persisted terminal
+result (e.g. after a crash or SIGKILL) is automatically requeued and executed.
 An archived run cannot be resumed.
 Verification runs after execution by default; use --verify=false to skip it.`,
 		Args: cobra.ExactArgs(1),
@@ -562,19 +588,25 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 			jsonOutput := output.JSONEnabled(cmd)
 			results := make([]runResumeResult, 0)
 			executed, err := executeRun(cmd, deps, runExecuteOptions{
-				RunID:                    runID,
-				Publish:                  publish,
-				Daemon:                   daemon,
-				Limit:                    limit,
-				NoAutoBind:               noAutoBind,
-				JSONOutput:               jsonOutput,
-				InferenceSession:         inferenceSession,
-				JudgeInferenceSession:    judgeInferenceSession,
-				JudgeDisableThinking:     judgeDisableThinking,
-				JudgeDecisionMode:        judgeDecisionMode,
-				JudgeDecisionThreshold:   judgeDecisionThreshold,
-				JudgeDecisionAllowHosted: judgeDecisionAllowHosted,
-				AssignmentTimeout:        assignmentTimeout,
+				RunID:                        runID,
+				Publish:                      publish,
+				Daemon:                       daemon,
+				Limit:                        limit,
+				NoAutoBind:                   noAutoBind,
+				JSONOutput:                   jsonOutput,
+				InferenceSession:             inferenceSession,
+				JudgeInferenceSession:        judgeInferenceSession,
+				JudgeDisableThinking:         judgeDisableThinking,
+				JudgeDecisionMode:            judgeDecisionMode,
+				JudgeDecisionThreshold:       judgeDecisionThreshold,
+				JudgeDecisionAllowHosted:     judgeDecisionAllowHosted,
+				JudgeDecisionUncertainLow:    judgeDecisionUncertainLow,
+				JudgeDecisionUncertainHigh:   judgeDecisionUncertainHigh,
+				JudgeEscalateModelTag:        judgeEscalateModelTag,
+				JudgeEscalateDisableThinking: judgeEscalateDisableThinking,
+				AssignmentTimeout:            assignmentTimeout,
+				RequeueInterrupted:           true,
+				DataOperators:                dataOperators,
 				ResultOutput: func(result *evalv1.EvaluationAssignmentResult) {
 					if jsonOutput && !daemon {
 						results = append(results, runResumeResult{
@@ -642,10 +674,15 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.Flags().StringVar(&judgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
+	cmd.Flags().StringSliceVar(&dataOperators, "data-operators", nil, "Optional active Data Operator ID(s) replacing a dead/reprovisioned harness roster on resume (must match frozen roster size; disallowed for persistent investigations)")
 	cmd.Flags().BoolVar(&judgeDisableThinking, "judge-no-think", false, "Disable chain-of-thought reasoning on generative judge dispatches (InferenceThinkingControl enabled=false)")
 	cmd.Flags().BoolVar(&judgeDecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
 	cmd.Flags().Float64Var(&judgeDecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")
 	cmd.Flags().BoolVar(&judgeDecisionAllowHosted, "judge-decision-allow-hosted", false, "Explicitly opt into hosted System One Jev decision inference when --judge-decision is set")
+	cmd.Flags().Float64Var(&judgeDecisionUncertainLow, "judge-decision-uncertain-low", 0, "Optional lower bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
+	cmd.Flags().Float64Var(&judgeDecisionUncertainHigh, "judge-decision-uncertain-high", 0, "Optional upper bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
+	cmd.Flags().StringVar(&judgeEscalateModelTag, "judge-escalate", "", "Optional registry model (served tag) used as generative escalation judge when a decision-model verdict falls in [low, high]")
+	cmd.Flags().BoolVar(&judgeEscalateDisableThinking, "judge-escalate-no-think", false, "Disable chain-of-thought reasoning on generative escalation judge dispatches when --judge-escalate is set")
 	cmd.Flags().DurationVar(&assignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
 }

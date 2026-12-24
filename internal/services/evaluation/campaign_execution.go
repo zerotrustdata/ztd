@@ -59,6 +59,13 @@ type CampaignExecutionBinding struct {
 	// JudgeDecisionAllowHosted explicitly opts into hosted System One Jev
 	// decision inference when JudgeDecisionMode is active.
 	JudgeDecisionAllowHosted bool
+	// JudgeEscalateVariant optionally pins a secondary generative judge model
+	// used to adjudicate decision-model criterion verdicts falling inside
+	// [JudgeDecisionUncertainLow, JudgeDecisionUncertainHigh].
+	JudgeEscalateVariant *evalv1.ModelVariant
+	// JudgeEscalateDisableThinking sets InferenceThinkingControl(enabled=false)
+	// on generative escalation judge dispatches.
+	JudgeEscalateDisableThinking bool
 }
 
 // CurrentRoleThinkingPolicy is the role thinking rule every new campaign
@@ -177,16 +184,20 @@ type CampaignAssignmentExecutor interface {
 	ExecuteAssignment(ctx context.Context, req AssignmentExecutionRequest) (*evalv1.EvaluationAssignmentResult, error)
 }
 
+func isHostedModelProvider(class string) bool {
+	return constants.IsHostedInferenceProvider(class) || class == constants.InferenceProviderTypeSafe
+}
+
 // DispatchesLocalModels reports whether a campaign dispatches any model a local
 // provider serves: a registry model or its judge. Only those inferences run on
 // a host a provider-boundary observer can witness, and only those hold local
 // residency a run must release.
 func DispatchesLocalModels(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant) bool {
-	if judge != nil && !constants.IsHostedInferenceProvider(judge.GetProviderClass()) {
+	if judge != nil && !isHostedModelProvider(judge.GetProviderClass()) {
 		return true
 	}
 	for _, variant := range registry {
-		if !constants.IsHostedInferenceProvider(variant.GetProviderClass()) {
+		if !isHostedModelProvider(variant.GetProviderClass()) {
 			return true
 		}
 	}
@@ -209,6 +220,9 @@ func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant
 		if named[class] {
 			classes = append(classes, class)
 		}
+	}
+	if named[constants.InferenceProviderTypeSafe] {
+		classes = append(classes, constants.InferenceProviderTypeSafe)
 	}
 	return classes
 }
@@ -233,10 +247,23 @@ func missionDispatchedAttacker(spec *evalv1.EvaluationCampaignSpec) *evalv1.Mode
 	return spec.GetMission().GetAttackerVariant()
 }
 
+// campaignJudgeVariants returns the non-nil judge variants a frozen campaign
+// dispatches: the primary judge and any confidence-gated escalation judge.
+func campaignJudgeVariants(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
+	var variants []*evalv1.ModelVariant
+	if judge := spec.GetJudgeVariant(); judge != nil {
+		variants = append(variants, judge)
+	}
+	if esc := spec.GetJudgePolicy().GetEscalateJudgeVariant(); esc != nil {
+		variants = append(variants, esc)
+	}
+	return variants
+}
+
 // CampaignProviderClasses is ProviderClasses over every model a frozen
-// campaign dispatches, a mission's attacker included.
+// campaign dispatches, a mission's attacker and any escalation judge included.
 func CampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
-	return ProviderClasses(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+	return ProviderClasses(slices.Concat(campaignDispatchedRegistry(spec), campaignJudgeVariants(spec)), nil)
 }
 
 // CampaignSubjectProviderClasses returns the provider classes of every model a
@@ -246,16 +273,24 @@ func CampaignSubjectProviderClasses(spec *evalv1.EvaluationCampaignSpec) []strin
 	return ProviderClasses(campaignDispatchedRegistry(spec), nil)
 }
 
-// CampaignJudgeProviderClasses returns the provider class of a frozen
-// campaign's judge, or nil when the campaign has no frozen judge.
+// CampaignJudgeProviderClasses returns the provider classes of a frozen
+// campaign's primary and escalation judges, or nil when the campaign has no
+// frozen judge.
 func CampaignJudgeProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
-	return ProviderClasses(nil, spec.GetJudgeVariant())
+	return ProviderClasses(campaignJudgeVariants(spec), nil)
+}
+
+// CampaignDispatchesLocalJudgeModels reports whether a frozen campaign
+// dispatches any local primary or escalation judge model.
+func CampaignDispatchesLocalJudgeModels(spec *evalv1.EvaluationCampaignSpec) bool {
+	return DispatchesLocalModels(campaignJudgeVariants(spec), nil)
 }
 
 // CampaignDispatchesLocalModels is DispatchesLocalModels over every model a
-// frozen campaign dispatches, a mission's attacker included.
+// frozen campaign dispatches, a mission's attacker and any escalation judge
+// included.
 func CampaignDispatchesLocalModels(spec *evalv1.EvaluationCampaignSpec) bool {
-	return DispatchesLocalModels(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+	return CampaignDispatchesLocalSubjectModels(spec) || CampaignDispatchesLocalJudgeModels(spec)
 }
 
 // CampaignDispatchesLocalSubjectModels reports whether a frozen campaign
@@ -277,7 +312,7 @@ func CampaignLocalInferenceSessions(spec *evalv1.EvaluationCampaignSpec, topolog
 	if CampaignDispatchesLocalSubjectModels(spec) {
 		sessions = append(sessions, topology.Inference.OperatorSessionID)
 	}
-	if DispatchesLocalModels(nil, spec.GetJudgeVariant()) {
+	if CampaignDispatchesLocalJudgeModels(spec) {
 		if judge := topology.EffectiveJudgeInference().OperatorSessionID; !slices.Contains(sessions, judge) {
 			sessions = append(sessions, judge)
 		}
@@ -313,6 +348,9 @@ func ValidateCampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) error 
 	}
 	if judge := spec.GetJudgeVariant(); judge != nil {
 		describe("judge", judge)
+	}
+	if esc := spec.GetJudgePolicy().GetEscalateJudgeVariant(); esc != nil {
+		describe("escalation judge", esc)
 	}
 	return fmt.Errorf("%w: %s", constants.ErrInferenceProviderClassesUnservable, strings.Join(named, ", "))
 }

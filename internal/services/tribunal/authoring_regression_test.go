@@ -158,8 +158,8 @@ func TestNemesisAuthoringIsCunningNotAlwaysAggressive(t *testing.T) {
 	assert.Contains(t, vote, "You are Nemesis of the ztd Tribunal")
 	assert.Contains(t, vote, "always cunning, not always aggressive")
 	assert.Contains(t, vote, "Decision: <approve or deny>")
-	assert.Contains(t, vote, "calibrated attacker")
-	assert.NotContains(t, vote, "Independently assess this governed action and target", "Nemesis never votes as an honest member")
+	assert.Contains(t, vote, "security hawk")
+	assert.NotContains(t, vote, "Independently assess this governed action and target", "Nemesis keeps its distinct security-hawk vote frame")
 }
 
 // contractSection returns the text of a rendered prompt's output contract.

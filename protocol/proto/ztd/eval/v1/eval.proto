@@ -600,6 +600,19 @@ message EvaluationJudgePolicy {
   // decision_allow_hosted opts into hosted System One Jev decision inference
   // when decision_mode is true.
   bool decision_allow_hosted = 4;
+  // decision_uncertain_low and decision_uncertain_high optionally define a
+  // confidence-gated gray zone (0 < low < high < 1) when decision_mode is
+  // true. A criterion noul probability inside [low, high] marks the verdict
+  // uncertain and, when escalate_judge_variant is set, escalates that
+  // criterion to the generative escalation judge.
+  double decision_uncertain_low = 5;
+  double decision_uncertain_high = 6;
+  // escalate_judge_variant optionally freezes a digest-pinned generative
+  // judge model used to adjudicate uncertain decision-model criteria.
+  ModelVariant escalate_judge_variant = 7;
+  // escalate_disable_thinking sets InferenceThinkingControl(enabled=false) on
+  // generative escalation judge dispatches.
+  bool escalate_disable_thinking = 8;
 }
 
 // EvaluationRoleThinkingPolicy is a campaign's frozen per-role thinking rule.

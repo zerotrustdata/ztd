@@ -255,6 +255,14 @@ func buildGovernanceEnvelope(params BuildEnvelopeParams, awaitingApproval bool) 
 		},
 	}
 
+	// Enforce attached DataFlowPolicyGuard (taint, capability scope, CEL rules)
+	// before L2 consensus deliberation or L3 suspension, matching MCP ingress.
+	if guard := params.Doctrine.PolicyGuard(); guard != nil {
+		if err := guard.EvaluateEnvelope(env, decoded); err != nil {
+			return nil, fmt.Errorf("gateway: build envelope: %w", err)
+		}
+	}
+
 	txHash, err := govpkg.GenerateMessageID(env)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: build envelope: generate message ID: %w", err)
@@ -787,6 +795,7 @@ func (d *DispatchService) dispatchEnvelope(ctx context.Context, op *operatorv1.O
 		if finalReceipt == nil || (terminalResult == nil && !receiptIsTerminalOutcome(actionType, finalReceipt)) {
 			return nil
 		}
+		recordDispatchSignedReceipt(d.doctrine, env, finalReceipt)
 		return &DispatchResult{
 			TransactionID:  txHash,
 			ResultEnvelope: terminalResult,
@@ -851,6 +860,33 @@ func (d *DispatchService) dispatchEnvelope(ctx context.Context, op *operatorv1.O
 			return nil, dispatchContextError()
 		}
 	}
+}
+
+// recordDispatchSignedReceipt feeds a completed signed L5 EventReceipt from
+// operator command dispatch into the attached DataFlowPolicyGuard taint tracker
+// so POST /api/v1/operators/commands and POST /api/v1/operators/intents share
+// identical taint provenance with POST /mcp.
+func recordDispatchSignedReceipt(doctrine *governance.L1Doctrine, env *commonv1.GovernanceEnvelope, receipt *operatorv1.EventReceipt) {
+	if doctrine == nil || doctrine.PolicyGuard() == nil || env == nil || receipt == nil {
+		return
+	}
+	actionType := constants.ActionType(env.GetActionType())
+	toolName := env.GetTargetResource()
+	argsJSON := ""
+	if decoded, err := governance.DecodePayloadForAction(actionType, env.GetPayload()); err == nil && decoded != nil {
+		if mcpReq, ok := decoded.(*operatorv1.McpCallRequested); ok {
+			if mcpReq.GetToolName() != "" {
+				toolName = mcpReq.GetToolName()
+			}
+			argsJSON = mcpReq.GetArgumentsJson()
+		} else if encoded, merr := protojson.Marshal(decoded); merr == nil {
+			argsJSON = string(encoded)
+		}
+	}
+	if toolName == "" {
+		toolName = env.GetActionType()
+	}
+	doctrine.RecordSignedReceipt(env.GetInvestigationId(), toolName, argsJSON, receipt)
 }
 
 // embeddedOutcome is what the in-process ProcessEnvelope call hands back to the

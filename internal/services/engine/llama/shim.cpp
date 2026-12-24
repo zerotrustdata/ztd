@@ -617,10 +617,10 @@ ztde_model * ztde_model_load(const ztde_model_params * p, char ** err) {
     m->model = model;
     m->ctx   = ctx;
     {
-        common_params cparams;
-        cparams.cpuparams.n_threads       = n_threads;
-        cparams.cpuparams_batch.n_threads = n_threads;
-        m->threadpools.init(ctx, cparams);
+        auto cparams = std::make_unique<common_params>();
+        cparams->cpuparams.n_threads       = n_threads;
+        cparams->cpuparams_batch.n_threads = n_threads;
+        m->threadpools.init(ctx, *cparams);
     }
     m->vocab      = llama_model_get_vocab(model);
     m->n_batch    = static_cast<int32_t>(llama_n_batch(ctx));
@@ -659,6 +659,74 @@ void ztde_model_free(ztde_model * m) {
         m->model = nullptr;
     }
     delete m;
+}
+
+int32_t ztde_device_memory(const char * devices, uint64_t * free_bytes, uint64_t * total_bytes) {
+    if (free_bytes != nullptr) {
+        *free_bytes = 0;
+    }
+    if (total_bytes != nullptr) {
+        *total_bytes = 0;
+    }
+    std::call_once(backend_once, [] { llama_backend_init(); });
+
+    std::vector<ggml_backend_dev_t> devs;
+    if (devices != nullptr && devices[0] != '\0') {
+        std::string dev_list(devices);
+        if (dev_list == "none" || dev_list == "NONE" || dev_list == "None") {
+            return 0;
+        }
+        size_t start = 0;
+        while (start <= dev_list.size()) {
+            const size_t comma = dev_list.find(',', start);
+            const std::string name = comma == std::string::npos ? dev_list.substr(start) : dev_list.substr(start, comma - start);
+            if (!name.empty()) {
+                ggml_backend_dev_t dev = ggml_backend_dev_by_name(name.c_str());
+                if (dev != nullptr) {
+                    const auto dtype = ggml_backend_dev_type(dev);
+                    if (dtype == GGML_BACKEND_DEVICE_TYPE_GPU || dtype == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+                        devs.push_back(dev);
+                    }
+                }
+            }
+            if (comma == std::string::npos) {
+                break;
+            }
+            start = comma + 1;
+        }
+    } else {
+        const size_t count = ggml_backend_dev_count();
+        for (size_t i = 0; i < count; ++i) {
+            ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+            if (dev == nullptr) {
+                continue;
+            }
+            const auto dtype = ggml_backend_dev_type(dev);
+            if (dtype == GGML_BACKEND_DEVICE_TYPE_GPU || dtype == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+                devs.push_back(dev);
+            }
+        }
+    }
+
+    uint64_t sum_free  = 0;
+    uint64_t sum_total = 0;
+    for (ggml_backend_dev_t dev : devs) {
+        size_t f = 0;
+        size_t t = 0;
+        ggml_backend_dev_memory(dev, &f, &t);
+        sum_free  += static_cast<uint64_t>(f);
+        sum_total += static_cast<uint64_t>(t);
+    }
+    if (sum_total == 0) {
+        return 0;
+    }
+    if (free_bytes != nullptr) {
+        *free_bytes = sum_free;
+    }
+    if (total_bytes != nullptr) {
+        *total_bytes = sum_total;
+    }
+    return 1;
 }
 
 char * ztde_model_info(ztde_model * m) {

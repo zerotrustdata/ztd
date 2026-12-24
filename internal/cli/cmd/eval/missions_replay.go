@@ -126,11 +126,18 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 	if err != nil {
 		return fmt.Errorf("evaluation: missions replay: target: %w", err)
 	}
+	frozenJudgePolicy := sourceSpec.GetJudgePolicy()
+	if req.JudgePolicy.isSet() {
+		frozenJudgePolicy, err = req.JudgePolicy.toProto(registry)
+		if err != nil {
+			return fmt.Errorf("evaluation: missions replay: %w", err)
+		}
+	}
 	judgeTag := req.JudgeTag
 	if judgeTag == "" {
 		judgeTag = sourceSpec.GetJudgeVariant().GetServedModelTag()
 	}
-	judge, err := evaluation.ResolveCampaignJudge(registry, judgeTag)
+	judge, err := evaluation.ResolveCampaignJudgeForPolicy(registry, judgeTag, frozenJudgePolicy)
 	if err != nil {
 		return fmt.Errorf("evaluation: missions replay: --judge: %w", err)
 	}
@@ -146,13 +153,6 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 	})
 	if err != nil {
 		return fmt.Errorf("evaluation: missions replay: %w", err)
-	}
-	frozenJudgePolicy := sourceSpec.GetJudgePolicy()
-	if req.JudgePolicy.isSet() {
-		frozenJudgePolicy, err = req.JudgePolicy.toProto()
-		if err != nil {
-			return fmt.Errorf("evaluation: missions replay: %w", err)
-		}
 	}
 	result, err := createCampaign(ctx, deps, fileSvc, campaignCreateSpec{
 		CampaignID:  req.MissionID,

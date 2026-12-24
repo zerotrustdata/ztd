@@ -21,3 +21,7 @@ const engineBuilt = false
 func defaultEngineModelLoader(context.Context, engineLoadParams) (engineModel, error) {
 	return nil, fmt.Errorf("engine_backend: %w", constants.ErrInferenceEngineNotBuilt)
 }
+
+func defaultEngineDeviceMemory(string) (uint64, uint64, bool) {
+	return 0, 0, false
+}

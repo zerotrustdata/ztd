@@ -86,3 +86,53 @@ func TestVerifyModelRegistryBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedDecisionCampaignAuthority(t *testing.T) {
+	t.Parallel()
+
+	hostedDec := &operatorv1.InferenceDecisionRequest{
+		State:       "state",
+		AllowHosted: true,
+		Questions: []*operatorv1.InferenceDecisionQuestion{{
+			Name:         "q1",
+			Instructions: "is met?",
+			Kind:         &operatorv1.InferenceDecisionQuestion_Noul{Noul: &operatorv1.InferenceNoulQuestion{}},
+		}},
+	}
+	baseReq := models.InferenceRequestPayload{
+		CampaignID:          "camp-1",
+		RunID:               "run-1",
+		AssignmentID:        "assign-1",
+		EvaluationAttemptID: "attempt-1",
+		ScenarioID:          "scen-1",
+		Model:               "jev-1.2.3",
+		Decision:            hostedDec,
+	}
+
+	got, err := authorizeGovernedCampaignModel(baseReq)
+	require.NoError(t, err)
+	assert.Equal(t, "jev-1.2.3", got)
+
+	// Missing assignment binding fails closed.
+	missingRun := baseReq
+	missingRun.RunID = ""
+	_, err = authorizeGovernedCampaignModel(missingRun)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+
+	// Non-Jev model or allow_hosted=false fails closed.
+	localModel := baseReq
+	localModel.Model = "tev1:0.8b"
+	_, err = authorizeGovernedCampaignModel(localModel)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+
+	noHosted := baseReq
+	noHosted.Decision = &operatorv1.InferenceDecisionRequest{State: "state", AllowHosted: false, Questions: hostedDec.Questions}
+	_, err = authorizeGovernedCampaignModel(noHosted)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+
+	// Carrying a digest or registry on a hosted Jev request fails closed.
+	withDigest := baseReq
+	withDigest.ModelDigest = strings.Repeat("a", 64)
+	_, err = authorizeGovernedCampaignModel(withDigest)
+	require.ErrorIs(t, err, constants.ErrInferenceCampaignBindingInvalid)
+}

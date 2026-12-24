@@ -55,6 +55,9 @@ type OperatorProcessOptions struct {
 	// InferenceOllamaEndpoint is the provider an Operator with the inference
 	// capability calls.
 	InferenceOllamaEndpoint string
+	// InferenceDecisionModels lists model tags authorized for System One
+	// decision inference (/v1/systemone) on this Operator.
+	InferenceDecisionModels []string
 	// ProvenanceModelStorageRoot is the model store an Operator with the
 	// provenance capability attests. The capability requires it.
 	ProvenanceModelStorageRoot string
@@ -147,6 +150,7 @@ func (w *OperatorWireWitness) LaunchOperator(t *testing.T, host *OperatorHost, o
 		HeartbeatInterval:                  opts.HeartbeatInterval,
 		Keyring:                            host.Keyring,
 		InferenceOllamaEndpoint:            opts.InferenceOllamaEndpoint,
+		InferenceDecisionModels:            opts.InferenceDecisionModels,
 		ProvenanceOperatorModelStorageRoot: opts.ProvenanceModelStorageRoot,
 		OperatorDeployLocalTargets:         opts.OperatorDeployLocalTargets,
 	}

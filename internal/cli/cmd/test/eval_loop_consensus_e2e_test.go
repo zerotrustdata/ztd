@@ -81,6 +81,7 @@ func provisionEvalLoopConsensus(t *testing.T, r *releaseSmokeRun) *evalLoopConse
 		t.Fatalf("open Gateway runtime for consensus apps: %v", err)
 	}
 	cfg.Keyring = r.agent.Keyring(fileSvc)
+	cfg.IdentityKeyring = r.agent.IdentityKeyring(fileSvc)
 	for _, appID := range []string{evalLoopConsensusPrimaryApp, "eval-loop-consensus-2", "eval-loop-consensus-3"} {
 		key, err := auth.LoadAppSigningKey(t.Context(), fileSvc, cfg, appID)
 		if err != nil {

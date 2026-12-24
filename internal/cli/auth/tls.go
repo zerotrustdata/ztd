@@ -31,6 +31,41 @@ func BuildMTLSClient(fileSvc fs.RuntimeFileService, cfg *config.Config, timeout 
 	return buildGatewayTLSClient(fileSvc, cfg, timeout, cliCert.GetClientCertificate)
 }
 
+// BuildCLISessionMTLSClient creates a CLI mTLS *http.Client that attaches the
+// local X-ZTD-CLI-Session-ID header from stored CLI credentials on every
+// outgoing request so direct HTTP clients (such as MCP transports) authenticate
+// cleanly against Gateway CLI mTLS middleware.
+func BuildCLISessionMTLSClient(fileSvc fs.RuntimeFileService, cfg *config.Config, timeout time.Duration) (*http.Client, error) {
+	client, err := BuildMTLSClient(fileSvc, cfg, timeout)
+	if err != nil {
+		return nil, err
+	}
+	creds, err := LoadCredentials(fileSvc, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if creds != nil && creds.CLISessionID != "" {
+		client.Transport = &cliSessionHeaderTransport{
+			base:         client.Transport,
+			cliSessionID: creds.CLISessionID,
+		}
+	}
+	return client, nil
+}
+
+type cliSessionHeaderTransport struct {
+	base         http.RoundTripper
+	cliSessionID string
+}
+
+func (t *cliSessionHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	cloned := req.Clone(req.Context())
+	if cloned.Header.Get(constants.HeaderCLISessionID) == "" && t.cliSessionID != "" {
+		cloned.Header.Set(constants.HeaderCLISessionID, t.cliSessionID)
+	}
+	return t.base.RoundTrip(cloned)
+}
+
 // BuildAppMTLSClient creates an *http.Client configured with an enrolled
 // platform application's mTLS certificate (.ztd/apps/<appName>.crt/.key) and
 // the gateway CA bundle.

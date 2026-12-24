@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -53,7 +54,14 @@ type runExecuteOptions struct {
 	JudgeDecisionThreshold float64
 	// JudgeDecisionAllowHosted explicitly opts into hosted Jev decision judging.
 	JudgeDecisionAllowHosted bool
-	ResultOutput             func(*evalv1.EvaluationAssignmentResult)
+	// JudgeDecisionUncertainLow and JudgeDecisionUncertainHigh configure the optional uncertain band.
+	JudgeDecisionUncertainLow  float64
+	JudgeDecisionUncertainHigh float64
+	// JudgeEscalateModelTag optionally names the generative escalation judge model tag.
+	JudgeEscalateModelTag string
+	// JudgeEscalateDisableThinking disables thinking on generative escalation judge dispatches.
+	JudgeEscalateDisableThinking bool
+	ResultOutput                 func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
@@ -74,6 +82,14 @@ type runExecuteOptions struct {
 	// owns the Gateway Operator ledger lease for this run, avoiding duplicate
 	// renewal goroutines and premature release.
 	LeaseHeld bool
+	// RequeueInterrupted resets assignments left in RUNNING without a terminal
+	// persisted result back to QUEUED after acquiring the exclusive run lease,
+	// allowing interrupted runs (e.g. after process crash or SIGKILL) to resume.
+	RequeueInterrupted bool
+	// DataOperators optionally replaces the frozen Data Operator roster IDs when
+	// resuming a non-persistent-investigation run whose ephemeral Data Operator
+	// was restarted or reprovisioned. Must match the frozen roster cardinality.
+	DataOperators []string
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -234,6 +250,15 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 	if stale != nil && !opts.JSONOutput {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Cleared stale lease held by process %d on %s\n", stale.PID, stale.Host)
 	}
+	if opts.RequeueInterrupted {
+		requeued, err := evaluation.NewCampaignController(store, nil, deps.now, adaptNewID(deps.newID)).RequeueInterruptedAssignments(cmd.Context(), opts.RunID)
+		if err != nil {
+			return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		}
+		if requeued > 0 && !opts.JSONOutput {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Requeued %d interrupted running assignment(s)\n", requeued)
+		}
+	}
 	if deps.runControl.onLeaseAcquired != nil {
 		deps.runControl.onLeaseAcquired()
 	}
@@ -304,7 +329,14 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 			return 0, err
 		}
 		publication.WithLeaseLiveness(leaseLiveness(control))
-		if _, err := publication.PublishRunAggregates(cmd.Context(), opts.RunID, deps.now().UTC()); err != nil {
+		if opts.RequeueInterrupted && !opts.Mission {
+			// Reconcile any completed assignments whose terminal projection was
+			// interrupted before flushing, and publish updated QUEUED lifecycles
+			// for requeued assignments before resuming execution.
+			if _, err := publication.PublishRunCatchUp(cmd.Context(), opts.RunID); err != nil {
+				return 0, fmt.Errorf("evaluation: publish resume catch-up: %w", err)
+			}
+		} else if _, err := publication.PublishRunAggregates(cmd.Context(), opts.RunID, deps.now().UTC()); err != nil {
 			return 0, fmt.Errorf("evaluation: publish acquired run status: %w", err)
 		}
 	}
@@ -352,7 +384,20 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+	if len(opts.DataOperators) > 0 {
+		if pinned := spec.GetInvestigation().GetDataOperatorId(); pinned != "" {
+			return 0, fmt.Errorf("evaluation: run execute: cannot override Data Operator for persistent investigation pinned to %s: %w", pinned, constants.ErrEvaluationInvestigationInvalid)
+		}
+		if len(opts.DataOperators) != len(fleet.OperatorIDs) {
+			return 0, fmt.Errorf("evaluation: run execute: --data-operators count %d does not match frozen roster size %d: %w", len(opts.DataOperators), len(fleet.OperatorIDs), constants.ErrHarnessRosterMismatch)
+		}
+		fleet = evaluation.DataFleetSelection{OperatorIDs: opts.DataOperators}
+	}
+	runtimeEscalateVariant, judgeClasses, judgeLocal, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
+	if err != nil {
+		return 0, fmt.Errorf("evaluation: run execute: --judge-escalate: %w", err)
+	}
+	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), judgeClasses)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -399,7 +444,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
 	var judgeResidency evaluation.ModelResidencyReleaser
-	if topology.HasSeparateJudgeInference() && evaluation.DispatchesLocalModels(nil, spec.GetJudgeVariant()) {
+	if topology.HasSeparateJudgeInference() && judgeLocal {
 		judgeResidency, err = newRunModelResidency(cfg, authContext, deps, topology.EffectiveJudgeInference().OperatorSessionID, spec.GetMission() != nil)
 		if err != nil {
 			return 0, fmt.Errorf("evaluation: run execute: %w", err)
@@ -430,15 +475,19 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		controller = controller.WithPublication(publication)
 	}
 	executionBinding := evaluation.CampaignExecutionBinding{
-		Topology:                 topology,
-		ModelRegistryDigest:      spec.GetModelRegistryDigest(),
-		ModelRegistry:            evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
-		ModelVariants:            spec.GetModelRegistry(),
-		JudgeVariant:             spec.GetJudgeVariant(),
-		JudgeDisableThinking:     opts.JudgeDisableThinking,
-		JudgeDecisionMode:        opts.JudgeDecisionMode,
-		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
-		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
+		Topology:                     topology,
+		ModelRegistryDigest:          spec.GetModelRegistryDigest(),
+		ModelRegistry:                evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
+		ModelVariants:                spec.GetModelRegistry(),
+		JudgeVariant:                 spec.GetJudgeVariant(),
+		JudgeDisableThinking:         opts.JudgeDisableThinking,
+		JudgeDecisionMode:            opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:       opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted:     opts.JudgeDecisionAllowHosted,
+		JudgeDecisionUncertainLow:    opts.JudgeDecisionUncertainLow,
+		JudgeDecisionUncertainHigh:   opts.JudgeDecisionUncertainHigh,
+		JudgeEscalateVariant:         runtimeEscalateVariant,
+		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
 	}
 	if err := evaluation.ApplyFrozenJudgePolicy(spec, &executionBinding); err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: %w", err)
@@ -773,6 +822,28 @@ func waitForRunEvidence(cmd *cobra.Command, runID, kind string, timeout time.Dur
 // subject's session owns residency unless only the judge dispatches local
 // models. A judge on its own session serving a run with no local subject model
 // is shared with other runs, so this run never unloads it.
+func resolveJudgeExecutionRouting(ctx context.Context, fileSvc fs.RuntimeFileService, projectRoot string, spec *evalv1.EvaluationCampaignSpec, escalateModelTag string) (*evalv1.ModelVariant, []string, bool, error) {
+	var escalate *evalv1.ModelVariant
+	if tag := strings.TrimSpace(escalateModelTag); tag != "" {
+		registry, err := newModelInventories(fileSvc, projectRoot).variants(ctx, modelScopeRegistry)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		resolved, err := evaluation.ResolveCampaignJudge(registry, tag)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		escalate = resolved
+	}
+	judgeClasses := evaluation.CampaignJudgeProviderClasses(spec)
+	judgeLocal := evaluation.CampaignDispatchesLocalJudgeModels(spec)
+	if spec.GetJudgePolicy() == nil && escalate != nil {
+		judgeClasses = evaluation.ProviderClasses([]*evalv1.ModelVariant{spec.GetJudgeVariant(), escalate}, nil)
+		judgeLocal = judgeLocal || evaluation.DispatchesLocalModels([]*evalv1.ModelVariant{escalate}, nil)
+	}
+	return escalate, judgeClasses, judgeLocal, nil
+}
+
 func runResidencyTarget(spec *evalv1.EvaluationCampaignSpec, topology evaluation.CampaignOperatorTopology) (sessionID string, releaseOnFinish bool) {
 	localSubject := evaluation.CampaignDispatchesLocalSubjectModels(spec)
 	sessionID = topology.Inference.OperatorSessionID

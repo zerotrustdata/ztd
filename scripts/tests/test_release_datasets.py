@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -986,6 +987,358 @@ sys.exit(2)
             [p.relative_to(root).as_posix() for p in recursive],
             ["backups/deep/catalog.json", "backups/deep/other.json", "catalog.json"],
         )
+
+    def test_stage_local_preserves_pinned_parquet_digests_across_writer_drift(self) -> None:
+        """Regression test for v1.17.1 dataset publish failure: re-staging unchanged
+        post-training datasets or already-staged eval runs MUST preserve pinned Parquet
+        digests instead of regenerating non-deterministic bytes and drifting from staging/public.
+        """
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+
+        # Seed local curated dataset
+        ds_dir = repo / "datasets" / "mini-smpo"
+        ds_dir.mkdir(parents=True)
+        (ds_dir / "smpo.jsonl").write_text('{"prompt":[],"chosen":"a","rejected":"b"}\n', encoding="utf-8")
+
+        # Fake ztd that starts with 1 verified run, then adds a 2nd verified run on the next release
+        state_file = tmp / "runs_state.json"
+        state_file.write_text(json.dumps(["run-clean-01"]), encoding="utf-8")
+        fake_ztd = tmp / "fake-ztd-grow"
+        fake_ztd.write_text(
+            f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+proj_root = Path.cwd()
+filtered = []
+i = 0
+while i < len(args):
+    if args[i] == "--project-root":
+        proj_root = Path(args[i + 1])
+        i += 2
+    elif args[i] == "--json":
+        i += 1
+    else:
+        filtered.append(args[i])
+        i += 1
+
+if filtered[:3] == ["eval", "suites", "list"]:
+    print(json.dumps({{"suites": [{{"id": "default-suite", "version": "1.0.0", "builtin": True, "scenario_count": 1}}]}}))
+    sys.exit(0)
+if filtered[:3] == ["eval", "suites", "export"]:
+    print(json.dumps({{"id": filtered[3], "version": "1.0.0", "scenarios": []}}))
+    sys.exit(0)
+if filtered[:3] == ["eval", "suites", "web-replay"]:
+    print(json.dumps({{"schema": "web-replay.v1", "suite": filtered[3], "pages": []}}))
+    sys.exit(0)
+if filtered[:3] == ["eval", "runs", "list"]:
+    rids = json.loads(Path({str(state_file)!r}).read_text(encoding="utf-8"))
+    print(json.dumps({{"runs": [
+        {{"run_id": rid, "campaign_id": f"camp-{{rid}}", "status": "verified", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0}}
+        for rid in rids
+    ]}}))
+    sys.exit(0)
+if filtered[:3] == ["eval", "runs", "export"]:
+    run_id = filtered[3]
+    out_dir = proj_root / ".ztd" / filtered[filtered.index("--output-dir") + 1]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "run_summary.json").write_text(json.dumps({{
+        "run_id": run_id, "campaign_id": f"camp-{{run_id}}", "catalog_id": "default-suite", "release": "v1.17.0"
+    }}), encoding="utf-8")
+    (out_dir / "assignments.jsonl").write_text(json.dumps({{
+        "schema_version": "1.2.0", "projection": {{"assignment_id": f"a-{{run_id}}", "passed": True}}
+    }}) + "\\n", encoding="utf-8")
+    (out_dir / "model_summaries.jsonl").write_text(json.dumps({{
+        "variant_id": "qwen3:4b", "pass_rate": 1.0
+    }}) + "\\n", encoding="utf-8")
+    print(json.dumps({{"run_id": run_id}}))
+    sys.exit(0)
+sys.exit(2)
+""",
+            encoding="utf-8",
+        )
+        fake_ztd.chmod(fake_ztd.stat().st_mode | stat.S_IXUSR)
+
+        bucket_client = self.mod.LocalBucketClient(buckets_root)
+        parquet_payload = [b"PAR1-v1-original-bytes-1234567890"]
+
+        def fake_jsonl_to_parquet(jsonl_path: Path, parquet_path: Path) -> int:
+            parquet_path.parent.mkdir(parents=True, exist_ok=True)
+            parquet_path.write_bytes(parquet_payload[0])
+            return self.mod._count_jsonl_rows(jsonl_path)
+
+        with mock.patch.object(self.mod, "_jsonl_to_parquet", side_effect=fake_jsonl_to_parquet):
+            # 1. Stage and publish v1.17.0 with v1 Parquet bytes
+            self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.17.0",
+                work_dir=tmp / "work-stage-1",
+                client=bucket_client,
+                write_parquet=True,
+            )
+            cfg_v1 = self.mod.load_catalog(cat_path)
+            v1_smpo_pq = [f for f in cfg_v1.staged_posttrain_datasets[0].files if f.path == "smpo.parquet"][0]
+            v1_run_pq = [f for f in cfg_v1.staged_eval_runs[0].files if f.path == "assignments.parquet"][0]
+            self.assertEqual(v1_smpo_pq.sha256, self.mod.sha256_bytes(parquet_payload[0]))
+
+            stage_v1 = tmp / "stage-v1"
+            t1_v1 = self.mod.build_tier1(
+                repo_root=repo, config=cfg_v1, version="1.17.0", out_dir=stage_v1, ztd_bin=fake_ztd, work_dir=tmp / "w1"
+            )
+            self.mod.assemble_bom(
+                repo_root=repo, config=cfg_v1, version="1.17.0", revision="a" * 40, stage_dir=stage_v1, tier1_artifacts=t1_v1
+            )
+            self.mod.publish_release(
+                client=bucket_client,
+                config=cfg_v1,
+                stage_dir=stage_v1,
+                version="1.17.0",
+                revision="a" * 40,
+                work_dir=tmp / "w1",
+                require_signatures=False,
+            )
+
+            # 2. Simulate pyarrow producing different Parquet bytes on v1.17.1 + a 2nd new eval run
+            parquet_payload[0] = b"PAR1-v2-drifted-bytes"
+            state_file.write_text(json.dumps(["run-clean-01", "run-clean-02"]), encoding="utf-8")
+            res_v2 = self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.17.1",
+                work_dir=tmp / "work-stage-2",
+                client=bucket_client,
+                write_parquet=True,
+            )
+            self.assertEqual(res_v2["staged_eval_runs"], 2)
+            self.assertEqual(res_v2["exported_eval_runs"], 1)  # only the new run was freshly staged
+
+        cfg_v2 = self.mod.load_catalog(cat_path)
+        v2_smpo_pq = [f for f in cfg_v2.staged_posttrain_datasets[0].files if f.path == "smpo.parquet"][0]
+        v2_run1_pq = [f for f in cfg_v2.staged_eval_runs[0].files if f.path == "assignments.parquet"][0]
+        v2_run2_pq = [f for f in cfg_v2.staged_eval_runs[1].files if f.path == "assignments.parquet"][0]
+        self.assertEqual(v2_smpo_pq.sha256, v1_smpo_pq.sha256)
+        self.assertEqual(v2_run1_pq.sha256, v1_run_pq.sha256)
+        self.assertEqual(v2_run2_pq.sha256, self.mod.sha256_bytes(b"PAR1-v2-drifted-bytes"))
+
+        # Publishing v1.17.1 succeeds cleanly against existing v1.17.0 immutable public objects
+        stage_v2 = tmp / "stage-v2"
+        t1_v2 = self.mod.build_tier1(
+            repo_root=repo, config=cfg_v2, version="1.17.1", out_dir=stage_v2, ztd_bin=fake_ztd, work_dir=tmp / "w2"
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg_v2, version="1.17.1", revision="b" * 40, stage_dir=stage_v2, tier1_artifacts=t1_v2
+        )
+        pub2 = self.mod.publish_release(
+            client=bucket_client,
+            config=cfg_v2,
+            stage_dir=stage_v2,
+            version="1.17.1",
+            revision="b" * 40,
+            work_dir=tmp / "w2",
+            require_signatures=False,
+        )
+        self.assertGreaterEqual(pub2["verified_existing"], 5)
+
+    def test_rehearsal_samples_all_tiers_and_catches_public_immutable_size_drift(self) -> None:
+        # 1. Round-robin rehearsal selection covers Tier 2 runs, Tier 2 proofs, and Tier 3 datasets
+        artifacts = [
+            self.mod.BomArtifact(
+                path=f"eval-runs/runs/r{i}/a.jsonl",
+                sha256="a" * 64,
+                size_bytes=10,
+                tier="tier2_eval_runs",
+                license="Apache-2.0",
+                source="staging",
+                staging_path=f"eval-runs/runs/r{i}/a.jsonl",
+            )
+            for i in range(30)
+        ] + [
+            self.mod.BomArtifact(
+                path=f"eval-runs/proofs/{i:064x}",
+                sha256=f"{i:064x}",
+                size_bytes=20,
+                tier="tier2_proofs",
+                license="Apache-2.0",
+                source="staging",
+                staging_path=f"eval-runs/proofs/{i:064x}",
+            )
+            for i in range(5)
+        ] + [
+            self.mod.BomArtifact(
+                path=f"datasets/sft/ds{i}/{'b' * 64}/conversations.parquet",
+                sha256="c" * 64,
+                size_bytes=30,
+                tier="tier3_posttrain_datasets",
+                license="Apache-2.0",
+                source="staging",
+                staging_path=f"datasets/sft/ds{i}/{'b' * 64}/conversations.parquet",
+            )
+            for i in range(5)
+        ]
+        selected = self.mod._select_rehearsal_artifacts(artifacts, max_staged=9)
+        tiers_selected = {a.tier for a in selected}
+        self.assertEqual(tiers_selected, {"tier2_eval_runs", "tier2_proofs", "tier3_posttrain_datasets"})
+        self.assertEqual(len(selected), 9)
+
+        # 2. Rehearsal fails closed when an immutable Tier 3 object in public_bucket has a different size
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        cat_path = repo / "eval" / "datasets-release.json"
+        cfg = self.mod.load_catalog(cat_path)
+        bucket_client = self.mod.LocalBucketClient(buckets_root)
+
+        stage_v1 = tmp / "stage-v1"
+        t1 = self.mod.build_tier1(
+            repo_root=repo, config=cfg, version="1.17.0", out_dir=stage_v1, ztd_bin=fake_ztd, work_dir=tmp / "w1"
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg, version="1.17.0", revision="a" * 40, stage_dir=stage_v1, tier1_artifacts=t1
+        )
+        self.mod.publish_release(
+            client=bucket_client,
+            config=cfg,
+            stage_dir=stage_v1,
+            version="1.17.0",
+            revision="a" * 40,
+            work_dir=tmp / "w1",
+            require_signatures=False,
+        )
+
+        # Drift size_bytes of the Tier 3 post-training file in catalog and rehearse v1.17.1
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        drifted_bytes = b'{"prompt":[],"chosen":"drifted","rejected":"no"}\n'
+        doc["staged_posttrain_datasets"][0]["files"][0]["sha256"] = self.mod.sha256_bytes(drifted_bytes)
+        doc["staged_posttrain_datasets"][0]["files"][0]["size_bytes"] = len(drifted_bytes)
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        cfg_drifted = self.mod.load_catalog(cat_path)
+
+        stage_v2 = tmp / "stage-v2"
+        t1_v2 = self.mod.build_tier1(
+            repo_root=repo, config=cfg_drifted, version="1.17.1", out_dir=stage_v2, ztd_bin=fake_ztd, work_dir=tmp / "w2"
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg_drifted, version="1.17.1", revision="b" * 40, stage_dir=stage_v2, tier1_artifacts=t1_v2
+        )
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "refusing to overwrite"):
+            self.mod.publish_release(
+                client=bucket_client,
+                config=cfg_drifted,
+                stage_dir=stage_v2,
+                version="1.17.1",
+                revision="b" * 40,
+                work_dir=tmp / "w2",
+                rehearsal_namespace="_rehearsal/1-1",
+                require_signatures=False,
+            )
+
+    def test_select_rehearsal_artifacts_keeps_tier1_and_tier4_when_max_staged_zero(self) -> None:
+        t1 = self.mod.BomArtifact(
+            path="benchmarks/v1.17.2/a.json",
+            sha256="1" * 64,
+            size_bytes=10,
+            tier="tier1_benchmarks",
+            license="Apache-2.0",
+            source="local",
+        )
+        t4 = self.mod.BomArtifact(
+            path="releases/v1.17.2/tables/runs.parquet",
+            sha256="2" * 64,
+            size_bytes=20,
+            tier="tier4_tables",
+            license="Apache-2.0",
+            source="staging",
+            staging_path="tables/" + "2" * 64 + "/runs.parquet",
+        )
+        t2 = self.mod.BomArtifact(
+            path="eval-runs/runs/r1/a.jsonl",
+            sha256="3" * 64,
+            size_bytes=30,
+            tier="tier2_eval_runs",
+            license="Apache-2.0",
+            source="staging",
+            staging_path="eval-runs/runs/r1/a.jsonl",
+        )
+        selected = self.mod._select_rehearsal_artifacts([t1, t4, t2], max_staged=0)
+        self.assertEqual([a.path for a in selected], [t1.path, t4.path])
+
+    def test_stage_local_verifies_same_size_objects_and_supports_same_size_replace(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        doc["curated_posttrain_sources"] = [
+            {
+                "id": "demo-sft",
+                "track": "sft",
+                "source_dir": "local-sft",
+                "include_files": ["train.jsonl"],
+                "description": "Demo SFT dataset",
+            }
+        ]
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+        sft_dir = repo / "local-sft"
+        sft_dir.mkdir(parents=True, exist_ok=True)
+        payload = b'{"msg":"alpha"}\n'
+        (sft_dir / "train.jsonl").write_bytes(payload)
+        rev_sha = self.mod._compute_posttrain_revision(sft_dir, ["train.jsonl"], scan_leaks=False)
+
+        cfg = self.mod.load_catalog(cat_path)
+        client = self.mod.LocalBucketClient(buckets_root)
+        remote_rel = f"datasets/sft/demo-sft/{rev_sha}/train.jsonl"
+
+        # Seed staging with DIFFERENT bytes of the EXACT same length (16 bytes).
+        mismatched = b'{"msg":"bravo"}\n'
+        self.assertEqual(len(mismatched), len(payload))
+        seed = tmp / "seed.jsonl"
+        seed.write_bytes(mismatched)
+        client.upload_files(cfg.staging_bucket, [(seed, remote_rel)])
+
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        with mock.patch.object(
+            self.mod,
+            "_run_cmd",
+            return_value=mock.Mock(returncode=0, stdout='{"runs": []}\n', stderr=""),
+        ):
+            # 1. replace_existing=False must fail closed on same-size SHA-256 mismatch.
+            with self.assertRaisesRegex(self.mod.DatasetReleaseError, "sha256"):
+                self.mod.stage_local(
+                    repo_root=repo,
+                    catalog_path=cat_path,
+                    ztd_bin=fake_ztd,
+                    client=client,
+                    version="1.17.2",
+                    work_dir=tmp / "w-fail",
+                    write_parquet=False,
+                    replace_existing=False,
+                )
+
+            # 2. replace_existing=True must upload the replacement even when size is unchanged.
+            self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                client=client,
+                version="1.17.2",
+                work_dir=tmp / "w-replace",
+                write_parquet=False,
+                replace_existing=True,
+            )
+
+        out_path = tmp / "readback.jsonl"
+        self.assertTrue(client.download_file(cfg.staging_bucket, remote_rel, out_path))
+        self.assertEqual(out_path.read_bytes(), payload)
+
+        updated = json.loads(cat_path.read_text(encoding="utf-8"))
+        recorded = {f["path"]: f for f in updated["staged_posttrain_datasets"][0]["files"]}
+        self.assertEqual(recorded["train.jsonl"]["sha256"], self.mod.sha256_bytes(payload))
 
 
 if __name__ == "__main__":

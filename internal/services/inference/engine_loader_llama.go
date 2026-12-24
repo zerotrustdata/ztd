@@ -35,3 +35,10 @@ func defaultEngineModelLoader(ctx context.Context, p engineLoadParams) (engineMo
 		FlashAttn: p.FlashAttn,
 	})
 }
+
+// defaultEngineDeviceMemory queries live GPU VRAM via the linked llama.cpp
+// backend devices so EngineBackend can proactively evict resident models or
+// fail closed before attempting an OOM load.
+func defaultEngineDeviceMemory(device string) (freeBytes, totalBytes uint64, ok bool) {
+	return llama.DeviceMemory(device)
+}

@@ -64,6 +64,11 @@ typedef struct ztde_gen_params {
 // Model lifecycle.
 ztde_model * ztde_model_load(const ztde_model_params * p, char ** err);
 void         ztde_model_free(ztde_model * m);
+// Queries live free and total memory (in bytes) across the selected GPU
+// offload devices (or all GPU/IGPU devices when devices is empty/NULL).
+// Returns 1 when at least one GPU device reports memory, 0 on CPU-only or
+// "none" device selection.
+int32_t      ztde_device_memory(const char * devices, uint64_t * free_bytes, uint64_t * total_bytes);
 char *       ztde_model_info(ztde_model * m); // JSON
 // Reports KV-cache prefix reuse constraints: swa_window (>0 for sliding-window
 // architectures such as Gemma 4) and exact_only (1 for recurrent/hybrid models).

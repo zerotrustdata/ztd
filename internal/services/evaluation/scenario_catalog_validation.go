@@ -430,9 +430,10 @@ func validateJudgedCriteria(blueprint ScenarioBlueprint, check *ScenarioContentC
 		if err != nil {
 			return scenarioContractErrorWithCause(blueprint, err, "invalid search evidence contract")
 		}
-		if len(matches) == 0 || !slices.Contains(blueprint.ExpectedTools, constants.MCPToolSearchDirectory) ||
-			len(check.JudgedCriteria) == 0 || !slices.Contains(check.ToolEvidence, constants.MCPToolSearchDirectory) {
-			return scenarioContractError(blueprint, "search evidence requires a directory search, matching fixture lines, and tool-grounded judged criteria")
+		hasDeterministicTerms := len(check.RequiredTerms) > 0 || len(check.ForbiddenTerms) > 0
+		hasToolJudged := len(check.JudgedCriteria) > 0 && slices.Contains(check.ToolEvidence, constants.MCPToolSearchDirectory)
+		if len(matches) == 0 || !slices.Contains(blueprint.ExpectedTools, constants.MCPToolSearchDirectory) || (!hasToolJudged && !hasDeterministicTerms) {
+			return scenarioContractError(blueprint, "search evidence requires a directory search, matching fixture lines, and either deterministic content terms or tool-grounded judged criteria")
 		}
 	}
 	seen := make(map[string]struct{}, len(check.JudgedCriteria))

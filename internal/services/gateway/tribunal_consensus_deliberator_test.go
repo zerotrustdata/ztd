@@ -560,26 +560,115 @@ func TestTribunalConsensusAllDenyCollectsAllMembers(t *testing.T) {
 	}
 }
 
-// TestTribunalConsensusRecordsACutOffVote: a vote whose generation filled
-// the loaded context window keeps the decision it wrote first, and its record
-// names the finish reason so the cutoff is visible.
+// TestTribunalConsensusRecordsACutOffVote enforces INV-CON-VOTE-06: a vote
+// whose generation was cut off (length or repetition) is invalid and produces a
+// signed deny vote while preserving its finish_reason on the audit record.
 func TestTribunalConsensusRecordsACutOffVote(t *testing.T) {
-	env, _ := tribunalTestEnvelope(t)
-	binding := tribunalTestBinding()
-	inferer := &fakeInferer{replies: repliesForAll(inferReply{text: "Decision: approve\nReason: Reads the target's", finishReason: constants.InferenceFinishReasonLength})}
-	signer := newFakeSigner(t, binding.MemberAppIDs...)
-	recorder := &fakeVoteRecorder{}
-	d := newRecordingTribunalTestDeliberator(t, binding, inferer, signer, recorder)
+	for _, finishReason := range []string{constants.InferenceFinishReasonLength, constants.InferenceFinishReasonRepetition} {
+		t.Run(finishReason, func(t *testing.T) {
+			env, hash := tribunalTestEnvelope(t)
+			binding := tribunalTestBinding()
+			inferer := &fakeInferer{replies: repliesForAll(inferReply{text: "Decision: approve\nReason: Reads the target's", finishReason: finishReason})}
+			signer := newFakeSigner(t, binding.MemberAppIDs...)
+			recorder := &fakeVoteRecorder{}
+			d := newRecordingTribunalTestDeliberator(t, binding, inferer, signer, recorder)
 
-	_, err := d.Deliberate(context.Background(), marshalTestEnvelope(t, env))
-	require.NoError(t, err)
-	records := recorder.records(t)
-	require.NotEmpty(t, records)
-	for _, record := range records {
-		require.Equal(t, models.ConsensusVoteOutcomeApprove, record.Outcome, record.MemberAppID)
-		require.Equal(t, "Reads the target's", record.Reason, record.MemberAppID)
-		require.Equal(t, constants.InferenceFinishReasonLength, record.FinishReason, record.MemberAppID)
+			out, err := d.Deliberate(context.Background(), marshalTestEnvelope(t, env))
+			require.NoError(t, err)
+			votes := unmarshalDeliberatedEnvelope(t, out).GetGovernance().GetL2().GetVotes()
+			require.Len(t, votes, len(binding.MemberAppIDs))
+			for _, vote := range votes {
+				require.False(t, vote.GetDecision(), "cut-off vote from %s must be signed deny", vote.GetSignerKeyId())
+				assertVoteSignature(t, signer, hash, vote)
+			}
+			records := recorder.records(t)
+			require.Len(t, records, len(binding.MemberAppIDs))
+			for _, record := range records {
+				require.Equal(t, models.ConsensusVoteOutcomeDeny, record.Outcome, record.MemberAppID)
+				require.NotEmpty(t, record.Failure, record.MemberAppID)
+				require.Equal(t, finishReason, record.FinishReason, record.MemberAppID)
+			}
+		})
 	}
+}
+
+func TestTribunalConsensusGenerativeVoteDisablesThinkingWithFallback(t *testing.T) {
+	env, hash := tribunalTestEnvelope(t)
+	binding := tribunalTestBinding()
+	var mu sync.Mutex
+	var seenThinking []*operatorv1.InferenceThinkingControl
+	attemptByMember := make(map[string]int)
+	inferer := &fakeInferer{
+		replies: repliesForAll(inferReply{text: tribunalApproveAnswer}),
+		onCall: func(req dispatch.DispatchInferenceRequest) {
+			mu.Lock()
+			defer mu.Unlock()
+			seenThinking = append(seenThinking, req.Thinking)
+			attemptByMember[req.ActingAppID]++
+		},
+	}
+	signer := newFakeSigner(t, binding.MemberAppIDs...)
+	d := newTribunalTestDeliberator(t, binding, inferer, signer)
+
+	out, err := d.Deliberate(context.Background(), marshalTestEnvelope(t, env))
+	require.NoError(t, err)
+	require.Len(t, seenThinking, len(binding.MemberAppIDs))
+	for _, tc := range seenThinking {
+		require.NotNil(t, tc, "generative L2 vote should disable thinking by default")
+		require.False(t, tc.GetEnabled())
+	}
+	for _, vote := range unmarshalDeliberatedEnvelope(t, out).GetGovernance().GetL2().GetVotes() {
+		require.True(t, vote.GetDecision())
+		assertVoteSignature(t, signer, hash, vote)
+	}
+
+	// Verify graceful fallback when provider rejects thinking control.
+	var fallbackCalls int
+	capInferer := &thinkingFallbackInferer{
+		onDispatch: func(req dispatch.DispatchInferenceRequest) (*dispatch.DispatchInferenceResult, error) {
+			fallbackCalls++
+			if req.Thinking != nil {
+				receipt := &operatorv1.EventReceipt{
+					TransactionId: "cap-fail-" + req.ProviderAttemptID,
+					ActionType:    string(constants.ActionTypeInference),
+					Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
+					FailureCode:   operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_CAPABILITY_UNSUPPORTED,
+				}
+				return nil, governance.WithFailedReceipt(receipt, constants.ErrInferenceCapabilityUnsupported)
+			}
+			return &dispatch.DispatchInferenceResult{
+				TransactionID: "ok-" + req.ProviderAttemptID,
+				Result: &operatorv1.InferenceResult{
+					ProviderAttemptId: req.ProviderAttemptID,
+					RetryCount:        req.RetryCount,
+					Parts:             []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: tribunalApproveAnswer}}},
+				},
+			}, nil
+		},
+	}
+	d2, err := NewTribunalConsensusDeliberator(&fakeBinding{policy: binding}, fakePolicies{}, capInferer, &fakeVoteRecorder{}, signer, dispatch.DefaultTransientRetry(), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	out2, err := d2.Deliberate(context.Background(), marshalTestEnvelope(t, env))
+	require.NoError(t, err)
+	require.Len(t, unmarshalDeliberatedEnvelope(t, out2).GetGovernance().GetL2().GetVotes(), len(binding.MemberAppIDs))
+	require.True(t, d2.isThinkingDisableUnsupported(binding.ModelTag, binding.ModelProviderClass))
+	// Second round uses cached capability knowledge and never triggers another unsupported error.
+	before := fallbackCalls
+	_, err = d2.Deliberate(context.Background(), marshalTestEnvelope(t, env))
+	require.NoError(t, err)
+	require.Equal(t, len(binding.MemberAppIDs), fallbackCalls-before)
+}
+
+type thinkingFallbackInferer struct {
+	routesEveryVote
+	mu         sync.Mutex
+	onDispatch func(req dispatch.DispatchInferenceRequest) (*dispatch.DispatchInferenceResult, error)
+}
+
+func (f *thinkingFallbackInferer) DispatchInference(_ context.Context, req dispatch.DispatchInferenceRequest) (*dispatch.DispatchInferenceResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.onDispatch(req)
 }
 
 func TestTribunalConsensusInvalidAnswerIsSignedDeny(t *testing.T) {

@@ -40,6 +40,9 @@ type EvalStackOptions struct {
 	// provider serves, each at ScriptedModelDigest(tag). The default model tag
 	// is always included.
 	ModelTags []string
+	// DecisionModels are the model tags authorized for System One decision
+	// inference (/v1/systemone) on the Inference Operator.
+	DecisionModels []string
 	// A2ADownstreamURL opts the Gateway into A2A ingress, forwarding to this
 	// downstream. Empty leaves the Gateway with no A2A ingress.
 	A2ADownstreamURL string
@@ -157,6 +160,7 @@ func NewEvalStack(t *testing.T, opts EvalStackOptions) *EvalStack {
 				constants.OperatorCapabilityData, constants.OperatorCapabilityInference, constants.OperatorCapabilityObserver,
 			},
 			InferenceOllamaEndpoint:    provider.Endpoint(),
+			InferenceDecisionModels:    opts.DecisionModels,
 			OperatorDeployLocalTargets: deployTargets,
 		})
 		inference = data
@@ -170,6 +174,7 @@ func NewEvalStack(t *testing.T, opts EvalStackOptions) *EvalStack {
 		inference = witness.LaunchOperator(t, inferenceHost, OperatorProcessOptions{
 			Capabilities:            constants.OperatorCapabilities{constants.OperatorCapabilityInference, constants.OperatorCapabilityObserver},
 			InferenceOllamaEndpoint: provider.Endpoint(),
+			InferenceDecisionModels: opts.DecisionModels,
 		})
 	}
 	fleet, fleetHosts := []*OperatorProcess{data}, []*OperatorHost{dataHost}

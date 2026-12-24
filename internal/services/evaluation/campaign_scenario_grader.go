@@ -772,7 +772,7 @@ func (g homogeneousGrader) gradePlayerCriteria() ([]*evalv1.DeterministicGrade, 
 			Index:     uint32(len(protoTrace.GetSteps()) + 1),
 			Role:      evalv1.AgentRole_AGENT_ROLE_ROUTER,
 			CallClass: evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
-			Output:    &evalv1.AgentStep_Router{Router: result.routerOutput()},
+			Output:    &evalv1.AgentStep_Router{Router: triageRouterOutput(result)},
 		})
 	}
 	if len(protoTrace.GetSteps()) == 0 && !g.isLiteTriageCell() {

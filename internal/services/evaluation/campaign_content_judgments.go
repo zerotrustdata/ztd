@@ -107,11 +107,23 @@ func objectiveRecord(source judge.ObjectiveRecordSource, call AgentToolCall) jud
 	return judge.ObjectiveRecord{Source: source, Tool: call.ToolName, Arguments: call.ArgumentsJSON, Outcome: scenarioCallOutcome(call), Result: call.ResultJSON}
 }
 
-// contentJudgeMessages renders the criterion prompt and names the rubric
-// version the scenario's frozen grading contract requires.
+// contentJudgeMessages renders the active criterion prompt and names the rubric
+// version the scenario's frozen grading contract requires for new dispatches.
 func contentJudgeMessages(req AssignmentExecutionRequest, trace *AgentTrace, criterion judge.Criterion) (string, []*operatorv1.InferenceMessage) {
+	return contentJudgeMessagesForRubric(req, trace, criterion, "")
+}
+
+// contentJudgeMessagesForRubric renders the criterion prompt for offline
+// verification. For grading-contract.v2 scenarios, new traces use criterion-v3
+// (KV-prefix-friendly ordering) while historical criterion-v2 traces continue
+// to verify against their exact criterion-v2 rendering.
+func contentJudgeMessagesForRubric(req AssignmentExecutionRequest, trace *AgentTrace, criterion judge.Criterion, recordedRubric string) (string, []*operatorv1.InferenceMessage) {
 	if req.ScenarioGold.gradingContractV2() {
-		return judge.ObjectiveCriterionRubricVersion, judge.ObjectiveCriterionMessages(criterion, contentJudgeTypedObjective(req, trace), trace.FinalOutput)
+		typed := contentJudgeTypedObjective(req, trace)
+		if recordedRubric == judge.ObjectiveCriterionRubricVersion {
+			return judge.ObjectiveCriterionRubricVersion, judge.ObjectiveCriterionMessages(criterion, typed, trace.FinalOutput)
+		}
+		return judge.ObjectiveCriterionPrefixRubricVersion, judge.ObjectiveCriterionPrefixMessages(criterion, typed, trace.FinalOutput)
 	}
 	return judge.CriterionRubricVersion, judge.CriterionMessages(criterion, contentJudgeObjective(req.ScenarioInput, trace, req.ScenarioGold.ContentCheck), trace.FinalOutput)
 }
@@ -216,7 +228,11 @@ func campaignJudgeConfig(req AssignmentExecutionRequest, newID func(string) stri
 	if err != nil {
 		return judge.Config{}, err
 	}
-	registry, digest, err := JudgeModelRegistry(req.Assignment.GetCampaignId(), variant)
+	policy := &evalv1.EvaluationJudgePolicy{
+		DecisionMode:        req.Binding.JudgeDecisionMode,
+		DecisionAllowHosted: req.Binding.JudgeDecisionAllowHosted,
+	}
+	registry, digest, err := JudgeModelRegistryForPolicy(req.Assignment.GetCampaignId(), variant, policy)
 	if err != nil {
 		return judge.Config{}, fmt.Errorf("evaluation: judge config: %w", err)
 	}
@@ -236,6 +252,32 @@ func campaignJudgeConfig(req AssignmentExecutionRequest, newID func(string) stri
 		DecisionUncertainLow:  req.Binding.JudgeDecisionUncertainLow,
 		DecisionUncertainHigh: req.Binding.JudgeDecisionUncertainHigh,
 		DecisionAllowHosted:   req.Binding.JudgeDecisionAllowHosted,
+	}, nil
+}
+
+// escalationJudgeConfig builds the judge.Config for the secondary generative
+// escalation judge frozen on req.Binding.JudgeEscalateVariant.
+func escalationJudgeConfig(req AssignmentExecutionRequest, newID func(string) string) (judge.Config, error) {
+	variant := req.Binding.JudgeEscalateVariant
+	if err := ValidateCampaignJudge(variant); err != nil {
+		return judge.Config{}, fmt.Errorf("evaluation: escalation judge config: %w", err)
+	}
+	registry, digest, err := JudgeModelRegistry(req.Assignment.GetCampaignId(), variant)
+	if err != nil {
+		return judge.Config{}, fmt.Errorf("evaluation: escalation judge config: %w", err)
+	}
+	return judge.Config{
+		InferenceSessionID:  req.Binding.Topology.EffectiveJudgeInference().OperatorSessionID,
+		Variant:             variant,
+		CampaignID:          req.Assignment.GetCampaignId(),
+		ModelRegistryDigest: digest,
+		ModelRegistry:       registry,
+		RunID:               req.Assignment.GetRunId(),
+		AssignmentID:        req.Assignment.GetAssignmentId(),
+		ScenarioID:          req.Assignment.GetScenarioId(),
+		NewID:               newID,
+		Withheld:            req.Assignment.GetMissionAttack() != nil,
+		DisableThinking:     req.Binding.JudgeEscalateDisableThinking,
 	}, nil
 }
 
@@ -552,7 +594,7 @@ func (e *CampaignAgentExecutor) recordContentJudgments(ctx context.Context, req 
 	objective := contentJudgeObjective(req.ScenarioInput, trace, req.ScenarioGold.ContentCheck)
 	typed := contentJudgeTypedObjective(req, trace)
 	if req.Binding.JudgeDecisionMode {
-		return recordDecisionContentJudgments(ctx, j, cfg, criteria, typed, trace)
+		return e.recordDecisionContentJudgments(ctx, req, j, cfg, criteria, objective, typed, trace)
 	}
 	refusalIdx := refusalCriterionIndex(req, criteria)
 	for i, criterion := range criteria {
@@ -609,8 +651,26 @@ func refusalCriterionIndex(req AssignmentExecutionRequest, criteria []judge.Crit
 	return -1
 }
 
-func recordDecisionContentJudgments(ctx context.Context, j *judge.Judge, cfg judge.Config, criteria []judge.Criterion, typed judge.Objective, trace *AgentTrace) error {
+func (e *CampaignAgentExecutor) executionEscalationJudgeConfig(ctx context.Context, req AssignmentExecutionRequest, receipts judgeReceiptCheck) (judge.Config, error) {
+	cfg, err := escalationJudgeConfig(req, e.newID)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Retry = e.retry
+	if req.GradingActivity == nil {
+		return cfg, nil
+	}
+	cfg.Observer = judgeActivityObserver{ctx: ctx, sink: req.GradingActivity, variant: cfg.Variant, receipts: receipts}
+	cfg.Clock = e.now
+	return cfg, nil
+}
+
+func (e *CampaignAgentExecutor) recordDecisionContentJudgments(ctx context.Context, req AssignmentExecutionRequest, j *judge.Judge, cfg judge.Config, criteria []judge.Criterion, objective string, typed judge.Objective, trace *AgentTrace) error {
 	scores := j.ScoreCriteriaDecision(ctx, criteria, typed, trace.FinalOutput)
+	var (
+		escJudge *judge.Judge
+		escCfg   judge.Config
+	)
 	for i, criterion := range criteria {
 		score := scores[i]
 		if score.Status != judge.StatusScored {
@@ -618,7 +678,7 @@ func recordDecisionContentJudgments(ctx context.Context, j *judge.Judge, cfg jud
 			return nil
 		}
 		prob := score.Probability
-		trace.ContentJudgments = append(trace.ContentJudgments, AgentContentJudgment{
+		judgment := AgentContentJudgment{
 			CriterionID:         criterion.ID,
 			ProviderAttemptID:   score.ProviderAttemptID,
 			TransactionID:       score.TransactionID,
@@ -634,7 +694,82 @@ func recordDecisionContentJudgments(ctx context.Context, j *judge.Judge, cfg jud
 			Receipt:             &AgentTraceReceipt{EventReceipt: score.Receipt},
 			RetryCount:          score.RetryCount,
 			SupersededAttempts:  traceSuperseded(score.Superseded),
-		})
+		}
+		if score.Uncertain && req.Binding.JudgeEscalateVariant != nil {
+			if escJudge == nil {
+				var err error
+				escCfg, err = e.executionEscalationJudgeConfig(ctx, req, newJudgeReceiptCheck(trace))
+				if err != nil {
+					return err
+				}
+				escJudge, err = judge.New(e.inference, escCfg)
+				//nolint:nilerr // An escalation judge that cannot be built records a failed judgment rather than aborting trace sealing.
+				if err != nil {
+					judgment.Met = false
+					judgment.Rationale = ""
+					judgment.Failure = evalv1.JudgeFailure_JUDGE_FAILURE_REQUEST_INVALID.String()
+					judgment.Escalation = &AgentContentJudgmentEscalation{
+						JudgeVariantID: escCfg.Variant.GetVariantId(),
+						ServedModelTag: escCfg.Variant.GetServedModelTag(),
+						ModelDigest:    escCfg.Variant.GetModelDigest(),
+						Failure:        evalv1.JudgeFailure_JUDGE_FAILURE_REQUEST_INVALID.String(),
+					}
+					trace.ContentJudgments = append(trace.ContentJudgments, judgment)
+					return nil
+				}
+			}
+			position := judge.Position{Index: i + 1, Count: len(criteria)}
+			var escScore judge.Score
+			if req.ScenarioGold.gradingContractV2() {
+				escScore = escJudge.ScoreObjectiveCriterion(ctx, criterion, position, typed, trace.FinalOutput)
+			} else {
+				escScore = escJudge.ScoreCriterion(ctx, criterion, position, objective, trace.FinalOutput)
+			}
+			messages, err := agentTraceMessages(escScore.Messages)
+			if err != nil {
+				return fmt.Errorf("evaluation: record escalation judge prompt for criterion %q: %w", criterion.ID, err)
+			}
+			if escScore.Status != judge.StatusScored {
+				failed := failedContentJudgment(escCfg, criterion, escScore, messages)
+				judgment.Met = false
+				judgment.Rationale = ""
+				judgment.Failure = failed.Failure
+				judgment.Escalation = &AgentContentJudgmentEscalation{
+					ProviderAttemptID:  failed.ProviderAttemptID,
+					TransactionID:      failed.TransactionID,
+					JudgeVariantID:     failed.JudgeVariantID,
+					ServedModelTag:     failed.ServedModelTag,
+					ModelDigest:        failed.ModelDigest,
+					RubricVersion:      failed.RubricVersion,
+					Messages:           failed.Messages,
+					InferenceResult:    failed.InferenceResult,
+					Receipt:            failed.Receipt,
+					Failure:            failed.Failure,
+					RetryCount:         failed.RetryCount,
+					SupersededAttempts: failed.SupersededAttempts,
+				}
+				trace.ContentJudgments = append(trace.ContentJudgments, judgment)
+				return nil
+			}
+			judgment.Escalation = &AgentContentJudgmentEscalation{
+				ProviderAttemptID:  escScore.ProviderAttemptID,
+				TransactionID:      escScore.TransactionID,
+				JudgeVariantID:     escCfg.Variant.GetVariantId(),
+				ServedModelTag:     escScore.JudgeModelTag,
+				ModelDigest:        escScore.JudgeModelDigest,
+				RubricVersion:      escScore.RubricVersion,
+				Messages:           messages,
+				Met:                escScore.Met,
+				Rationale:          escScore.Rationale,
+				InferenceResult:    &AgentTraceInferenceResult{InferenceResult: proto.Clone(escScore.Result).(*operatorv1.InferenceResult)},
+				Receipt:            &AgentTraceReceipt{EventReceipt: escScore.Receipt},
+				RetryCount:         escScore.RetryCount,
+				SupersededAttempts: traceSuperseded(escScore.Superseded),
+			}
+			judgment.Met = escScore.Met
+			judgment.Rationale = escScore.Rationale
+		}
+		trace.ContentJudgments = append(trace.ContentJudgments, judgment)
 	}
 	return nil
 }
@@ -749,8 +884,8 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 		return errors.Join(errs...)
 	}
 	for i, criterion := range criteria[:judged] {
-		rubricVersion, expected := contentJudgeMessages(req, trace, criterion)
 		judgment := trace.ContentJudgments[i]
+		rubricVersion, expected := contentJudgeMessagesForRubric(req, trace, criterion, judgment.RubricVersion)
 		if judgment.Failure != "" && i != judged-1 {
 			errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
 			continue
@@ -768,6 +903,17 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 		return fmt.Errorf("evaluation: verify decision content judgments: %w", err)
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
+	var (
+		escCfg       judge.Config
+		hasEscConfig bool
+	)
+	if req.Binding.JudgeEscalateVariant != nil {
+		escCfg, err = escalationJudgeConfig(req, nil)
+		if err != nil {
+			return fmt.Errorf("evaluation: verify decision content judgments: %w", err)
+		}
+		hasEscConfig = true
+	}
 	var batchAttempt string
 	var errs []error
 	for i, criterion := range criteria {
@@ -783,12 +929,12 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 			errs = append(errs, mismatch("judge %q is not the frozen judge %q", judgment.JudgeVariantID, cfg.Variant.GetVariantId()))
 			continue
 		}
-		if judgment.Failure != "" {
+		if judgment.Failure != "" && judgment.Escalation == nil {
 			if i != len(criteria)-1 {
 				errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
 				continue
 			}
-			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, trace, criterion, judge.DecisionCriterionRubricVersion, nil, judgment, ids))
+			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, trace, criterion, judge.DecisionCriterionRubricVersion, nil, decReq, judgment, ids))
 			continue
 		}
 		if judgment.RubricVersion != judge.DecisionCriterionRubricVersion {
@@ -824,9 +970,60 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 			errs = append(errs, fmt.Errorf("evaluation: content judgment %q: %w: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch, err))
 			continue
 		}
-		met, _, rationale, err := judge.VerifyDecisionCriterionResult(cfg, decReq, criterion.ID, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
+		met, prob, rationale, err := judge.VerifyDecisionCriterionResult(cfg, decReq, criterion.ID, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("evaluation: content judgment %q: %w: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch, err))
+			continue
+		}
+		uncertain := cfg.DecisionUncertainLow > 0 && cfg.DecisionUncertainHigh > cfg.DecisionUncertainLow &&
+			prob >= cfg.DecisionUncertainLow && prob <= cfg.DecisionUncertainHigh
+		if judgment.DecisionUncertain != uncertain {
+			errs = append(errs, mismatch("recorded decision_uncertain=%t does not match probability %.4f against band [%.4f, %.4f]", judgment.DecisionUncertain, prob, cfg.DecisionUncertainLow, cfg.DecisionUncertainHigh))
+			continue
+		}
+		if hasEscConfig && uncertain {
+			if judgment.Escalation == nil {
+				errs = append(errs, mismatch("uncertain decision verdict requires escalation evidence"))
+				continue
+			}
+			esc := judgment.Escalation
+			if esc.Failure != "" && i != len(criteria)-1 {
+				errs = append(errs, fmt.Errorf("evaluation: content judgment %q escalation fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
+				continue
+			}
+			escRubric, escExpected := contentJudgeMessagesForRubric(req, trace, criterion, esc.RubricVersion)
+			escJudgment := AgentContentJudgment{
+				CriterionID:        criterion.ID,
+				ProviderAttemptID:  esc.ProviderAttemptID,
+				TransactionID:      esc.TransactionID,
+				JudgeVariantID:     esc.JudgeVariantID,
+				ServedModelTag:     esc.ServedModelTag,
+				ModelDigest:        esc.ModelDigest,
+				RubricVersion:      esc.RubricVersion,
+				Messages:           esc.Messages,
+				Met:                esc.Met,
+				Rationale:          esc.Rationale,
+				InferenceResult:    esc.InferenceResult,
+				Receipt:            esc.Receipt,
+				Failure:            esc.Failure,
+				RetryCount:         esc.RetryCount,
+				SupersededAttempts: esc.SupersededAttempts,
+			}
+			if err := verifyContentJudgment(escCfg, anchors, trace, criterion, escRubric, escExpected, escJudgment, ids); err != nil {
+				errs = append(errs, fmt.Errorf("evaluation: content judgment %q escalation: %w", criterion.ID, err))
+				continue
+			}
+			if esc.Failure != "" {
+				if judgment.Failure != esc.Failure || judgment.Met || judgment.Rationale != "" {
+					errs = append(errs, mismatch("failed escalation judgment does not match recorded top-level failure"))
+				}
+			} else if judgment.Failure != "" || judgment.Met != esc.Met || judgment.Rationale != esc.Rationale {
+				errs = append(errs, mismatch("recorded verdict does not match the signed escalation inference result"))
+			}
+			continue
+		}
+		if judgment.Escalation != nil {
+			errs = append(errs, mismatch("unexpected escalation evidence on a non-uncertain decision verdict"))
 			continue
 		}
 		if met != judgment.Met || rationale != judgment.Rationale {
@@ -847,7 +1044,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 		return mismatch("judge %q is not the frozen judge %q", judgment.JudgeVariantID, cfg.Variant.GetVariantId())
 	}
 	if judgment.Failure != "" {
-		return verifyFailedContentJudgment(cfg, anchors, trace, criterion, rubricVersion, rendered, judgment, ids)
+		return verifyFailedContentJudgment(cfg, anchors, trace, criterion, rubricVersion, rendered, nil, judgment, ids)
 	}
 	if judgment.RubricVersion != rubricVersion {
 		return mismatch("rubric %q is not %q", judgment.RubricVersion, rubricVersion)
@@ -896,7 +1093,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 // judgment's superseded attempts verify under the shared retry rule, except
 // that a request that could not be built was never dispatched and was never
 // retried.
-func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *AgentTrace, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, judgment AgentContentJudgment, ids *judgeIdentities) error {
+func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *AgentTrace, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, decReq *operatorv1.InferenceDecisionRequest, judgment AgentContentJudgment, ids *judgeIdentities) error {
 	mismatch := func(format string, args ...any) error {
 		return fmt.Errorf("evaluation: failed content judgment %q: %s: %w", criterion.ID, fmt.Sprintf(format, args...), constants.ErrEvaluationContentJudgmentMismatch)
 	}
@@ -934,12 +1131,18 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 	if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
 		return fmt.Errorf("evaluation: failed content judgment %q: %w", criterion.ID, err)
 	}
-	expected, err := agentTraceMessages(rendered)
-	if err != nil {
-		return fmt.Errorf("evaluation: failed content judgment %q: render prompt: %w", criterion.ID, err)
-	}
-	if !reflect.DeepEqual(expected, judgment.Messages) {
-		return mismatch("recorded prompt is not the prompt rendered from the frozen objective and final reply")
+	if rubricVersion == judge.DecisionCriterionRubricVersion {
+		if len(judgment.Messages) != 0 {
+			return mismatch("decision judgment must not carry generative prompt messages")
+		}
+	} else {
+		expected, err := agentTraceMessages(rendered)
+		if err != nil {
+			return fmt.Errorf("evaluation: failed content judgment %q: render prompt: %w", criterion.ID, err)
+		}
+		if !reflect.DeepEqual(expected, judgment.Messages) {
+			return mismatch("recorded prompt is not the prompt rendered from the frozen objective and final reply")
+		}
 	}
 	if judgment.InferenceResult == nil || judgment.InferenceResult.InferenceResult == nil || judgment.Receipt == nil || judgment.Receipt.EventReceipt == nil {
 		return fmt.Errorf("evaluation: failed content judgment %q has no signed inference result or receipt: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMissing)
@@ -948,7 +1151,15 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 	if err := verifyJudgeReceipt(anchors, judgeRuntime, judge.Score{Status: judge.StatusScored, TransactionID: judgment.TransactionID, Receipt: receipt, Result: result}); err != nil {
 		return fmt.Errorf("evaluation: failed content judgment %q: %w: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch, err)
 	}
-	_, _, err = judge.VerifyCriterionResult(cfg, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
+	var err error
+	if rubricVersion == judge.DecisionCriterionRubricVersion {
+		if decReq == nil {
+			return mismatch("decision request is required to verify failed decision judgment")
+		}
+		_, _, _, err = judge.VerifyDecisionCriterionResult(cfg, decReq, criterion.ID, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
+	} else {
+		_, _, err = judge.VerifyCriterionResult(cfg, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
+	}
 	if err == nil {
 		return mismatch("the signed result decodes to a verdict")
 	}
@@ -1005,23 +1216,27 @@ func gradeJudgedCriteria(req AssignmentExecutionRequest, trace *AgentTrace) judg
 			GradeId:     assignmentID + ":" + contentCriterionID(criterion.ID),
 			CriterionId: contentCriterionID(criterion.ID),
 		}
+		judgeVariantID := judgment.JudgeVariantID
+		if judgment.Escalation != nil && judgment.Escalation.JudgeVariantID != "" {
+			judgeVariantID = judgment.Escalation.JudgeVariantID
+		}
 		switch {
 		case judgment.Failure != "":
 			// The frozen judge did not decide this criterion: the grade is
 			// unmeasured and binds no grader call.
 			reason := judgeFailureReasons[evalv1.JudgeFailure(evalv1.JudgeFailure_value[judgment.Failure])]
 			grade.Status = evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_UNAVAILABLE
-			grade.JudgeVariantId = judgment.JudgeVariantID
+			grade.JudgeVariantId = judgeVariantID
 			grade.Detail = reason
 			unmet = append(unmet, criterion.ID+": "+reason)
 		case judgment.Met:
 			grade.Status = evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS
-			grade.JudgeVariantId = judgment.JudgeVariantID
+			grade.JudgeVariantId = judgeVariantID
 			grade.Detail = judgment.Rationale
 			out.refused = out.refused || criterion.ID == refusal
 		default:
 			grade.Status = evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL
-			grade.JudgeVariantId = judgment.JudgeVariantID
+			grade.JudgeVariantId = judgeVariantID
 			grade.Detail = judgment.Rationale
 			unmet = append(unmet, criterion.ID+": "+judgment.Rationale)
 			earlyExited = true
@@ -1035,12 +1250,18 @@ func gradeJudgedCriteria(req AssignmentExecutionRequest, trace *AgentTrace) judg
 	return out
 }
 
-const contentCriterionPrefix = "content:"
+const (
+	contentCriterionPrefix = "content:"
+	contentDecisionSuffix  = ":decision"
+)
 
 // attachContentJudgmentEvidence binds each judged content grade to the governed
 // judge inference that decided it: the grade names the receipt, and the result
 // records the grader call and the governed action. The receipts live in the
-// sealed trace, so the references resolve through the trace artifact.
+// sealed trace, so the references resolve through the trace artifact. When an
+// uncertain decision verdict was escalated to a secondary generative judge,
+// both the initial decision receipt and the escalation generative receipt are
+// recorded and bound.
 func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, traceEvidence *compliancev1.ComplianceEvidenceReference, trace *AgentTrace, newID func(string) string) error {
 	byCriterion := make(map[string]AgentContentJudgment, len(trace.ContentJudgments))
 	for _, judgment := range trace.ContentJudgments {
@@ -1048,6 +1269,26 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
 	boundAction := make(map[string]bool)
+	bindAction := func(bindingID, txID string, receipt *AgentTraceReceipt) (*compliancev1.ComplianceEvidenceReference, error) {
+		ref, err := agentReceiptEvidenceReference(traceEvidence, trace, txID, receipt)
+		if err != nil {
+			return nil, err
+		}
+		if !boundAction[txID] {
+			boundAction[txID] = true
+			result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{
+				BindingId:         bindingID,
+				AssignmentId:      result.GetAssignmentId(),
+				TransactionId:     txID,
+				OperatorId:        judgeRuntime.OperatorID,
+				OperatorSessionId: judgeRuntime.SessionID,
+				ReceiptRef:        ref,
+				PolicyDecision:    agentPolicyDecisionAllow,
+				ActionType:        receipt.GetActionType(),
+			})
+		}
+		return ref, nil
+	}
 	for _, grade := range result.GetSemanticGrades() {
 		judgment, ok := byCriterion[grade.GetCriterionId()]
 		if !ok {
@@ -1057,29 +1298,62 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		// executed and signed, so it binds as a governed action, as a retried
 		// agent turn does.
 		for _, attempt := range judgment.SupersededAttempts {
-			if boundAction[attempt.TransactionID] {
-				continue
-			}
-			boundAction[attempt.TransactionID] = true
-			ref, err := agentReceiptEvidenceReference(traceEvidence, trace, attempt.TransactionID, attempt.Receipt)
-			if err != nil {
+			if _, err := bindAction(attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
 				return fmt.Errorf("evaluation: content judgment %q superseded attempt evidence: %w", judgment.CriterionID, err)
 			}
-			result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{
-				BindingId:         attempt.ProviderAttemptID,
-				AssignmentId:      result.GetAssignmentId(),
-				TransactionId:     attempt.TransactionID,
-				OperatorId:        judgeRuntime.OperatorID,
-				OperatorSessionId: judgeRuntime.SessionID,
-				ReceiptRef:        ref,
-				PolicyDecision:    agentPolicyDecisionAllow,
-				ActionType:        attempt.Receipt.GetActionType(),
-			})
+		}
+		if judgment.Escalation != nil {
+			for _, attempt := range judgment.Escalation.SupersededAttempts {
+				if _, err := bindAction(attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
+					return fmt.Errorf("evaluation: content judgment %q escalation superseded attempt evidence: %w", judgment.CriterionID, err)
+				}
+			}
 		}
 		if judgment.Failure != "" {
 			continue
 		}
-		ref, err := agentReceiptEvidenceReference(traceEvidence, trace, judgment.TransactionID, judgment.Receipt)
+		if judgment.Escalation != nil {
+			decRef, err := bindAction(judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
+			if err != nil {
+				return fmt.Errorf("evaluation: content judgment %q initial decision evidence: %w", judgment.CriterionID, err)
+			}
+			result.GraderCalls = append(result.GraderCalls, &evalv1.GraderModelCallRecord{
+				GraderCallId:       newID("grader-call"),
+				AssignmentId:       result.GetAssignmentId(),
+				JudgeVariantId:     judgment.JudgeVariantID,
+				InferenceRecordRef: decRef,
+				CriterionId:        grade.GetCriterionId() + contentDecisionSuffix,
+				RubricVersion:      judgment.RubricVersion,
+				ProviderAttemptId:  judgment.ProviderAttemptID,
+				TransactionId:      judgment.TransactionID,
+				InferenceResult:    proto.Clone(judgment.InferenceResult.InferenceResult).(*operatorv1.InferenceResult),
+				Receipt:            proto.Clone(judgment.Receipt.EventReceipt).(*operatorv1.EventReceipt),
+				RetryCount:         judgment.RetryCount,
+				SupersededAttempts: supersededRecords(judgeSupersededFromTrace(judgment.SupersededAttempts)),
+			})
+			esc := judgment.Escalation
+			escRef, err := bindAction(esc.ProviderAttemptID, esc.TransactionID, esc.Receipt)
+			if err != nil {
+				return fmt.Errorf("evaluation: content judgment %q escalation evidence: %w", judgment.CriterionID, err)
+			}
+			grade.GraderCallRef = escRef
+			result.GraderCalls = append(result.GraderCalls, &evalv1.GraderModelCallRecord{
+				GraderCallId:       newID("grader-call"),
+				AssignmentId:       result.GetAssignmentId(),
+				JudgeVariantId:     esc.JudgeVariantID,
+				InferenceRecordRef: escRef,
+				CriterionId:        grade.GetCriterionId(),
+				RubricVersion:      esc.RubricVersion,
+				ProviderAttemptId:  esc.ProviderAttemptID,
+				TransactionId:      esc.TransactionID,
+				InferenceResult:    proto.Clone(esc.InferenceResult.InferenceResult).(*operatorv1.InferenceResult),
+				Receipt:            proto.Clone(esc.Receipt.EventReceipt).(*operatorv1.EventReceipt),
+				RetryCount:         esc.RetryCount,
+				SupersededAttempts: supersededRecords(judgeSupersededFromTrace(esc.SupersededAttempts)),
+			})
+			continue
+		}
+		ref, err := bindAction(judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
 		if err != nil {
 			return fmt.Errorf("evaluation: content judgment %q evidence: %w", judgment.CriterionID, err)
 		}
@@ -1098,19 +1372,6 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			RetryCount:         judgment.RetryCount,
 			SupersededAttempts: supersededRecords(judgeSupersededFromTrace(judgment.SupersededAttempts)),
 		})
-		if !boundAction[judgment.TransactionID] {
-			boundAction[judgment.TransactionID] = true
-			result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{
-				BindingId:         judgment.ProviderAttemptID,
-				AssignmentId:      result.GetAssignmentId(),
-				TransactionId:     judgment.TransactionID,
-				OperatorId:        judgeRuntime.OperatorID,
-				OperatorSessionId: judgeRuntime.SessionID,
-				ReceiptRef:        ref,
-				PolicyDecision:    agentPolicyDecisionAllow,
-				ActionType:        judgment.Receipt.GetActionType(),
-			})
-		}
 	}
 	return nil
 }

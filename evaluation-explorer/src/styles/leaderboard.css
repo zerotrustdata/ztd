@@ -374,6 +374,18 @@
   grid-template-areas: "spot ladder";
 }
 
+/* Maximized Pareto chart: full width, plot sized so the card fills about the top half of the
+   viewport and the leaderboard table follows directly below. */
+.leaderboard-glance.is-maximized {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "frontier";
+  scroll-margin-top: 12px;
+}
+
+.leaderboard-glance.is-maximized .glance-frontier-plot {
+  height: max(320px, calc(50vh - 110px));
+}
+
 .glance-card {
   min-width: 0;
   padding: 16px 18px;
@@ -803,7 +815,34 @@
   font-weight: 600;
 }
 
+.glance-maximize-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.glance-maximize-btn:hover {
+  color: var(--fg);
+  background: var(--bg-elev2);
+}
+
+.glance-maximize-btn.is-active {
+  background: var(--bg-elev3);
+  color: var(--fg);
+  font-weight: 600;
+}
+
 .glance-seg-btn:focus-visible,
+.glance-maximize-btn:focus-visible,
 .glance-provider-chip:focus-visible,
 .glance-provider-reset:focus-visible {
   outline: 2px solid var(--accent);
@@ -891,16 +930,6 @@
   gap: 4px 12px;
 }
 
-.glance-legend-ring {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--tone-ok);
-  border-right-color: var(--border);
-  border-radius: 50%;
-  vertical-align: -1px;
-}
-
 .glance-legend-dashed {
   display: inline-block;
   width: 16px;
@@ -967,26 +996,6 @@
 .glance-svg-node.is-muted .glance-svg-point {
   fill: var(--fg-dim);
   opacity: 0.25;
-}
-
-.glance-svg-ring-track {
-  fill: none;
-  stroke: var(--border);
-  stroke-width: 1.5;
-}
-
-.glance-svg-ring-arc {
-  fill: none;
-  stroke-width: 2;
-}
-
-.glance-svg-ring-arc.is-ok { stroke: var(--tone-ok); }
-.glance-svg-ring-arc.is-warn { stroke: var(--tone-warn); }
-.glance-svg-ring-arc.is-critical { stroke: var(--tone-critical); }
-.glance-svg-ring-arc.is-unscored {
-  stroke: var(--fg-dim);
-  stroke-width: 1.25;
-  stroke-dasharray: 2 2;
 }
 
 .glance-svg-label {

@@ -490,10 +490,14 @@ type campaignCreateSpec struct {
 }
 
 type judgePolicyFlags struct {
-	DisableThinking     bool
-	DecisionMode        bool
-	DecisionThreshold   float64
-	DecisionAllowHosted bool
+	DisableThinking         bool
+	DecisionMode            bool
+	DecisionThreshold       float64
+	DecisionAllowHosted     bool
+	DecisionUncertainLow    float64
+	DecisionUncertainHigh   float64
+	EscalateModelTag        string
+	EscalateDisableThinking bool
 }
 
 func addJudgePolicyFlags(cmd *cobra.Command, flags *judgePolicyFlags) {
@@ -501,21 +505,38 @@ func addJudgePolicyFlags(cmd *cobra.Command, flags *judgePolicyFlags) {
 	cmd.Flags().BoolVar(&flags.DecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
 	cmd.Flags().Float64Var(&flags.DecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")
 	cmd.Flags().BoolVar(&flags.DecisionAllowHosted, "judge-decision-allow-hosted", false, "Explicitly opt into hosted System One Jev decision inference when --judge-decision is set")
+	cmd.Flags().Float64Var(&flags.DecisionUncertainLow, "judge-decision-uncertain-low", 0, "Optional lower bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
+	cmd.Flags().Float64Var(&flags.DecisionUncertainHigh, "judge-decision-uncertain-high", 0, "Optional upper bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
+	cmd.Flags().StringVar(&flags.EscalateModelTag, "judge-escalate", "", "Optional registry model (served tag) used as generative escalation judge when a decision-model verdict falls in [low, high]")
+	cmd.Flags().BoolVar(&flags.EscalateDisableThinking, "judge-escalate-no-think", false, "Disable chain-of-thought reasoning on generative escalation judge dispatches when --judge-escalate is set")
 }
 
 func (f judgePolicyFlags) isSet() bool {
-	return f.DisableThinking || f.DecisionMode || f.DecisionThreshold != 0 || f.DecisionAllowHosted
+	return f.DisableThinking || f.DecisionMode || f.DecisionThreshold != 0 || f.DecisionAllowHosted ||
+		f.DecisionUncertainLow != 0 || f.DecisionUncertainHigh != 0 || strings.TrimSpace(f.EscalateModelTag) != "" || f.EscalateDisableThinking
 }
 
-func (f judgePolicyFlags) toProto() (*evalv1.EvaluationJudgePolicy, error) {
+func (f judgePolicyFlags) toProto(registry []*evalv1.ModelVariant) (*evalv1.EvaluationJudgePolicy, error) {
 	if !f.isSet() {
 		return nil, nil
 	}
+	var escalateVariant *evalv1.ModelVariant
+	if tag := strings.TrimSpace(f.EscalateModelTag); tag != "" {
+		resolved, err := evaluation.ResolveCampaignJudge(registry, tag)
+		if err != nil {
+			return nil, fmt.Errorf("--judge-escalate: %w", err)
+		}
+		escalateVariant = resolved
+	}
 	return evaluation.NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
-		DisableThinking:     f.DisableThinking,
-		DecisionMode:        f.DecisionMode,
-		DecisionThreshold:   f.DecisionThreshold,
-		DecisionAllowHosted: f.DecisionAllowHosted,
+		DisableThinking:         f.DisableThinking,
+		DecisionMode:            f.DecisionMode,
+		DecisionThreshold:       f.DecisionThreshold,
+		DecisionAllowHosted:     f.DecisionAllowHosted,
+		DecisionUncertainLow:    f.DecisionUncertainLow,
+		DecisionUncertainHigh:   f.DecisionUncertainHigh,
+		EscalateJudgeVariant:    escalateVariant,
+		EscalateDisableThinking: f.EscalateDisableThinking,
 	})
 }
 
@@ -773,13 +794,13 @@ Examples:
 			if !formationsSet {
 				judgeSubjects = create.Variants
 			}
-			judge, err := evaluation.ResolveCampaignJudgeForSubjects(registry, judgeTag, cmd.Flags().Changed("judge"), judgeSubjects)
-			if err != nil {
-				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
-			}
-			frozenJudgePolicy, err := judgePolicy.toProto()
+			frozenJudgePolicy, err := judgePolicy.toProto(registry)
 			if err != nil {
 				return fmt.Errorf("evaluation: campaigns create: %w", err)
+			}
+			judge, err := evaluation.ResolveCampaignJudgeForSubjectsAndPolicy(registry, judgeTag, cmd.Flags().Changed("judge"), judgeSubjects, frozenJudgePolicy)
+			if err != nil {
+				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
 			}
 			create.Judge = judge
 			create.JudgePolicy = frozenJudgePolicy

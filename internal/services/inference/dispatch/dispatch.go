@@ -777,8 +777,13 @@ func validateCampaignModelRegistry(req DispatchInferenceRequest) error {
 	if !req.hasCampaignAuthority() {
 		return nil
 	}
-	if req.CampaignID == "" || req.RunID == "" || req.AssignmentID == "" || req.EvaluationAttemptID == "" || req.ScenarioID == "" ||
-		req.Model == "" || !models.IsSHA256Hex(req.ModelDigest) || !models.IsSHA256Hex(req.ModelRegistryDigest) || len(req.ModelRegistry) == 0 {
+	if req.CampaignID == "" || req.RunID == "" || req.AssignmentID == "" || req.EvaluationAttemptID == "" || req.ScenarioID == "" || req.Model == "" {
+		return constants.ErrInferenceCampaignBindingInvalid
+	}
+	if inference.IsHostedDecisionCampaignRequest(req.Decision, req.Model, req.ModelDigest, req.ModelRegistryDigest, req.ModelRegistry) {
+		return nil
+	}
+	if !models.IsSHA256Hex(req.ModelDigest) || !models.IsSHA256Hex(req.ModelRegistryDigest) || len(req.ModelRegistry) == 0 {
 		return constants.ErrInferenceCampaignBindingInvalid
 	}
 	return inference.VerifyModelRegistryBinding(req.CampaignID, req.ModelRegistryDigest, req.Model, req.ModelDigest, req.ModelRegistry)

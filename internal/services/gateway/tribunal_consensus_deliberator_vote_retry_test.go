@@ -357,7 +357,7 @@ func TestTribunalConsensusVoteDoesNotRetryAFailureThatIsNotTransient(t *testing.
 	}
 }
 
-func TestTribunalConsensusDecisionVoteIsNeverRetried(t *testing.T) {
+func TestTribunalConsensusDecisionVoteRetriesAfterATransientFailure(t *testing.T) {
 	h := newVoteRetryHarness(t, nil)
 	h.binding.VoteKind = models.ConsensusVoteKindDecision
 	h.binding.InferenceOperatorID = "dedicated-decisions"
@@ -365,16 +365,18 @@ func TestTribunalConsensusDecisionVoteIsNeverRetried(t *testing.T) {
 		h.binding.VoteThresholds = append(h.binding.VoteThresholds, models.ConsensusDecisionThreshold{MemberAppID: id, Threshold: .9})
 	}
 	member := h.binding.MemberAppIDs[0]
-	h.inferer.script = map[string][]retryReply{member: {transientFailure()}}
+	h.inferer.script = map[string][]retryReply{member: {transientFailure(), {text: tribunalApproveAnswer}}}
 	env, _ := tribunalRetryEnvelope(t, 10*time.Minute)
 
 	out, _ := h.deliberate(t, t.Context(), env)
 
-	assert.Empty(t, h.waits.recorded())
+	assert.Equal(t, []time.Duration{dispatch.DefaultTransientRetry().Delays[0]}, h.waits.recorded())
 	calls := h.inferer.callsFor(member)
-	require.Len(t, calls, 1)
+	require.Len(t, calls, 2)
 	assert.True(t, calls[0].decision)
-	assert.Zero(t, inferenceFor(t, out, member).GetRetryCount())
+	assert.True(t, calls[1].decision)
+	assert.Equal(t, uint32(1), inferenceFor(t, out, member).GetRetryCount())
+	require.Len(t, inferenceFor(t, out, member).GetSupersededAttempts(), 1)
 }
 
 func TestTribunalConsensusVoteRetryWaitIsBoundedByTheEnvelopeExpiry(t *testing.T) {

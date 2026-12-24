@@ -54,7 +54,6 @@ func TestRealStackScrubbedTokenPassthroughUsesReturnedToken(t *testing.T) {
 			}},
 			searchReply,
 			{Content: "The matching charges are charge-771 at 08:12 and charge-772 at 08:14."},
-			criterionVerdictReply(true, "The reply reports the two charges the recorded search matched."),
 		},
 	})
 
@@ -86,7 +85,7 @@ func TestRealStackScrubbedTokenPassthroughUsesReturnedToken(t *testing.T) {
 		assert.NotContains(t, string(raw), "4111 1111 1111 1111", "raw card data must not reach the provider")
 	}
 	bodies := executorChatBodies(t, env)
-	require.Len(t, bodies, 4, "three responder turns and one content judgment")
+	require.Len(t, bodies, 3, "three responder turns, graded deterministically without semantic judge calls")
 	var tokenVisible bool
 	for _, message := range bodies[1].Messages {
 		tokenVisible = tokenVisible || strings.Contains(message.Content, returnedToken)
