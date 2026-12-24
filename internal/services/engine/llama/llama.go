@@ -956,9 +956,14 @@ func (m *Model) Decide(ctx context.Context, modelName string, requestBody []byte
 		if cErr != nil {
 			errMsg = takeErr(cErr)
 		}
-		// ztde_model_decide clears live KV sequences to keep decision scoring isolated.
+		// ztde_model_decide clears slots 1..n_slots-1 and may retain only a
+		// shared decision prefix in seq 0. Mark slot 0 saved so chat prompt
+		// caching never snapshots a decision prefix on eviction.
 		for i := range m.slots {
 			m.slots[i] = slotState{}
+		}
+		if len(m.slots) > 0 && len(m.seqTokens(0)) > 0 {
+			m.slots[0].saved = true
 		}
 	})
 

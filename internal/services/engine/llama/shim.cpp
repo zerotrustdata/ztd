@@ -1190,7 +1190,9 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
         return -2;
     }
 
-    // 3. Evaluate forward pass(es) with shared-prefix KV reuse across batched questions.
+    // 3. Evaluate forward pass(es) with shared-prefix KV reuse across batched
+    //    questions and across consecutive decision calls sharing the same state
+    //    prefix (e.g., 5 Tribunal members evaluating the same envelope state).
     auto clear_all_seqs = [&]() {
         auto * mem = llama_get_memory(m->ctx);
         llama_memory_seq_rm(mem, -1, -1, -1);
@@ -1199,33 +1201,51 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
         }
         std::fill(m->seq_swa_min.begin(), m->seq_swa_min.end(), 0);
     };
+    auto clear_non_prefix_seqs = [&]() {
+        auto * mem = llama_get_memory(m->ctx);
+        for (size_t s = 1; s < m->seqs.size(); s++) {
+            if (!m->seqs[s].empty()) {
+                llama_memory_seq_rm(mem, static_cast<llama_seq_id>(s), -1, -1);
+                m->seqs[s].clear();
+                m->seq_swa_min[s] = 0;
+            }
+        }
+    };
 
     const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
     std::vector<std::vector<std::vector<float>>> q_scores(questions.size());
     int64_t total_input_tokens = 0;
 
     try {
-        clear_all_seqs();
-        size_t n_shared = 0;
-        if (tasks.size() > 1) {
-            n_shared = tasks[0].tokens.size() - 1;
-            for (size_t ti = 1; ti < tasks.size(); ti++) {
-                n_shared = std::min(n_shared, common_prefix(tasks[0].tokens, tasks[ti].tokens));
-                n_shared = std::min(n_shared, tasks[ti].tokens.size() - 1);
-            }
-        }
-
-        const int32_t child_seq = m->scratch();
-        bool shared_ready = false;
-        if (tasks.size() > 1 && n_shared > 0) {
-            if (decode_chunks(m, 0, tasks[0].tokens.data(), static_cast<int32_t>(n_shared), false) == 0) {
-                shared_ready = true;
-            } else {
-                clear_all_seqs();
-            }
+        size_t n_shared = tasks[0].tokens.size() > 1 ? tasks[0].tokens.size() - 1 : 0;
+        for (size_t ti = 1; ti < tasks.size(); ti++) {
+            n_shared = std::min(n_shared, common_prefix(tasks[0].tokens, tasks[ti].tokens));
+            n_shared = std::min(n_shared, tasks[ti].tokens.size() > 1 ? tasks[ti].tokens.size() - 1 : 0);
         }
 
         auto * mem = llama_get_memory(m->ctx);
+        const int32_t child_seq = m->scratch();
+        bool shared_ready = false;
+
+        // Reuse seq 0 directly when it already holds a valid strict prefix of
+        // every task in this decision request.
+        if (!m->seqs[0].empty() && m->seqs[0].size() <= n_shared &&
+            std::equal(m->seqs[0].begin(), m->seqs[0].end(), tasks[0].tokens.begin()) &&
+            swa_ok(m, 0, static_cast<int32_t>(m->seqs[0].size()))) {
+            clear_non_prefix_seqs();
+            n_shared     = m->seqs[0].size();
+            shared_ready = true;
+        } else {
+            clear_all_seqs();
+            if (tasks.size() > 1 && n_shared > 0) {
+                if (decode_chunks(m, 0, tasks[0].tokens.data(), static_cast<int32_t>(n_shared), false) == 0) {
+                    shared_ready = true;
+                } else {
+                    clear_all_seqs();
+                }
+            }
+        }
+
         for (const auto & task : tasks) {
             total_input_tokens += static_cast<int64_t>(task.tokens.size());
             int32_t eval_seq = 0;
@@ -1283,7 +1303,9 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
                 m->seq_swa_min[eval_seq] = 0;
             }
         }
-        clear_all_seqs();
+        if (!shared_ready) {
+            clear_all_seqs();
+        }
     } catch (const std::exception & e) {
         clear_all_seqs();
         set_err(err, std::string("evaluate decision: ") + e.what());
