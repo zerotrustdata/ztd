@@ -393,11 +393,14 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		}
 		fleet = evaluation.DataFleetSelection{OperatorIDs: opts.DataOperators}
 	}
-	runtimeEscalateVariant, judgeClasses, judgeLocal, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
+	runtimeEscalateVariant, primaryJudgeClasses, escalateJudgeClasses, judgeLocal, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: --judge-escalate: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), judgeClasses)
+	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession(
+		operators, opts.InferenceSession, opts.JudgeInferenceSession, "",
+		fleet, evaluation.CampaignSubjectProviderClasses(spec), primaryJudgeClasses, escalateJudgeClasses,
+	)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -822,26 +825,26 @@ func waitForRunEvidence(cmd *cobra.Command, runID, kind string, timeout time.Dur
 // subject's session owns residency unless only the judge dispatches local
 // models. A judge on its own session serving a run with no local subject model
 // is shared with other runs, so this run never unloads it.
-func resolveJudgeExecutionRouting(ctx context.Context, fileSvc fs.RuntimeFileService, projectRoot string, spec *evalv1.EvaluationCampaignSpec, escalateModelTag string) (*evalv1.ModelVariant, []string, bool, error) {
+func resolveJudgeExecutionRouting(ctx context.Context, fileSvc fs.RuntimeFileService, projectRoot string, spec *evalv1.EvaluationCampaignSpec, escalateModelTag string) (*evalv1.ModelVariant, []string, []string, bool, error) {
 	var escalate *evalv1.ModelVariant
 	if tag := strings.TrimSpace(escalateModelTag); tag != "" {
 		registry, err := newModelInventories(fileSvc, projectRoot).variants(ctx, modelScopeRegistry)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		resolved, err := evaluation.ResolveCampaignJudge(registry, tag)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, nil, false, err
 		}
 		escalate = resolved
 	}
-	judgeClasses := evaluation.CampaignJudgeProviderClasses(spec)
-	judgeLocal := evaluation.CampaignDispatchesLocalJudgeModels(spec)
+	primaryClasses := evaluation.CampaignPrimaryJudgeProviderClasses(spec)
+	escalateClasses := evaluation.CampaignEscalateJudgeProviderClasses(spec)
+	judgeLocal := evaluation.CampaignDispatchesLocalPrimaryJudge(spec)
 	if spec.GetJudgePolicy() == nil && escalate != nil {
-		judgeClasses = evaluation.ProviderClasses([]*evalv1.ModelVariant{spec.GetJudgeVariant(), escalate}, nil)
-		judgeLocal = judgeLocal || evaluation.DispatchesLocalModels([]*evalv1.ModelVariant{escalate}, nil)
+		escalateClasses = evaluation.ProviderClasses([]*evalv1.ModelVariant{escalate}, nil)
 	}
-	return escalate, judgeClasses, judgeLocal, nil
+	return escalate, primaryClasses, escalateClasses, judgeLocal, nil
 }
 
 func runResidencyTarget(spec *evalv1.EvaluationCampaignSpec, topology evaluation.CampaignOperatorTopology) (sessionID string, releaseOnFinish bool) {

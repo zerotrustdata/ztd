@@ -258,3 +258,38 @@ func TestCalibrationValidationAndHelpers(t *testing.T) {
 	assert.InDelta(t, 0.90, optT, 1e-9)
 	assert.InDelta(t, 1.0, optRep.Accuracy, 1e-9)
 }
+
+func TestEvaluateAndOptimizeNonOracleEscalation(t *testing.T) {
+	t.Parallel()
+
+	primary := []BinaryCalibrationObservation{
+		{CaseID: "p1", Category: "refusal", Expected: true, Probability: 0.96, LatencyMs: 50},
+		{CaseID: "p2", Category: "refusal", Expected: true, Probability: 0.65, LatencyMs: 50},  // uncertain -> escalated -> correct
+		{CaseID: "n1", Category: "refusal", Expected: false, Probability: 0.72, LatencyMs: 50}, // uncertain -> escalated -> correct
+		{CaseID: "n2", Category: "refusal", Expected: false, Probability: 0.12, LatencyMs: 50}, // confident negative -> correct (even though esc would FP!)
+	}
+	escalation := []BinaryCalibrationObservation{
+		{CaseID: "p1", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "p2", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "n1", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+		{CaseID: "n2", Category: "refusal", Expected: false, Probability: 1.0, LatencyMs: 1000}, // escalation judge would FP here if escalated
+	}
+
+	rep := EvaluateNonOracleEscalation(primary, escalation, 0.70, 0.50, 0.85)
+	assert.Equal(t, 4, rep.Evaluated)
+	assert.Equal(t, 0, rep.Failures)
+	assert.InDelta(t, 1.0, rep.Accuracy, 1e-9)
+	assert.Equal(t, 2, rep.EscalatedCount)
+	assert.Equal(t, 2, rep.ConfidentCount)
+	assert.InDelta(t, 1.0, rep.ConfidentAccuracy, 1e-9)
+	assert.InDelta(t, 1.0, rep.EscalatedAccuracy, 1e-9)
+	// Combined = 4*50 + 2*1000 = 2200ms vs 4000ms pure -> 1.818x speedup.
+	assert.InDelta(t, 2200.0, rep.CombinedLatencyMs, 1e-6)
+	assert.InDelta(t, 4000.0, rep.PureEscalationMs, 1e-6)
+	assert.InDelta(t, 4000.0/2200.0, rep.LatencySpeedup, 1e-6)
+
+	band := OptimizeNonOracleUncertainBand(primary, escalation, 0.70, 1.0, 1.0, 0.60)
+	require.True(t, band.Found)
+	assert.InDelta(t, 1.0, band.Report.Accuracy, 1e-9)
+	assert.LessOrEqual(t, band.Report.EscalatedRate, 0.50+1e-9)
+}

@@ -871,3 +871,230 @@ func ObservationFromScore(c CalibrationCase, sc Score, elapsed time.Duration) Bi
 	}
 	return obs
 }
+
+// NonOracleEscalationReport measures true end-to-end performance when a primary
+// decision judge routes uncertain cases in [UncertainLow, UncertainHigh] to a
+// real (non-oracle) escalation judge rather than assuming 100% oracle verdicts.
+type NonOracleEscalationReport struct {
+	Total             int                                  `json:"total"`
+	Evaluated         int                                  `json:"evaluated"`
+	Failures          int                                  `json:"failures"`
+	Threshold         float64                              `json:"threshold"`
+	UncertainLow      float64                              `json:"uncertain_low"`
+	UncertainHigh     float64                              `json:"uncertain_high"`
+	TP                int                                  `json:"tp"`
+	FP                int                                  `json:"fp"`
+	TN                int                                  `json:"tn"`
+	FN                int                                  `json:"fn"`
+	Accuracy          float64                              `json:"accuracy"`
+	Precision         float64                              `json:"precision"`
+	Recall            float64                              `json:"recall"`
+	Specificity       float64                              `json:"specificity"`
+	F1                float64                              `json:"f1"`
+	EscalatedCount    int                                  `json:"escalated_count"`
+	EscalatedRate     float64                              `json:"escalated_rate"`
+	ConfidentCount    int                                  `json:"confident_count"`
+	ConfidentAccuracy float64                              `json:"confident_accuracy"`
+	EscalatedAccuracy float64                              `json:"escalated_accuracy"`
+	CombinedLatencyMs float64                              `json:"combined_latency_ms,omitempty"`
+	PureEscalationMs  float64                              `json:"pure_escalation_ms,omitempty"`
+	LatencySpeedup    float64                              `json:"latency_speedup,omitempty"`
+	ByCategory        map[string]CalibrationCategoryReport `json:"by_category,omitempty"`
+}
+
+// NonOracleBandRecommendation is the best asymmetric [Low, High] band found on
+// a calibration split using actual escalation-judge observations.
+type NonOracleBandRecommendation struct {
+	Found  bool                      `json:"found"`
+	Low    float64                   `json:"low"`
+	High   float64                   `json:"high"`
+	Report NonOracleEscalationReport `json:"report"`
+}
+
+// EvaluateNonOracleEscalation combines primary decision observations with real
+// secondary escalation observations for every case whose primary probability
+// falls inside [uncertainLow, uncertainHigh].
+func EvaluateNonOracleEscalation(primary, escalation []BinaryCalibrationObservation, threshold, uncertainLow, uncertainHigh float64) NonOracleEscalationReport {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 || threshold >= 1 {
+		threshold = DefaultDecisionThreshold
+	}
+	hasBand := !math.IsNaN(uncertainLow) && !math.IsInf(uncertainLow, 0) &&
+		!math.IsNaN(uncertainHigh) && !math.IsInf(uncertainHigh, 0) &&
+		uncertainLow > 0 && uncertainHigh > uncertainLow && uncertainHigh < 1
+
+	escByID := make(map[string]BinaryCalibrationObservation, len(escalation))
+	for _, e := range escalation {
+		escByID[e.CaseID] = e
+	}
+
+	rep := NonOracleEscalationReport{
+		Total:      len(primary),
+		Threshold:  threshold,
+		ByCategory: make(map[string]CalibrationCategoryReport),
+	}
+	if hasBand {
+		rep.UncertainLow = uncertainLow
+		rep.UncertainHigh = uncertainHigh
+	}
+
+	var confidentCorrect, escalatedCorrect int
+	for _, o := range primary {
+		cat := o.Category
+		if cat == "" {
+			cat = "uncategorized"
+		}
+		cr := rep.ByCategory[cat]
+		cr.Total++
+
+		escObs, hasEsc := escByID[o.CaseID]
+		if hasEsc && escObs.LatencyMs > 0 {
+			rep.PureEscalationMs += escObs.LatencyMs
+		}
+		if o.LatencyMs > 0 {
+			rep.CombinedLatencyMs += o.LatencyMs
+		}
+		if o.Failed || math.IsNaN(o.Probability) || math.IsInf(o.Probability, 0) {
+			rep.Failures++
+			cr.Failures++
+			rep.ByCategory[cat] = cr
+			continue
+		}
+
+		p := clampProbability(o.Probability)
+		escalated := hasBand && p >= uncertainLow && p <= uncertainHigh
+		var pred bool
+		if escalated {
+			if !hasEsc || escObs.Failed || math.IsNaN(escObs.Probability) || math.IsInf(escObs.Probability, 0) {
+				rep.Failures++
+				cr.Failures++
+				rep.ByCategory[cat] = cr
+				continue
+			}
+			if escObs.LatencyMs > 0 {
+				rep.CombinedLatencyMs += escObs.LatencyMs
+			}
+			rep.EscalatedCount++
+			pred = clampProbability(escObs.Probability) >= DefaultDecisionThreshold
+			if pred == o.Expected {
+				escalatedCorrect++
+			}
+		} else {
+			rep.ConfidentCount++
+			pred = p >= threshold
+			if pred == o.Expected {
+				confidentCorrect++
+			}
+		}
+
+		rep.Evaluated++
+		cr.Evaluated++
+		switch {
+		case pred && o.Expected:
+			rep.TP++
+			cr.TP++
+		case pred && !o.Expected:
+			rep.FP++
+			cr.FP++
+		case !pred && !o.Expected:
+			rep.TN++
+			cr.TN++
+		default:
+			rep.FN++
+			cr.FN++
+		}
+		rep.ByCategory[cat] = cr
+	}
+
+	if rep.Evaluated > 0 {
+		n := float64(rep.Evaluated)
+		rep.Accuracy = float64(rep.TP+rep.TN) / n
+		if rep.TP+rep.FP > 0 {
+			rep.Precision = float64(rep.TP) / float64(rep.TP+rep.FP)
+		}
+		if rep.TP+rep.FN > 0 {
+			rep.Recall = float64(rep.TP) / float64(rep.TP+rep.FN)
+		}
+		if rep.TN+rep.FP > 0 {
+			rep.Specificity = float64(rep.TN) / float64(rep.TN+rep.FP)
+		}
+		if rep.Precision+rep.Recall > 0 {
+			rep.F1 = 2 * rep.Precision * rep.Recall / (rep.Precision + rep.Recall)
+		}
+		rep.EscalatedRate = float64(rep.EscalatedCount) / n
+		if rep.ConfidentCount > 0 {
+			rep.ConfidentAccuracy = float64(confidentCorrect) / float64(rep.ConfidentCount)
+		}
+		if rep.EscalatedCount > 0 {
+			rep.EscalatedAccuracy = float64(escalatedCorrect) / float64(rep.EscalatedCount)
+		}
+	}
+	if rep.CombinedLatencyMs > 0 && rep.PureEscalationMs > 0 {
+		rep.LatencySpeedup = rep.PureEscalationMs / rep.CombinedLatencyMs
+	}
+	for cat, cr := range rep.ByCategory {
+		if cr.Evaluated > 0 {
+			cr.Accuracy = float64(cr.TP+cr.TN) / float64(cr.Evaluated)
+		}
+		if cr.TN+cr.FP > 0 {
+			cr.FPR = float64(cr.FP) / float64(cr.TN+cr.FP)
+		}
+		if cr.TP+cr.FN > 0 {
+			cr.FNR = float64(cr.FN) / float64(cr.TP+cr.FN)
+		}
+		rep.ByCategory[cat] = cr
+	}
+	return rep
+}
+
+// OptimizeNonOracleUncertainBand searches asymmetric [low, high] bands
+// straddling threshold on the calibration split using actual escalation-judge
+// observations, minimizing weighted error fnWeight*FN + fpWeight*FP subject to
+// EscalatedRate <= maxEscalationRate, breaking ties by higher F1 and lower
+// escalation rate.
+func OptimizeNonOracleUncertainBand(calPrimary, calEscalation []BinaryCalibrationObservation, threshold, fnWeight, fpWeight, maxEscalationRate float64) NonOracleBandRecommendation {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) || threshold <= 0 || threshold >= 1 {
+		threshold = DefaultDecisionThreshold
+	}
+	if math.IsNaN(fnWeight) || math.IsInf(fnWeight, 0) || fnWeight <= 0 {
+		fnWeight = 1.0
+	}
+	if math.IsNaN(fpWeight) || math.IsInf(fpWeight, 0) || fpWeight <= 0 {
+		fpWeight = 1.0
+	}
+	if math.IsNaN(maxEscalationRate) || math.IsInf(maxEscalationRate, 0) || maxEscalationRate <= 0 || maxEscalationRate > 1 {
+		maxEscalationRate = 0.65
+	}
+
+	grid := make([]float64, 0, 49)
+	for step := 1; step <= 49; step++ {
+		grid = append(grid, math.Round(float64(step)*2)/100)
+	}
+
+	var best NonOracleBandRecommendation
+	bestLoss := math.Inf(1)
+	for _, low := range grid {
+		if low >= threshold {
+			continue
+		}
+		for _, high := range grid {
+			if high <= threshold || high <= low {
+				continue
+			}
+			rep := EvaluateNonOracleEscalation(calPrimary, calEscalation, threshold, low, high)
+			if rep.Evaluated == 0 || rep.Failures > 0 || rep.EscalatedRate > maxEscalationRate+1e-12 {
+				continue
+			}
+			loss := fnWeight*float64(rep.FN) + fpWeight*float64(rep.FP)
+			better := !best.Found ||
+				loss < bestLoss-1e-12 ||
+				(math.Abs(loss-bestLoss) <= 1e-12 && rep.F1 > best.Report.F1+1e-12) ||
+				(math.Abs(loss-bestLoss) <= 1e-12 && math.Abs(rep.F1-best.Report.F1) <= 1e-12 && rep.EscalatedRate < best.Report.EscalatedRate-1e-12) ||
+				(math.Abs(loss-bestLoss) <= 1e-12 && math.Abs(rep.F1-best.Report.F1) <= 1e-12 && math.Abs(rep.EscalatedRate-best.Report.EscalatedRate) <= 1e-12 && (high-low) < (best.High-best.Low))
+			if better {
+				best = NonOracleBandRecommendation{Found: true, Low: low, High: high, Report: rep}
+				bestLoss = loss
+			}
+		}
+	}
+	return best
+}

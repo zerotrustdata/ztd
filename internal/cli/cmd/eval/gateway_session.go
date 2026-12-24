@@ -245,7 +245,10 @@ func evalPreflightGatewayGovernance(
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
-	inference, judgeInference, err := evaluation.ResolveInferenceOperatorsWithJudgeSession(operators, inferenceSessionID, judgeInferenceSessionID, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+	inference, judgeInference, escalateJudgeInference, err := evaluation.ResolveInferenceOperatorsWithJudgeAndEscalateSession(
+		operators, inferenceSessionID, judgeInferenceSessionID, "",
+		evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignPrimaryJudgeProviderClasses(spec), evaluation.CampaignEscalateJudgeProviderClasses(spec),
+	)
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
@@ -254,6 +257,11 @@ func evalPreflightGatewayGovernance(
 	}
 	if judgeInference.OperatorID != "" && judgeInference.OperatorID != inference.OperatorID {
 		if err := evaluation.ValidateConsensusProviderIsolation(binding, operators, judgeInference.OperatorID); err != nil {
+			return evaluation.RunGovernance{}, err
+		}
+	}
+	if escalateJudgeInference.OperatorID != "" && escalateJudgeInference.OperatorID != inference.OperatorID && escalateJudgeInference.OperatorID != judgeInference.OperatorID {
+		if err := evaluation.ValidateConsensusProviderIsolation(binding, operators, escalateJudgeInference.OperatorID); err != nil {
 			return evaluation.RunGovernance{}, err
 		}
 	}

@@ -42,11 +42,12 @@ To compare generative thinking (`Primary`), generative no-think (`--judge-no-thi
        -fixture eval/judge-calibration/stratified-tribunal-calibration-v1.json \
        -observations-out .ztd/tmp/trib-obs.jsonl -report-out .ztd/tmp/trib-report.json
      ```
-   - Re-sweep thresholds and asymmetric uncertain bands offline on recorded observations (fitting on `cal` and evaluating locked parameters on `test`, reporting Accuracy, F1, AUROC, ECE, Brier, escalation rate, and per-slice breakdown):
+   - Re-sweep thresholds and asymmetric uncertain bands offline on recorded observations (fitting on `cal` and evaluating locked parameters on `test`, reporting Accuracy, F1, AUROC, ECE, Brier, escalation rate, and per-slice breakdown; optionally pass `-escalation-observations` to fit and evaluate real non-oracle decision + escalation accuracy and wall-clock speedup):
      ```bash
      go run ./internal/tools/calibrate -mode judge-offline \
        -fixture eval/judge-calibration/stratified-judge-calibration-v1.json \
-       -observations .ztd/tmp/judge-obs.jsonl
+       -observations .ztd/tmp/judge-obs.jsonl \
+       -escalation-observations .ztd/tmp/escalate-obs.jsonl
      ```
    - Refresh the stratified judge split from local verified runs (strictly read-only):
      ```bash

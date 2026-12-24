@@ -400,3 +400,63 @@ func TestResolveCampaignOperatorTopologyWithJudgeSession_PinsExplicitJudgeAmongM
 	assert.True(t, splitLocal.HasSeparateJudgeInference())
 	assert.Equal(t, "op-livingroom", splitLocal.EffectiveJudgeInference().OperatorID)
 }
+
+func TestResolveCampaignOperatorTopologyWithJudgeAndEscalateSession_RoutesDecisionOnlyEscalation(t *testing.T) {
+	t.Parallel()
+	engineSigner := oracletest.NewSigner(t)
+	decisionSigner := oracletest.NewSigner(t)
+	metaSigner := oracletest.NewSigner(t)
+
+	engineOp := anchoredOperator(topologyOperator("op-engine", "sess-engine", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), engineSigner)
+	engineOp.RuntimeConfig.InferenceEngine = true
+
+	decisionOp := anchoredOperator(topologyOperator("op-decision", "sess-decision", constants.OperatorCapabilityInference), decisionSigner)
+	decisionOp.RuntimeConfig.InferenceLlamacppEndpoint = "http://127.0.0.1:11490"
+	decisionOp.RuntimeConfig.InferenceDecisionOnly = true
+
+	metaOp := anchoredOperator(topologyOperator("op-meta", "sess-meta", constants.OperatorCapabilityInference), metaSigner)
+	metaOp.RuntimeConfig.InferenceHostedProviders = []string{constants.InferenceProviderMeta}
+
+	operators := []*operatorv1.OperatorDocument{engineOp, decisionOp, metaOp}
+	fleet := DataFleetSelection{OperatorIDs: []string{"op-engine"}}
+
+	// Case 1: 100% local ztd-engine subject + --decision-only llamacpp primary judge + ztd-engine escalation judge.
+	localTopo, err := ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession(
+		operators,
+		"sess-engine",
+		"sess-decision",
+		"",
+		fleet,
+		[]string{constants.InferenceProviderZTDEngine},
+		[]string{constants.InferenceProviderLlamaCpp},
+		[]string{constants.InferenceProviderZTDEngine},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "op-engine", localTopo.Inference.OperatorID)
+	assert.Equal(t, "op-decision", localTopo.EffectiveJudgeInference().OperatorID)
+	assert.True(t, localTopo.HasSeparateEscalateJudgeInference())
+	assert.Equal(t, "op-engine", localTopo.EffectiveEscalateJudgeInference().OperatorID)
+	anchoredLocal, err := localTopo.WithAnchors(operators)
+	require.NoError(t, err)
+	require.NoError(t, anchoredLocal.ValidateAnchored())
+
+	// Case 2: ztd-engine subject + --decision-only llamacpp primary judge + hosted meta escalation judge (3 distinct Operators).
+	hybridTopo, err := ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession(
+		operators,
+		"sess-engine",
+		"sess-decision",
+		"",
+		fleet,
+		[]string{constants.InferenceProviderZTDEngine},
+		[]string{constants.InferenceProviderLlamaCpp},
+		[]string{constants.InferenceProviderMeta},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "op-engine", hybridTopo.Inference.OperatorID)
+	assert.Equal(t, "op-decision", hybridTopo.EffectiveJudgeInference().OperatorID)
+	assert.True(t, hybridTopo.HasSeparateEscalateJudgeInference())
+	assert.Equal(t, "op-meta", hybridTopo.EffectiveEscalateJudgeInference().OperatorID)
+	anchoredHybrid, err := hybridTopo.WithAnchors(operators)
+	require.NoError(t, err)
+	require.NoError(t, anchoredHybrid.ValidateAnchored())
+}

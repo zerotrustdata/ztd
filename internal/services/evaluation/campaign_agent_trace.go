@@ -307,11 +307,12 @@ type AgentTrace struct {
 	// its ledger bracket. When one Operator holds both capabilities, Inference
 	// names a roster member's runtime, whose bracket must then account for
 	// both roles' executions.
-	Inference         AgentTraceRuntime            `json:"inference"`
-	JudgeInference    *AgentTraceRuntime           `json:"judge_inference,omitempty"`
-	Roster            []AgentTraceRosterMember     `json:"roster"`
-	RosterJoins       []AgentTraceRosterJoin       `json:"roster_joins,omitempty"`
-	DeployEnrollments []AgentTraceDeployEnrollment `json:"deploy_enrollments,omitempty"`
+	Inference              AgentTraceRuntime            `json:"inference"`
+	JudgeInference         *AgentTraceRuntime           `json:"judge_inference,omitempty"`
+	EscalateJudgeInference *AgentTraceRuntime           `json:"escalate_judge_inference,omitempty"`
+	Roster                 []AgentTraceRosterMember     `json:"roster"`
+	RosterJoins            []AgentTraceRosterJoin       `json:"roster_joins,omitempty"`
+	DeployEnrollments      []AgentTraceDeployEnrollment `json:"deploy_enrollments,omitempty"`
 	// HeldContext is the previous repetition's conversation this repetition
 	// continued, when its campaign holds context. The model received these
 	// messages ahead of Input on every turn.
@@ -721,6 +722,17 @@ func agentTraceJudgeRuntime(topology CampaignOperatorTopology) *AgentTraceRuntim
 	return &traced
 }
 
+// agentTraceEscalateJudgeRuntime records a separate escalation-judge Inference
+// runtime when confidence-gated escalation calls route to a different runtime
+// than EffectiveJudgeInference.
+func agentTraceEscalateJudgeRuntime(topology CampaignOperatorTopology) *AgentTraceRuntime {
+	if !topology.HasSeparateEscalateJudgeInference() {
+		return nil
+	}
+	traced := agentTraceRuntime(topology.EscalateJudgeInference)
+	return &traced
+}
+
 // EffectiveJudgeInference returns the runtime that signed judge receipts:
 // JudgeInference when a separate runtime served the judge, otherwise Inference.
 func (t *AgentTrace) EffectiveJudgeInference() AgentTraceRuntime {
@@ -731,6 +743,16 @@ func (t *AgentTrace) EffectiveJudgeInference() AgentTraceRuntime {
 		return AgentTraceRuntime{}
 	}
 	return t.Inference
+}
+
+// EffectiveEscalateJudgeInference returns the runtime that signed escalated
+// generative judge receipts: EscalateJudgeInference when set, otherwise
+// EffectiveJudgeInference.
+func (t *AgentTrace) EffectiveEscalateJudgeInference() AgentTraceRuntime {
+	if t != nil && t.EscalateJudgeInference != nil {
+		return *t.EscalateJudgeInference
+	}
+	return t.EffectiveJudgeInference()
 }
 
 // interrogatorAsked reports whether text is a completed Interrogator call's

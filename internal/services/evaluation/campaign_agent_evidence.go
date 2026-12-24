@@ -638,6 +638,26 @@ func agentTraceAnchorSet(trace *AgentTrace) (*oracle.AnchorSet, error) {
 			pinned = append(pinned, trace.JudgeInference.Anchor.ConformanceAnchor)
 		}
 	}
+	if trace.EscalateJudgeInference != nil {
+		if err := check("escalation judge inference runtime anchor", *trace.EscalateJudgeInference); err != nil {
+			return nil, err
+		}
+		if member, ok := trace.FindMember(trace.EscalateJudgeInference.OperatorID); ok {
+			if !proto.Equal(trace.EscalateJudgeInference.Anchor.ConformanceAnchor, member.Runtime.Anchor.ConformanceAnchor) {
+				return nil, agentEvidenceError(agentEvidenceStageRuntime, "escalation judge inference runtime anchor", fmt.Errorf("shared runtime %q pins two keys: %w", member.Runtime.OperatorID, constants.ErrConformanceAnchorInvalid))
+			}
+		} else if trace.EscalateJudgeInference.OperatorID == trace.Inference.OperatorID {
+			if !proto.Equal(trace.EscalateJudgeInference.Anchor.ConformanceAnchor, trace.Inference.Anchor.ConformanceAnchor) {
+				return nil, agentEvidenceError(agentEvidenceStageRuntime, "escalation judge inference runtime anchor", fmt.Errorf("shared runtime %q pins two keys: %w", trace.Inference.OperatorID, constants.ErrConformanceAnchorInvalid))
+			}
+		} else if trace.JudgeInference != nil && trace.EscalateJudgeInference.OperatorID == trace.JudgeInference.OperatorID {
+			if !proto.Equal(trace.EscalateJudgeInference.Anchor.ConformanceAnchor, trace.JudgeInference.Anchor.ConformanceAnchor) {
+				return nil, agentEvidenceError(agentEvidenceStageRuntime, "escalation judge inference runtime anchor", fmt.Errorf("shared runtime %q pins two keys: %w", trace.JudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid))
+			}
+		} else {
+			pinned = append(pinned, trace.EscalateJudgeInference.Anchor.ConformanceAnchor)
+		}
+	}
 	anchors, err := oracle.NewAnchorSet(pinned)
 	if err != nil {
 		return nil, agentEvidenceError(agentEvidenceStageRuntime, "runtime anchors", err)

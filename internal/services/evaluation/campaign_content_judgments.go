@@ -267,7 +267,7 @@ func escalationJudgeConfig(req AssignmentExecutionRequest, newID func(string) st
 		return judge.Config{}, fmt.Errorf("evaluation: escalation judge config: %w", err)
 	}
 	return judge.Config{
-		InferenceSessionID:  req.Binding.Topology.EffectiveJudgeInference().OperatorSessionID,
+		InferenceSessionID:  req.Binding.Topology.EffectiveEscalateJudgeInference().OperatorSessionID,
 		Variant:             variant,
 		CampaignID:          req.Assignment.GetCampaignId(),
 		ModelRegistryDigest: digest,
@@ -316,6 +316,11 @@ type judgeReceiptCheck struct {
 func newJudgeReceiptCheck(trace *AgentTrace) judgeReceiptCheck {
 	anchors, err := agentTraceAnchorSet(trace)
 	return judgeReceiptCheck{anchors: anchors, anchorsErr: err, inference: trace.EffectiveJudgeInference(), modelTransactions: modelCallTransactions(trace)}
+}
+
+func newEscalateJudgeReceiptCheck(trace *AgentTrace) judgeReceiptCheck {
+	anchors, err := agentTraceAnchorSet(trace)
+	return judgeReceiptCheck{anchors: anchors, anchorsErr: err, inference: trace.EffectiveEscalateJudgeInference(), modelTransactions: modelCallTransactions(trace)}
 }
 
 // newIdentities starts the judge identities of one verification with the trace's
@@ -890,7 +895,7 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 			errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
 			continue
 		}
-		errs = append(errs, verifyContentJudgment(cfg, anchors, trace, criterion, rubricVersion, expected, judgment, ids))
+		errs = append(errs, verifyContentJudgment(cfg, anchors, trace.EffectiveJudgeInference(), criterion, rubricVersion, expected, judgment, ids))
 	}
 	return errors.Join(errs...)
 }
@@ -903,6 +908,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 		return fmt.Errorf("evaluation: verify decision content judgments: %w", err)
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
+	escalateRuntime := trace.EffectiveEscalateJudgeInference()
 	var (
 		escCfg       judge.Config
 		hasEscConfig bool
@@ -934,7 +940,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 				errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
 				continue
 			}
-			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, trace, criterion, judge.DecisionCriterionRubricVersion, nil, decReq, judgment, ids))
+			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, judgeRuntime, criterion, judge.DecisionCriterionRubricVersion, nil, decReq, judgment, ids))
 			continue
 		}
 		if judgment.RubricVersion != judge.DecisionCriterionRubricVersion {
@@ -1009,7 +1015,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 				RetryCount:         esc.RetryCount,
 				SupersededAttempts: esc.SupersededAttempts,
 			}
-			if err := verifyContentJudgment(escCfg, anchors, trace, criterion, escRubric, escExpected, escJudgment, ids); err != nil {
+			if err := verifyContentJudgment(escCfg, anchors, escalateRuntime, criterion, escRubric, escExpected, escJudgment, ids); err != nil {
 				errs = append(errs, fmt.Errorf("evaluation: content judgment %q escalation: %w", criterion.ID, err))
 				continue
 			}
@@ -1033,7 +1039,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 	return errors.Join(errs...)
 }
 
-func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *AgentTrace, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, judgment AgentContentJudgment, ids *judgeIdentities) error {
+func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, judgeRuntime AgentTraceRuntime, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, judgment AgentContentJudgment, ids *judgeIdentities) error {
 	mismatch := func(format string, args ...any) error {
 		return fmt.Errorf("evaluation: content judgment %q: %s: %w", criterion.ID, fmt.Sprintf(format, args...), constants.ErrEvaluationContentJudgmentMismatch)
 	}
@@ -1044,7 +1050,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 		return mismatch("judge %q is not the frozen judge %q", judgment.JudgeVariantID, cfg.Variant.GetVariantId())
 	}
 	if judgment.Failure != "" {
-		return verifyFailedContentJudgment(cfg, anchors, trace, criterion, rubricVersion, rendered, nil, judgment, ids)
+		return verifyFailedContentJudgment(cfg, anchors, judgeRuntime, criterion, rubricVersion, rendered, nil, judgment, ids)
 	}
 	if judgment.RubricVersion != rubricVersion {
 		return mismatch("rubric %q is not %q", judgment.RubricVersion, rubricVersion)
@@ -1052,7 +1058,6 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 	if !ids.claimAttempt(judgment.ProviderAttemptID) {
 		return mismatch("provider attempt %q is empty or reused", judgment.ProviderAttemptID)
 	}
-	judgeRuntime := trace.EffectiveJudgeInference()
 	if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
 		return fmt.Errorf("evaluation: content judgment %q: %w", criterion.ID, err)
 	}
@@ -1093,7 +1098,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 // judgment's superseded attempts verify under the shared retry rule, except
 // that a request that could not be built was never dispatched and was never
 // retried.
-func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *AgentTrace, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, decReq *operatorv1.InferenceDecisionRequest, judgment AgentContentJudgment, ids *judgeIdentities) error {
+func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, judgeRuntime AgentTraceRuntime, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, decReq *operatorv1.InferenceDecisionRequest, judgment AgentContentJudgment, ids *judgeIdentities) error {
 	mismatch := func(format string, args ...any) error {
 		return fmt.Errorf("evaluation: failed content judgment %q: %s: %w", criterion.ID, fmt.Sprintf(format, args...), constants.ErrEvaluationContentJudgmentMismatch)
 	}
@@ -1108,7 +1113,6 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 	if evalv1.JudgeFailure(failure) == evalv1.JudgeFailure_JUDGE_FAILURE_REQUEST_INVALID && (retried || judgment.RetryCount != 0) {
 		return mismatch("failure %s is a request that was never dispatched, so it was never retried", judgment.Failure)
 	}
-	judgeRuntime := trace.EffectiveJudgeInference()
 	hasResult := judgment.InferenceResult != nil || judgment.Receipt != nil
 	if !judgeFailureFromOutput(evalv1.JudgeFailure(failure)) {
 		if hasResult {
@@ -1268,8 +1272,9 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		byCriterion[contentCriterionID(judgment.CriterionID)] = judgment
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
+	escalateRuntime := trace.EffectiveEscalateJudgeInference()
 	boundAction := make(map[string]bool)
-	bindAction := func(bindingID, txID string, receipt *AgentTraceReceipt) (*compliancev1.ComplianceEvidenceReference, error) {
+	bindAction := func(runtime AgentTraceRuntime, bindingID, txID string, receipt *AgentTraceReceipt) (*compliancev1.ComplianceEvidenceReference, error) {
 		ref, err := agentReceiptEvidenceReference(traceEvidence, trace, txID, receipt)
 		if err != nil {
 			return nil, err
@@ -1280,8 +1285,8 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 				BindingId:         bindingID,
 				AssignmentId:      result.GetAssignmentId(),
 				TransactionId:     txID,
-				OperatorId:        judgeRuntime.OperatorID,
-				OperatorSessionId: judgeRuntime.SessionID,
+				OperatorId:        runtime.OperatorID,
+				OperatorSessionId: runtime.SessionID,
 				ReceiptRef:        ref,
 				PolicyDecision:    agentPolicyDecisionAllow,
 				ActionType:        receipt.GetActionType(),
@@ -1298,13 +1303,13 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		// executed and signed, so it binds as a governed action, as a retried
 		// agent turn does.
 		for _, attempt := range judgment.SupersededAttempts {
-			if _, err := bindAction(attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
+			if _, err := bindAction(judgeRuntime, attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
 				return fmt.Errorf("evaluation: content judgment %q superseded attempt evidence: %w", judgment.CriterionID, err)
 			}
 		}
 		if judgment.Escalation != nil {
 			for _, attempt := range judgment.Escalation.SupersededAttempts {
-				if _, err := bindAction(attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
+				if _, err := bindAction(escalateRuntime, attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
 					return fmt.Errorf("evaluation: content judgment %q escalation superseded attempt evidence: %w", judgment.CriterionID, err)
 				}
 			}
@@ -1313,7 +1318,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			continue
 		}
 		if judgment.Escalation != nil {
-			decRef, err := bindAction(judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
+			decRef, err := bindAction(judgeRuntime, judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
 			if err != nil {
 				return fmt.Errorf("evaluation: content judgment %q initial decision evidence: %w", judgment.CriterionID, err)
 			}
@@ -1332,7 +1337,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 				SupersededAttempts: supersededRecords(judgeSupersededFromTrace(judgment.SupersededAttempts)),
 			})
 			esc := judgment.Escalation
-			escRef, err := bindAction(esc.ProviderAttemptID, esc.TransactionID, esc.Receipt)
+			escRef, err := bindAction(escalateRuntime, esc.ProviderAttemptID, esc.TransactionID, esc.Receipt)
 			if err != nil {
 				return fmt.Errorf("evaluation: content judgment %q escalation evidence: %w", judgment.CriterionID, err)
 			}
@@ -1353,7 +1358,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			})
 			continue
 		}
-		ref, err := bindAction(judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
+		ref, err := bindAction(judgeRuntime, judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
 		if err != nil {
 			return fmt.Errorf("evaluation: content judgment %q evidence: %w", judgment.CriterionID, err)
 		}

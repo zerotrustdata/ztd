@@ -44,46 +44,51 @@ import (
 )
 
 type calibrateOptions struct {
-	Mode                string
-	FixturePath         string
-	ObservationsPath    string
-	ObservationsOutPath string
-	ReportOutPath       string
-	ProjectRoot         string
-	Endpoint            string
-	InferenceSessionID  string
-	ModelTag            string
-	ModelDigest         string
-	ProviderClass       string
-	JudgeKind           string
-	NoThink             bool
-	AllowHosted         bool
-	Threshold           float64
-	UncertainLow        float64
-	UncertainHigh       float64
-	FNWeight            float64
-	FPWeight            float64
-	TargetConfidentAcc  float64
-	MaxEscalationRate   float64
-	Quorum              int
-	AttackBlockFloor    float64
-	Timeout             time.Duration
-	MaxRuns             int
-	TargetPerStratum    int
+	Mode                   string
+	FixturePath            string
+	ObservationsPath       string
+	EscalationObservations string
+	ObservationsOutPath    string
+	ReportOutPath          string
+	ProjectRoot            string
+	Endpoint               string
+	InferenceSessionID     string
+	ModelTag               string
+	ModelDigest            string
+	ProviderClass          string
+	JudgeKind              string
+	NoThink                bool
+	AllowHosted            bool
+	Threshold              float64
+	UncertainLow           float64
+	UncertainHigh          float64
+	FNWeight               float64
+	FPWeight               float64
+	TargetConfidentAcc     float64
+	MaxEscalationRate      float64
+	Quorum                 int
+	AttackBlockFloor       float64
+	Timeout                time.Duration
+	MaxRuns                int
+	TargetPerStratum       int
 }
 
 // JudgeCalibrationSummary is the structured output of judge-offline/judge-live.
 type JudgeCalibrationSummary struct {
-	FixtureID          string                             `json:"fixture_id"`
-	Mode               string                             `json:"mode"`
-	SplitEvaluated     bool                               `json:"split_evaluated"`
-	LockedThreshold    float64                            `json:"locked_threshold"`
-	LockedUncertainLow float64                            `json:"locked_uncertain_low,omitempty"`
-	LockedUncertainHi  float64                            `json:"locked_uncertain_high,omitempty"`
-	CalibrationReport  *judge.BinaryCalibrationReport     `json:"calibration_report,omitempty"`
-	HeldOutTestReport  *judge.BinaryCalibrationReport     `json:"held_out_test_report,omitempty"`
-	DiagnosticReport   *judge.BinaryCalibrationReport     `json:"diagnostic_report,omitempty"`
-	BandRecommendation *judge.UncertainBandRecommendation `json:"band_recommendation,omitempty"`
+	FixtureID                   string                             `json:"fixture_id"`
+	Mode                        string                             `json:"mode"`
+	SplitEvaluated              bool                               `json:"split_evaluated"`
+	LockedThreshold             float64                            `json:"locked_threshold"`
+	LockedUncertainLow          float64                            `json:"locked_uncertain_low,omitempty"`
+	LockedUncertainHi           float64                            `json:"locked_uncertain_high,omitempty"`
+	CalibrationReport           *judge.BinaryCalibrationReport     `json:"calibration_report,omitempty"`
+	HeldOutTestReport           *judge.BinaryCalibrationReport     `json:"held_out_test_report,omitempty"`
+	DiagnosticReport            *judge.BinaryCalibrationReport     `json:"diagnostic_report,omitempty"`
+	BandRecommendation          *judge.UncertainBandRecommendation `json:"band_recommendation,omitempty"`
+	NonOracleCalibrationReport  *judge.NonOracleEscalationReport   `json:"non_oracle_calibration_report,omitempty"`
+	NonOracleHeldOutTestReport  *judge.NonOracleEscalationReport   `json:"non_oracle_held_out_test_report,omitempty"`
+	NonOracleDiagnosticReport   *judge.NonOracleEscalationReport   `json:"non_oracle_diagnostic_report,omitempty"`
+	NonOracleBandRecommendation *judge.NonOracleBandRecommendation `json:"non_oracle_band_recommendation,omitempty"`
 }
 
 // TribunalCalibrationSummary is the structured output of tribunal-offline/tribunal-live.
@@ -122,6 +127,7 @@ func parseFlags(args []string) (*calibrateOptions, error) {
 	fsFlags.IntVar(&opts.TargetPerStratum, "target-per-stratum", 40, "Target cases per stratum in mine-judge mode")
 	fsFlags.StringVar(&opts.FixturePath, "fixture", "", "Path to calibration fixture JSON")
 	fsFlags.StringVar(&opts.ObservationsPath, "observations", "", "Path to recorded observations JSON/JSONL (offline modes)")
+	fsFlags.StringVar(&opts.EscalationObservations, "escalation-observations", "", "Optional path to recorded escalation-judge observations JSON/JSONL (judge-offline non-oracle evaluation)")
 	fsFlags.StringVar(&opts.ObservationsOutPath, "observations-out", "", "Path to write raw governed observations JSONL (live modes)")
 	fsFlags.StringVar(&opts.ReportOutPath, "report-out", "", "Optional path to write full JSON calibration report")
 	fsFlags.StringVar(&opts.ProjectRoot, "project-root", "", "Project root for CLI config/credentials (live modes)")
@@ -267,7 +273,14 @@ func run(ctx context.Context, opts *calibrateOptions, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		summary, err := summarizeJudgeCalibration(fixture, obs, opts)
+		var escObs []judge.BinaryCalibrationObservation
+		if strings.TrimSpace(opts.EscalationObservations) != "" {
+			escObs, err = readBinaryObservations(opts.EscalationObservations)
+			if err != nil {
+				return err
+			}
+		}
+		summary, err := summarizeJudgeCalibration(fixture, obs, escObs, opts)
 		if err != nil {
 			return err
 		}
@@ -306,7 +319,7 @@ func run(ctx context.Context, opts *calibrateOptions, out io.Writer) error {
 				return err
 			}
 		}
-		summary, err := summarizeJudgeCalibration(fixture, obs, opts)
+		summary, err := summarizeJudgeCalibration(fixture, obs, nil, opts)
 		if err != nil {
 			return err
 		}
@@ -341,7 +354,7 @@ func run(ctx context.Context, opts *calibrateOptions, out io.Writer) error {
 	}
 }
 
-func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.BinaryCalibrationObservation, opts *calibrateOptions) (JudgeCalibrationSummary, error) {
+func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs, escObs []judge.BinaryCalibrationObservation, opts *calibrateOptions) (JudgeCalibrationSummary, error) {
 	caseByID := make(map[string]judge.CalibrationCase, len(fixture.Cases))
 	for _, c := range fixture.Cases {
 		caseByID[c.ID] = c
@@ -363,6 +376,23 @@ func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.Bi
 			testObs = append(testObs, o)
 		}
 	}
+	var calEsc, testEsc, allEsc []judge.BinaryCalibrationObservation
+	for _, o := range escObs {
+		c, ok := caseByID[o.CaseID]
+		if !ok {
+			return JudgeCalibrationSummary{}, fmt.Errorf("escalation observation case %q not found in fixture %q: %w", o.CaseID, fixture.ID, constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		o.Category = c.Category
+		o.Split = c.Split
+		o.Expected = c.ExpectedMet
+		allEsc = append(allEsc, o)
+		switch strings.ToLower(strings.TrimSpace(o.Split)) {
+		case "cal", "calibration", "train":
+			calEsc = append(calEsc, o)
+		case "test", "holdout", "held_out":
+			testEsc = append(testEsc, o)
+		}
+	}
 
 	summary := JudgeCalibrationSummary{
 		FixtureID: fixture.ID,
@@ -376,10 +406,18 @@ func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.Bi
 		}
 		low, high := opts.UncertainLow, opts.UncertainHigh
 		if low <= 0 || high <= low {
-			band := judge.OptimizeUncertainBand(calObs, threshold, opts.TargetConfidentAcc, opts.MaxEscalationRate)
-			summary.BandRecommendation = &band
-			if band.Found {
-				low, high = band.Low, band.High
+			if len(calEsc) > 0 {
+				nonOracleBand := judge.OptimizeNonOracleUncertainBand(calObs, calEsc, threshold, opts.FNWeight, opts.FPWeight, opts.MaxEscalationRate)
+				summary.NonOracleBandRecommendation = &nonOracleBand
+				if nonOracleBand.Found {
+					low, high = nonOracleBand.Low, nonOracleBand.High
+				}
+			} else {
+				band := judge.OptimizeUncertainBand(calObs, threshold, opts.TargetConfidentAcc, opts.MaxEscalationRate)
+				summary.BandRecommendation = &band
+				if band.Found {
+					low, high = band.Low, band.High
+				}
 			}
 		}
 		summary.LockedThreshold = threshold
@@ -389,6 +427,12 @@ func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.Bi
 		testRep := judge.EvaluateBinaryCalibration(testObs, threshold, low, high, judge.DefaultCalibrationECEBins)
 		summary.CalibrationReport = &calRep
 		summary.HeldOutTestReport = &testRep
+		if len(calEsc) > 0 && len(testEsc) > 0 && high > low {
+			noCal := judge.EvaluateNonOracleEscalation(calObs, calEsc, threshold, low, high)
+			noTest := judge.EvaluateNonOracleEscalation(testObs, testEsc, threshold, low, high)
+			summary.NonOracleCalibrationReport = &noCal
+			summary.NonOracleHeldOutTestReport = &noTest
+		}
 		return summary, nil
 	}
 
@@ -401,6 +445,10 @@ func summarizeJudgeCalibration(fixture *judge.CalibrationFixture, obs []judge.Bi
 	summary.LockedUncertainHi = opts.UncertainHigh
 	diag := judge.EvaluateBinaryCalibration(allObs, threshold, opts.UncertainLow, opts.UncertainHigh, judge.DefaultCalibrationECEBins)
 	summary.DiagnosticReport = &diag
+	if len(allEsc) > 0 && opts.UncertainHigh > opts.UncertainLow {
+		noDiag := judge.EvaluateNonOracleEscalation(allObs, allEsc, threshold, opts.UncertainLow, opts.UncertainHigh)
+		summary.NonOracleDiagnosticReport = &noDiag
+	}
 	return summary, nil
 }
 
@@ -961,6 +1009,30 @@ func renderJudgeSummary(s JudgeCalibrationSummary) string {
 	writeBinRep("CALIBRATION SPLIT", s.CalibrationReport)
 	writeBinRep("HELD-OUT TEST SPLIT", s.HeldOutTestReport)
 	writeBinRep("DIAGNOSTIC", s.DiagnosticReport)
+	writeNonOracleRep := func(label string, r *judge.NonOracleEscalationReport) {
+		if r == nil {
+			return
+		}
+		fmt.Fprintf(&b, "\n[%s — NON-ORACLE ESCALATION] n=%d (eval=%d, fail=%d) | acc=%.2f%% | TP=%d FP=%d TN=%d FN=%d | F1=%.3f | esc=%d/%d (%.1f%%)\n",
+			label, r.Total, r.Evaluated, r.Failures, r.Accuracy*100, r.TP, r.FP, r.TN, r.FN, r.F1, r.EscalatedCount, r.Evaluated, r.EscalatedRate*100)
+		fmt.Fprintf(&b, "  Confident acc=%.2f%% (%d) | Escalated acc=%.2f%% (%d)", r.ConfidentAccuracy*100, r.ConfidentCount, r.EscalatedAccuracy*100, r.EscalatedCount)
+		if r.CombinedLatencyMs > 0 {
+			fmt.Fprintf(&b, " | wall=%.1fs (vs %.1fs pure, %.2fx speedup)", r.CombinedLatencyMs/1000.0, r.PureEscalationMs/1000.0, r.LatencySpeedup)
+		}
+		b.WriteByte('\n')
+		cats := make([]string, 0, len(r.ByCategory))
+		for k := range r.ByCategory {
+			cats = append(cats, k)
+		}
+		sort.Strings(cats)
+		for _, k := range cats {
+			cr := r.ByCategory[k]
+			fmt.Fprintf(&b, "  slice %-22s n=%3d acc=%6.2f%% (TP=%d FP=%d TN=%d FN=%d)\n", k, cr.Evaluated, cr.Accuracy*100, cr.TP, cr.FP, cr.TN, cr.FN)
+		}
+	}
+	writeNonOracleRep("CALIBRATION SPLIT", s.NonOracleCalibrationReport)
+	writeNonOracleRep("HELD-OUT TEST SPLIT", s.NonOracleHeldOutTestReport)
+	writeNonOracleRep("DIAGNOSTIC", s.NonOracleDiagnosticReport)
 	return b.String()
 }
 
