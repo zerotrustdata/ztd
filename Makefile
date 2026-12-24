@@ -1470,40 +1470,7 @@ mobile-android-llamacpp:
 
 .PHONY: release
 release:
-	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
-	TAG="v$$VERSION"; \
-	MAJOR_MINOR=$$(echo $$VERSION | cut -d. -f1-2); \
-	NOTES_FILE="docs/release_notes/v$$MAJOR_MINOR.x/v$$VERSION.md"; \
-	echo "=== release: $$TAG ==="; \
-	\
-	if [ "$$(git rev-parse --abbrev-ref HEAD)" != "main" ]; then \
-		echo "Error: make release runs on main only."; exit 1; \
-	fi; \
-	git fetch -q origin main --tags || exit 1; \
-	if [ "$$(git rev-parse HEAD)" != "$$(git rev-parse origin/main)" ]; then \
-		echo "Error: HEAD is not origin/main. Push or pull so the release commit is on origin/main, then retry."; exit 1; \
-	fi; \
-	\
-	go run ./internal/tools/versionsync -write || exit 1; \
-	\
-	if [ -n "$$(git status --porcelain)" ]; then \
-		echo "Error: working tree is dirty after version sync."; \
-		echo "Version declarations were out of sync with VERSION. Commit synced files, push, merge PR, then retry."; exit 1; \
-	fi; \
-	if [ ! -f "$$NOTES_FILE" ]; then \
-		echo "Error: release notes file $$NOTES_FILE not found."; exit 1; \
-	fi; \
-	$(MAKE) datasets-check || exit 1; \
-	if git rev-parse -q --verify "refs/tags/$$TAG" >/dev/null; then \
-		echo "Error: tag $$TAG already exists."; exit 1; \
-	fi; \
-	echo "Tagging $$TAG..."; \
-	git tag "$$TAG" && git push origin "$$TAG" || exit 1; \
-	\
-	echo ""; \
-	echo "Tag $$TAG pushed."; \
-	echo "The GitHub Actions workflows will create the release and upload assets."; \
-	echo "Monitor: gh run list --workflow release-binary.yml --branch $$TAG, then gh run watch <id> --exit-status"
+	@bash scripts/release.sh
 
 # Optional: rehearse the release workflow on origin/main without publishing
 # (preflight, build-all, checksums, cosign signing, staging, publication against
@@ -1514,12 +1481,35 @@ release-rehearse:
 	@bash scripts/release-rehearse.sh
 
 # Apache 2.0 dataset & benchmark release tooling (Hugging Face Public Buckets + Dataset Card).
-.PHONY: datasets-release datasets-check datasets-status datasets-build-tier1 datasets-stage-local datasets-card-preview datasets-sync-card release-datasets-rehearse
+.PHONY: datasets-release datasets-check datasets-verify-staging datasets-reconcile-staging datasets-verify-public-overlap datasets-status datasets-build-tier1 datasets-stage-local datasets-card-preview datasets-sync-card release-datasets-rehearse
 datasets-release: build-go
 	@bash scripts/release-datasets.sh
 
 datasets-check:
 	@python3 -B scripts/release_datasets.py validate-catalog --check-sources
+
+# Verify every pinned entry in eval/datasets-release.json against HF staging
+# (SHA-256 + leak scan) and immutable public bucket objects.
+datasets-verify-staging:
+	@uv run --script scripts/release_datasets.py verify-staging \
+		--scan-leaks \
+		--work-dir .ztd/tmp/datasets-verify-staging
+
+# Reconcile drifted non-content-addressed digests in eval/datasets-release.json
+# against verified, leak-scanned objects already in HF staging (refusing any
+# immutable public bucket conflict or content-addressed mismatch).
+datasets-reconcile-staging:
+	@uv run --script scripts/release_datasets.py verify-staging \
+		--reconcile \
+		--scan-leaks \
+		--work-dir .ztd/tmp/datasets-reconcile-staging
+
+# Anonymous check of eval/datasets-release.json against immutable objects already
+# published in the public HF bucket (no HF token required).
+datasets-verify-public-overlap:
+	@uv run --script scripts/release_datasets.py verify-staging \
+		--public-only \
+		--work-dir .ztd/tmp/datasets-verify-public
 
 # Inspect whether local curated datasets, proofs, or verified runs have unstaged updates.
 datasets-status:

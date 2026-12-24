@@ -24,6 +24,7 @@ Subcommands:
                      datasets from the campaign host, upload to private HF staging bucket,
                      and update eval/datasets-release.json with pinned SHA-256 digests.
   build-tier1        Deterministically build Tier 1 in-repo benchmarks and built-in suites.
+  verify-staging     Verify every pinned catalog artifact against HF staging and public buckets.
   verify-set         Verify a staged release set offline (digests, revision, cosign bundles).
   publish            Stream-verify and publish immutable objects, BOM, latest.json, and card.
   promote            Verify an already-uploaded release version and update latest.json.
@@ -125,6 +126,8 @@ HOST_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 TEXT_SCAN_SUFFIXES = frozenset({".json", ".jsonl", ".csv", ".md", ".txt", ".yaml", ".yml"})
 MAX_SCAN_FILE_BYTES = 256 * 1024 * 1024  # 256 MiB per file safety bound
+BATCH_MAX_FILES = 100
+BATCH_MAX_BYTES = 128 * 1024 * 1024  # 128 MiB bounded scratch budget per transfer batch
 
 
 class DatasetReleaseError(RuntimeError):
@@ -228,6 +231,7 @@ class BomArtifact:
 class BucketEntry:
     path: str
     size_bytes: int
+    xet_hash: str | None = None
 
 
 class BucketClient(Protocol):
@@ -239,6 +243,14 @@ class BucketClient(Protocol):
 
     def download_file(self, bucket_id: str, remote_path: str, local_path: Path) -> bool: ...
 
+    def download_files(
+        self,
+        bucket_id: str,
+        items: Sequence[tuple[str, Path]],
+        *,
+        use_cached_metadata: bool = False,
+    ) -> None: ...
+
     def upload_files(self, bucket_id: str, items: Sequence[tuple[Path | bytes, str]]) -> None: ...
 
     def delete_paths(self, bucket_id: str, remote_paths: Sequence[str]) -> None: ...
@@ -249,6 +261,7 @@ class HfBucketClient:
 
     def __init__(self, token: str | bool | None) -> None:
         self._token = token
+        self._entry_cache: dict[tuple[str, str], Any] = {}
 
     def _hub(self) -> Any:
         try:
@@ -267,8 +280,11 @@ class HfBucketClient:
                 continue
             path = getattr(item, "path", None)
             size = getattr(item, "size", None)
+            xet_hash_raw = getattr(item, "xet_hash", None)
+            xet_hash = xet_hash_raw if isinstance(xet_hash_raw, str) and xet_hash_raw else None
             if isinstance(path, str) and isinstance(size, int):
-                entries.append(BucketEntry(path=path, size_bytes=size))
+                self._entry_cache[(bucket_id, path)] = item
+                entries.append(BucketEntry(path=path, size_bytes=size, xet_hash=xet_hash))
         return entries
 
     def download_file(self, bucket_id: str, remote_path: str, local_path: Path) -> bool:
@@ -288,6 +304,33 @@ class HfBucketClient:
                 return False
             raise DatasetReleaseError(f"failed to download {bucket_id}/{remote_path}: {exc}") from exc
 
+    def download_files(
+        self,
+        bucket_id: str,
+        items: Sequence[tuple[str, Path]],
+        *,
+        use_cached_metadata: bool = False,
+    ) -> None:
+        if not items:
+            return
+        hub = self._hub()
+        files_arg: list[tuple[Any, Path]] = []
+        for remote_path, local_path in items:
+            local_path.parent.mkdir(parents=True, exist_ok=True)
+            src: Any = self._entry_cache.get((bucket_id, remote_path), remote_path) if use_cached_metadata else remote_path
+            files_arg.append((src, local_path))
+        try:
+            hub.download_bucket_files(
+                bucket_id,
+                files=files_arg,
+                raise_on_missing_files=True,
+                token=self._token,
+            )
+        except Exception as exc:
+            raise DatasetReleaseError(
+                f"failed to download batch of {len(items)} file(s) from {bucket_id}: {exc}"
+            ) from exc
+
     def download_bytes(self, bucket_id: str, remote_path: str) -> bytes | None:
         with tempfile.TemporaryDirectory(prefix="ztd-hf-dl-") as tmp:
             dest = Path(tmp) / "obj"
@@ -300,12 +343,16 @@ class HfBucketClient:
             return
         hub = self._hub()
         hub.batch_bucket_files(bucket_id=bucket_id, add=list(items), token=self._token)
+        for _src, remote_path in items:
+            self._entry_cache.pop((bucket_id, remote_path), None)
 
     def delete_paths(self, bucket_id: str, remote_paths: Sequence[str]) -> None:
         if not remote_paths:
             return
         hub = self._hub()
         hub.batch_bucket_files(bucket_id=bucket_id, delete=list(remote_paths), token=self._token)
+        for remote_path in remote_paths:
+            self._entry_cache.pop((bucket_id, remote_path), None)
 
 
 class LocalBucketClient:
@@ -341,6 +388,18 @@ class LocalBucketClient:
         local_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, local_path)
         return True
+
+    def download_files(
+        self,
+        bucket_id: str,
+        items: Sequence[tuple[str, Path]],
+        *,
+        use_cached_metadata: bool = False,
+    ) -> None:
+        del use_cached_metadata
+        for remote_path, local_path in items:
+            if not self.download_file(bucket_id, remote_path, local_path):
+                raise DatasetReleaseError(f"missing object in {bucket_id}: {remote_path}")
 
     def download_bytes(self, bucket_id: str, remote_path: str) -> bytes | None:
         broot = self._bucket_root(bucket_id)
@@ -1950,6 +2009,349 @@ def sync_dataset_card(
     }
 
 
+def _iter_artifact_batches(
+    artifacts: Sequence[BomArtifact],
+    *,
+    max_files: int = BATCH_MAX_FILES,
+    max_bytes: int = BATCH_MAX_BYTES,
+) -> list[list[BomArtifact]]:
+    """Group artifacts into bounded file-count and byte-budget batches for parallel bucket transfers."""
+    batches: list[list[BomArtifact]] = []
+    batch: list[BomArtifact] = []
+    batch_bytes = 0
+    for art in artifacts:
+        if batch and (len(batch) >= max_files or batch_bytes + art.size_bytes > max_bytes):
+            batches.append(batch)
+            batch = []
+            batch_bytes = 0
+        batch.append(art)
+        batch_bytes += art.size_bytes
+    if batch:
+        batches.append(batch)
+    return batches
+
+
+def _load_published_bom_map(
+    client: BucketClient,
+    public_bucket: str,
+    public_entries: dict[str, BucketEntry],
+) -> dict[str, tuple[str, int]]:
+    """Read published BOM manifests in public_bucket to map path -> (sha256, size_bytes)."""
+    bom_paths = sorted(
+        p for p in public_entries if p.startswith("releases/v") and p.endswith("/ztd-datasets.json")
+    )
+    published: dict[str, tuple[str, int]] = {}
+    for bom_rel in bom_paths:
+        raw_bytes = client.download_bytes(public_bucket, bom_rel)
+        if raw_bytes is None:
+            continue
+        doc = _expect_dict(json.loads(raw_bytes.decode("utf-8")), bom_rel)
+        for item in _expect_list(doc.get("artifacts") or [], f"{bom_rel}.artifacts"):
+            if not isinstance(item, dict):
+                continue
+            path = item.get("path")
+            sha = item.get("sha256")
+            size = item.get("size_bytes")
+            if isinstance(path, str) and isinstance(sha, str) and isinstance(size, int) and not isinstance(size, bool):
+                published[path] = (sha, size)
+    return published
+
+
+def _is_reconcilable_posttrain_file(art_path: str) -> bool:
+    """Return True if a Tier 3 posttrain file is derived (.parquet or README.md) rather than a revision-hashed source."""
+    parts = art_path.split("/", 4)
+    if len(parts) < 5 or parts[0] != "datasets":
+        return False
+    filename = parts[4]
+    return filename == "README.md" or filename.endswith(".parquet")
+
+
+def verify_staging(
+    *,
+    client: BucketClient,
+    catalog_path: Path,
+    work_dir: Path,
+    public_only: bool = False,
+    scan_leaks: bool = False,
+    reconcile: bool = False,
+) -> dict[str, Any]:
+    """Fail-closed verification of every pinned catalog entry against staging and immutable public buckets."""
+    if public_only and reconcile:
+        raise ValidationError("--reconcile cannot be combined with --public-only")
+
+    config = load_catalog(catalog_path)
+    artifacts = collect_staged_bom_artifacts(config, "0.0.0")
+    public_entries = {
+        e.path: e
+        for e in client.list_tree(config.public_bucket)
+        if not e.path.startswith(("_rehearsal/", "_preflight/"))
+    }
+
+    if public_only:
+        published_bom = _load_published_bom_map(client, config.public_bucket, public_entries)
+        overlapping = [
+            art for art in artifacts if art.tier != "tier4_tables" and art.path in public_entries
+        ]
+        mismatches: list[str] = []
+        direct_download: list[BomArtifact] = []
+        checked_via_bom = 0
+        for art in overlapping:
+            p_entry = public_entries[art.path]
+            if p_entry.size_bytes != art.size_bytes:
+                mismatches.append(
+                    f"{art.path}: public size {p_entry.size_bytes} != catalog size {art.size_bytes}"
+                )
+                continue
+            bom_rec = published_bom.get(art.path)
+            if bom_rec is not None and bom_rec[1] == p_entry.size_bytes:
+                if bom_rec[0] != art.sha256:
+                    mismatches.append(
+                        f"{art.path}: immutable public sha256 {bom_rec[0]} != catalog sha256 {art.sha256}"
+                    )
+                else:
+                    checked_via_bom += 1
+            else:
+                direct_download.append(art)
+
+        downloaded_checked = 0
+        if direct_download:
+            verify_scratch = work_dir / "verify-public-overlap"
+            verify_scratch.mkdir(parents=True, exist_ok=True)
+            try:
+                for batch_idx, batch in enumerate(_iter_artifact_batches(direct_download), start=1):
+                    batch_dir = verify_scratch / f"batch-{batch_idx}"
+                    batch_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        dl_items = [(art.path, safe_join(batch_dir, art.path)) for art in batch]
+                        client.download_files(config.public_bucket, dl_items, use_cached_metadata=True)
+                        for art, (_, local_file) in zip(batch, dl_items, strict=True):
+                            got_sha = sha256_file(local_file)
+                            if got_sha != art.sha256:
+                                mismatches.append(
+                                    f"{art.path}: immutable public sha256 {got_sha} != catalog sha256 {art.sha256}"
+                                )
+                            else:
+                                downloaded_checked += 1
+                    finally:
+                        safe_rmtree(batch_dir, protected=(catalog_path.parent,))
+            finally:
+                safe_rmtree(verify_scratch, protected=(catalog_path.parent,))
+
+        if mismatches:
+            sample = "\n  ".join(mismatches[:20])
+            more = f"\n  ... and {len(mismatches) - 20} more" if len(mismatches) > 20 else ""
+            raise DatasetReleaseError(
+                f"public bucket overlap verification failed ({len(mismatches)} mismatch(es)):\n  {sample}{more}"
+            )
+        return {
+            "mode": "public-only",
+            "ok": True,
+            "public_bucket": config.public_bucket,
+            "total_staged": len(artifacts),
+            "checked_public_overlap": checked_via_bom + downloaded_checked,
+            "checked_via_bom": checked_via_bom,
+            "downloaded_public_overlap": downloaded_checked,
+        }
+
+    staging_entries = {e.path: e for e in client.list_tree(config.staging_bucket)}
+    missing_in_staging: list[str] = []
+    public_conflicts: list[str] = []
+    digest_mismatches: list[str] = []
+    leak_findings: list[str] = []
+    unreconcilable: list[str] = []
+    reconciled_updates: dict[tuple[str, str], dict[str, Any]] = {}
+
+    to_download_staging: list[BomArtifact] = []
+    public_direct_verify: list[BomArtifact] = []
+    public_overlap_count = 0
+
+    for art in artifacts:
+        assert art.staging_path is not None
+        s_entry = staging_entries.get(art.staging_path)
+        p_entry = public_entries.get(art.path) if art.tier != "tier4_tables" else None
+        if s_entry is None:
+            missing_in_staging.append(art.staging_path)
+            continue
+        if p_entry is not None:
+            public_overlap_count += 1
+            if p_entry.size_bytes != s_entry.size_bytes:
+                public_conflicts.append(
+                    f"{art.path}: public size {p_entry.size_bytes} != staging size {s_entry.size_bytes}"
+                )
+                continue
+            if p_entry.xet_hash is not None and s_entry.xet_hash is not None:
+                if p_entry.xet_hash != s_entry.xet_hash:
+                    public_conflicts.append(
+                        f"{art.path}: public xet_hash {p_entry.xet_hash} != staging xet_hash {s_entry.xet_hash}"
+                    )
+                    continue
+            else:
+                public_direct_verify.append(art)
+        to_download_staging.append(art)
+
+    verify_scratch = work_dir / "verify-staging"
+    verify_scratch.mkdir(parents=True, exist_ok=True)
+    verified_ok = 0
+
+    try:
+        public_sha_map: dict[str, tuple[str, int]] = {}
+        if public_direct_verify:
+            pub_batches = _iter_artifact_batches(public_direct_verify)
+            for batch_idx, batch in enumerate(pub_batches, start=1):
+                batch_dir = verify_scratch / f"pub-{batch_idx}"
+                batch_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    dl_items = [(art.path, safe_join(batch_dir, art.path)) for art in batch]
+                    client.download_files(config.public_bucket, dl_items, use_cached_metadata=True)
+                    for art, (_, local_file) in zip(batch, dl_items, strict=True):
+                        public_sha_map[art.path] = (sha256_file(local_file), local_file.stat().st_size)
+                finally:
+                    safe_rmtree(batch_dir, protected=(catalog_path.parent,))
+
+        staging_batches = _iter_artifact_batches(to_download_staging)
+        for batch_idx, batch in enumerate(staging_batches, start=1):
+            _log(
+                f"verifying staging batch {batch_idx}/{len(staging_batches)} "
+                f"({len(batch)} file(s))"
+            )
+            batch_dir = verify_scratch / f"stage-{batch_idx}"
+            batch_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                dl_items = [(art.staging_path or art.path, safe_join(batch_dir, art.path)) for art in batch]
+                client.download_files(config.staging_bucket, dl_items, use_cached_metadata=True)
+                for art, (_, local_file) in zip(batch, dl_items, strict=True):
+                    assert art.staging_path is not None
+                    got_sha = sha256_file(local_file)
+                    got_size = local_file.stat().st_size
+
+                    if art.path in public_sha_map:
+                        pub_sha, pub_size = public_sha_map[art.path]
+                        if pub_sha != got_sha or pub_size != got_size:
+                            public_conflicts.append(
+                                f"{art.path}: immutable public sha256 {pub_sha} ({pub_size}B) "
+                                f"!= staging sha256 {got_sha} ({got_size}B)"
+                            )
+                            continue
+
+                    drifted = got_sha != art.sha256 or got_size != art.size_bytes
+                    findings: list[str] = []
+                    if scan_leaks or (reconcile and drifted):
+                        findings = scan_file_for_leaks(local_file, check_host_paths=True)
+                        if findings:
+                            leak_findings.extend(findings[:5])
+
+                    if not drifted:
+                        verified_ok += 1
+                        continue
+
+                    if not reconcile:
+                        digest_mismatches.append(
+                            f"{art.staging_path}: want {art.sha256} ({art.size_bytes}B), "
+                            f"got {got_sha} ({got_size}B)"
+                        )
+                        continue
+
+                    if findings:
+                        unreconcilable.append(
+                            f"{art.staging_path}: failed leak scan; refusing to reconcile"
+                        )
+                        continue
+                    if art.tier in ("tier2_proofs", "tier4_tables"):
+                        unreconcilable.append(
+                            f"{art.staging_path}: content-addressed {art.tier} digest mismatch "
+                            f"(want {art.sha256}, got {got_sha}); cannot reconcile in place"
+                        )
+                        continue
+                    if art.tier == "tier3_posttrain" and not _is_reconcilable_posttrain_file(art.path):
+                        unreconcilable.append(
+                            f"{art.staging_path}: posttrain source file covered by revision_sha256 "
+                            f"mismatch (want {art.sha256}, got {got_sha}); cannot reconcile in place"
+                        )
+                        continue
+
+                    rows_val = _count_jsonl_rows(local_file) if local_file.suffix == ".jsonl" else art.rows
+                    reconciled_updates[(art.tier, art.path)] = {
+                        "sha256": got_sha,
+                        "size_bytes": got_size,
+                        "rows": rows_val,
+                    }
+            finally:
+                safe_rmtree(batch_dir, protected=(catalog_path.parent,))
+    finally:
+        safe_rmtree(verify_scratch, protected=(catalog_path.parent,))
+
+    error_sections: list[str] = []
+    for label, errs in (
+        ("missing in staging", missing_in_staging),
+        ("immutable public vs staging conflicts", public_conflicts),
+        ("staging digest mismatches", digest_mismatches),
+        ("leak scan findings", leak_findings),
+        ("unreconcilable digest mismatches", unreconcilable),
+    ):
+        if errs:
+            sample = "\n  ".join(errs[:15])
+            more = f"\n  ... and {len(errs) - 15} more" if len(errs) > 15 else ""
+            error_sections.append(f"{label} ({len(errs)}):\n  {sample}{more}")
+
+    if error_sections:
+        hint = ""
+        if digest_mismatches and not reconcile:
+            hint = (
+                "\nHint: run 'make datasets-reconcile-staging' to reconcile drifted "
+                "non-content-addressed digests in eval/datasets-release.json against verified staging objects."
+            )
+        raise DatasetReleaseError("staging verification failed:\n" + "\n".join(error_sections) + hint)
+
+    if reconcile and reconciled_updates:
+        raw_doc = json.loads(catalog_path.read_text(encoding="utf-8"))
+        applied = 0
+        for run_obj in raw_doc.get("staged_eval_runs", []):
+            rid = run_obj["run_id"]
+            for f_obj in run_obj.get("files", []):
+                key = ("tier2_eval_runs", f"eval-runs/runs/{rid}/{f_obj['path']}")
+                upd = reconciled_updates.get(key)
+                if upd is not None:
+                    f_obj["sha256"] = upd["sha256"]
+                    f_obj["size_bytes"] = upd["size_bytes"]
+                    if upd["rows"] is not None:
+                        f_obj["rows"] = upd["rows"]
+                    applied += 1
+        for ds_obj in raw_doc.get("staged_posttrain_datasets", []):
+            track = ds_obj["track"]
+            did = ds_obj["id"]
+            rev = ds_obj["revision_sha256"]
+            for f_obj in ds_obj.get("files", []):
+                key = ("tier3_posttrain", f"datasets/{track}/{did}/{rev}/{f_obj['path']}")
+                upd = reconciled_updates.get(key)
+                if upd is not None:
+                    f_obj["sha256"] = upd["sha256"]
+                    f_obj["size_bytes"] = upd["size_bytes"]
+                    if upd["rows"] is not None:
+                        f_obj["rows"] = upd["rows"]
+                    applied += 1
+        if applied != len(reconciled_updates):
+            raise DatasetReleaseError(
+                f"reconcile internal mismatch: planned {len(reconciled_updates)} update(s), applied {applied}"
+            )
+        tmp_catalog = catalog_path.with_name(f".{catalog_path.name}.tmp.{os.getpid()}")
+        tmp_catalog.write_text(json.dumps(raw_doc, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_catalog, catalog_path)
+        load_catalog(catalog_path)
+
+    return {
+        "mode": "reconcile" if reconcile else "verify",
+        "ok": True,
+        "public_bucket": config.public_bucket,
+        "staging_bucket": config.staging_bucket,
+        "total_staged": len(artifacts),
+        "verified_ok": verified_ok,
+        "public_overlap_checked": public_overlap_count,
+        "scanned_leaks": scan_leaks or bool(reconciled_updates),
+        "reconciled_count": len(reconciled_updates),
+        "reconciled_paths": sorted(path for _tier, path in reconciled_updates)[:50],
+    }
+
+
 def _select_rehearsal_artifacts(
     artifacts: Sequence[BomArtifact],
     max_staged: int,
@@ -2023,23 +2425,47 @@ def publish_release(
         for a in bom["artifacts"]
     ]
 
-    # During rehearsal, check size compatibility against existing immutable public
-    # objects across the full BOM, then test all Tier 1 + Tier 4 artifacts and up
-    # to N staged Tier 2-3 artifacts sampled round-robin across tiers.
+    has_staging_artifacts = any(art.source == "staging" for art in artifacts)
+    staging_entries: dict[str, BucketEntry] | None = None
+
+    # During rehearsal, check compatibility against existing immutable public
+    # objects and staging presence/sizes across the full BOM, then test all
+    # Tier 1 + Tier 4 artifacts and up to N staged Tier 2-3 artifacts sampled
+    # round-robin across tiers.
     if prefix:
-        public_sizes = {
-            e.path: e.size_bytes
+        public_entries = {
+            e.path: e
             for e in client.list_tree(config.public_bucket)
             if not e.path.startswith(("_rehearsal/", "_preflight/"))
         }
+        if has_staging_artifacts:
+            staging_entries = {e.path: e for e in client.list_tree(config.staging_bucket)}
         for art in artifacts:
-            if art.source == "staging" and art.tier != "tier4_tables" and art.path in public_sizes:
-                got_size = public_sizes[art.path]
-                if got_size != art.size_bytes:
+            if art.source != "staging":
+                continue
+            assert art.staging_path is not None
+            p_entry = public_entries.get(art.path) if art.tier != "tier4_tables" else None
+            s_entry = staging_entries.get(art.staging_path) if staging_entries is not None else None
+            if p_entry is not None:
+                if p_entry.size_bytes != art.size_bytes:
                     raise DatasetReleaseError(
-                        f"existing object {config.public_bucket}/{art.path} size ({got_size}) "
+                        f"existing object {config.public_bucket}/{art.path} size ({p_entry.size_bytes}) "
                         f"does not match BOM size_bytes ({art.size_bytes}); refusing to overwrite"
                     )
+                if (
+                    s_entry is not None
+                    and p_entry.xet_hash is not None
+                    and s_entry.xet_hash is not None
+                    and p_entry.xet_hash != s_entry.xet_hash
+                ):
+                    raise DatasetReleaseError(
+                        f"existing object {config.public_bucket}/{art.path} xet_hash does not match "
+                        f"staging {config.staging_bucket}/{art.staging_path}; refusing to overwrite"
+                    )
+            if staging_entries is not None and s_entry is None:
+                raise DatasetReleaseError(
+                    f"pinned artifact missing from staging bucket: {config.staging_bucket}/{art.staging_path}"
+                )
         artifacts = _select_rehearsal_artifacts(artifacts, max_rehearsal_staged_files)
 
     # Inspect existing remote entries under public bucket
@@ -2053,23 +2479,13 @@ def publish_release(
     verified_existing = 0
 
     try:
-        # Phase 1: Check/upload all data artifacts BEFORE writing release manifests
+        # Phase 1: Partition existing immutable objects vs missing objects BEFORE writing manifests
+        existing_arts: list[BomArtifact] = []
         missing: list[BomArtifact] = []
         for art in artifacts:
             remote_path = f"{prefix}{art.path}"
             if remote_path in existing_paths:
-                # Existing immutable object MUST match byte-for-byte; refuse overwrite on mismatch
-                tmp_check = stream_scratch / "check.bin"
-                try:
-                    ok = client.download_file(config.public_bucket, remote_path, tmp_check)
-                    if not ok or sha256_file(tmp_check) != art.sha256:
-                        raise DatasetReleaseError(
-                            f"existing object {config.public_bucket}/{remote_path} does not match BOM sha256; refusing to overwrite"
-                        )
-                    verified_existing += 1
-                finally:
-                    if tmp_check.exists():
-                        tmp_check.unlink()
+                existing_arts.append(art)
             else:
                 missing.append(art)
 
@@ -2078,7 +2494,28 @@ def publish_release(
                 f"published BOM {config.public_bucket}/{bom_remote} exists but {len(missing)} artifact(s) are missing"
             )
 
-        # Upload missing local (Tier 1) files in batches
+        # Phase 1a: Verify existing immutable public objects byte-for-byte in bounded parallel batches
+        existing_batches = _iter_artifact_batches(existing_arts)
+        for batch_idx, batch in enumerate(existing_batches, start=1):
+            _log(
+                f"verifying existing immutable batch {batch_idx}/{len(existing_batches)} "
+                f"({len(batch)} file(s))"
+            )
+            batch_dir = stream_scratch / f"existing-{batch_idx}"
+            batch_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                dl_items = [(f"{prefix}{art.path}", safe_join(batch_dir, art.path)) for art in batch]
+                client.download_files(config.public_bucket, dl_items, use_cached_metadata=True)
+                for art, (remote_path, local_check) in zip(batch, dl_items, strict=True):
+                    if sha256_file(local_check) != art.sha256:
+                        raise DatasetReleaseError(
+                            f"existing object {config.public_bucket}/{remote_path} does not match BOM sha256; refusing to overwrite"
+                        )
+                    verified_existing += 1
+            finally:
+                safe_rmtree(batch_dir, protected=(stage_dir,))
+
+        # Phase 1b: Upload missing local (Tier 1) files in batches
         local_batch: list[tuple[Path | bytes, str]] = []
         for art in missing:
             if art.source != "local":
@@ -2094,46 +2531,65 @@ def publish_release(
             uploaded_count += len(local_batch)
             local_batch.clear()
 
-        # Stream missing staging (Tier 2-4) files one-by-one: fetch -> verify SHA256 -> scan -> upload -> read-back -> unlink
-        for art in missing:
-            if art.source != "staging":
-                continue
-            assert art.staging_path is not None
-            tmp_file = stream_scratch / Path(art.path).name
-            try:
-                if not client.download_file(config.staging_bucket, art.staging_path, tmp_file):
+        # Phase 1c: Stream missing staging (Tier 2-4) files in bounded parallel batches:
+        # fetch batch -> verify SHA256 & leak scan every file -> upload batch -> unlink batch
+        missing_staging = [art for art in missing if art.source == "staging"]
+        if missing_staging:
+            if staging_entries is None:
+                staging_entries = {e.path: e for e in client.list_tree(config.staging_bucket)}
+            for art in missing_staging:
+                assert art.staging_path is not None
+                if art.staging_path not in staging_entries:
                     raise DatasetReleaseError(
                         f"pinned artifact missing from staging bucket: {config.staging_bucket}/{art.staging_path}"
                     )
-                got_sha = sha256_file(tmp_file)
-                if got_sha != art.sha256:
-                    raise DatasetReleaseError(
-                        f"staging artifact digest mismatch for {art.staging_path}: want {art.sha256}, got {got_sha}"
-                    )
-                findings = scan_file_for_leaks(tmp_file, check_host_paths=True)
-                if findings:
-                    raise DatasetReleaseError(
-                        f"staging artifact {art.staging_path} failed leak scan:\n" + "\n".join(findings)
-                    )
-                remote_path = f"{prefix}{art.path}"
-                client.upload_files(config.public_bucket, [(tmp_file, remote_path)])
-                uploaded_count += 1
-            finally:
-                if tmp_file.exists():
-                    tmp_file.unlink()
+            stage_batches = _iter_artifact_batches(missing_staging)
+            for batch_idx, batch in enumerate(stage_batches, start=1):
+                _log(
+                    f"streaming staging batch {batch_idx}/{len(stage_batches)} "
+                    f"({len(batch)} file(s))"
+                )
+                batch_dir = stream_scratch / f"stage-{batch_idx}"
+                batch_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    dl_items = [(art.staging_path or art.path, safe_join(batch_dir, art.path)) for art in batch]
+                    client.download_files(config.staging_bucket, dl_items, use_cached_metadata=True)
+                    upload_items: list[tuple[Path | bytes, str]] = []
+                    for art, (_, tmp_file) in zip(batch, dl_items, strict=True):
+                        assert art.staging_path is not None
+                        got_sha = sha256_file(tmp_file)
+                        if got_sha != art.sha256:
+                            raise DatasetReleaseError(
+                                f"staging artifact digest mismatch for {art.staging_path}: want {art.sha256}, got {got_sha}"
+                            )
+                        findings = scan_file_for_leaks(tmp_file, check_host_paths=True)
+                        if findings:
+                            raise DatasetReleaseError(
+                                f"staging artifact {art.staging_path} failed leak scan:\n" + "\n".join(findings)
+                            )
+                        upload_items.append((tmp_file, f"{prefix}{art.path}"))
+                    client.upload_files(config.public_bucket, upload_items)
+                    uploaded_count += len(upload_items)
+                finally:
+                    safe_rmtree(batch_dir, protected=(stage_dir,))
 
-        # Phase 2: Read-back verification of newly uploaded artifacts
-        for art in missing:
-            remote_path = f"{prefix}{art.path}"
-            tmp_rb = stream_scratch / "readback.bin"
+        # Phase 2: Read-back verification of newly uploaded artifacts in bounded parallel batches
+        readback_batches = _iter_artifact_batches(missing)
+        for batch_idx, batch in enumerate(readback_batches, start=1):
+            _log(
+                f"verifying uploaded read-back batch {batch_idx}/{len(readback_batches)} "
+                f"({len(batch)} file(s))"
+            )
+            batch_dir = stream_scratch / f"readback-{batch_idx}"
+            batch_dir.mkdir(parents=True, exist_ok=True)
             try:
-                if not client.download_file(config.public_bucket, remote_path, tmp_rb):
-                    raise DatasetReleaseError(f"read-back missing after upload: {config.public_bucket}/{remote_path}")
-                if sha256_file(tmp_rb) != art.sha256:
-                    raise DatasetReleaseError(f"read-back sha256 mismatch: {config.public_bucket}/{remote_path}")
+                dl_items = [(f"{prefix}{art.path}", safe_join(batch_dir, art.path)) for art in batch]
+                client.download_files(config.public_bucket, dl_items, use_cached_metadata=False)
+                for art, (remote_path, tmp_rb) in zip(batch, dl_items, strict=True):
+                    if sha256_file(tmp_rb) != art.sha256:
+                        raise DatasetReleaseError(f"read-back sha256 mismatch: {config.public_bucket}/{remote_path}")
             finally:
-                if tmp_rb.exists():
-                    tmp_rb.unlink()
+                safe_rmtree(batch_dir, protected=(stage_dir,))
 
         # Phase 3: Upload checksums + signatures, then BOM + signature LAST inside releases/v<version>/
         rel_dir = safe_join(stage_dir, f"releases/v{version}")
@@ -3286,6 +3742,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_t1.add_argument("--ztd-bin", type=Path, default=None, help="Path to built ztd binary for suite exports.")
     p_t1.add_argument("--sign", action="store_true", help="Keylessly sign BOM and checksums via cosign OIDC.")
 
+    p_vst = sub.add_parser(
+        "verify-staging",
+        help="Verify every pinned catalog entry against HF staging and immutable public buckets.",
+    )
+    p_vst.add_argument("--work-dir", type=Path, required=True, help="Explicit bounded scratch directory.")
+    p_vst.add_argument(
+        "--public-only",
+        action="store_true",
+        help="Anonymously verify only catalog entries that overlap existing immutable objects in public_bucket.",
+    )
+    p_vst.add_argument(
+        "--scan-leaks",
+        action="store_true",
+        help="Also run secret and host-path leak scans across every downloaded staging artifact.",
+    )
+    p_vst.add_argument(
+        "--reconcile",
+        action="store_true",
+        help="Update drifted non-content-addressed digests in eval/datasets-release.json from verified staging objects.",
+    )
+
     p_vs = sub.add_parser("verify-set", help="Verify a staged release set offline.")
     p_vs.add_argument("--version", required=True, help="Release version (X.Y.Z or vX.Y.Z).")
     p_vs.add_argument("--revision", required=True, help="40-hex git commit SHA.")
@@ -3429,6 +3906,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 require_signatures=args.sign,
             )
             out = {"version": bom["version"], "summary": bom["summary"], "signed": args.sign}
+        elif args.command == "verify-staging":
+            client = _build_client(args, anonymous=args.public_only)
+            out = verify_staging(
+                client=client,
+                catalog_path=catalog_path,
+                work_dir=args.work_dir.resolve(),
+                public_only=args.public_only,
+                scan_leaks=args.scan_leaks,
+                reconcile=args.reconcile,
+            )
         elif args.command == "verify-set":
             bom = verify_staged_set(
                 stage_dir=args.stage_dir.resolve(),

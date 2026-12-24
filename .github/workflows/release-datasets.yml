@@ -192,6 +192,15 @@ jobs:
             echo "$RUNNER_TEMP/uv-venv/bin" >> "$GITHUB_PATH"
           fi
 
+      - name: Verify every pinned staging and public artifact digest
+        env:
+          HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          uv run --script scripts/release_datasets.py verify-staging \
+            --scan-leaks \
+            --work-dir "$RUNNER_TEMP/datasets-staging-verify"
+
       - name: Rehearse upload and promotion in isolated namespace
         env:
           HF_DATASETS_PUBLISH_TOKEN: ${{ secrets.HF_DATASETS_PUBLISH_TOKEN }}
