@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
@@ -154,6 +155,8 @@ func (c *PublicFeedController) handlePublicFeedBatches(w http.ResponseWriter, r 
 		return
 	}
 
+	c.extendPublishDeadlines(w, "handlePublicFeedBatches")
+
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, constants.PublicFeedBatchMaxBytes))
 	if err != nil {
 		c.responder.Error(w, http.StatusBadRequest, fmt.Errorf("%w: %v", constants.ErrInvalidJSONBody, err).Error())
@@ -198,6 +201,8 @@ func (c *PublicFeedController) handlePublicFeedProofs(w http.ResponseWriter, r *
 		c.responder.Error(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+
+	c.extendPublishDeadlines(w, "handlePublicFeedProofs")
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, constants.PublicFeedProofIngestMaxBytes))
 	if err != nil {
@@ -244,6 +249,8 @@ func (c *PublicFeedController) handlePublicFeedProofsBatch(w http.ResponseWriter
 		return
 	}
 
+	c.extendPublishDeadlines(w, "handlePublicFeedProofsBatch")
+
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, constants.PublicFeedProofIngestMaxBytes))
 	if err != nil {
 		c.responder.Error(w, http.StatusBadRequest, fmt.Errorf("%w: %v", constants.ErrInvalidJSONBody, err).Error())
@@ -287,6 +294,8 @@ func (c *PublicFeedController) handlePublicFeedProofsPush(w http.ResponseWriter,
 		return
 	}
 
+	c.extendPublishDeadlines(w, "handlePublicFeedProofsPush")
+
 	manifest, err := publisher.FlushProofPackage(r.Context())
 	if err != nil {
 		status, message := publicFeedProofPublishErrorStatus(err)
@@ -312,6 +321,8 @@ func (c *PublicFeedController) handlePublicFeedProofsPrune(w http.ResponseWriter
 		c.responder.Error(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+
+	c.extendPublishDeadlines(w, "handlePublicFeedProofsPrune")
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, constants.PublicFeedKeyRegistrationMaxBytes))
 	if err != nil {
@@ -366,6 +377,8 @@ func (c *PublicFeedController) handlePublicFeedProofsRunBundle(w http.ResponseWr
 		return
 	}
 
+	c.extendPublishDeadlines(w, "handlePublicFeedProofsRunBundle")
+
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, constants.PublicFeedKeyRegistrationMaxBytes))
 	if err != nil {
 		c.responder.Error(w, http.StatusBadRequest, fmt.Errorf("%w: %v", constants.ErrInvalidJSONBody, err).Error())
@@ -384,6 +397,20 @@ func (c *PublicFeedController) handlePublicFeedProofsRunBundle(w http.ResponseWr
 	}
 
 	c.responder.JSON(w, http.StatusOK, response)
+}
+
+// extendPublishDeadlines raises the connection's HTTP read and write deadlines
+// above the server's default 30s limits so large WAN proof batches, run-bundle
+// uploads, and mirror flushes can finish within PublicFeedPublishRequestTimeout.
+func (c *PublicFeedController) extendPublishDeadlines(w http.ResponseWriter, handler string) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(constants.PublicFeedPublishRequestTimeout)
+	if err := rc.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		c.logger.Warn("public-feed: failed to extend read deadline", "handler", handler, "error", err)
+	}
+	if err := rc.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		c.logger.Warn("public-feed: failed to extend write deadline", "handler", handler, "error", err)
+	}
 }
 
 func publicFeedProofPublishErrorStatus(err error) (int, string) {
