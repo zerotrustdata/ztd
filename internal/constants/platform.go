@@ -64,3 +64,29 @@ const AuditChainVerifyTimeout = 5 * time.Minute
 // to end: the Gateway's HTTP read/write deadlines and the remote CLI publisher
 // client timeout.
 const PublicFeedPublishRequestTimeout = 10 * time.Minute
+
+// Governed dispatch and envelope timing bounds.
+const (
+	// DispatchRoundTripMargin is the governed round-trip and publish margin:
+	// in-process publish, WS delivery, Operator L4/L5 verification and receipt
+	// signing, WS publish back, and in-process handler delivery. Actions with
+	// their own execution timeout wait that duration plus this margin, and L2
+	// vote retry and admission-review waits leave this margin unspent before
+	// envelope expiry.
+	DispatchRoundTripMargin = 30 * time.Second
+
+	// DefaultEnvelopeExpiry is the default lifetime of a dispatched
+	// GovernanceEnvelope from construction to Operator L4 expiry rejection.
+	DefaultEnvelopeExpiry = 5 * time.Minute
+
+	// DefaultDispatchResultDeadline is the default wait for a governed action's
+	// terminal result and verified final receipt when neither the request nor
+	// the typed action payload names a longer execution deadline.
+	DefaultDispatchResultDeadline = DefaultEnvelopeExpiry + DispatchRoundTripMargin
+
+	// MCPStdioCallMargin is the extra client margin added by `ztd mcp stdio`
+	// beyond the Gateway's L2 deliberation and dispatch wait so a slow governed
+	// tool call returns the Operator's signed answer rather than a bridge
+	// transport error.
+	MCPStdioCallMargin = 10 * time.Second
+)

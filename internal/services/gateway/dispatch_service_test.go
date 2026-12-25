@@ -1264,7 +1264,7 @@ func TestResultDeadline(t *testing.T) {
 	})
 
 	t.Run("undecodable bash payload keeps the default", func(t *testing.T) {
-		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeExecuteBash, []byte{0xff, 0xff}))
+		assert.Equal(t, DefaultDispatchResultDeadline, resultDeadline(constants.ActionTypeExecuteBash, []byte{0xff, 0xff}))
 	})
 
 	t.Run("model inventory waits for the provider request deadline", func(t *testing.T) {
@@ -1272,7 +1272,7 @@ func TestResultDeadline(t *testing.T) {
 	})
 
 	t.Run("other actions keep the default", func(t *testing.T) {
-		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeFileEdit, commandPayload(t, 86400)))
+		assert.Equal(t, DefaultDispatchResultDeadline, resultDeadline(constants.ActionTypeFileEdit, commandPayload(t, 86400)))
 	})
 
 	pullPayload := func(t *testing.T, timeoutSeconds int32) []byte {
@@ -1328,7 +1328,95 @@ func TestResultDeadline(t *testing.T) {
 		assert.Equal(t, operatordeploy.DeployDeadline(3)+DispatchTimeout, resultDeadline(constants.ActionTypeOperatorDeploy, deployPayload(t, "app-01", "app-02", "app-03")))
 	})
 
-	t.Run("an undecodable operator deploy waits the dispatch margin", func(t *testing.T) {
-		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeOperatorDeploy, []byte{0xff, 0xff}))
+	t.Run("an undecodable operator deploy waits the default result deadline", func(t *testing.T) {
+		assert.Equal(t, DefaultDispatchResultDeadline, resultDeadline(constants.ActionTypeOperatorDeploy, []byte{0xff, 0xff}))
 	})
+}
+
+func TestResultDeadline_McpCallAndDefaultWaitOutlastEnvelopeBudget(t *testing.T) {
+	mcpPayload := func(t *testing.T, toolName, argsJSON string) []byte {
+		t.Helper()
+		payload, err := proto.Marshal(&operatorv1.McpCallRequested{
+			ToolName:      toolName,
+			ArgumentsJson: argsJSON,
+			ExecutionId:   "exec-mcp-deadline",
+		})
+		require.NoError(t, err)
+		return payload
+	}
+
+	wantDefault := DefaultDispatchResultDeadline
+	tests := []struct {
+		name       string
+		actionType constants.ActionType
+		payload    []byte
+		want       time.Duration
+	}{
+		{
+			name:       "run_shell_command with 120s timeout gets default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolRunShellCommand, `{"command":"du","args":["-x","--max-depth=1","-h","/"],"timeout":120}`),
+			want:       wantDefault,
+		},
+		{
+			name:       "run_shell_command with default timeout gets default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolRunShellCommand, `{"command":"pwd"}`),
+			want:       wantDefault,
+		},
+		{
+			name:       "run_shell_command with max timeout gets full max timeout plus round-trip margin",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolRunShellCommand, `{"command":"find","args":["/var"],"timeout":300}`),
+			want:       time.Duration(constants.MaxShellCommandTimeout)*time.Second + DispatchTimeout,
+		},
+		{
+			name:       "run_shell_command across multiple hosts scales by host count",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolRunShellCommand, `{"command":"du","args":["-sh","/var"],"timeout":120,"hostnames":["host-a","host-b","host-c"]}`),
+			want:       3*120*time.Second + DispatchTimeout,
+		},
+		{
+			name:       "run_shell_command clamps over-max timeout to MaxShellCommandTimeout",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolRunShellCommand, `{"command":"sleep","args":["1"],"timeout":999999}`),
+			want:       time.Duration(constants.MaxShellCommandTimeout)*time.Second + DispatchTimeout,
+		},
+		{
+			name:       "run_shell_command with malformed JSON falls back to default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolRunShellCommand, `{not-json`),
+			want:       wantDefault,
+		},
+		{
+			name:       "non-shell native MCP tool gets default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    mcpPayload(t, constants.MCPToolFsDiskProfile, `{"path":"/var"}`),
+			want:       wantDefault,
+		},
+		{
+			name:       "undecodable MCP_CALL payload falls back to default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeMcpCall,
+			payload:    []byte{0xff, 0xff},
+			want:       wantDefault,
+		},
+		{
+			name:       "A2A_CALL gets default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeA2aCall,
+			payload:    nil,
+			want:       wantDefault,
+		},
+		{
+			name:       "FS_GREP gets default envelope budget plus round-trip margin",
+			actionType: constants.ActionTypeFsGrep,
+			payload:    nil,
+			want:       wantDefault,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, resultDeadline(tt.actionType, tt.payload))
+		})
+	}
 }

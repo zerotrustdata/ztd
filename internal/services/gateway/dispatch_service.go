@@ -34,34 +34,43 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-// DispatchTimeout is the maximum time to wait for an operator result after
-// publishing a command. The round-trip includes in-process publish, WS delivery,
-// operator L4/L5 verification and execution, WS publish back, and in-process
-// handler delivery. Commands with their own execution timeout wait that long
-// plus this margin instead (see resultDeadline).
-const DispatchTimeout = 30 * time.Second
+// DispatchTimeout is the governed round-trip and publish margin added on top of
+// an action's execution timeout (see resultDeadline) and reserved before
+// envelope expiry by L2 vote retries and Tribunal admission reviews.
+const DispatchTimeout = constants.DispatchRoundTripMargin
+
+// DefaultDispatchResultDeadline is the default wait for an operator result and
+// verified final receipt when neither the request nor the typed action payload
+// names a longer execution timeout.
+const DefaultDispatchResultDeadline = constants.DefaultDispatchResultDeadline
 
 // resultDeadline is how long dispatchEnvelope waits for a terminal result when
 // the request sets no explicit Timeout. An action that carries its own execution
-// timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, LLAMACPP_MODEL_STAGE, OPERATOR_DEPLOY) waits that long
-// plus DispatchTimeout as the governed round-trip margin, so a long command,
-// download, or deployment is not reported as a 504 while it is still running
-// on the Operator. A deploy's own timeout is the deadline L5 bounds its run
-// with: one OperatorDeployHostTimeout per hostname (operatordeploy.DeployDeadline).
-// OLLAMA_MODEL_INVENTORY waits the provider request deadline the CLI also
-// waits: a cold llama.cpp inventory hashes every GGUF under the model root
-// before it answers.
+// timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, LLAMACPP_MODEL_STAGE,
+// OPERATOR_DEPLOY, or MCP_CALL run_shell_command) waits for that execution
+// budget plus DispatchTimeout as the governed round-trip margin, so a long
+// command, download, deployment, or multi-host shell call is not reported as a
+// 504 while it is still running on the Operator. A deploy's own timeout is the
+// deadline L5 bounds its run with: one OperatorDeployHostTimeout per hostname
+// (operatordeploy.DeployDeadline). OLLAMA_MODEL_INVENTORY waits the provider
+// request deadline the CLI also waits: a cold llama.cpp inventory hashes every
+// GGUF under the model root before it answers. Every other action (and any
+// undecodable payload) waits DefaultDispatchResultDeadline.
 func resultDeadline(actionType constants.ActionType, payload []byte) time.Duration {
 	switch actionType {
 	case constants.ActionTypeOllamaModelInventory:
 		return inferencedispatch.RequestDeadline
-	case constants.ActionTypeExecuteBash, constants.ActionTypeOllamaModelPull, constants.ActionTypeLlamaCppModelStage, constants.ActionTypeOperatorDeploy:
+	case constants.ActionTypeExecuteBash,
+		constants.ActionTypeOllamaModelPull,
+		constants.ActionTypeLlamaCppModelStage,
+		constants.ActionTypeOperatorDeploy,
+		constants.ActionTypeMcpCall:
 	default:
-		return DispatchTimeout
+		return DefaultDispatchResultDeadline
 	}
 	decoded, err := governance.DecodePayloadForAction(actionType, payload)
 	if err != nil {
-		return DispatchTimeout
+		return DefaultDispatchResultDeadline
 	}
 	switch request := decoded.(type) {
 	case *operatorv1.CommandRequested:
@@ -82,8 +91,16 @@ func resultDeadline(actionType constants.ActionType, payload []byte) time.Durati
 		return constants.ModelPullDefaultTimeout + DispatchTimeout
 	case *operatorv1.OperatorDeployRequested:
 		return operatordeploy.DeployDeadline(len(request.GetHostnames())) + DispatchTimeout
+	case *operatorv1.McpCallRequested:
+		if request.GetToolName() == constants.MCPToolRunShellCommand {
+			var shellReq models.RunShellCommandRequest
+			if err := json.Unmarshal([]byte(request.GetArgumentsJson()), &shellReq); err == nil {
+				return max(DefaultDispatchResultDeadline, shellReq.ExecutionDeadline()+DispatchTimeout)
+			}
+		}
+		return DefaultDispatchResultDeadline
 	default:
-		return DispatchTimeout
+		return DefaultDispatchResultDeadline
 	}
 }
 
@@ -94,7 +111,7 @@ const InferenceProgressResultBuffer = 64
 
 // EnvelopeExpiry is the lifetime of a dispatched GovernanceEnvelope from
 // construction to operator expiry rejection.
-const EnvelopeExpiry = 5 * time.Minute
+const EnvelopeExpiry = constants.DefaultEnvelopeExpiry
 
 // AdmissionReviewReserve is the share of a GovernanceEnvelope's lifetime held
 // back for the Tribunal's contextual admission review (DispatchRequest.OnAdmitted)

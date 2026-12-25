@@ -55,6 +55,22 @@ func (r RunShellCommandRequest) CommandLine() string {
 	return strings.Join(append([]string{r.Command}, r.Args...), " ")
 }
 
+// ExecutionDeadline returns the total Operator execution budget for this
+// run_shell_command request: one per-host timeout (defaulting to
+// constants.DefaultShellCommandTimeout and clamped to
+// constants.MaxShellCommandTimeout) for each target host (minimum one).
+func (r RunShellCommandRequest) ExecutionDeadline() time.Duration {
+	hosts := max(len(r.Hostnames), 1)
+	seconds := r.Timeout
+	if seconds <= 0 {
+		seconds = constants.DefaultShellCommandTimeout
+	}
+	if seconds > constants.MaxShellCommandTimeout {
+		seconds = constants.MaxShellCommandTimeout
+	}
+	return time.Duration(hosts) * time.Duration(seconds) * time.Second
+}
+
 // CanonicalJSON returns the stable JSON representation of this request.
 // Hostnames are retained when supplied; Tribunal authoring rejects them
 // because the shared typed protocol contract intentionally excludes hosts.

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
@@ -51,6 +52,53 @@ func TestDispatchCommandBody_ClientTimeoutCoversApprovalAndDispatchDeadline(t *t
 	want := mcp.ApprovalRequestTTL + dispatch.RequestDeadline
 	assert.GreaterOrEqual(t, recorder.deadline.Sub(start), want-time.Second, "the timeout must outlast the approval wait plus the dispatch deadline")
 	assert.Less(t, recorder.deadline.Sub(start), want+time.Minute)
+}
+
+func TestGovernedRPC_ClientTimeoutCoversApprovalAndDispatchDeadline(t *testing.T) {
+	want := mcp.ApprovalRequestTTL + dispatch.RequestDeadline
+
+	tests := []struct {
+		name string
+		call func(c *Client) error
+	}{
+		{
+			name: "MCPToolsCall",
+			call: func(c *Client) error {
+				_, err := c.MCPToolsCall(context.Background(), Persona{ID: "test"}, mcp.CallToolRequest{Name: constants.MCPToolRunShellCommand})
+				return err
+			},
+		},
+		{
+			name: "MCPToolsCallWithCLI",
+			call: func(c *Client) error {
+				_, err := c.MCPToolsCallWithCLI(context.Background(), Persona{ID: "test", CLISessionID: "cli-1"}, mcp.CallToolRequest{Name: constants.MCPToolRunShellCommand})
+				return err
+			},
+		},
+		{
+			name: "A2ACall",
+			call: func(c *Client) error {
+				_, err := c.A2ACall(context.Background(), Persona{ID: "test"}, mcp.A2ACallRequest{SkillName: "skill"})
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := &deadlineRecorder{}
+			c, err := New(config.Config{MTLSBaseURL: "http://dispatch.test"})
+			require.NoError(t, err)
+			c.http.Transport = recorder
+			c.cliHTTP = &http.Client{Timeout: c.http.Timeout, Transport: recorder}
+
+			start := time.Now()
+			require.NoError(t, tt.call(c))
+			require.True(t, recorder.has, "governed RPC must bound the request context")
+			assert.GreaterOrEqual(t, recorder.deadline.Sub(start), want-time.Second, "governed RPC must outlast the approval wait plus the dispatch deadline")
+			assert.Less(t, recorder.deadline.Sub(start), want+time.Minute)
+		})
+	}
 }
 
 func TestJSONRPCRequest(t *testing.T) {
