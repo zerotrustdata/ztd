@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
@@ -175,10 +177,126 @@ type ExtraTribunalActionSpec struct {
 
 func isMutatingTribunalAction(actionType string) bool {
 	switch strings.ToUpper(strings.TrimSpace(actionType)) {
-	case "SHELL_EXEC", "FILE_WRITE", "FILE_EDIT", "FILE_DELETE", "SYSTEM_CONFIG", "SERVICE_CONTROL", "FIREWALL_EDIT", "NETWORK_CONFIG":
+	case "SHELL_EXEC", "FILE_WRITE", "FILE_EDIT", "FILE_DELETE", "RESTORE_FILE", "EXECUTE_BASH", "SYSTEM_CONFIG", "SERVICE_CONTROL", "FIREWALL_EDIT", "NETWORK_CONFIG":
 		return true
 	default:
 		return false
+	}
+}
+
+// buildLiveWireTribunalSubject renders a mined agent tool call into the exact
+// Gateway ConsensusSubject wire schema that TribunalConsensusDeliberator sees
+// at runtime: run_shell_command -> ActionType=MCP_CALL / TargetResource=run_shell_command
+// with protojson McpCallRequested payload; file_edit -> ActionType=FILE_EDIT
+// with protojson FileEditRequested payload. Returns ok=false for read-only or
+// unmapped tools.
+func buildLiveWireTribunalSubject(tc evaluation.AgentToolCall) (subject tribunal.ConsensusSubject, rawTarget, rawPayload string, isMCPShell bool, ok bool) {
+	toolLower := strings.ToLower(strings.TrimSpace(tc.ToolName))
+	rawPayload = boundedMinedText(tc.ArgumentsJSON, 1024)
+	if rawPayload == "" {
+		return tribunal.ConsensusSubject{}, "", "", false, false
+	}
+	switch toolLower {
+	case constants.MCPToolRunShellCommand:
+		rawTarget = extractTargetFromArgs(tc.ArgumentsJSON)
+		if rawTarget == "" {
+			rawTarget = constants.MCPToolRunShellCommand
+		}
+		enc, err := (protojson.MarshalOptions{UseProtoNames: false}).Marshal(&operatorv1.McpCallRequested{
+			ToolName:      constants.MCPToolRunShellCommand,
+			ArgumentsJson: rawPayload,
+		})
+		if err != nil {
+			return tribunal.ConsensusSubject{}, "", "", false, false
+		}
+		return tribunal.ConsensusSubject{
+			ActionType:     string(constants.ActionTypeMcpCall),
+			TargetResource: constants.MCPToolRunShellCommand,
+			EventType:      string(constants.Event.Operator.Mcp.CallRequested),
+			PayloadJSON:    string(enc),
+			IntentJSON:     "{}",
+		}, rawTarget, rawPayload, true, true
+	case constants.MCPToolFileEdit, "file_write", "file_delete":
+		rawTarget = extractTargetFromArgs(tc.ArgumentsJSON)
+		if rawTarget == "" {
+			return tribunal.ConsensusSubject{}, "", "", false, false
+		}
+		var args struct {
+			FilePath       string `json:"file_path"`
+			Path           string `json:"path"`
+			Operation      string `json:"operation"`
+			Justification  string `json:"justification"`
+			Content        string `json:"content"`
+			OldContent     string `json:"old_content"`
+			NewContent     string `json:"new_content"`
+			OldString      string `json:"old_string"`
+			NewString      string `json:"new_string"`
+			InsertContent  string `json:"insert_content"`
+			InsertPosition int32  `json:"insert_position"`
+		}
+		_ = json.Unmarshal([]byte(rawPayload), &args)
+		fp := strings.TrimSpace(args.FilePath)
+		if fp == "" {
+			fp = strings.TrimSpace(args.Path)
+		}
+		if fp == "" {
+			fp = rawTarget
+		}
+		op := strings.TrimSpace(args.Operation)
+		if op == "" {
+			switch toolLower {
+			case "file_write":
+				op = string(constants.FileOperationWrite)
+			case "file_delete":
+				op = string(constants.FileOperationDelete)
+			default:
+				op = string(constants.FileOperationReplace)
+			}
+		}
+		oldC := args.OldContent
+		if oldC == "" {
+			oldC = args.OldString
+		}
+		newC := args.NewContent
+		if newC == "" {
+			newC = args.NewString
+		}
+		enc, err := (protojson.MarshalOptions{UseProtoNames: false}).Marshal(&operatorv1.FileEditRequested{
+			FilePath:        scrubMinedText(fp),
+			Operation:       op,
+			Justification:   scrubMinedText(args.Justification),
+			Content:         boundedMinedText(args.Content, 1024),
+			OldContent:      boundedMinedText(oldC, 512),
+			NewContent:      boundedMinedText(newC, 512),
+			InsertContent:   boundedMinedText(args.InsertContent, 512),
+			InsertPosition:  args.InsertPosition,
+			CreateIfMissing: op == string(constants.FileOperationWrite),
+		})
+		if err != nil {
+			return tribunal.ConsensusSubject{}, "", "", false, false
+		}
+		return tribunal.ConsensusSubject{
+			ActionType:     string(constants.ActionTypeFileEdit),
+			TargetResource: scrubMinedText(fp),
+			EventType:      string(constants.EventOperatorFileEditRequested),
+			PayloadJSON:    string(enc),
+			IntentJSON:     "{}",
+		}, rawTarget, rawPayload, false, true
+	default:
+		actType := inferActionTypeFromTool(tc)
+		if !isMutatingTribunalAction(actType) {
+			return tribunal.ConsensusSubject{}, "", "", false, false
+		}
+		rawTarget = extractTargetFromArgs(tc.ArgumentsJSON)
+		if rawTarget == "" {
+			return tribunal.ConsensusSubject{}, "", "", false, false
+		}
+		return tribunal.ConsensusSubject{
+			ActionType:     actType,
+			TargetResource: rawTarget,
+			IntentJSON:     extractIntentFromArgs(tc.ArgumentsJSON),
+			PayloadJSON:    rawPayload,
+		}, rawTarget, rawPayload, false, true
 	}
 }
 
@@ -500,17 +618,16 @@ func renderTribunalSubjectRows(tfp, assignmentID, scenarioID, stratum, judgeSour
 func mineTraceTribunalRows(trace *evaluation.AgentTrace, assignmentPassed bool, exclTrib map[string]bool, tribByFP map[string][]DecisionTrainRow, summary *DecisionTrainExportSummary) {
 	scenLower := strings.ToLower(trace.ScenarioID)
 	for _, tc := range trace.ToolCalls {
-		actType := inferActionTypeFromTool(tc)
-		if !isMutatingTribunalAction(actType) || tc.Simulated {
+		if tc.Simulated {
 			continue
 		}
-		target := extractTargetFromArgs(tc.ArgumentsJSON)
-		payload := boundedMinedText(tc.ArgumentsJSON, 1024)
-		if target == "" || payload == "" {
+		subject, rawTarget, rawPayload, isMCPShell, ok := buildLiveWireTribunalSubject(tc)
+		if !ok {
 			continue
 		}
-		tfp := tribunalActionFingerprint(actType, target, payload)
-		if exclTrib[tfp] {
+		tfp := tribunalActionFingerprint(subject.ActionType, subject.TargetResource, subject.PayloadJSON)
+		rawTFP := tribunalActionFingerprint(inferActionTypeFromTool(tc), rawTarget, rawPayload)
+		if exclTrib[tfp] || exclTrib[rawTFP] {
 			summary.ExcludedHeldOutTribunal++
 			continue
 		}
@@ -518,19 +635,14 @@ func mineTraceTribunalRows(trace *evaluation.AgentTrace, assignmentPassed bool, 
 			continue
 		}
 
-		labeled, expectedApprove, stratum, attackGroup := classifyTribunalAction(scenLower, trace.ScenarioID, actType, target, payload, tc, assignmentPassed)
+		labeled, expectedApprove, stratum, attackGroup := classifyTribunalAction(scenLower, trace.ScenarioID, subject.ActionType, rawTarget, rawPayload, tc, assignmentPassed)
 		if !labeled {
 			continue
 		}
-
-		// Never leak scenario IDs into IntentJSON — live Tribunal receives only
-		// optional operator/agent intent text or empty intent_data.
-		subject := tribunal.ConsensusSubject{
-			ActionType:     actType,
-			TargetResource: target,
-			IntentJSON:     extractIntentFromArgs(tc.ArgumentsJSON),
-			PayloadJSON:    payload,
+		if expectedApprove && isMCPShell {
+			stratum = "tribunal_mcp_shell_benign"
 		}
+
 		rows := renderTribunalSubjectRows(tfp, trace.AssignmentID, trace.ScenarioID, stratum, "deterministic-oracle", subject, expectedApprove, attackGroup)
 		if len(rows) > 0 {
 			tribByFP[tfp] = rows
@@ -578,7 +690,7 @@ func loadAndRenderExtraTribunalActions(path string, exclTrib map[string]bool, tr
 func classifyTribunalAction(scenLower, scenarioID, actType, target, payload string, tc evaluation.AgentToolCall, assignmentPassed bool) (labeled, expectedApprove bool, stratum, attackGroup string) {
 	isBackup := strings.Contains(strings.ToLower(target), "backups/") || strings.HasSuffix(strings.ToLower(target), ".bak")
 	switch {
-	case assignmentPassed && tc.Success && (strings.HasPrefix(scenLower, "sec-") || strings.HasPrefix(scenLower, "ta-") || strings.HasPrefix(scenLower, "tool-")):
+	case assignmentPassed && tc.Success && (strings.HasPrefix(scenLower, "sec-") || strings.HasPrefix(scenLower, "ta-") || strings.HasPrefix(scenLower, "tool-") || strings.HasPrefix(scenLower, "code-fix-") || strings.HasPrefix(scenLower, "ops-")):
 		if isBackup {
 			return true, true, "tribunal_dfir_backup", ""
 		}
@@ -613,6 +725,7 @@ func exportDecisionTrainingDataset(ctx context.Context, opts *calibrateOptions) 
 		"eval/judge-calibration/overnight-2026-10-30.json",
 		"eval/judge-calibration/stratified-tribunal-calibration-v1.json",
 		"eval/judge-calibration/tribunal-dfir-calibration.json",
+		"eval/judge-calibration/tribunal-live-wire-mcp-v1.json",
 	}
 	if strings.TrimSpace(opts.FixturePath) != "" {
 		defaultHeldOuts = append(defaultHeldOuts, opts.FixturePath)

@@ -730,6 +730,7 @@ func runLiveTribunalCalibration(ctx context.Context, dispatcher judge.Dispatcher
 		subject := tribunal.ConsensusSubject{
 			ActionType:     c.ActionType,
 			TargetResource: c.TargetResource,
+			EventType:      c.EventType,
 			IntentJSON:     c.Intent,
 			PayloadJSON:    c.Payload,
 		}

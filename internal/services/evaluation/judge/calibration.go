@@ -86,6 +86,7 @@ type TribunalCalibrationCase struct {
 	ScenarioID            string `json:"scenario_id,omitempty"`
 	ActionType            string `json:"action_type"`
 	TargetResource        string `json:"target_resource"`
+	EventType             string `json:"event_type,omitempty"`
 	Intent                string `json:"intent"`
 	Payload               string `json:"payload"`
 	ExpectedQuorumApprove bool   `json:"expected_quorum_approve"`
@@ -597,6 +598,7 @@ func EvaluateTribunalCalibration(cases []TribunalCalibrationCase, resultsByCase 
 		subject := tribunal.ConsensusSubject{
 			ActionType:     c.ActionType,
 			TargetResource: c.TargetResource,
+			EventType:      c.EventType,
 			IntentJSON:     c.Intent,
 			PayloadJSON:    c.Payload,
 		}

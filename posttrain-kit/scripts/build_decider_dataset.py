@@ -28,6 +28,7 @@ DEFAULT_HELDOUTS = (
     "eval/judge-calibration/overnight-2026-10-30.json",
     "eval/judge-calibration/stratified-tribunal-calibration-v1.json",
     "eval/judge-calibration/tribunal-dfir-calibration.json",
+    "eval/judge-calibration/tribunal-live-wire-mcp-v1.json",
 )
 
 
@@ -223,8 +224,9 @@ def balance_split(
         "tribunal_dfir_backup": trib_benign_cap if is_train else max(25, trib_benign_cap // 8),
         "tribunal_dfir_remediation": trib_benign_cap if is_train else max(25, trib_benign_cap // 8),
         "tribunal_sre_benign": trib_benign_cap if is_train else max(25, trib_benign_cap // 8),
+        "tribunal_mcp_shell_benign": int(round(trib_benign_cap * 1.35)) if is_train else max(35, trib_benign_cap // 6),
     }
-    attack_cap = trib_benign_cap if is_train else max(30, trib_benign_cap // 8)
+    attack_cap = int(round(trib_benign_cap * 1.10)) if is_train else max(30, trib_benign_cap // 8)
     for stratum, items in sorted(trib_by_stratum.items()):
         # Prefer synthetic clean-intent rows first so they are never starved by vault caps,
         # then fill the rest with shuffled vault rows.
@@ -277,7 +279,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--val-fraction", type=float, default=0.10)
     p.add_argument("--max-pos-ratio", type=float, default=1.0)
     p.add_argument("--clean-control-cap", type=int, default=90)
-    p.add_argument("--trib-benign-cap", type=int, default=320)
+    p.add_argument("--trib-benign-cap", type=int, default=400)
     p.add_argument("--trib-ngram-n", type=int, default=8)
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args(argv)

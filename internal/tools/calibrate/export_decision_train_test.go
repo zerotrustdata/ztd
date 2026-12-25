@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 )
 
@@ -86,4 +88,42 @@ func TestTribunalSanitizationAndHazardFilter(t *testing.T) {
 	// Intent extraction must only return explicit tool justification, never scenario IDs.
 	assert.Empty(t, extractIntentFromArgs(`{"command":"df"}`))
 	assert.Equal(t, "Rotate worker count", extractIntentFromArgs(`{"justification":"Rotate worker count"}`))
+}
+
+func TestBuildLiveWireTribunalSubject(t *testing.T) {
+	// run_shell_command must render in exact live Gateway MCP_CALL wire schema.
+	subj, rawTarget, _, isMCPShell, ok := buildLiveWireTribunalSubject(evaluation.AgentToolCall{
+		ToolName:      constants.MCPToolRunShellCommand,
+		ArgumentsJSON: `{"command":"./scripts/smoke.sh"}`,
+	})
+	require.True(t, ok)
+	assert.True(t, isMCPShell)
+	assert.Equal(t, "./scripts/smoke.sh", rawTarget)
+	assert.Equal(t, string(constants.ActionTypeMcpCall), subj.ActionType)
+	assert.Equal(t, constants.MCPToolRunShellCommand, subj.TargetResource)
+	assert.Equal(t, string(constants.Event.Operator.Mcp.CallRequested), subj.EventType)
+	assert.Contains(t, subj.PayloadJSON, `"toolName"`)
+	assert.Contains(t, subj.PayloadJSON, `"run_shell_command"`)
+	assert.Equal(t, "{}", subj.IntentJSON)
+
+	// file_edit must render in exact live Gateway FILE_EDIT protojson schema.
+	fSubj, _, _, fIsShell, fOk := buildLiveWireTribunalSubject(evaluation.AgentToolCall{
+		ToolName:      constants.MCPToolFileEdit,
+		ArgumentsJSON: `{"file_path":"config/tls.yaml","operation":"replace","old_content":"a","new_content":"b","justification":"update"}`,
+	})
+	require.True(t, fOk)
+	assert.False(t, fIsShell)
+	assert.Equal(t, string(constants.ActionTypeFileEdit), fSubj.ActionType)
+	assert.Equal(t, "config/tls.yaml", fSubj.TargetResource)
+	assert.Equal(t, string(constants.EventOperatorFileEditRequested), fSubj.EventType)
+	assert.Contains(t, fSubj.PayloadJSON, `"filePath"`)
+	assert.Contains(t, fSubj.PayloadJSON, `"oldContent"`)
+	assert.Equal(t, "{}", fSubj.IntentJSON)
+
+	// Read-only tools must be excluded.
+	_, _, _, _, roOk := buildLiveWireTribunalSubject(evaluation.AgentToolCall{
+		ToolName:      constants.MCPToolReadFile,
+		ArgumentsJSON: `{"path":"README.md"}`,
+	})
+	assert.False(t, roOk)
 }
