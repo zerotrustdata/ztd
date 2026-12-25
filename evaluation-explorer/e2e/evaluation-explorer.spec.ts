@@ -748,3 +748,165 @@ test('section links land just below the top of the scrolling pane', async ({ pag
     return Math.round(document.getElementById(target)!.getBoundingClientRect().top - pane);
   }, id)).toBeLessThan(20);
 });
+
+test('top bar shows compact provider, model, and lit P/A/L status for 1 to 12 concurrent campaigns', async ({ page }, testInfo) => {
+  const buildConcurrentFixture = (
+    specs: Array<{
+      provider: string;
+      model: string;
+      activeRoles: Array<'primary' | 'assistant' | 'lite'>;
+      completedRoles?: Array<'primary' | 'assistant' | 'lite'>;
+      done: number;
+      total: number;
+    }>,
+  ) => {
+    const records: object[] = [];
+    specs.forEach((spec, index) => {
+      const ds = `ds-live-top-${index}`;
+      const runId = `top-run-${index}`;
+      records.push({
+        ...fixtureEvaluationSummaries[0]!,
+        schema_version: '1.19.0',
+        dataset_id: ds,
+        run_id: runId,
+        campaign_id: `camp-${index}`,
+        quality_state: 'live_in_progress',
+        lifecycle_state: 'running',
+        run_status: 'running',
+        primary_invocation_share: undefined,
+        correlated_failure_rate: undefined,
+        ended_at: undefined,
+        verifier_state: 'not_run',
+        verifier_failure_summary: undefined,
+        headline_metrics: {
+          pass_rate: { value: 1, unit: 'ratio', observed_count: spec.done, eligible_count: spec.done, unavailable_count: 0 },
+          latency_p50_ms: { value: 640, unit: 'milliseconds', observed_count: spec.done, eligible_count: spec.done, unavailable_count: 0 },
+          output_throughput_p50_tokens_per_second: { value: 62, unit: 'tokens_per_second', observed_count: spec.done, eligible_count: spec.done, unavailable_count: 0 },
+        },
+        assignment_total: spec.total,
+        assignment_completed: spec.done,
+        assignment_failed: 0,
+        terminal_outcomes: {
+          completed: spec.done,
+          model_failed: 0,
+          grader_failed: 0,
+          invalid_evidence: 0,
+          stopped: 0,
+          provider_failed: 0,
+          execution_failed: 0,
+          escalated: 0,
+        },
+        model_role_mapping: { primary: spec.model, assistant: spec.model, lite: spec.model },
+        started_at: new Date(Date.UTC(2026, 11, 25, 12, index)).toISOString(),
+        observed_at: new Date(Date.UTC(2026, 11, 25, 12, 30, index)).toISOString(),
+      });
+      for (const role of ['primary', 'assistant', 'lite'] as const) {
+        const doneRole = spec.completedRoles?.includes(role) ?? false;
+        records.push({
+          ...fixtureModelSummaries[0]!,
+          schema_version: '1.19.0',
+          dataset_id: ds,
+          variant_id: spec.model,
+          display_name: spec.model,
+          role,
+          backend_provider_class: spec.provider,
+          quality_state: 'live_in_progress',
+          inventory_only: !doneRole && !spec.activeRoles.includes(role),
+          evaluation_coverage: doneRole ? 1 : 0.25,
+          tool_calling_exclusions: 0,
+        });
+      }
+      spec.activeRoles.forEach((role, roleIdx) => {
+        records.push({
+          schema_version: '1.19.0',
+          ...FIXTURE_RELEASE,
+          release_basis: 'PUBLIC_RELEASE_BASIS_RECORDED',
+          kind: 'assignment_started',
+          dataset_id: ds,
+          run_id: runId,
+          event_id: `top-ev-${index}-${roleIdx}`,
+          assignment_id: `top-asgn-${index}-${roleIdx}`,
+          task_id: `task-${role}-${index}`,
+          variant_id: spec.model,
+          role,
+          quality_state: 'live_in_progress',
+          lifecycle_status: 'running',
+          completed: spec.done,
+          total: spec.total,
+          observed_at: new Date(Date.UTC(2026, 11, 25, 12, 35, index, roleIdx * 10)).toISOString(),
+        });
+      });
+    });
+    return records;
+  };
+
+  // 1) Single running campaign stays compact in the single 44px header bar.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installMirror(page, buildConcurrentFixture([
+    { provider: 'ollama', model: 'nemotron-3-5-bolt-e4b', activeRoles: ['primary'], done: 28, total: 75 },
+  ]));
+  await page.goto('/?release=all');
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  const header = page.getByRole('banner');
+  await expect(header.getByRole('link', { name: /Ollama · nemotron-3-5-bolt-e4b/i })).toBeVisible();
+  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(48);
+  await header.screenshot({ path: testInfo.outputPath('topbar-1-campaign-1440-dark.png') });
+
+  // 2) Four running campaigns fit inline in the 44px bar at 1440px.
+  const fourSpecs = [
+    { provider: 'anthropic', model: 'claude-sonnet-4-6', activeRoles: ['primary', 'assistant'] as Array<'primary' | 'assistant' | 'lite'>, done: 42, total: 75 },
+    { provider: 'gemini', model: 'gemini-3-flash', activeRoles: ['assistant'] as Array<'primary' | 'assistant' | 'lite'>, completedRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 55, total: 75 },
+    { provider: 'ollama', model: 'nemotron-3-5-bolt-e4b', activeRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 28, total: 75 },
+    { provider: 'openai', model: 'gpt-5.4-mini', activeRoles: ['lite'] as Array<'primary' | 'assistant' | 'lite'>, completedRoles: ['primary', 'assistant'] as Array<'primary' | 'assistant' | 'lite'>, done: 67, total: 75 },
+  ];
+  await installMirror(page, buildConcurrentFixture(fourSpecs));
+  await page.goto('/?release=all');
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  await expect(header.locator('.header-campaign-tile')).toHaveCount(4);
+  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(48);
+  await header.screenshot({ path: testInfo.outputPath('topbar-4-campaigns-1440-dark.png') });
+
+  // 3) Twelve concurrent multi-provider campaigns expand into the full-width tray and stay visible at once.
+  const twelveSpecs = [
+    ...fourSpecs,
+    { provider: 'anthropic', model: 'claude-haiku-4-5', activeRoles: ['lite'] as Array<'primary' | 'assistant' | 'lite'>, completedRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 49, total: 75 },
+    { provider: 'baseten', model: 'deepseek-v4', activeRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 18, total: 75 },
+    { provider: 'gemini', model: 'gemini-3-pro', activeRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 12, total: 75 },
+    { provider: 'mistral', model: 'mistral-large-4', activeRoles: ['assistant'] as Array<'primary' | 'assistant' | 'lite'>, completedRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 38, total: 75 },
+    { provider: 'nebius', model: 'qwen-4-35b', activeRoles: ['primary', 'lite'] as Array<'primary' | 'assistant' | 'lite'>, done: 61, total: 75 },
+    { provider: 'openai', model: 'gpt-5.4-nano', activeRoles: ['lite'] as Array<'primary' | 'assistant' | 'lite'>, done: 70, total: 75 },
+    { provider: 'openrouter', model: 'gemma-4-31b', activeRoles: ['assistant'] as Array<'primary' | 'assistant' | 'lite'>, done: 24, total: 75 },
+    { provider: 'ztd-engine', model: 'hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M', activeRoles: ['primary'] as Array<'primary' | 'assistant' | 'lite'>, done: 33, total: 75 },
+  ];
+  await installMirror(page, buildConcurrentFixture(twelveSpecs));
+  await page.goto('/?release=all');
+  await expect(header.locator('.header-campaign-tile')).toHaveCount(12);
+  await expect(header.getByRole('button', { name: /12 running/i })).toBeVisible();
+
+  for (const shot of [
+    { width: 1920, height: 1080, theme: 'dark', name: 'topbar-12-campaigns-1920-dark.png' },
+    { width: 1440, height: 900, theme: 'dark', name: 'topbar-12-campaigns-1440-dark.png' },
+    { width: 1440, height: 900, theme: 'light', name: 'topbar-12-campaigns-1440-light.png' },
+    { width: 1280, height: 800, theme: 'dark', name: 'topbar-12-campaigns-1280-dark.png' },
+    { width: 390, height: 844, theme: 'dark', name: 'topbar-12-campaigns-390-dark.png' },
+  ]) {
+    await page.setViewportSize({ width: shot.width, height: shot.height });
+    await page.evaluate((theme) => document.documentElement.setAttribute('data-theme', theme), shot.theme);
+    await expect(header.locator('.header-campaign-tile')).toHaveCount(12);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await header.screenshot({ path: testInfo.outputPath(shot.name) });
+  }
+
+  // Collapse and re-expand toggle works, and clicking a tile opens its evaluation detail page.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  const toggle = header.getByRole('button', { name: /12 running/i });
+  await toggle.click();
+  await expect(header.locator('.header-campaign-tile')).toHaveCount(0);
+  await header.screenshot({ path: testInfo.outputPath('topbar-12-campaigns-collapsed-1440-dark.png') });
+  await toggle.click();
+  await expect(header.locator('.header-campaign-tile')).toHaveCount(12);
+
+  await header.getByRole('link', { name: /Gemini · gemini-3-flash/i }).click();
+  await expect(page).toHaveURL(/\/evaluations\/ds-live-top-1\/top-run-1/);
+});

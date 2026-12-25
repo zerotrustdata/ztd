@@ -1322,8 +1322,21 @@ function publishedRunStatus(run: EvaluationSummary | undefined): RunStatus {
   return 'unknown';
 }
 
+function compareIsoTimestampsDesc(a: string | undefined, b: string | undefined): number {
+  const aMs = a ? Date.parse(a) : Number.NaN;
+  const bMs = b ? Date.parse(b) : Number.NaN;
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid && aMs !== bMs) return bMs - aMs;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  return (b ?? '').localeCompare(a ?? '');
+}
+
 function compareEvaluationRecency(a: EvaluationSummary, b: EvaluationSummary): number {
-  return (b.started_at ?? b.observed_at ?? '').localeCompare(a.started_at ?? a.observed_at ?? '');
+  return (
+    compareIsoTimestampsDesc(a.started_at ?? a.observed_at, b.started_at ?? b.observed_at) ||
+    a.run_id.localeCompare(b.run_id)
+  );
 }
 
 function recentRunModels(
@@ -1353,7 +1366,7 @@ function recentRunModels(
   return result;
 }
 
-/** Cross-dataset recent-run rows for the overview, newest activity first. */
+/** Cross-dataset recent-run rows for the runs drawer, ordered stably by campaign start time (newest started first). */
 export function recentCampaignRows(
   catalogs: CatalogSnapshot[],
   evaluations: EvaluationSummary[],
@@ -1382,14 +1395,15 @@ export function recentCampaignRows(
     const detail = primary?.suite_id ?? catalog?.dataset_kind ?? '';
     const observedAt =
       catalog?.generated_at ?? primary?.started_at ?? primary?.observed_at ?? '';
-    if (!observedAt) continue;
+    const startedAt = primary?.started_at;
+    if (!startedAt && !observedAt) continue;
 
     const runModels = recentRunModels(primary, models);
     rows.push({
       datasetId,
       models: runModels,
       modelName: (runModels.find((m) => m.role === 'primary') ?? runModels[0])?.name,
-      startedAt: primary?.started_at,
+      startedAt,
       endedAt: primary?.ended_at,
       runSeconds: primary?.run_seconds,
       release: primary?.release ?? catalog?.release,
@@ -1410,7 +1424,13 @@ export function recentCampaignRows(
     });
   }
 
-  return rows.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, limit);
+  return rows
+    .sort(
+      (a, b) =>
+        compareIsoTimestampsDesc(a.startedAt ?? a.observedAt, b.startedAt ?? b.observedAt) ||
+        a.datasetId.localeCompare(b.datasetId),
+    )
+    .slice(0, limit);
 }
 
 /** Largest share of a role score each efficiency axis can move. Accuracy, security,

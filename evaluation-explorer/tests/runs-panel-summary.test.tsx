@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeEach, describe, expect, it } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { EvaluationSummary, ModelSummary, SnapshotRecord } from '../src/contract/types';
+import type { CatalogSnapshot, EvaluationSummary, ModelSummary, SnapshotRecord } from '../src/contract/types';
 import { evalStore } from '../src/state/store';
 import { RunsPanel } from '../src/components/RunsPanel';
 
@@ -89,13 +89,18 @@ describe('RunsPanel run figures from summaries', () => {
     evalStore.loadFixtures([], []);
   });
 
-  it('renders the settled formation figures from run and model summaries with no assignments loaded', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('renders the settled formation figures and total pass rate from run and model summaries with no assignments loaded', () => {
     evalStore.loadFixtures([settledFormation, ...roleSummaries] as SnapshotRecord[], []);
     expect(evalStore.getState().assignments.size).toBe(0);
 
     renderRunsPanel();
     const panel = within(screen.getByRole('region', { name: 'Runs' }));
     expect(panel.getByText(/Formation: 5 passed · 4 failed · 1 no verdict/)).toBeInTheDocument();
+    expect(panel.getByText('56%')).toBeInTheDocument();
     expect(panel.getByText('75%')).toBeInTheDocument();
     expect(panel.getByText('25%')).toBeInTheDocument();
     expect(panel.getByText('100%')).toBeInTheDocument();
@@ -116,5 +121,131 @@ describe('RunsPanel run figures from summaries', () => {
     expect(panel.getByRole('progressbar', { name: 'Primary outcomes' })).toHaveAttribute(
       'aria-valuetext', '3 passed, 1 failed, 0 no verdict, 0 remaining',
     );
+  });
+
+  it('shows total %, compacts started/runtime into one row, omits Verification pending, and keeps card order stationary on live updates', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-25T12:49:00Z'));
+
+    const catalogFor = (id: string, generatedAt: string): CatalogSnapshot => ({
+      schema_version: '1.19.0',
+      kind: 'catalog_snapshot',
+      dataset_id: id,
+      dataset_kind: 'live_run',
+      quality_state: 'live_in_progress',
+      observed_at: generatedAt,
+      generated_at: generatedAt,
+      title: id,
+      description: '',
+      limitations: [],
+      model_count: 1,
+      evaluated_count: 1,
+      suite_count: 1,
+      run_count: 1,
+      assignment_count: 200,
+      provider_request_count: 98,
+      provider_token_count: 0,
+      retry_count: 0,
+      verifier_passed_count: 0,
+      verifier_failed_count: 0,
+    });
+
+    const headlineFor = (passed: number, terminal: number): EvaluationSummary['headline_metrics'] => ({
+      pass_rate: { value: passed / terminal, unit: 'ratio', observed_count: terminal, eligible_count: terminal, unavailable_count: 0 },
+      latency_p50_ms: { unavailable_reason: 'no_scored_calls', unit: 'milliseconds', observed_count: 0, eligible_count: 0, unavailable_count: 0 },
+      output_throughput_p50_tokens_per_second: { unavailable_reason: 'no_scored_calls', unit: 'tokens_per_second', observed_count: 0, eligible_count: 0, unavailable_count: 0 },
+    });
+
+    const newerRun: EvaluationSummary = {
+      ...settledFormation,
+      schema_version: '1.19.0',
+      dataset_id: 'ds-live-newer',
+      run_id: 'run-newer',
+      campaign_id: 'campaign-newer',
+      quality_state: 'live_in_progress',
+      lifecycle_state: 'running',
+      run_status: 'running',
+      verifier_state: 'not_run',
+      assignment_total: 200,
+      assignment_completed: 71,
+      assignment_failed: 27,
+      terminal_outcomes: { completed: 71, model_failed: 27, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+      started_at: '2026-12-25T12:17:00Z',
+      ended_at: undefined,
+      observed_at: '2026-12-25T12:48:00Z',
+      run_seconds: 1683,
+      headline_metrics: headlineFor(71, 98),
+      model_role_mapping: { primary: 'bonsai-2-2b' },
+    };
+
+    const olderRun: EvaluationSummary = {
+      ...newerRun,
+      dataset_id: 'ds-live-older',
+      run_id: 'run-older',
+      campaign_id: 'campaign-older',
+      assignment_completed: 107,
+      assignment_failed: 17,
+      terminal_outcomes: { completed: 107, model_failed: 17, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+      started_at: '2026-12-25T12:16:00Z',
+      observed_at: '2026-12-25T12:47:00Z',
+      run_seconds: 1668,
+      headline_metrics: headlineFor(107, 124),
+      model_role_mapping: { primary: 'nemotron-3.5' },
+    };
+
+    evalStore.loadFixtures([
+      catalogFor('ds-live-newer', '2026-12-25T12:48:00Z'),
+      catalogFor('ds-live-older', '2026-12-25T12:47:00Z'),
+      newerRun,
+      olderRun,
+    ] as SnapshotRecord[], []);
+
+    renderRunsPanel();
+    const list = screen.getByRole('list', { name: 'Recent runs' });
+    const getCardIds = () =>
+      Array.from(list.querySelectorAll(':scope > li')).map((item) => item.querySelector('.campaign-evidence-meta a')?.textContent);
+
+    expect(getCardIds()).toEqual(['run-newer', 'run-older']);
+
+    const [firstCard, secondCard] = Array.from(list.querySelectorAll(':scope > li')) as HTMLElement[];
+    expect(within(firstCard!).getByText('72%')).toBeInTheDocument();
+    expect(within(secondCard!).getByText('86%')).toBeInTheDocument();
+    expect(within(list).queryByText('Verification pending')).not.toBeInTheDocument();
+
+    const timesRow = firstCard!.querySelector('.campaign-evidence-times') as HTMLElement;
+    expect(timesRow).not.toBeNull();
+    expect(timesRow.textContent).toContain('(32m ago)');
+    expect(timesRow.textContent).not.toContain('Started ');
+    expect(timesRow.textContent).toContain('Run 28m 3s');
+    expect(timesRow.textContent).not.toContain('Run time ');
+
+    // An update arrives for the older-started run with a newer catalog generated_at and eval observed_at.
+    // Its card must stay in place (index 1) and update its total % in place without swapping order.
+    const updatedOlderRun: EvaluationSummary = {
+      ...olderRun,
+      observed_at: '2026-12-25T12:49:00Z',
+      assignment_completed: 110,
+      assignment_failed: 17,
+      terminal_outcomes: { ...olderRun.terminal_outcomes, completed: 110 },
+      headline_metrics: headlineFor(110, 127),
+    };
+    act(() => {
+      evalStore.acceptProjection({
+        sequence: 1,
+        record_type: 'projection',
+        record_bytes: JSON.stringify(catalogFor('ds-live-older', '2026-12-25T12:49:00Z')),
+      });
+      evalStore.acceptProjection({
+        sequence: 2,
+        record_type: 'projection',
+        record_bytes: JSON.stringify(updatedOlderRun),
+      });
+    });
+
+    expect(evalStore.getState().errors).toEqual([]);
+    expect(getCardIds()).toEqual(['run-newer', 'run-older']);
+    const cardsAfter = Array.from(list.querySelectorAll(':scope > li')) as HTMLElement[];
+    expect(cardsAfter[1]).toBe(secondCard);
+    expect(within(cardsAfter[1]!).getByText('87%')).toBeInTheDocument();
   });
 });

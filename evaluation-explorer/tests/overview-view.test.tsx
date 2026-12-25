@@ -168,11 +168,11 @@ describe('Live workspace', () => {
   it('shows assignment run time, never wall-clock time since start', () => {
     evalStore.loadFixtures([catalog, { ...evaluation, ended_at: '2026-09-23T12:00:00Z' }], []);
     const { unmount } = render(<MemoryRouter initialEntries={['/?release=all']}><LiveWorkspace /></MemoryRouter>);
-    expect(within(screen.getByRole('list', { name: 'Recent runs' })).queryByText(/Run time/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Recent runs' })).queryByText(/^Run /)).not.toBeInTheDocument();
     unmount();
     evalStore.loadFixtures([catalog, { ...evaluation, ended_at: '2026-09-23T12:00:00Z', run_seconds: 5400 }], []);
     render(<MemoryRouter initialEntries={['/?release=all']}><LiveWorkspace /></MemoryRouter>);
-    expect(within(screen.getByRole('list', { name: 'Recent runs' })).getByText('Run time 1h 30m')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Recent runs' })).getByText('Run 1h 30m')).toBeInTheDocument();
   });
 
   it('does not claim running from a historical partial summary without process evidence', () => {
@@ -300,8 +300,9 @@ describe('Live workspace', () => {
     const coverage = evidence.getByRole('progressbar', { name: 'smoke-run assignment outcomes' });
     expect(coverage).toHaveAttribute('aria-valuenow', '6');
     expect(coverage).toHaveAttribute('aria-valuemax', '75');
+    expect(evidence.getByText('83%')).toBeInTheDocument();
     expect(evidence.getByText('5 passed · 1 failed · 0 no verdict · 69 remaining')).toBeInTheDocument();
-    expect(evidence.getByText('Verification pending')).toBeInTheDocument();
+    expect(evidence.queryByText('Verification pending')).not.toBeInTheDocument();
 
     expect(screen.queryByRole('region', { name: 'Public data and APIs' })).not.toBeInTheDocument();
     expect(screen.queryByText('Public data & APIs')).not.toBeInTheDocument();

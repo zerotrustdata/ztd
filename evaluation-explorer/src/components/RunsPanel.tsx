@@ -63,6 +63,8 @@ export function RunsPanel() {
             const failed = breakdown?.verdicts.find((entry) => entry.status === 'model_failed')?.count ?? 0;
             const noVerdict = breakdown?.nonVerdictCount ?? 0;
             const terminal = breakdown?.total ?? 0;
+            const judged = passed + failed;
+            const totalPassRate = judged > 0 ? `${Math.round((passed / judged) * 100)}%` : undefined;
             const total = Math.max(campaign.assignmentTotal, terminal);
             const share = (count: number) => (total > 0 ? (count / total) * 100 : 0);
             const noVerdictTitle = breakdown?.nonVerdicts
@@ -73,7 +75,7 @@ export function RunsPanel() {
               : campaign.verifierState === 'failed'
                 ? 'Verification failed'
                 : status === 'running' || status === 'scheduled'
-                  ? 'Verification pending'
+                  ? undefined
                   : campaign.verifierState === 'not_applicable'
                     ? 'Verification not applicable'
                     : 'Verification not run';
@@ -82,6 +84,11 @@ export function RunsPanel() {
             const titleModel = isFormation ? undefined : (campaign.models.find((model) => model.role === 'primary') ?? campaign.models[0]);
             const otherModels = campaign.models.filter((model) => model.name !== campaign.modelName);
             const startedAt = campaign.startedAt ?? campaign.observedAt;
+            const startedClock = formatClock(startedAt);
+            const startedRelative = formatRelativeTime(startedAt);
+            const startedLabel = startedClock !== 'Unavailable' && startedRelative !== 'Unavailable'
+              ? `${startedClock} (${startedRelative})`
+              : startedClock;
             return (
               <li key={campaign.datasetId} className="campaign-evidence-row">
                 <div className="campaign-evidence-title-row">
@@ -201,40 +208,61 @@ export function RunsPanel() {
                 ) : null}
                 {campaign.runId && total > 0 ? (
                   <>
-                    <div
-                      className="campaign-outcome-track"
-                      role="progressbar"
-                      aria-label={isFormation ? `${title} formation outcomes` : `${title} assignment outcomes`}
-                      aria-valuemin={0}
-                      aria-valuemax={total}
-                      aria-valuenow={terminal}
-                      aria-valuetext={`${passed} passed, ${failed} model failed, ${noVerdict} no verdict, ${total - terminal} remaining`}
-                    >
-                      <span className="campaign-outcome-passed" style={{ width: `${share(passed)}%` }} title={`${formatNumber(passed)} passed`} />
-                      <span className="campaign-outcome-failed" style={{ width: `${share(failed)}%` }} title={`${formatNumber(failed)} model failed`} />
-                      <span className="campaign-outcome-no-verdict" style={{ width: `${share(noVerdict)}%` }} title={noVerdictTitle} />
+                    <div className="campaign-outcome-summary">
+                      <div
+                        className="campaign-outcome-track"
+                        role="progressbar"
+                        aria-label={isFormation ? `${title} formation outcomes` : `${title} assignment outcomes`}
+                        aria-valuemin={0}
+                        aria-valuemax={total}
+                        aria-valuenow={terminal}
+                        aria-valuetext={`${passed} passed, ${failed} model failed, ${noVerdict} no verdict, ${total - terminal} remaining`}
+                      >
+                        <span className="campaign-outcome-passed" style={{ width: `${share(passed)}%` }} title={`${formatNumber(passed)} passed`} />
+                        <span className="campaign-outcome-failed" style={{ width: `${share(failed)}%` }} title={`${formatNumber(failed)} model failed`} />
+                        <span className="campaign-outcome-no-verdict" style={{ width: `${share(noVerdict)}%` }} title={noVerdictTitle} />
+                      </div>
+                      {totalPassRate ? (
+                        <span
+                          className="campaign-outcome-rate"
+                          title={`${formatNumber(passed)} / ${formatNumber(judged)} passed`}
+                        >
+                          {totalPassRate}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="campaign-evidence-foot">
                       <span>
                         {isFormation ? 'Formation: ' : ''}{formatNumber(passed)} passed · {formatNumber(failed)} failed · {formatNumber(noVerdict)} no verdict
                         {total > terminal ? ` · ${formatNumber(total - terminal)} remaining` : ''}
                       </span>
-                      <span className={campaign.verifierState === 'failed' ? 'campaign-verification-failed' : undefined}>{verification}</span>
+                      {verification ? (
+                        <span className={`campaign-evidence-verification${campaign.verifierState === 'failed' ? ' campaign-verification-failed' : ''}`}>
+                          {verification}
+                        </span>
+                      ) : null}
                     </div>
                   </>
                 ) : (
                   <div className="campaign-evidence-foot campaign-evidence-foot-unavailable">
                     <span>Run-level outcomes unavailable</span>
-                    <span>{verification}</span>
+                    {verification ? (
+                      <span className={`campaign-evidence-verification${campaign.verifierState === 'failed' ? ' campaign-verification-failed' : ''}`}>
+                        {verification}
+                      </span>
+                    ) : null}
                   </div>
                 )}
                 <div className="campaign-evidence-times">
-                  <span title={formatTimestamp(startedAt)}>
-                    Started {formatClock(startedAt)} · {formatRelativeTime(startedAt)}
+                  <span title={`Started ${formatTimestamp(startedAt)}`}>
+                    {startedLabel}
                   </span>
                   {campaign.runSeconds !== undefined ? (
-                    <span title={`Time spent executing assignments; stop/resume gaps excluded${campaign.endedAt ? `. Ended ${formatTimestamp(campaign.endedAt)}` : ''}`}>
-                      Run time {formatDuration(campaign.runSeconds)}
+                    <span
+                      className="campaign-evidence-runtime"
+                      title={`Run time: time spent executing assignments; stop/resume gaps excluded${campaign.endedAt ? `. Ended ${formatTimestamp(campaign.endedAt)}` : ''}`}
+                    >
+                      Run {formatDuration(campaign.runSeconds)}
                     </span>
                   ) : null}
                 </div>
