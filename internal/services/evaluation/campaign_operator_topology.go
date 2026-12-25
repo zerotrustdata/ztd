@@ -54,7 +54,12 @@ type CampaignOperatorTopology struct {
 	// turns when no single Operator serves both subject and judge providers.
 	// When unset, Inference serves both roles.
 	JudgeInference CampaignOperatorRuntime
-	Fleet          []CampaignDataOperator
+	// EscalateJudgeInference is the optional Inference runtime serving
+	// confidence-gated generative escalation calls when the primary judge runs
+	// on a separate or --decision-only Operator that cannot serve the
+	// escalation model. When unset, EffectiveJudgeInference serves escalations.
+	EscalateJudgeInference CampaignOperatorRuntime
+	Fleet                  []CampaignDataOperator
 }
 
 // EffectiveJudgeInference returns JudgeInference when set, otherwise Inference.
@@ -65,6 +70,15 @@ func (t CampaignOperatorTopology) EffectiveJudgeInference() CampaignOperatorRunt
 	return t.Inference
 }
 
+// EffectiveEscalateJudgeInference returns EscalateJudgeInference when set,
+// otherwise EffectiveJudgeInference.
+func (t CampaignOperatorTopology) EffectiveEscalateJudgeInference() CampaignOperatorRuntime {
+	if t.EscalateJudgeInference.OperatorID != "" || t.EscalateJudgeInference.OperatorSessionID != "" {
+		return t.EscalateJudgeInference
+	}
+	return t.EffectiveJudgeInference()
+}
+
 // HasSeparateJudgeInference reports whether the judge resolves to a different
 // Operator runtime or session than the subject Inference runtime.
 func (t CampaignOperatorTopology) HasSeparateJudgeInference() bool {
@@ -72,6 +86,16 @@ func (t CampaignOperatorTopology) HasSeparateJudgeInference() bool {
 		return false
 	}
 	return t.JudgeInference.OperatorID != t.Inference.OperatorID || t.JudgeInference.OperatorSessionID != t.Inference.OperatorSessionID
+}
+
+// HasSeparateEscalateJudgeInference reports whether the escalation judge
+// resolves to a different Operator runtime or session than EffectiveJudgeInference.
+func (t CampaignOperatorTopology) HasSeparateEscalateJudgeInference() bool {
+	if t.EscalateJudgeInference.OperatorID == "" && t.EscalateJudgeInference.OperatorSessionID == "" {
+		return false
+	}
+	eff := t.EffectiveJudgeInference()
+	return t.EscalateJudgeInference.OperatorID != eff.OperatorID || t.EscalateJudgeInference.OperatorSessionID != eff.OperatorSessionID
 }
 
 // DataFleetSelection names the Data Operators a run addresses. OperatorIDs pins
@@ -90,36 +114,115 @@ type DataFleetSelection struct {
 // serve judgeClasses (for example a dedicated GPU judge alongside a subject
 // GPU Operator).
 func ResolveInferenceOperatorsWithJudgeSession(operators []*operatorv1.OperatorDocument, inferenceSessionID, judgeInferenceSessionID string, subjectClasses, judgeClasses []string) (CampaignOperatorRuntime, CampaignOperatorRuntime, error) {
+	subject, judge, _, err := ResolveInferenceOperatorsWithJudgeAndEscalateSession(operators, inferenceSessionID, judgeInferenceSessionID, "", subjectClasses, judgeClasses, nil)
+	return subject, judge, err
+}
+
+// ResolveInferenceOperatorsWithJudgeAndEscalateSession resolves the subject,
+// primary judge, and optional escalation judge Inference runtimes. When
+// escalateClasses is non-empty and escalateJudgeSessionID is empty, it reuses
+// the primary judge Operator only when that Operator is not --decision-only
+// and serves escalateClasses; otherwise it prefers the subject Operator if it
+// serves escalateClasses, and finally selects any eligible active non-decision-only
+// Operator serving escalateClasses.
+func ResolveInferenceOperatorsWithJudgeAndEscalateSession(
+	operators []*operatorv1.OperatorDocument,
+	inferenceSessionID, judgeInferenceSessionID, escalateJudgeSessionID string,
+	subjectClasses, judgeClasses, escalateClasses []string,
+) (CampaignOperatorRuntime, CampaignOperatorRuntime, CampaignOperatorRuntime, error) {
+	var subjectRuntime, judgeRuntime, escalateRuntime CampaignOperatorRuntime
 	if len(judgeClasses) == 0 {
 		selected, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
 		if err != nil {
-			return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+			return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
 		}
-		return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
-	}
-	judgeInferenceSessionID = strings.TrimSpace(judgeInferenceSessionID)
-	if judgeInferenceSessionID == "" {
-		combined := unionProviderClasses(subjectClasses, judgeClasses)
-		if selected, err := SelectInferenceOperator(operators, inferenceSessionID, combined); err == nil {
-			return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
-		} else if errors.Is(err, constants.ErrInferenceOperatorAmbiguous) {
-			return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+		subjectRuntime = CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}
+	} else {
+		judgeInferenceSessionID = strings.TrimSpace(judgeInferenceSessionID)
+		resolvedCombined := false
+		if judgeInferenceSessionID == "" {
+			combined := unionProviderClasses(subjectClasses, judgeClasses)
+			if selected, err := SelectInferenceOperator(operators, inferenceSessionID, combined); err == nil {
+				subjectRuntime = CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}
+				resolvedCombined = true
+			} else if errors.Is(err, constants.ErrInferenceOperatorAmbiguous) {
+				return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+			}
+		}
+		if !resolvedCombined {
+			subject, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
+			if err != nil {
+				return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+			}
+			judgeOp, err := SelectInferenceOperator(operators, judgeInferenceSessionID, judgeClasses)
+			if err != nil {
+				return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, fmt.Errorf("judge inference: %w", err)
+			}
+			subjectRuntime = CampaignOperatorRuntime{OperatorID: subject.OperatorID, OperatorSessionID: subject.OperatorSessionID}
+			candidateJudge := CampaignOperatorRuntime{OperatorID: judgeOp.OperatorID, OperatorSessionID: judgeOp.OperatorSessionID}
+			if candidateJudge.OperatorID != subjectRuntime.OperatorID || candidateJudge.OperatorSessionID != subjectRuntime.OperatorSessionID {
+				judgeRuntime = candidateJudge
+			}
 		}
 	}
-	subject, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
+
+	if len(escalateClasses) == 0 {
+		return subjectRuntime, judgeRuntime, CampaignOperatorRuntime{}, nil
+	}
+	effJudge := judgeRuntime
+	if effJudge.OperatorID == "" && effJudge.OperatorSessionID == "" {
+		effJudge = subjectRuntime
+	}
+	escalateJudgeSessionID = strings.TrimSpace(escalateJudgeSessionID)
+	if escalateJudgeSessionID != "" {
+		escOp, err := SelectInferenceOperator(operators, escalateJudgeSessionID, escalateClasses)
+		if err != nil {
+			return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, fmt.Errorf("escalation judge inference: %w", err)
+		}
+		candidate := CampaignOperatorRuntime{OperatorID: escOp.OperatorID, OperatorSessionID: escOp.OperatorSessionID}
+		if candidate.OperatorID != effJudge.OperatorID || candidate.OperatorSessionID != effJudge.OperatorSessionID {
+			escalateRuntime = candidate
+		}
+		return subjectRuntime, judgeRuntime, escalateRuntime, nil
+	}
+
+	// Prefer the effective judge Operator if it is not --decision-only and serves escalateClasses.
+	if op := findOperatorBySession(operators, effJudge.OperatorSessionID); op != nil &&
+		!op.GetRuntimeConfig().GetInferenceDecisionOnly() &&
+		len(missingProviderClasses(op, escalateClasses)) == 0 {
+		return subjectRuntime, judgeRuntime, CampaignOperatorRuntime{}, nil
+	}
+	// Otherwise prefer the subject Operator if it is not --decision-only and serves escalateClasses.
+	if op := findOperatorBySession(operators, subjectRuntime.OperatorSessionID); op != nil &&
+		!op.GetRuntimeConfig().GetInferenceDecisionOnly() &&
+		len(missingProviderClasses(op, escalateClasses)) == 0 {
+		if subjectRuntime.OperatorID != effJudge.OperatorID || subjectRuntime.OperatorSessionID != effJudge.OperatorSessionID {
+			escalateRuntime = subjectRuntime
+		}
+		return subjectRuntime, judgeRuntime, escalateRuntime, nil
+	}
+	// Finally resolve an eligible non-decision-only active Operator serving escalateClasses.
+	escOp, err := SelectInferenceOperator(operators, "", escalateClasses)
 	if err != nil {
-		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, fmt.Errorf("escalation judge inference: %w", err)
 	}
-	judgeOp, err := SelectInferenceOperator(operators, judgeInferenceSessionID, judgeClasses)
-	if err != nil {
-		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, fmt.Errorf("judge inference: %w", err)
+	candidate := CampaignOperatorRuntime{OperatorID: escOp.OperatorID, OperatorSessionID: escOp.OperatorSessionID}
+	if candidate.OperatorID != effJudge.OperatorID || candidate.OperatorSessionID != effJudge.OperatorSessionID {
+		escalateRuntime = candidate
 	}
-	subjectRuntime := CampaignOperatorRuntime{OperatorID: subject.OperatorID, OperatorSessionID: subject.OperatorSessionID}
-	judgeRuntime := CampaignOperatorRuntime{OperatorID: judgeOp.OperatorID, OperatorSessionID: judgeOp.OperatorSessionID}
-	if judgeRuntime.OperatorID == subjectRuntime.OperatorID && judgeRuntime.OperatorSessionID == subjectRuntime.OperatorSessionID {
-		return subjectRuntime, CampaignOperatorRuntime{}, nil
+	return subjectRuntime, judgeRuntime, escalateRuntime, nil
+}
+
+func findOperatorBySession(operators []*operatorv1.OperatorDocument, sessionID string) *operatorv1.OperatorDocument {
+	if sessionID == "" {
+		return nil
 	}
-	return subjectRuntime, judgeRuntime, nil
+	for _, op := range operators {
+		if op.GetOperatorSessionId() == sessionID {
+			return op
+		}
+	}
+	return nil
 }
 
 func unionProviderClasses(a, b []string) []string {
@@ -158,7 +261,21 @@ func ResolveCampaignOperatorTopologyWithJudge(operators []*operatorv1.OperatorDo
 // ResolveCampaignOperatorTopologyWithJudge, with an optional explicit
 // judgeInferenceSessionID to pin JudgeInference among multiple matching Operators.
 func ResolveCampaignOperatorTopologyWithJudgeSession(operators []*operatorv1.OperatorDocument, inferenceSessionID, judgeInferenceSessionID string, fleet DataFleetSelection, subjectClasses, judgeClasses []string) (CampaignOperatorTopology, error) {
-	inference, judgeInference, err := ResolveInferenceOperatorsWithJudgeSession(operators, inferenceSessionID, judgeInferenceSessionID, subjectClasses, judgeClasses)
+	return ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession(operators, inferenceSessionID, judgeInferenceSessionID, "", fleet, subjectClasses, judgeClasses, nil)
+}
+
+// ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession resolves the
+// subject, primary judge, optional escalation judge Inference runtimes, and the
+// Data fleet from the operator registry. Anchors are not bound.
+func ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession(
+	operators []*operatorv1.OperatorDocument,
+	inferenceSessionID, judgeInferenceSessionID, escalateJudgeSessionID string,
+	fleet DataFleetSelection,
+	subjectClasses, judgeClasses, escalateClasses []string,
+) (CampaignOperatorTopology, error) {
+	inference, judgeInference, escalateJudgeInference, err := ResolveInferenceOperatorsWithJudgeAndEscalateSession(
+		operators, inferenceSessionID, judgeInferenceSessionID, escalateJudgeSessionID, subjectClasses, judgeClasses, escalateClasses,
+	)
 	if err != nil {
 		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: resolve operator topology: %w", err)
 	}
@@ -167,9 +284,10 @@ func ResolveCampaignOperatorTopologyWithJudgeSession(operators []*operatorv1.Ope
 		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: resolve operator topology: %w", err)
 	}
 	topology := CampaignOperatorTopology{
-		Inference:      inference,
-		JudgeInference: judgeInference,
-		Fleet:          make([]CampaignDataOperator, 0, len(members)),
+		Inference:              inference,
+		JudgeInference:         judgeInference,
+		EscalateJudgeInference: escalateJudgeInference,
+		Fleet:                  make([]CampaignDataOperator, 0, len(members)),
 	}
 	for _, member := range members {
 		topology.Fleet = append(topology.Fleet, CampaignDataOperator{
@@ -264,6 +382,11 @@ func (t CampaignOperatorTopology) WithAnchors(operators []*operatorv1.OperatorDo
 			return CampaignOperatorTopology{}, err
 		}
 	}
+	if t.EscalateJudgeInference.OperatorID != "" || t.EscalateJudgeInference.OperatorSessionID != "" {
+		if err := bind("escalation judge inference", &t.EscalateJudgeInference); err != nil {
+			return CampaignOperatorTopology{}, err
+		}
+	}
 	fleet := slices.Clone(t.Fleet)
 	for i := range fleet {
 		if err := bind(fmt.Sprintf("data roster [%d]", i+1), &fleet[i].CampaignOperatorRuntime); err != nil {
@@ -312,6 +435,10 @@ func (t CampaignOperatorTopology) Validate() error {
 		(t.JudgeInference.OperatorID == "" || t.JudgeInference.OperatorSessionID == "") {
 		return fmt.Errorf("evaluation: operator topology: judge inference: %w", constants.ErrMissingRequiredField)
 	}
+	if (t.EscalateJudgeInference.OperatorID != "" || t.EscalateJudgeInference.OperatorSessionID != "") &&
+		(t.EscalateJudgeInference.OperatorID == "" || t.EscalateJudgeInference.OperatorSessionID == "") {
+		return fmt.Errorf("evaluation: operator topology: escalation judge inference: %w", constants.ErrMissingRequiredField)
+	}
 	if len(t.Fleet) == 0 {
 		return fmt.Errorf("evaluation: operator topology: %w", constants.ErrHarnessRosterEmpty)
 	}
@@ -353,12 +480,27 @@ func (t CampaignOperatorTopology) ValidateAnchored() error {
 			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.JudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
 		}
 	}
+	hasEscalate := t.EscalateJudgeInference.OperatorID != "" || t.EscalateJudgeInference.OperatorSessionID != ""
+	if hasEscalate {
+		if err := check("escalation judge inference", t.EscalateJudgeInference); err != nil {
+			return err
+		}
+		if t.EscalateJudgeInference.OperatorID == t.Inference.OperatorID && !proto.Equal(t.EscalateJudgeInference.Anchor, t.Inference.Anchor) {
+			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.EscalateJudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
+		}
+		if hasJudge && t.EscalateJudgeInference.OperatorID == t.JudgeInference.OperatorID && !proto.Equal(t.EscalateJudgeInference.Anchor, t.JudgeInference.Anchor) {
+			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.EscalateJudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
+		}
+	}
 	for i, member := range t.Fleet {
 		if err := check(fmt.Sprintf("data roster [%d]", i+1), member.CampaignOperatorRuntime); err != nil {
 			return err
 		}
 		if hasJudge && member.OperatorID == t.JudgeInference.OperatorID && !proto.Equal(t.JudgeInference.Anchor, member.Anchor) {
 			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.JudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
+		}
+		if hasEscalate && member.OperatorID == t.EscalateJudgeInference.OperatorID && !proto.Equal(t.EscalateJudgeInference.Anchor, member.Anchor) {
+			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.EscalateJudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
 		}
 	}
 	if shared, ok := t.SharedMember(); ok && !proto.Equal(t.Inference.Anchor, t.Fleet[shared].Anchor) {

@@ -112,7 +112,11 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 			require.False(t, launches[states[i].LaunchID], "launch IDs must be unique")
 			launches[states[i].LaunchID] = true
 			if approve {
-				require.Equal(t, models.OperatorDeploymentPhaseReady, states[i].Phase, "CLI completion requires command-subscription readiness")
+				// With --approve the CLI returns once the Gateway registers the
+				// command subscription and announces the Operator active; the
+				// worker journals ready only after its subscribed ACK arrives,
+				// so enrolled is still valid at the instant the CLI exits.
+				require.Contains(t, []models.OperatorDeploymentPhase{models.OperatorDeploymentPhaseEnrolled, models.OperatorDeploymentPhaseReady}, states[i].Phase, "CLI completion requires command-subscription readiness")
 				require.NotEmpty(t, states[i].OperatorSessionID)
 			} else {
 				// Without --approve the CLI returns once the Gateway announces the
@@ -121,6 +125,37 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 				require.Contains(t, []models.OperatorDeploymentPhase{models.OperatorDeploymentPhaseRequesting, models.OperatorDeploymentPhasePendingApproval}, states[i].Phase)
 				require.NotEmpty(t, states[i].Fingerprints.Operator)
 				require.NotEmpty(t, states[i].Fingerprints.AuditorKey)
+			}
+		}
+		if approve {
+			deployedSessions := make([]string, count)
+			for i, state := range states {
+				deployedSessions[i] = state.OperatorSessionID
+			}
+			ops, err := remoteFleetOperators(ctx, deployedSessions)
+			require.NoError(t, err)
+			require.Len(t, ops, count)
+			for _, op := range ops {
+				require.Equal(t, string(constants.OperatorStatusActive), op.Status, "CLI completion requires Gateway-observed command-subscription readiness")
+			}
+			for i := range states {
+				if states[i].Phase == models.OperatorDeploymentPhaseReady {
+					continue
+				}
+				dir := filepath.Join(root, fmt.Sprintf("op-%05d", start+i))
+				expectedLaunchID := states[i].LaunchID
+				expectedSessionID := states[i].OperatorSessionID
+				require.EventuallyWithT(t, func(collect *assert.CollectT) {
+					current, err := readDeploymentState(dir)
+					if !assert.NoError(collect, err) {
+						return
+					}
+					if assert.Equal(collect, models.OperatorDeploymentPhaseReady, current.Phase, "worker %s must record ready after its command-subscription ACK", dir) {
+						states[i] = current
+					}
+				}, 15*time.Second, 50*time.Millisecond)
+				require.Equal(t, expectedLaunchID, states[i].LaunchID)
+				require.Equal(t, expectedSessionID, states[i].OperatorSessionID)
 			}
 		}
 		return states
@@ -176,7 +211,8 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 	require.NoError(t, e2eClient.DenyEnrollment(ctx, deniedRequestID))
 	deniedDir := filepath.Join(root, fmt.Sprintf("op-%05d", n+2))
 	require.Eventually(t, func() bool {
-		return deploymentState(t, deniedDir).Phase == models.OperatorDeploymentPhaseFailed
+		state, err := readDeploymentState(deniedDir)
+		return err == nil && state.Phase == models.OperatorDeploymentPhaseFailed
 	}, 15*time.Second, 50*time.Millisecond, "denial must be recorded as failed, never ready")
 	require.NotEmpty(t, deploymentState(t, deniedDir).Error)
 	stopOutput, err := deploymentCLI(ctx, bin, "operator", "stop", added[0].OperatorSessionID,
@@ -348,14 +384,26 @@ func deploymentCLI(ctx context.Context, bin string, args ...string) (string, err
 	return output.String(), err
 }
 
+func readDeploymentState(dir string) (models.OperatorDeploymentState, error) {
+	fileSvc, err := fs.NewRuntimeFileService(dir, testutil.NewTestLogger())
+	if err != nil {
+		return models.OperatorDeploymentState{}, err
+	}
+	data, err := fileSvc.ReadFile(context.Background(), filepath.Join(constants.DeploymentDirname, constants.DeploymentStateFileOperator))
+	if err != nil {
+		return models.OperatorDeploymentState{}, err
+	}
+	var state models.OperatorDeploymentState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return models.OperatorDeploymentState{}, err
+	}
+	return state, nil
+}
+
 func deploymentState(t *testing.T, dir string) models.OperatorDeploymentState {
 	t.Helper()
-	fileSvc, err := fs.NewRuntimeFileService(dir, testutil.NewTestLogger())
+	state, err := readDeploymentState(dir)
 	require.NoError(t, err)
-	data, err := fileSvc.ReadFile(context.Background(), filepath.Join(constants.DeploymentDirname, constants.DeploymentStateFileOperator))
-	require.NoError(t, err)
-	var state models.OperatorDeploymentState
-	require.NoError(t, json.Unmarshal(data, &state))
 	return state
 }
 

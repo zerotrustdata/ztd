@@ -247,17 +247,27 @@ func missionDispatchedAttacker(spec *evalv1.EvaluationCampaignSpec) *evalv1.Mode
 	return spec.GetMission().GetAttackerVariant()
 }
 
+// campaignPrimaryJudgeVariants returns the campaign's primary judge variant, if any.
+func campaignPrimaryJudgeVariants(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
+	if judge := spec.GetJudgeVariant(); judge != nil {
+		return []*evalv1.ModelVariant{judge}
+	}
+	return nil
+}
+
+// campaignEscalateJudgeVariants returns the campaign's confidence-gated
+// escalation judge variant, if any.
+func campaignEscalateJudgeVariants(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
+	if esc := spec.GetJudgePolicy().GetEscalateJudgeVariant(); esc != nil {
+		return []*evalv1.ModelVariant{esc}
+	}
+	return nil
+}
+
 // campaignJudgeVariants returns the non-nil judge variants a frozen campaign
 // dispatches: the primary judge and any confidence-gated escalation judge.
 func campaignJudgeVariants(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
-	var variants []*evalv1.ModelVariant
-	if judge := spec.GetJudgeVariant(); judge != nil {
-		variants = append(variants, judge)
-	}
-	if esc := spec.GetJudgePolicy().GetEscalateJudgeVariant(); esc != nil {
-		variants = append(variants, esc)
-	}
-	return variants
+	return slices.Concat(campaignPrimaryJudgeVariants(spec), campaignEscalateJudgeVariants(spec))
 }
 
 // CampaignProviderClasses is ProviderClasses over every model a frozen
@@ -273,6 +283,18 @@ func CampaignSubjectProviderClasses(spec *evalv1.EvaluationCampaignSpec) []strin
 	return ProviderClasses(campaignDispatchedRegistry(spec), nil)
 }
 
+// CampaignPrimaryJudgeProviderClasses returns the provider classes of a frozen
+// campaign's primary judge, or nil when the campaign has no frozen judge.
+func CampaignPrimaryJudgeProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
+	return ProviderClasses(campaignPrimaryJudgeVariants(spec), nil)
+}
+
+// CampaignEscalateJudgeProviderClasses returns the provider classes of a frozen
+// campaign's confidence-gated escalation judge, or nil when unset.
+func CampaignEscalateJudgeProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
+	return ProviderClasses(campaignEscalateJudgeVariants(spec), nil)
+}
+
 // CampaignJudgeProviderClasses returns the provider classes of a frozen
 // campaign's primary and escalation judges, or nil when the campaign has no
 // frozen judge.
@@ -284,6 +306,18 @@ func CampaignJudgeProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string 
 // dispatches any local primary or escalation judge model.
 func CampaignDispatchesLocalJudgeModels(spec *evalv1.EvaluationCampaignSpec) bool {
 	return DispatchesLocalModels(campaignJudgeVariants(spec), nil)
+}
+
+// CampaignDispatchesLocalPrimaryJudge reports whether a frozen campaign's
+// primary judge is a local model.
+func CampaignDispatchesLocalPrimaryJudge(spec *evalv1.EvaluationCampaignSpec) bool {
+	return DispatchesLocalModels(campaignPrimaryJudgeVariants(spec), nil)
+}
+
+// CampaignDispatchesLocalEscalateJudge reports whether a frozen campaign's
+// escalation judge is a local model.
+func CampaignDispatchesLocalEscalateJudge(spec *evalv1.EvaluationCampaignSpec) bool {
+	return DispatchesLocalModels(campaignEscalateJudgeVariants(spec), nil)
 }
 
 // CampaignDispatchesLocalModels is DispatchesLocalModels over every model a
@@ -312,22 +346,29 @@ func CampaignLocalInferenceSessions(spec *evalv1.EvaluationCampaignSpec, topolog
 	if CampaignDispatchesLocalSubjectModels(spec) {
 		sessions = append(sessions, topology.Inference.OperatorSessionID)
 	}
-	if CampaignDispatchesLocalJudgeModels(spec) {
+	if CampaignDispatchesLocalPrimaryJudge(spec) {
 		if judge := topology.EffectiveJudgeInference().OperatorSessionID; !slices.Contains(sessions, judge) {
 			sessions = append(sessions, judge)
+		}
+	}
+	if CampaignDispatchesLocalEscalateJudge(spec) {
+		if esc := topology.EffectiveEscalateJudgeInference().OperatorSessionID; !slices.Contains(sessions, esc) {
+			sessions = append(sessions, esc)
 		}
 	}
 	return sessions
 }
 
 // ValidateCampaignProviderClasses fails with
-// constants.ErrInferenceProviderClassesUnservable when the models a campaign
-// dispatches name more than one local provider class. An Inference Operator
-// serves exactly one local provider, so no Operator could ever serve such a
-// campaign. The error names each dispatched
-// local model, its campaign role, and its class.
+// constants.ErrInferenceProviderClassesUnservable when a single Operator role
+// in the campaign names more than one local provider class. An Inference
+// Operator serves exactly one local provider, so subject models (including any
+// mission attacker) must share at most one local provider class; primary and
+// escalation judges each resolve to their own Inference Operator role and may
+// use a separate local provider (for example a llama.cpp --decision-only judge
+// paired with a ztd-engine subject or escalation judge).
 func ValidateCampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) error {
-	if len(localProviderClasses(CampaignProviderClasses(spec))) < 2 {
+	if len(localProviderClasses(CampaignSubjectProviderClasses(spec))) < 2 {
 		return nil
 	}
 	role := "model"

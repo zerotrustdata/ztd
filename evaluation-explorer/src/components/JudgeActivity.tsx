@@ -103,10 +103,16 @@ function judgeSummary(judgments: LiveJudgeActivity[]): string {
   if (scores.length > 0) verdicts.push(`scores ${scores.join(', ')}`);
   const failed = done.filter((judgment) => judgment.state === 'failed').length;
   if (failed > 0) verdicts.push(`${failed} failed`);
+  const uniqueAttempts = new Map<string, LiveJudgeActivity>();
+  for (const judgment of done) {
+    const attemptKey = judgment.provider_attempt_id ?? `${judgment.subject}:${judgment.criterion_id ?? ''}:${judgment.index}`;
+    if (!uniqueAttempts.has(attemptKey)) uniqueAttempts.set(attemptKey, judgment);
+  }
+  const uniqueDone = [...uniqueAttempts.values()];
   const sum = (field: 'total_duration_ns' | 'prompt_tokens' | 'completion_tokens' | 'thinking_tokens' | 'cache_tokens') =>
-    done.reduce((total, judgment) => total + (judgment[field] ?? 0), 0);
+    uniqueDone.reduce((total, judgment) => total + (judgment[field] ?? 0), 0);
   const hasField = (field: 'thinking_tokens' | 'cache_tokens') =>
-    done.some((judgment) => judgment[field] !== undefined);
+    uniqueDone.some((judgment) => judgment[field] !== undefined);
   const parts = [judgments[0]!.served_model_tag, `${done.length}/${expected} judged`, ...verdicts];
   if (sum('total_duration_ns') > 0) parts.push(nanos(sum('total_duration_ns'))!);
   const promptTokens = sum('prompt_tokens');
@@ -157,7 +163,7 @@ export function JudgeActivity({
           const providerClass = resolveProviderClass?.(judgment.judge_variant_id);
           return (
             <details
-              key={judgment.provider_attempt_id ?? `${judgment.subject}:${judgment.criterion_id ?? ''}`}
+              key={judgment.provider_attempt_id ? `${judgment.provider_attempt_id}:${judgment.subject}:${judgment.criterion_id ?? ''}` : `${judgment.subject}:${judgment.criterion_id ?? ''}`}
               className="judge-judgment"
               data-state={judgment.state}
               data-score={judgment.score}

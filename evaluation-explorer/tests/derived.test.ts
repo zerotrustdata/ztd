@@ -1189,6 +1189,76 @@ describe('recentCampaignRows', () => {
     expect(row?.startedAt).toBe('2026-09-17T12:00:00Z');
     expect(row?.runSeconds).toBe(630);
   });
+
+  it('keeps campaign order stationary by start time even when an earlier campaign emits newer events', () => {
+    const olderStartedEval = evaluationSummary({
+      dataset_id: 'ds-live-older',
+      run_id: 'run-older',
+      campaign_id: 'campaign-older',
+      started_at: '2026-12-25T12:16:00Z',
+      observed_at: '2026-12-25T12:50:00Z',
+      assignment_completed: 107,
+      assignment_failed: 17,
+    });
+    const newerStartedEval = evaluationSummary({
+      dataset_id: 'ds-live-newer',
+      run_id: 'run-newer',
+      campaign_id: 'campaign-newer',
+      started_at: '2026-12-25T12:17:00Z',
+      observed_at: '2026-12-25T12:48:00Z',
+      assignment_completed: 71,
+      assignment_failed: 27,
+    });
+    const catalogs: CatalogSnapshot[] = [
+      {
+        schema_version: '1.19.0',
+        kind: 'catalog_snapshot',
+        dataset_id: 'ds-live-older',
+        dataset_kind: 'live_run',
+        quality_state: 'live_in_progress',
+        observed_at: '2026-12-25T12:50:00Z',
+        generated_at: '2026-12-25T12:50:00Z',
+        title: 'Live older',
+        description: '',
+        limitations: [],
+        model_count: 1,
+        evaluated_count: 1,
+        suite_count: 1,
+        run_count: 1,
+        assignment_count: 200,
+        provider_request_count: 124,
+        provider_token_count: 0,
+        retry_count: 0,
+        verifier_passed_count: 0,
+        verifier_failed_count: 0,
+      },
+      {
+        schema_version: '1.19.0',
+        kind: 'catalog_snapshot',
+        dataset_id: 'ds-live-newer',
+        dataset_kind: 'live_run',
+        quality_state: 'live_in_progress',
+        observed_at: '2026-12-25T12:48:00Z',
+        generated_at: '2026-12-25T12:48:00Z',
+        title: 'Live newer',
+        description: '',
+        limitations: [],
+        model_count: 1,
+        evaluated_count: 1,
+        suite_count: 1,
+        run_count: 1,
+        assignment_count: 200,
+        provider_request_count: 98,
+        provider_token_count: 0,
+        retry_count: 0,
+        verifier_passed_count: 0,
+        verifier_failed_count: 0,
+      },
+    ];
+
+    const rows = recentCampaignRows(catalogs, [olderStartedEval, newerStartedEval]);
+    expect(rows.map((row) => row.runId)).toEqual(['run-newer', 'run-older']);
+  });
 });
 
 

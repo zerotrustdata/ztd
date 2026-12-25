@@ -42,6 +42,10 @@ import {
   assignmentVerdictTone,
   campaignTerminalProgress,
   datasetLabel,
+  evaluationPostureKey,
+  governancePostureDescription,
+  governancePostureShortLabel,
+  governancePostureTone,
   isNonVerdictOutcome,
   lifecycleStateTone,
   modelSuiteRows,
@@ -365,6 +369,7 @@ export function ModelDetailView() {
                 <ul className="run-card-list model-eval-run-list">
                   {variantRuns.map((run) => {
                     const progress = campaignTerminalProgress(run);
+                    const posture = evaluationPostureKey(run);
                     const passRateVal = run.headline_metrics.pass_rate?.value;
                     const latencyVal = run.headline_metrics.latency_p50_ms?.value;
                     return (
@@ -381,6 +386,11 @@ export function ModelDetailView() {
                             </p>
                           </div>
                           <div className="model-eval-run-pills">
+                            {posture ? (
+                              <TonePill tone={governancePostureTone(posture)} title={governancePostureDescription(posture)}>
+                                {governancePostureShortLabel(posture)}
+                              </TonePill>
+                            ) : null}
                             <TonePill tone={lifecycleStateTone(run.lifecycle_state)}>{run.lifecycle_state}</TonePill>
                             <TonePill
                               tone={verifierStateTone(run.verifier_state)}

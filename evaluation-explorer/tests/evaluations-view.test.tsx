@@ -256,4 +256,44 @@ describe('EvaluationsView', () => {
     expect(screen.getByTestId('metric-pass-rate')).toHaveTextContent('41.5%');
     expect(screen.getByTestId('metric-pass-rate')).toHaveTextContent('41 observed / 41 eligible');
   });
+
+  it('tags and filters runs by governance posture and displays posture on detail view', () => {
+    const doctrineRun: EvaluationSummary = {
+      ...evaluation('ds-doc', 'run-doc', '2026-12-24T10:00:00Z'),
+      schema_version: '1.19.0',
+      governance_posture: 'doctrine',
+      quality_state: 'exploratory_verified',
+      lifecycle_state: 'completed',
+      verifier_state: 'passed',
+    };
+    const consensusRun: EvaluationSummary = {
+      ...evaluation('ds-cons', 'run-cons', '2026-12-24T11:00:00Z'),
+      schema_version: '1.19.0',
+      governance_posture: 'consensus',
+      quality_state: 'exploratory_verified',
+      lifecycle_state: 'completed',
+      verifier_state: 'passed',
+    };
+    evalStore.loadFixtures([doctrineRun, consensusRun] as SnapshotRecord[], []);
+
+    const { unmount } = render(<MemoryRouter initialEntries={['/?release=all']}><EvaluationsView /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'run-doc' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'run-cons' })).toBeInTheDocument();
+    expect(screen.getByText('Doctrine')).toBeInTheDocument();
+    expect(screen.getByText('Consensus')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by posture' }), { target: { value: 'consensus' } });
+    expect(screen.getByRole('link', { name: 'run-cons' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'run-doc' })).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/evaluations/ds-cons/run-cons']}>
+        <Routes>
+          <Route path="/evaluations/:datasetId/:runId" element={<EvaluationDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByText('Consensus (L1+L2)').length).toBeGreaterThanOrEqual(2);
+  });
 });

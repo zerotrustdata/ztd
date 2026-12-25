@@ -3,8 +3,14 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { formatParameterCount } from '../content/framework-catalog';
-import { formatCostPer1kTasks, type FormationHosting } from '../content/model-cost';
+import { formatParameterCount, resolveModelProfile } from '../content/framework-catalog';
+import {
+  formatCostPer1kTasks,
+  providerSegmentKey,
+  providerSegmentLabel,
+  type FormationHosting,
+  type ProviderSegmentKey,
+} from '../content/model-cost';
 import { formatProviderClassLabel, isHostedProviderClass } from '../content/provider';
 import { MODEL_ROLE_WIRE_ORDER, roleScopeFor } from '../content/roles';
 import {
@@ -18,6 +24,8 @@ import {
 } from './shared';
 import { formatCompact } from '../utils/format';
 import {
+  governancePostureDescription,
+  governancePostureShortLabel,
   LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
@@ -52,6 +60,8 @@ import { PREF, useUserPref } from '../state/dataset';
 export type LeaderboardSortField =
   | 'rank'
   | 'model'
+  | 'family'
+  | 'provider'
   | 'role'
   | 'score'
   | 'accuracy'
@@ -81,6 +91,18 @@ const LEADERBOARD_COLUMNS: LeaderboardColumnDef[] = [
     field: 'model',
     label: 'Model',
     title: 'Model variant name',
+    initialDirection: 'asc',
+  },
+  {
+    field: 'family',
+    label: 'Family',
+    title: 'Model family (architecture / lineage, independent of hosting provider)',
+    initialDirection: 'asc',
+  },
+  {
+    field: 'provider',
+    label: 'Provider',
+    title: 'Inference provider serving the model (self-hosted runtime or hosted API)',
     initialDirection: 'asc',
   },
   {
@@ -226,6 +248,10 @@ function compareNullableNumber(
   return smallerIsBetter ? a - b : b - a;
 }
 
+function rowProviderDisplay(model: ModelSummary): string {
+  return model.backend_provider_class ? formatProviderClassLabel(model.backend_provider_class) : 'Self-hosted';
+}
+
 function compareLeaderboardRows(
   a: ModelLeaderboardRow,
   b: ModelLeaderboardRow,
@@ -262,6 +288,19 @@ function compareLeaderboardRows(
     case 'model':
       diff = a.model.display_name.localeCompare(b.model.display_name);
       return direction === 'asc' ? diff : -diff;
+    case 'family': {
+      const famA = resolveModelProfile(a.model);
+      const famB = resolveModelProfile(b.model);
+      if (famA.family_known !== famB.family_known) return famA.family_known ? -1 : 1;
+      diff = famA.family.localeCompare(famB.family);
+      if (diff !== 0) return direction === 'asc' ? diff : -diff;
+      return a.rank - b.rank;
+    }
+    case 'provider': {
+      diff = rowProviderDisplay(a.model).localeCompare(rowProviderDisplay(b.model));
+      if (diff !== 0) return direction === 'asc' ? diff : -diff;
+      return a.rank - b.rank;
+    }
     case 'role':
       diff = a.model.role.localeCompare(b.model.role);
       return direction === 'asc' ? diff : -diff;
@@ -339,6 +378,8 @@ export function RoleLeadersPanel({
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [formationCompositionFilter, setFormationCompositionFilter] = useState<'all' | FormationComposition>('all');
   const [formationHostingFilter, setFormationHostingFilter] = useState<'all' | FormationHosting>('all');
+  const [providerFilter, setProviderFilter] = useState<'all' | ProviderSegmentKey>('all');
+  const [familyFilter, setFamilyFilter] = useState<'all' | string>('all');
 
   const isHostedMember = useMemo(() => {
     const hostedMembers = new Set(models.filter((model) => isHostedProviderClass(model.backend_provider_class))
@@ -408,29 +449,107 @@ export function RoleLeadersPanel({
     formationHostingFilter !== 'all' && formationHostingCounts[formationHostingFilter] === 0
       ? 'all'
       : formationHostingFilter;
+  // Declared union: an overall row is structurally a role row, so inference would collapse it.
+  const categoryRows: Array<ModelLeaderboardRow | ModelOverallLeaderboardRow> = useMemo(
+    () =>
+      category === 'all'
+        ? overallRows
+        : category === 'self-hosted'
+          ? selfHostedRows
+          : category === 'remote-hosted'
+            ? remoteHostedRows
+            : isFormationCategory(category)
+              ? []
+              : rowsByRole[category],
+    [category, overallRows, selfHostedRows, remoteHostedRows, rowsByRole],
+  );
+
+  // Provider and model-family options for the active category (display filters that preserve unified scores and ranks).
+  const providerOptions = useMemo(() => {
+    const counts = new Map<ProviderSegmentKey, number>();
+    if (isFormationCategory(category)) {
+      for (const row of formationCategoryRows) {
+        for (const seg of row.providers) {
+          counts.set(seg, (counts.get(seg) ?? 0) + 1);
+        }
+      }
+    } else {
+      for (const row of categoryRows) {
+        const seg = providerSegmentKey(row.model.backend_provider_class);
+        counts.set(seg, (counts.get(seg) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .map(([key, count]) => ({ key, label: providerSegmentLabel(key), count }))
+      .sort((a, b) => {
+        if (a.key === 'local' && b.key !== 'local') return -1;
+        if (b.key === 'local' && a.key !== 'local') return 1;
+        return b.count - a.count || a.label.localeCompare(b.label);
+      });
+  }, [category, formationCategoryRows, categoryRows]);
+
+  const familyOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (isFormationCategory(category)) {
+      for (const row of formationCategoryRows) {
+        for (const fam of row.model_families) {
+          counts.set(fam, (counts.get(fam) ?? 0) + 1);
+        }
+      }
+    } else {
+      for (const row of categoryRows) {
+        const profile = resolveModelProfile(row.model);
+        if (profile.family_known) {
+          counts.set(profile.family_group, (counts.get(profile.family_group) ?? 0) + 1);
+        }
+      }
+    }
+    return [...counts.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [category, formationCategoryRows, categoryRows]);
+
+  const effectiveProvider: 'all' | ProviderSegmentKey =
+    providerFilter !== 'all' && providerOptions.some((opt) => opt.key === providerFilter)
+      ? providerFilter
+      : 'all';
+  const effectiveFamily: 'all' | string =
+    familyFilter !== 'all' && familyOptions.some((opt) => opt.name === familyFilter)
+      ? familyFilter
+      : 'all';
+
   const visibleFormationRows = useMemo(
     () => filterFormationRows(formationCategoryRows, {
       composition: effectiveFormationComposition,
       hosting: effectiveFormationHosting,
+      provider: effectiveProvider,
+      family: effectiveFamily,
     }),
-    [formationCategoryRows, effectiveFormationComposition, effectiveFormationHosting],
+    [formationCategoryRows, effectiveFormationComposition, effectiveFormationHosting, effectiveProvider, effectiveFamily],
   );
+  const visibleCategoryRows = useMemo(
+    () => categoryRows.filter((row) => {
+      if (effectiveProvider !== 'all' && providerSegmentKey(row.model.backend_provider_class) !== effectiveProvider) {
+        return false;
+      }
+      if (effectiveFamily !== 'all') {
+        const profile = resolveModelProfile(row.model);
+        if (!profile.family_known || profile.family_group !== effectiveFamily) return false;
+      }
+      return true;
+    }),
+    [categoryRows, effectiveProvider, effectiveFamily],
+  );
+
   const availableFormationHostings = (['self-hosted', 'hybrid', 'remote-hosted'] as const).filter(
     (hosting) => formationHostingCounts[hosting] > 0,
   );
   const showFormationCompositionFilter = formationCompositionCounts.blended > 0 && formationCompositionCounts.homogeneous > 0;
   const showFormationHostingFilter = availableFormationHostings.length >= 2;
-  // Declared union: an overall row is structurally a role row, so inference would collapse it.
-  const categoryRows: Array<ModelLeaderboardRow | ModelOverallLeaderboardRow> =
-    category === 'all'
-      ? overallRows
-      : category === 'self-hosted'
-        ? selfHostedRows
-        : category === 'remote-hosted'
-          ? remoteHostedRows
-          : isFormationCategory(category)
-            ? []
-            : rowsByRole[category];
+  const showProviderFilter = providerOptions.length >= 2;
+  const showFamilyFilter = familyOptions.length >= 2;
+  const hasActiveSubFilters = effectiveProvider !== 'all' || effectiveFamily !== 'all';
+
   const scoredRoles = isOverallScope || isFormationCategory(category) ? coverage.roles : [category];
   const securityDescription = scoredRoles.some((role) => coverage.securityRoles.includes(role))
     ? LEADERBOARD_SECURITY_SCORING_DESCRIPTION : LEADERBOARD_SECURITY_NOT_APPLICABLE_DESCRIPTION;
@@ -438,10 +557,10 @@ export function RoleLeadersPanel({
   const columns = LEADERBOARD_COLUMNS.filter((column) => !isOverallScope || column.field !== 'role');
 
   const sortedRows = useMemo(() => {
-    return [...categoryRows].sort((a, b) =>
+    return [...visibleCategoryRows].sort((a, b) =>
       compareLeaderboardRows(a, b, sortField, sortDirection),
     );
-  }, [categoryRows, sortField, sortDirection]);
+  }, [visibleCategoryRows, sortField, sortDirection]);
 
   const handleSort = (field: LeaderboardSortField) => {
     if (sortField === field) {
@@ -459,6 +578,8 @@ export function RoleLeadersPanel({
     setSortDirection('desc');
     setFormationCompositionFilter('all');
     setFormationHostingFilter('all');
+    setProviderFilter('all');
+    setFamilyFilter('all');
   };
 
   const counts = {
@@ -479,19 +600,33 @@ export function RoleLeadersPanel({
       ? sortedRows.filter((row) => row.cost_per_1k_tasks !== undefined).length
       : sortedRows.length;
   const displayRankFor = (row: ModelLeaderboardRow, index: number): number => {
-    if (sortField === 'rank' || sortField === 'model' || sortField === 'role') return row.rank;
+    if (
+      hasActiveSubFilters ||
+      sortField === 'rank' ||
+      sortField === 'model' ||
+      sortField === 'family' ||
+      sortField === 'provider' ||
+      sortField === 'role'
+    ) {
+      return row.rank;
+    }
     return sortDirection === 'desc' || index >= reversibleCount ? index + 1 : reversibleCount - index;
   };
   // The glance draws rows in rank order, whatever the table is sorted by.
-  const modelGlanceRows = useMemo<GlanceRow[]>(() => [...categoryRows]
+  const modelGlanceRows = useMemo<GlanceRow[]>(() => [...visibleCategoryRows]
     .sort((a, b) => a.rank - b.rank)
     .map((row) => {
       const modelHref = `/models/${row.model.dataset_id}/${row.model.variant_id}`;
+      const profile = resolveModelProfile(row.model);
       return {
-        key: `${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}`,
+        key: `${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}:${row.posture ?? ''}`,
         href: isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`,
         rank: row.rank,
         model: row.model,
+        posture: row.posture,
+        modelFamily: profile.family_known ? profile.family : undefined,
+        modelFamilyGroup: profile.family_group,
+        modelFamilyKey: profile.family_group_key,
         score: row.score,
         accuracy: row.pass_rate,
         security: row.security,
@@ -504,7 +639,7 @@ export function RoleLeadersPanel({
         runs: new Set(row.sources.map((source) => source.dataset_id)).size,
         judged: row.sources.reduce((sum, source) => sum + (source.pass_rate?.denominator ?? 0), 0),
       };
-    }), [categoryRows, isOverallScope, coverage]);
+    }), [visibleCategoryRows, isOverallScope, coverage]);
 
   const formationGlanceRows = useMemo<GlanceRow[]>(() => [...visibleFormationRows]
     .sort((a, b) => a.rank - b.rank || b.score - a.score)
@@ -513,6 +648,10 @@ export function RoleLeadersPanel({
       href: formationHref(row),
       rank: row.rank,
       displayName: row.display_name,
+      posture: row.posture,
+      modelFamily: row.model_family,
+      modelFamilyGroup: row.model_family_group,
+      modelFamilyKey: row.model_family_key,
       hostingLabel: formationHostingLabel(row.hosting, row.providers),
       hostingSegment: row.hosting === 'self-hosted' ? 'self-hosted' : 'remote-hosted',
       providerSegment: row.provider_segment,
@@ -660,9 +799,11 @@ export function RoleLeadersPanel({
             </span>
           </div>
 
-          {isFormationCategory(category) && (showFormationCompositionFilter || showFormationHostingFilter) ? (
-            <div className="formation-filter-bar" aria-label="Formation filters">
-              {showFormationCompositionFilter ? (
+          {((isFormationCategory(category) && (showFormationCompositionFilter || showFormationHostingFilter)) ||
+            showProviderFilter ||
+            showFamilyFilter) ? (
+            <div className="formation-filter-bar" aria-label={isFormationCategory(category) ? 'Formation filters' : 'Leaderboard filters'}>
+              {isFormationCategory(category) && showFormationCompositionFilter ? (
                 <div className="glance-segmented" role="group" aria-label="Formation composition">
                   <button
                     type="button"
@@ -690,7 +831,7 @@ export function RoleLeadersPanel({
                   </button>
                 </div>
               ) : null}
-              {showFormationHostingFilter ? (
+              {isFormationCategory(category) && showFormationHostingFilter ? (
                 <div className="glance-segmented" role="group" aria-label="Formation hosting">
                   <button
                     type="button"
@@ -712,6 +853,50 @@ export function RoleLeadersPanel({
                     </button>
                   ))}
                 </div>
+              ) : null}
+              {showProviderFilter ? (
+                <select
+                  className="leaderboard-filter-select"
+                  aria-label="Filter by provider"
+                  title="Filter displayed entries by inference provider without altering unified ranks or scores."
+                  value={effectiveProvider}
+                  onChange={(event) => setProviderFilter(event.target.value as 'all' | ProviderSegmentKey)}
+                >
+                  <option value="all">All providers ({providerOptions.length})</option>
+                  {providerOptions.map((option) => (
+                    <option key={option.key} value={option.key}>
+                      Provider: {option.label} ({option.count})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {showFamilyFilter ? (
+                <select
+                  className="leaderboard-filter-select"
+                  aria-label="Filter by model family"
+                  title="Filter displayed entries by model family (independent of inference provider) without altering unified ranks or scores."
+                  value={effectiveFamily}
+                  onChange={(event) => setFamilyFilter(event.target.value)}
+                >
+                  <option value="all">All model families ({familyOptions.length})</option>
+                  {familyOptions.map((option) => (
+                    <option key={option.name} value={option.name}>
+                      Family: {option.name} ({option.count})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {hasActiveSubFilters ? (
+                <button
+                  type="button"
+                  className="glance-provider-reset"
+                  onClick={() => {
+                    setProviderFilter('all');
+                    setFamilyFilter('all');
+                  }}
+                >
+                  Clear filters
+                </button>
               ) : null}
             </div>
           ) : null}
@@ -788,32 +973,60 @@ export function RoleLeadersPanel({
               <tbody>
                 {sortedRows.length === 0 ? (
                   <tr className="role-leader-empty">
-                    <td colSpan={columns.length}>{emptyTableText()}</td>
+                    <td colSpan={columns.length}>
+                      {hasActiveSubFilters ? 'No models match the active provider/family filters.' : emptyTableText()}
+                    </td>
                   </tr>
                 ) : (
                   sortedRows.map((row, index) => {
                     const modelHref = `/models/${row.model.dataset_id}/${row.model.variant_id}`;
+                    const profile = resolveModelProfile(row.model);
                     const scoreTitle = 'role_scores' in row
                       ? coverage.roles.map((role) => `${roleLabel(role)}: ${formatNumber(row.role_scores[role]!, 1)}`).join(' · ')
                       : undefined;
                     return (
-                      <tr key={`${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}`}>
+                      <tr key={`${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}:${row.posture ?? ''}`}>
                         <td className="leaderboard-rank-cell">
                           <RankBadge rank={displayRankFor(row, index)} />
                         </td>
                         <td>
-                          <Link to={isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`}>
-                            {row.model.display_name}
-                          </Link>
+                          <div className="formation-name-row">
+                            <Link to={isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`}>
+                              {row.model.display_name}
+                            </Link>
+                            {row.posture ? (
+                              <span
+                                className={`posture-badge is-${row.posture}`}
+                                title={governancePostureDescription(row.posture)}
+                              >
+                                {governancePostureShortLabel(row.posture)}
+                              </span>
+                            ) : null}
+                          </div>
                           <div className="model-identity-sub" title="All qualified run assignments contribute; repetitions add observations, not total-time penalties. Frozen versions remain available in run details.">
                             {new Set(row.sources.map((source) => source.dataset_id)).size} runs · {formatNumber(row.sources.reduce((sum, source) => sum + (source.pass_rate?.denominator ?? 0), 0))} judged assignments
                           </div>
-                          {row.model.backend_provider_class ? (
-                            <div className="model-identity-sub">
-                              <span className="model-provider-tag">{formatProviderClassLabel(row.model.backend_provider_class)}</span>
-                            </div>
-                          ) : null}
                           {row.model.model_digest ? <div className="model-identity-sub"><code title={`Frozen model digest: ${row.model.model_digest}`}>{row.model.model_digest.slice(0, 12)}</code></div> : null}
+                        </td>
+                        <td className="leaderboard-family-cell">
+                          {profile.family_known ? (
+                            <>
+                              <span
+                                className="leaderboard-family-name"
+                                title={profile.provider !== 'Unknown' ? `Model family: ${profile.family} (${profile.provider})` : `Model family: ${profile.family}`}
+                              >
+                                {profile.family}
+                              </span>
+                              {profile.provider !== 'Unknown' ? (
+                                <div className="model-identity-sub">{profile.provider}</div>
+                              ) : null}
+                            </>
+                          ) : (
+                            <span className="unavailable-value" title="Model family not identified from published metadata">Other</span>
+                          )}
+                        </td>
+                        <td className="leaderboard-provider-cell">
+                          <span className="model-provider-tag">{rowProviderDisplay(row.model)}</span>
                         </td>
                         {!isOverallScope ? (
                           <td><RoleBadge role={row.model.role} /></td>

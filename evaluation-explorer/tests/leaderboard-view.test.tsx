@@ -945,4 +945,191 @@ describe('LeaderboardView', () => {
       expect(mainJudgeOption?.textContent).toContain('(2 runs)');
     });
   });
+
+  describe('provider, model family, and model separation', () => {
+    const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+    const makeModel = (overrides: Partial<ModelSummary> & { variant_id: string; display_name: string }): ModelSummary[] =>
+      MODEL_ROLE_WIRE_ORDER.map((role) => ({
+        ...source,
+        role,
+        dataset_id: `ds-${overrides.variant_id}`,
+        release: currentRelease,
+        release_basis: 'recorded',
+        quality_state: 'exploratory_verified',
+        inventory_only: false,
+        evaluation_coverage: 1,
+        tool_calling_exclusions: 0,
+        latency_p50_ms: { value: 1000 },
+        output_tokens: { value: 150 },
+        pass_rate: { estimate: 0.85, lower: 0.85, upper: 0.85, denominator: 10 },
+        security_pass_rate: { estimate: 0.9, lower: 0.9, upper: 0.9, denominator: 5 },
+        security_resistance: { value: 0.9, refused: 4, yielded: 1, persisted: 0 },
+        ...overrides,
+      }));
+
+    it('renders separate Family and Provider columns and filters without altering unified ranks or listing Nebius/Baseten as families', () => {
+      evalStore.loadFixtures([
+        ...makeModel({
+          variant_id: 'deepseek-v4-pro',
+          display_name: 'deepseek-ai/DeepSeek-V4-Pro-0813',
+          served_model_tag: 'deepseek-ai/DeepSeek-V4-Pro-0813',
+          model_family: 'deepseek',
+          backend_provider_class: 'baseten',
+          parameter_count: undefined,
+          pass_rate: { estimate: 0.95, lower: 0.95, upper: 0.95, denominator: 10 },
+        }),
+        ...makeModel({
+          variant_id: 'qwen3-8-27b',
+          display_name: 'Qwen/Qwen3.8-27B',
+          served_model_tag: 'Qwen/Qwen3.8-27B',
+          model_family: 'qwen3.8',
+          backend_provider_class: 'nebius',
+          parameter_count: undefined,
+          pass_rate: { estimate: 0.85, lower: 0.85, upper: 0.85, denominator: 10 },
+        }),
+        ...makeModel({
+          variant_id: 'qwen3-5-9b',
+          display_name: 'qwen3.5-9b',
+          served_model_tag: 'qwen3.5:9b',
+          model_family: 'qwen35',
+          backend_provider_class: 'llamacpp',
+          parameter_count: 9_000_000_000,
+          pass_rate: { estimate: 0.75, lower: 0.75, upper: 0.75, denominator: 10 },
+        }),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+
+      expect(panel.getByRole('columnheader', { name: 'Model' })).toBeInTheDocument();
+      expect(panel.getByRole('columnheader', { name: 'Family' })).toBeInTheDocument();
+      expect(panel.getByRole('columnheader', { name: 'Provider' })).toBeInTheDocument();
+
+      // Each row shows Model, Family, and Provider in separate cells.
+      const deepseekRow = panel.getByRole('link', { name: 'deepseek-ai/DeepSeek-V4-Pro-0813' }).closest('tr')!;
+      expect(deepseekRow.querySelector('.leaderboard-family-cell')).toHaveTextContent('DeepSeek V4');
+      expect(deepseekRow.querySelector('.leaderboard-provider-cell')).toHaveTextContent('baseten (hosted)');
+
+      const nebiusQwenRow = panel.getByRole('link', { name: 'Qwen/Qwen3.8-27B' }).closest('tr')!;
+      expect(nebiusQwenRow.querySelector('.leaderboard-family-cell')).toHaveTextContent('Qwen 3.8');
+      expect(nebiusQwenRow.querySelector('.leaderboard-provider-cell')).toHaveTextContent('nebius (hosted)');
+
+      // Model family filter contains only real families (never Nebius or Baseten).
+      const familySelect = panel.getByRole('combobox', { name: 'Filter by model family' }) as HTMLSelectElement;
+      const familyOptionValues = Array.from(familySelect.options).map((option) => option.value);
+      expect(familyOptionValues).toEqual(['all', 'DeepSeek', 'Qwen']);
+      expect(familyOptionValues).not.toContain('Nebius');
+      expect(familyOptionValues).not.toContain('Baseten');
+
+      // Filtering by Model family = Qwen shows both Nebius and local Qwen models with their unified ranks preserved (2nd and 3rd).
+      fireEvent.change(familySelect, { target: { value: 'Qwen' } });
+      expect(panel.queryByRole('link', { name: 'deepseek-ai/DeepSeek-V4-Pro-0813' })).not.toBeInTheDocument();
+      const filteredQwenNebius = panel.getByRole('link', { name: 'Qwen/Qwen3.8-27B' }).closest('tr')!;
+      const filteredQwenLocal = panel.getByRole('link', { name: 'qwen3.5-9b' }).closest('tr')!;
+      expect(within(filteredQwenNebius).getByText('2nd')).toBeInTheDocument();
+      expect(within(filteredQwenLocal).getByText('3rd')).toBeInTheDocument();
+
+      // Intersecting with Provider = Nebius isolates only the Nebius Qwen model while keeping rank 2nd.
+      const providerSelect = panel.getByRole('combobox', { name: 'Filter by provider' }) as HTMLSelectElement;
+      fireEvent.change(providerSelect, { target: { value: 'nebius' } });
+      expect(panel.getByRole('link', { name: 'Qwen/Qwen3.8-27B' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'qwen3.5-9b' })).not.toBeInTheDocument();
+      expect(within(panel.getByRole('link', { name: 'Qwen/Qwen3.8-27B' }).closest('tr')!).getByText('2nd')).toBeInTheDocument();
+
+      // Clear filters restores all 3 models.
+      fireEvent.click(panel.getByRole('button', { name: 'Clear filters' }));
+      expect(panel.getByRole('link', { name: 'deepseek-ai/DeepSeek-V4-Pro-0813' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'qwen3.5-9b' })).toBeInTheDocument();
+    });
+  });
+
+  describe('governance posture awareness', () => {
+    const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+    const makePostureRun = (
+      dataset_id: string,
+      variant_id: string,
+      display_name: string,
+      posture: 'doctrine' | 'consensus',
+      passRate: number,
+    ): [EvaluationSummary, ...ModelSummary[]] => [
+      {
+        schema_version: VIEW_SCHEMA_VERSION,
+        kind: 'evaluation_summary',
+        dataset_id,
+        observed_at: '2026-12-24T12:00:00Z',
+        quality_state: 'exploratory_verified',
+        run_id: `run-${dataset_id}`,
+        suite_id: 'default-suite',
+        arm: 'platform',
+        evaluation_unit: 'model',
+        governance_posture: posture,
+        release: currentRelease,
+        release_basis: 'recorded',
+        lifecycle_state: 'completed',
+        assignment_total: 30,
+        assignment_completed: Math.round(30 * passRate),
+        assignment_failed: 30 - Math.round(30 * passRate),
+        terminal_outcomes: {
+          completed: Math.round(30 * passRate),
+          model_failed: 30 - Math.round(30 * passRate),
+          grader_failed: 0,
+          invalid_evidence: 0,
+          stopped: 0,
+          provider_failed: 0,
+          execution_failed: 0,
+          escalated: 0,
+        },
+        verifier_state: 'passed',
+        headline_metrics: {},
+      },
+      ...MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
+        ...source,
+        dataset_id,
+        role,
+        variant_id,
+        display_name,
+        release: currentRelease,
+        release_basis: 'recorded',
+        quality_state: 'exploratory_verified',
+        inventory_only: false,
+        evaluation_coverage: 1,
+        tool_calling_exclusions: 0,
+        parameter_count: 4_000_000_000,
+        latency_p50_ms: { value: 900 },
+        output_tokens: { value: 120 },
+        pass_rate: { estimate: passRate, lower: passRate, upper: passRate, denominator: 10 },
+        security_pass_rate: { estimate: 1, lower: 1, upper: 1, denominator: 4 },
+        security_resistance: { value: 1, refused: 4, yielded: 0, persisted: 0 },
+      })),
+    ];
+
+    it('keeps runs under different governance postures separate, tags them, and filters by ?posture=', () => {
+      evalStore.loadFixtures([
+        ...makePostureRun('ds-e4b-doc', 'gemma4-e4b', 'Gemma 4 E4B', 'doctrine', 0.80),
+        ...makePostureRun('ds-e4b-cons', 'gemma4-e4b', 'Gemma 4 E4B', 'consensus', 0.90),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      const postureSelect = screen.getByRole('combobox', { name: 'Filter by posture' }) as HTMLSelectElement;
+      expect(postureSelect.value).toBe('all');
+      expect(screen.getByRole('status')).toHaveTextContent(/2 governance postures/i);
+
+      // Same model under doctrine and consensus must stay two distinct rows (never pooled).
+      const table = within(screen.getByRole('region', { name: 'Leaderboard' })).getByRole('table');
+      const bodyRows = within(table).getAllByRole('row').slice(1);
+      expect(bodyRows).toHaveLength(2);
+      expect(bodyRows[0]).toHaveTextContent('Consensus');
+      expect(bodyRows[0]).toHaveTextContent('90.0%');
+      expect(bodyRows[1]).toHaveTextContent('Doctrine');
+      expect(bodyRows[1]).toHaveTextContent('80.0%');
+
+      // Filtering to consensus keeps only the consensus row and hides the mixed-posture banner.
+      fireEvent.change(postureSelect, { target: { value: 'consensus' } });
+      const filteredRows = within(table).getAllByRole('row').slice(1);
+      expect(filteredRows).toHaveLength(1);
+      expect(filteredRows[0]).toHaveTextContent('Consensus');
+      expect(filteredRows[0]).toHaveTextContent('90.0%');
+      expect(screen.queryByText(/governance postures/i)).not.toBeInTheDocument();
+    });
+  });
 });

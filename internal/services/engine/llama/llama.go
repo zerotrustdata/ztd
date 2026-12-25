@@ -123,6 +123,7 @@ func (m *Model) do(f func()) {
 
 var (
 	_ engine.Backend      = (*Model)(nil)
+	_ engine.Decider      = (*Model)(nil)
 	_ engine.Flusher      = (*Model)(nil)
 	_ engine.Prefetcher   = (*Model)(nil)
 	_ engine.KVConfigurer = (*Model)(nil)
@@ -894,6 +895,97 @@ func (m *Model) Flush(cache engine.PrefixCache) {
 			}
 		}
 	})
+}
+
+// SupportsDecision reports whether the loaded GGUF model supports native
+// in-process System One decision scoring.
+func (m *Model) SupportsDecision() bool {
+	m.mu.Lock()
+	active := m.m != nil
+	m.mu.Unlock()
+	if !active {
+		return false
+	}
+	var supported bool
+	m.do(func() {
+		if m.m != nil {
+			supported = C.ztde_model_supports_decision(m.m) != 0
+		}
+	})
+	return supported
+}
+
+// Decide implements engine.Decider, evaluating a System One decision request
+// JSON in-process on the model's pinned OS thread with shared-prefix KV reuse.
+func (m *Model) Decide(ctx context.Context, modelName string, requestBody []byte) ([]byte, error) {
+	select {
+	case m.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-m.sem }()
+
+	m.mu.Lock()
+	active := m.m != nil
+	m.mu.Unlock()
+	if !active {
+		return nil, constants.ErrEngineBackendFailed
+	}
+
+	var (
+		raw    string
+		rc     C.int32_t
+		errMsg error
+	)
+	m.do(func() {
+		if m.m == nil {
+			rc = -3
+			errMsg = constants.ErrEngineBackendFailed
+			return
+		}
+		cModel := C.CString(modelName)
+		defer C.free(unsafe.Pointer(cModel))
+		cReq := C.CString(string(requestBody))
+		defer C.free(unsafe.Pointer(cReq))
+		var cResp *C.char
+		var cErr *C.char
+		rc = C.ztde_model_decide(m.m, cModel, cReq, &cResp, &cErr)
+		if cResp != nil {
+			raw = takeStr(cResp)
+		}
+		if cErr != nil {
+			errMsg = takeErr(cErr)
+		}
+		// ztde_model_decide clears slots 1..n_slots-1 and may retain only a
+		// shared decision prefix in seq 0. Mark slot 0 saved so chat prompt
+		// caching never snapshots a decision prefix on eviction.
+		for i := range m.slots {
+			m.slots[i] = slotState{}
+		}
+		if len(m.slots) > 0 && len(m.seqTokens(0)) > 0 {
+			m.slots[0].saved = true
+		}
+	})
+
+	switch rc {
+	case 0:
+		return []byte(raw), nil
+	case -1:
+		if errMsg != nil {
+			return nil, fmt.Errorf("llama decide: %w: %w", constants.ErrInferenceDecisionUnsupported, errMsg)
+		}
+		return nil, constants.ErrInferenceDecisionUnsupported
+	case -2:
+		if errMsg != nil {
+			return nil, fmt.Errorf("llama decide: %w: %w", constants.ErrInferenceDecisionRequestInvalid, errMsg)
+		}
+		return nil, constants.ErrInferenceDecisionRequestInvalid
+	default:
+		if errMsg != nil {
+			return nil, fmt.Errorf("llama decide: %w: %w", constants.ErrInferenceBackendUnavailable, errMsg)
+		}
+		return nil, constants.ErrInferenceBackendUnavailable
+	}
 }
 
 // Prefetch implements engine.Prefetcher. When the model is idle it loads the

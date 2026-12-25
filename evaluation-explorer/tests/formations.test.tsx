@@ -19,6 +19,7 @@ import {
 } from '../src/views/formations';
 import { isEvaluationSummary } from '../src/contract/validators';
 import { LeaderboardView } from '../src/views/LeaderboardView';
+import { FormationTable } from '../src/components/FormationTable';
 import { EvaluationsView } from '../src/views/EvaluationsView';
 import { ModelsView } from '../src/views/ModelsView';
 import { ModelDetailView } from '../src/views/ModelDetailView';
@@ -521,5 +522,36 @@ describe('homogeneous and blended formations overlay', () => {
     const hybridTable = screen.getByRole('table', { name: 'Formation leaderboard' });
     expect(within(hybridTable).getAllByRole('row')).toHaveLength(2);
     expect(hybridTable).toHaveTextContent('hybrid-blend-01');
+  });
+
+  it('never pools identical formations across different governance postures and renders posture badges', () => {
+    const doctrineRun: EvaluationSummary = {
+      ...formationRun,
+      schema_version: '1.19.0',
+      dataset_id: 'ds-form-doctrine',
+      run_id: 'run-form-doctrine',
+      governance_posture: 'doctrine',
+      formations: [{ ...formationRun.formations![0]!, pass_rate: { estimate: 0.80, lower: 0.72, upper: 0.88, denominator: 100 } }],
+    };
+    const consensusRun: EvaluationSummary = {
+      ...formationRun,
+      schema_version: '1.19.0',
+      dataset_id: 'ds-form-consensus',
+      run_id: 'run-form-consensus',
+      governance_posture: 'consensus',
+      formations: [{ ...formationRun.formations![0]!, pass_rate: { estimate: 0.92, lower: 0.85, upper: 0.96, denominator: 100 } }],
+    };
+    const groups = formationGroups([doctrineRun, consensusRun]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((g) => g.posture).sort()).toEqual(['consensus', 'doctrine']);
+
+    const rows = formationOverallRows([doctrineRun, consensusRun], noHostedMembers);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.posture).toBe('consensus');
+    expect(rows[1]!.posture).toBe('doctrine');
+
+    render(<MemoryRouter><FormationTable formations={rows} leaderboard /></MemoryRouter>);
+    expect(screen.getByText('Consensus')).toBeInTheDocument();
+    expect(screen.getByText('Doctrine')).toBeInTheDocument();
   });
 });

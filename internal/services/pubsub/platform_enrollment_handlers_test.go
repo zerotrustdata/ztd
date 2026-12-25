@@ -684,11 +684,11 @@ func TestHandleBindConsensus_RejectsInvalidMemberSetsBeforePersistence(t *testin
 }
 
 // seedTribunalConsensusMembers enrolls the five canonical Tribunal member
-// applications, each owned by owner with an enabled Ed25519 signer.
-func seedTribunalConsensusMembers(t *testing.T, env *enrollTestEnv, owner string) {
+// applications owned by enrollTestOwnerID with enabled signers.
+func seedTribunalConsensusMembers(t *testing.T, env *enrollTestEnv) {
 	t.Helper()
 	for _, appID := range constants.TribunalConsensusMemberAppIDs() {
-		seedConsensusMember(t, env, appID, owner, true)
+		seedConsensusMember(t, env, appID, enrollTestOwnerID, true)
 	}
 }
 
@@ -721,7 +721,7 @@ func tribunalBindPayload(members []string, quorum uint32, endpointURL, modelTag,
 
 func TestHandleBindConsensus_TribunalPersistsCanonicalPanel(t *testing.T) {
 	env := newEnrollTestEnv(t)
-	seedTribunalConsensusMembers(t, env, enrollTestOwnerID)
+	seedTribunalConsensusMembers(t, env)
 	summary, err := env.handler.HandleBindConsensus(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentBindConsensusRequested,
 		tribunalBindPayload(constants.TribunalConsensusMemberAppIDs(), 3, "", "tribunal-vote-v1", strings.Repeat("cd", 32))))
 	require.NoError(t, err)
@@ -758,7 +758,7 @@ func TestHandleBindConsensus_TribunalRejectsNonCanonicalBindingsBeforePersistenc
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newEnrollTestEnv(t)
-			seedTribunalConsensusMembers(t, env, enrollTestOwnerID)
+			seedTribunalConsensusMembers(t, env)
 			_, err := env.handler.HandleBindConsensus(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentBindConsensusRequested, tc.payload))
 			require.ErrorIs(t, err, tc.want)
 			assert.Nil(t, readConsensusBinding(t, env))
@@ -776,7 +776,7 @@ func TestHandleBindConsensus_TribunalRebindReplacesApplicationBinding(t *testing
 	require.NotNil(t, applicationPolicy)
 	assert.Equal(t, "application", applicationPolicy.Provider)
 
-	seedTribunalConsensusMembers(t, env, enrollTestOwnerID)
+	seedTribunalConsensusMembers(t, env)
 	_, err = env.handler.HandleBindConsensus(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentBindConsensusRequested,
 		tribunalBindPayload(constants.TribunalConsensusMemberAppIDs(), 3, "", "tribunal-vote-v1", strings.Repeat("cd", 32))))
 	require.NoError(t, err)
@@ -2500,6 +2500,53 @@ func TestHandleRevoke_PropagatesDependencyFailures(t *testing.T) {
 
 		require.Error(t, err)
 	})
+}
+
+func TestHandleRevoke_ConsensusMemberPreservesMonotonicBindingVersion(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	seedTribunalConsensusMembers(t, env)
+
+	const digest = "41f4ed87648f28b851baf73370997b1a1d24ecfb57f3f5d38d01895801090f45"
+	members := constants.TribunalConsensusMemberAppIDs()
+	_, err := env.handler.HandleBindConsensus(t.Context(), enrollTestMessage(t,
+		constants.EventPlatformEnrollmentBindConsensusRequested,
+		tribunalBindPayload(members, 3, "", "gemma4-e2b-ztd-decider-v2-Q4_K_M", digest)))
+	require.NoError(t, err)
+
+	v1 := readConsensusBinding(t, env)
+	require.NotNil(t, v1)
+	require.True(t, v1.Enabled)
+	require.Equal(t, int64(1), v1.BindingVersion)
+
+	req := completedAppRequest()
+	req.ComponentName = "tribunal-axiom"
+	env.seedRequest(t, req)
+	revPayload := revokePayload()
+	revPayload.TargetDocumentId = protocol.NewWorkloadIdentity().AppSPIFFEID("tribunal-axiom")
+	_, err = env.handler.HandleRevoke(t.Context(), enrollTestMessage(t,
+		constants.EventPlatformEnrollmentRevokeRequested, revPayload))
+	require.NoError(t, err)
+
+	// Revocation must disable the binding and advance BindingVersion instead of
+	// deleting the document so live Operators drop revoked keys and later accept
+	// rotated keys via L2TrustStore.ReplaceIfNewer.
+	revoked := readConsensusBinding(t, env)
+	require.NotNil(t, revoked)
+	require.False(t, revoked.Enabled)
+	require.Equal(t, int64(2), revoked.BindingVersion)
+
+	// Re-enroll the rotated signer and re-bind: BindingVersion must advance past
+	// both v1 and the revocation tombstone (v2 -> v3).
+	seedConsensusMember(t, env, "tribunal-axiom", enrollTestOwnerID, true)
+	_, err = env.handler.HandleBindConsensus(t.Context(), enrollTestMessage(t,
+		constants.EventPlatformEnrollmentBindConsensusRequested,
+		tribunalBindPayload(members, 3, "", "gemma4-e2b-ztd-decider-v2-Q4_K_M", digest)))
+	require.NoError(t, err)
+
+	rebound := readConsensusBinding(t, env)
+	require.NotNil(t, rebound)
+	require.True(t, rebound.Enabled)
+	require.Equal(t, int64(3), rebound.BindingVersion)
 }
 
 // ---------------------------------------------------------------------------

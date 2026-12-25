@@ -3,119 +3,258 @@
 
 import { Link } from 'react-router-dom';
 import { MODEL_ROLES } from '../content/roles';
-import { useDatasetOptions, useSelectedRelease } from '../state/dataset';
 import { useStoreState } from '../state/store';
 import {
-  latestAssignmentActivity,
-  resolveCampaignAssignmentProgress,
-  resolveCurrentRun,
-  resolveRoleSlots,
-  type RoleSlotState,
+  activeCampaignsEqual,
+  resolveActiveCampaigns,
+  type ActiveCampaignSummary,
+  type CampaignRoleIndicator,
 } from '../views/campaign-activity';
 import { roleLabel } from '../views/derived';
 import { formatNumber } from './shared';
 
-function roleSlotAriaLabel(slot: RoleSlotState): string {
-  const model = slot.variantId ?? 'no model assigned';
-  if (slot.status === 'active') {
-    const progress = slot.progressTotal && slot.progressTotal > 0
-      ? `${formatNumber(slot.progressCompleted ?? 0)} of ${formatNumber(slot.progressTotal)} assignments`
-      : 'in progress';
-    const task = slot.taskId ? ` on ${slot.taskId}` : '';
-    return `${roleLabel(slot.role)} role active with ${model}${task}. ${progress}.`;
-  }
-  if (slot.status === 'completed') {
-    return `${roleLabel(slot.role)} role completed with ${model}.`;
-  }
-  if (slot.status === 'failed') {
-    return `${roleLabel(slot.role)} role failed with ${model}.`;
-  }
-  return `${roleLabel(slot.role)} role idle${slot.variantId ? ` with ${model}` : ''}.`;
+/** Minimum width (px) per campaign tile when rendered inline inside the primary header row. */
+export const MIN_INLINE_CAMPAIGN_TILE_WIDTH = 156;
+/** Fallback inline tile capacity before ResizeObserver measures the header slot (e.g. jsdom). */
+export const DEFAULT_INLINE_CAMPAIGN_CAPACITY = 4;
+
+/** Subscribes to all currently running evaluation campaigns across all live datasets. */
+export function useActiveCampaigns(): ActiveCampaignSummary[] {
+  return useStoreState(
+    (state) =>
+      resolveActiveCampaigns(
+        state.evaluations,
+        state.models,
+        state.events,
+        state.assignmentEvents,
+        state.assignments,
+      ),
+    activeCampaignsEqual,
+  );
 }
 
-function RoleSlot({ slot }: { slot: RoleSlotState }) {
-  const roleName = MODEL_ROLES.find((role) => role.wire === slot.role)?.name ?? roleLabel(slot.role);
-  const modelLabel = slot.variantId ?? '—';
-  const progressPercent = slot.progressPercent ?? 0;
-  const isRunning = slot.status === 'active';
+function roleNameFor(role: CampaignRoleIndicator['role']): string {
+  return MODEL_ROLES.find((entry) => entry.wire === role)?.name ?? roleLabel(role);
+}
+
+function roleStatusSummary(slot: CampaignRoleIndicator): string {
+  if (slot.status === 'active') {
+    if (slot.activeCount > 1) return `running (${formatNumber(slot.activeCount)} active)`;
+    return slot.taskId ? `running on ${slot.taskId}` : 'running';
+  }
+  if (slot.status === 'completed') return 'completed';
+  if (slot.status === 'idle') return 'idle';
+  return 'not assigned';
+}
+
+function roleBadgeTitle(slot: CampaignRoleIndicator): string {
+  const name = roleNameFor(slot.role);
+  const model = slot.displayName ?? slot.variantId;
+  const status = roleStatusSummary(slot);
+  return model ? `${name}: ${model} (${status})` : `${name}: ${status}`;
+}
+
+function roleBadgeAriaLabel(slot: CampaignRoleIndicator): string {
+  return roleBadgeTitle(slot);
+}
+
+function campaignAriaLabel(campaign: ActiveCampaignSummary): string {
+  const providerPrefix = campaign.providerLabel ? `${campaign.providerLabel} · ` : '';
+  const activeRoles = campaign.roles.filter((role) => role.status === 'active');
+  const activeSummary =
+    activeRoles.length > 0
+      ? activeRoles
+          .map((role) => `${roleNameFor(role.role)} running${role.taskId ? ` on ${role.taskId}` : ''}`)
+          .join(', ')
+      : 'running';
+  const progress =
+    campaign.total > 0
+      ? ` ${formatNumber(campaign.done)} of ${formatNumber(campaign.total)} assignments complete (${campaign.percent}%).`
+      : '';
+  return `${providerPrefix}${campaign.fullModelName}: ${activeSummary}.${progress}`;
+}
+
+function campaignTooltip(campaign: ActiveCampaignSummary): string {
+  const lines: string[] = [];
+  const head = campaign.providerDetail
+    ? `${campaign.providerDetail} · ${campaign.fullModelName}`
+    : campaign.fullModelName;
+  lines.push(head);
+  if (campaign.total > 0) {
+    lines.push(`${formatNumber(campaign.done)} / ${formatNumber(campaign.total)} assignments (${campaign.percent}%)`);
+  }
+  for (const slot of campaign.roles) {
+    if (slot.status === 'unassigned') continue;
+    lines.push(roleBadgeTitle(slot));
+  }
+  return lines.join('\n');
+}
+
+function CampaignTile({ campaign }: { campaign: ActiveCampaignSummary }) {
+  const detailHref = `/evaluations/${campaign.datasetId}/${campaign.runId}`;
 
   return (
-    <div
-      className={`header-campaign-role header-campaign-role-role-${slot.role} header-campaign-role-${slot.status}`}
-      aria-label={roleSlotAriaLabel(slot)}
-      title={isRunning && slot.progressTotal ? `${roleName}: ${modelLabel} (${progressPercent}% complete)` : `${roleName}: ${modelLabel}`}
-    >
-      <span className="header-campaign-role-name" aria-hidden="true">{roleName}</span>
-      <span className="header-campaign-role-model">{modelLabel}</span>
-      {slot.status === 'active' ? (
-        <span className="sr-only header-campaign-role-status">Active</span>
-      ) : null}
-      {slot.status === 'completed' ? (
-        <span className="sr-only header-campaign-role-status header-campaign-role-status-completed">Done</span>
-      ) : null}
-      {slot.status === 'failed' ? (
-        <span className="sr-only header-campaign-role-status header-campaign-role-status-failed">Failed</span>
-      ) : null}
-      {slot.status === 'active' && slot.progressTotal && slot.progressTotal > 0 ? (
-        <div
-          className="header-campaign-role-bottom-progress"
-          role="progressbar"
-          aria-valuenow={slot.progressCompleted ?? 0}
-          aria-valuemin={0}
-          aria-valuemax={slot.progressTotal}
-          aria-label={`${roleName} campaign progress`}
-        >
-          <div
-            className="header-campaign-role-bottom-progress-fill"
-            style={{ width: `${progressPercent}%` }}
-          />
-          <span className="sr-only">{progressPercent}%</span>
+    <li className="header-campaign-item">
+      <Link
+        to={detailHref}
+        className={`header-campaign-tile${campaign.hasActiveRole ? ' has-active-role' : ''}`}
+        data-series={campaign.providerSeries}
+        aria-label={campaignAriaLabel(campaign)}
+        title={campaignTooltip(campaign)}
+      >
+        <div className="header-campaign-tile-top">
+          <span className="header-campaign-provider">
+            <span className="header-campaign-provider-dot" aria-hidden="true" />
+            {campaign.providerLabel ? (
+              <span className="header-campaign-provider-name">{campaign.providerLabel}</span>
+            ) : null}
+          </span>
+          <span className="header-campaign-roles" role="group" aria-label="Model role activity">
+            {campaign.roles.map((slot) => (
+              <span
+                key={slot.role}
+                className={`header-campaign-role-badge is-${slot.status}`}
+                data-role={slot.role}
+                data-status={slot.status}
+                title={roleBadgeTitle(slot)}
+                aria-label={roleBadgeAriaLabel(slot)}
+              >
+                {slot.letter}
+              </span>
+            ))}
+          </span>
         </div>
-      ) : null}
+        <div className="header-campaign-tile-bottom">
+          <span className="header-campaign-model">{campaign.modelLabel}</span>
+          {campaign.total > 0 ? (
+            <span className="header-campaign-pct">{campaign.percent}%</span>
+          ) : null}
+        </div>
+        {campaign.total > 0 ? (
+          <div
+            className="header-campaign-progress"
+            role="progressbar"
+            aria-valuenow={campaign.done}
+            aria-valuemin={0}
+            aria-valuemax={campaign.total}
+            aria-label={`${campaign.fullModelName} campaign progress`}
+          >
+            <div
+              className="header-campaign-progress-fill"
+              style={{ width: `${campaign.percent}%` }}
+            />
+          </div>
+        ) : null}
+      </Link>
+    </li>
+  );
+}
+
+/** Compact fleet status summary rendered in the primary bar when concurrent campaigns
+ *  expand into the full-width tray below the primary header row. */
+export function ActiveCampaignSummaryBar({
+  campaigns,
+  expanded,
+  onToggle,
+}: {
+  campaigns: ActiveCampaignSummary[];
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  if (campaigns.length === 0) return null;
+
+  const distinctProviders = new Set(
+    campaigns
+      .map((campaign) => campaign.providerLabel)
+      .filter((label): label is string => Boolean(label)),
+  );
+  const distinctSeries = Array.from(
+    new Set(
+      campaigns
+        .map((campaign) => campaign.providerSeries)
+        .filter((series): series is NonNullable<ActiveCampaignSummary['providerSeries']> => Boolean(series)),
+    ),
+  );
+  const activeCounts = {
+    P: campaigns.filter((campaign) => campaign.roles.some((role) => role.role === 'primary' && role.status === 'active')).length,
+    A: campaigns.filter((campaign) => campaign.roles.some((role) => role.role === 'assistant' && role.status === 'active')).length,
+    L: campaigns.filter((campaign) => campaign.roles.some((role) => role.role === 'lite' && role.status === 'active')).length,
+  };
+
+  return (
+    <div className="header-campaign-summary" role="region" aria-label="Running campaigns summary">
+      <button
+        type="button"
+        className="header-campaign-summary-toggle"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        aria-controls="header-campaign-tray"
+        title={expanded ? 'Collapse running campaigns strip' : 'Expand all running campaigns'}
+      >
+        <span className="header-campaign-live-dot" aria-hidden="true" />
+        <span className="header-campaign-summary-count">
+          {formatNumber(campaigns.length)} running
+        </span>
+        {distinctProviders.size > 0 ? (
+          <span className="header-campaign-summary-providers">
+            {distinctSeries.length > 0 ? (
+              <span className="header-campaign-summary-swatches" aria-hidden="true">
+                {distinctSeries.map((series) => (
+                  <span
+                    key={series}
+                    className="header-campaign-provider-dot"
+                    data-series={series}
+                  />
+                ))}
+              </span>
+            ) : null}
+            <span>
+              {formatNumber(distinctProviders.size)}{' '}
+              {distinctProviders.size === 1 ? 'provider' : 'providers'}
+            </span>
+          </span>
+        ) : null}
+        <span className="header-campaign-summary-roles" aria-label="Active roles across campaigns">
+          {(['P', 'A', 'L'] as const).map((letter) => (
+            <span
+              key={letter}
+              className={`header-campaign-role-badge header-campaign-summary-role${activeCounts[letter] > 0 ? ' is-active' : ' is-idle'}`}
+            >
+              {letter}
+              {activeCounts[letter] > 0 ? <span className="header-campaign-summary-role-num">{activeCounts[letter]}</span> : null}
+            </span>
+          ))}
+        </span>
+        <span className="header-campaign-summary-action" aria-hidden="true">
+          {expanded ? 'Hide ▴' : 'Show ▾'}
+        </span>
+      </button>
     </div>
   );
 }
 
-export function ActiveCampaignBar() {
-  const activeDatasetId = useDatasetOptions(useSelectedRelease()).find((option) => option.available && option.kind === 'live_run')?.id ?? '';
-  const evaluations = useStoreState((state) =>
-    Array.from(state.evaluations.values()).filter((evaluation) => evaluation.dataset_id === activeDatasetId),
-  );
-  const events = useStoreState((state) =>
-    state.events.filter((event) => event.dataset_id === activeDatasetId),
-  );
-
-  const currentRun = resolveCurrentRun(evaluations, events);
-  if (!currentRun) return null;
-
-  const currentRunEvents = events.filter((event) => event.run_id === currentRun.run_id);
-  const activity = latestAssignmentActivity(currentRunEvents);
-  if (!activity) return null;
-
-  const campaignProgress = resolveCampaignAssignmentProgress(evaluations);
-  const roleSlots = resolveRoleSlots(currentRun, currentRunEvents, activity, campaignProgress);
-  const isRunning = currentRun.lifecycle_state === 'running';
-  const detailHref = `/evaluations/${currentRun.dataset_id}/${currentRun.run_id}`;
-  const taskLabel = activity.taskId ?? activity.assignmentId;
-  const activeSlot = roleSlots.find((slot) => slot.status === 'active');
-  const ariaTask = activeSlot?.taskId ?? taskLabel;
-  const ariaModel = activeSlot?.variantId ?? activity.variantId ?? 'model';
+export function ActiveCampaignBar({
+  campaigns: providedCampaigns,
+  mode = 'inline',
+}: {
+  campaigns?: ActiveCampaignSummary[];
+  mode?: 'inline' | 'tray';
+}) {
+  const storeCampaigns = useActiveCampaigns();
+  const campaigns = providedCampaigns ?? storeCampaigns;
+  if (campaigns.length === 0) return null;
 
   return (
-    <Link
-      to={detailHref}
-      className="header-campaign-bar"
-      aria-label={
-        isRunning
-          ? `Now evaluating ${ariaModel} on ${ariaTask}. ${formatNumber(campaignProgress.done)} of ${formatNumber(campaignProgress.total)} assignments complete.`
-          : `Latest: ${ariaModel} on ${ariaTask}. View campaign details.`
-      }
+    <div
+      className={`header-campaign-bar is-${mode}`}
+      role="region"
+      aria-label={`Running campaigns (${campaigns.length})`}
     >
-      <div className="header-campaign-roles" aria-label="Model role activity">
-        {roleSlots.map((slot) => (
-          <RoleSlot key={slot.role} slot={slot} />
+      <ul className="header-campaign-list">
+        {campaigns.map((campaign) => (
+          <CampaignTile key={`${campaign.datasetId}:${campaign.runId}`} campaign={campaign} />
         ))}
-      </div>
-    </Link>
+      </ul>
+    </div>
   );
 }

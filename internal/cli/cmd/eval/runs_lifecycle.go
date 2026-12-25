@@ -98,16 +98,17 @@ type runStartFlowResult struct {
 }
 
 type runStartPlanJSON struct {
-	CampaignID            string   `json:"campaign_id"`
-	RunID                 string   `json:"run_id"`
-	Lane                  string   `json:"lane"`
-	ModelTags             []string `json:"model_tags"`
-	ModelRegistryDigest   string   `json:"model_registry_digest"`
-	CellCount             uint64   `json:"cell_count"`
-	SessionsResolved      bool     `json:"sessions_resolved"`
-	InferenceSession      string   `json:"inference_session,omitempty"`
-	JudgeInferenceSession string   `json:"judge_inference_session,omitempty"`
-	DataRoster            []string `json:"data_roster,omitempty"`
+	CampaignID                    string   `json:"campaign_id"`
+	RunID                         string   `json:"run_id"`
+	Lane                          string   `json:"lane"`
+	ModelTags                     []string `json:"model_tags"`
+	ModelRegistryDigest           string   `json:"model_registry_digest"`
+	CellCount                     uint64   `json:"cell_count"`
+	SessionsResolved              bool     `json:"sessions_resolved"`
+	InferenceSession              string   `json:"inference_session,omitempty"`
+	JudgeInferenceSession         string   `json:"judge_inference_session,omitempty"`
+	EscalateJudgeInferenceSession string   `json:"escalate_judge_inference_session,omitempty"`
+	DataRoster                    []string `json:"data_roster,omitempty"`
 }
 
 type runStartResultJSON struct {
@@ -123,16 +124,17 @@ type runStartResultJSON struct {
 
 func runStartPlan(result *runStartFlowResult, digest string) runStartPlanJSON {
 	return runStartPlanJSON{
-		CampaignID:            result.CampaignID,
-		RunID:                 result.RunID,
-		Lane:                  result.Lane,
-		ModelTags:             result.Models,
-		ModelRegistryDigest:   digest,
-		CellCount:             result.Cells,
-		SessionsResolved:      result.SessionsResolved,
-		InferenceSession:      result.Topology.Inference.OperatorSessionID,
-		JudgeInferenceSession: result.Topology.JudgeInference.OperatorSessionID,
-		DataRoster:            rosterSessions(result.Topology),
+		CampaignID:                    result.CampaignID,
+		RunID:                         result.RunID,
+		Lane:                          result.Lane,
+		ModelTags:                     result.Models,
+		ModelRegistryDigest:           digest,
+		CellCount:                     result.Cells,
+		SessionsResolved:              result.SessionsResolved,
+		InferenceSession:              result.Topology.Inference.OperatorSessionID,
+		JudgeInferenceSession:         result.Topology.JudgeInference.OperatorSessionID,
+		EscalateJudgeInferenceSession: result.Topology.EscalateJudgeInference.OperatorSessionID,
+		DataRoster:                    rosterSessions(result.Topology),
 	}
 }
 
@@ -150,6 +152,10 @@ func writeRunStartPlan(cmd *cobra.Command, plan runStartPlanJSON, jsonOutput boo
 		return err
 	}
 	if plan.JudgeInferenceSession != "" {
+		if plan.EscalateJudgeInferenceSession != "" {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Inference session: %s\nJudge inference session: %s\nEscalation judge inference session: %s\nData roster: %s\n", plan.InferenceSession, plan.JudgeInferenceSession, plan.EscalateJudgeInferenceSession, strings.Join(plan.DataRoster, ", "))
+			return err
+		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Inference session: %s\nJudge inference session: %s\nData roster: %s\n", plan.InferenceSession, plan.JudgeInferenceSession, strings.Join(plan.DataRoster, ", "))
 		return err
 	}
@@ -216,7 +222,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
 	}
-	preEscalateVariant, preJudgeClasses, _, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
+	preEscalateVariant, prePrimaryJudgeClasses, preEscalateJudgeClasses, _, err := resolveJudgeExecutionRouting(cmd.Context(), fileSvc, cfg.ProjectRoot, spec, opts.JudgeEscalateModelTag)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: --judge-escalate: %w", err)
 	}
@@ -263,7 +269,10 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), preJudgeClasses)
+		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeAndEscalateSession(
+			operators, opts.InferenceSession, opts.JudgeInferenceSession, "",
+			fleet, evaluation.CampaignSubjectProviderClasses(spec), prePrimaryJudgeClasses, preEscalateJudgeClasses,
+		)
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}

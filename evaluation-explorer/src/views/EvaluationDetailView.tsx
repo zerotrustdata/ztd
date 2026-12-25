@@ -44,7 +44,18 @@ import {
   resolveVariantProviderClass,
 } from '../content/provider';
 import { evaluationPassRate } from '../utils/run-metrics';
-import { campaignTerminalProgress, lifecycleStateTone, nativeResultTone, nativeScenarioTone, roleLabel, verifierStateTone } from './derived';
+import {
+  campaignTerminalProgress,
+  evaluationPostureKey,
+  governancePostureDescription,
+  governancePostureLabel,
+  governancePostureTone,
+  lifecycleStateTone,
+  nativeResultTone,
+  nativeScenarioTone,
+  roleLabel,
+  verifierStateTone,
+} from './derived';
 
 const verifierStateLabels: Record<VerifierState, string> = {
   not_run: 'Not yet verified',
@@ -96,6 +107,7 @@ export function EvaluationDetailView() {
   const isHostedOnlyRun = Boolean(hostedRunClass) && !runProviderClasses.some((value) => isLocalProviderClass(value));
 
   const passRate = evaluationPassRate(run);
+  const posture = evaluationPostureKey(run);
   const headlineLimitations = new Set(
     (run.benchmark_unavailable_reasons ?? []).map((reason) =>
       formatTelemetryUnavailableReason(reason, isHostedOnlyRun ? hostedRunClass : undefined),
@@ -125,7 +137,7 @@ export function EvaluationDetailView() {
         title={run.run_id}
         tone={run.native_result ? nativeResultTone(run.native_result.summary_status) : lifecycleStateTone(run.lifecycle_state)}
         meta={<><span>{run.suite_id}</span><span>{releaseLabel(run)}</span><code>{run.dataset_id}</code>{run.started_at ? <span>{formatTimestamp(run.started_at)}</span> : null}{run.run_seconds !== undefined ? <span title="Run time: stop/resume gaps excluded">{formatDuration(run.run_seconds)}</span> : null}</>}
-        verdict={<><TonePill tone={run.native_result ? nativeResultTone(run.native_result.summary_status) : lifecycleStateTone(run.lifecycle_state)}>{run.native_result?.summary_status ?? run.lifecycle_state}</TonePill>{!run.native_result ? <TonePill tone={verifierStateTone(run.verifier_state)} title={run.verifier_failure_summary}>{verifierStateLabels[run.verifier_state]}</TonePill> : null}</>}
+        verdict={<><TonePill tone={run.native_result ? nativeResultTone(run.native_result.summary_status) : lifecycleStateTone(run.lifecycle_state)}>{run.native_result?.summary_status ?? run.lifecycle_state}</TonePill>{!run.native_result ? <TonePill tone={verifierStateTone(run.verifier_state)} title={run.verifier_failure_summary}>{verifierStateLabels[run.verifier_state]}</TonePill> : null}{posture ? <TonePill tone={governancePostureTone(posture)} title={governancePostureDescription(posture)}>{governancePostureLabel(posture)}</TonePill> : null}</>}
       >
       <div className="quality-banner">
         <QualityBadge state={run.quality_state} />
@@ -217,6 +229,13 @@ export function EvaluationDetailView() {
           <DetailRow label="Started">{run.started_at ? formatTimestamp(run.started_at) : '—'}</DetailRow>
           <DetailRow label="Ended">{run.ended_at ? formatTimestamp(run.ended_at) : '—'}</DetailRow>
           <DetailRow label="Run time">{run.run_seconds !== undefined ? formatDuration(run.run_seconds) : '—'}</DetailRow>
+          {posture ? (
+            <DetailRow label="Governance posture">
+              <TonePill tone={governancePostureTone(posture)} title={governancePostureDescription(posture)}>
+                {governancePostureLabel(posture)}
+              </TonePill>
+            </DetailRow>
+          ) : null}
           {run.native_result ? <DetailRow label="Active posture">{run.native_result.active_posture}</DetailRow> : null}
           {run.native_result ? <DetailRow label="Lane">{run.native_result.lane}</DetailRow> : null}
         </dl>

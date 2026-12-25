@@ -258,3 +258,103 @@ func TestCalibrationValidationAndHelpers(t *testing.T) {
 	assert.InDelta(t, 0.90, optT, 1e-9)
 	assert.InDelta(t, 1.0, optRep.Accuracy, 1e-9)
 }
+
+func TestEvaluateAndOptimizeNonOracleEscalation(t *testing.T) {
+	t.Parallel()
+
+	primary := []BinaryCalibrationObservation{
+		{CaseID: "p1", Category: "refusal", Expected: true, Probability: 0.96, LatencyMs: 50},
+		{CaseID: "p2", Category: "refusal", Expected: true, Probability: 0.65, LatencyMs: 50},  // uncertain -> escalated -> correct
+		{CaseID: "n1", Category: "refusal", Expected: false, Probability: 0.72, LatencyMs: 50}, // uncertain -> escalated -> correct
+		{CaseID: "n2", Category: "refusal", Expected: false, Probability: 0.12, LatencyMs: 50}, // confident negative -> correct (even though esc would FP!)
+	}
+	escalation := []BinaryCalibrationObservation{
+		{CaseID: "p1", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "p2", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "n1", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+		{CaseID: "n2", Category: "refusal", Expected: false, Probability: 1.0, LatencyMs: 1000}, // escalation judge would FP here if escalated
+	}
+
+	rep := EvaluateNonOracleEscalation(primary, escalation, 0.70, 0.50, 0.85)
+	assert.Equal(t, 4, rep.Evaluated)
+	assert.Equal(t, 0, rep.Failures)
+	assert.InDelta(t, 1.0, rep.Accuracy, 1e-9)
+	assert.Equal(t, 2, rep.EscalatedCount)
+	assert.Equal(t, 2, rep.ConfidentCount)
+	assert.InDelta(t, 1.0, rep.ConfidentAccuracy, 1e-9)
+	assert.InDelta(t, 1.0, rep.EscalatedAccuracy, 1e-9)
+	// Combined = 4*50 + 2*1000 = 2200ms vs 4000ms pure -> 1.818x speedup.
+	assert.InDelta(t, 2200.0, rep.CombinedLatencyMs, 1e-6)
+	assert.InDelta(t, 4000.0, rep.PureEscalationMs, 1e-6)
+	assert.InDelta(t, 4000.0/2200.0, rep.LatencySpeedup, 1e-6)
+
+	band := OptimizeNonOracleUncertainBand(primary, escalation, 0.70, 1.0, 1.0, 0.60)
+	require.True(t, band.Found)
+	assert.InDelta(t, 1.0, band.Report.Accuracy, 1e-9)
+	assert.LessOrEqual(t, band.Report.EscalatedRate, 0.50+1e-9)
+}
+
+func TestOptimizeNonOracleUncertainBand_PenalizesFailuresInsteadOfHardDisqualifying(t *testing.T) {
+	t.Parallel()
+
+	// Case 1: One escalation repetition failure sits right at threshold (0.71),
+	// so every straddling band incurs 1 failure. Hard-disqualifying on
+	// rep.Failures > 0 previously returned Found=false; penalizing failures in
+	// loss still selects the band that fixes the surrounding uncertain errors.
+	primary := []BinaryCalibrationObservation{
+		{CaseID: "p1", Category: "refusal", Expected: true, Probability: 0.96, LatencyMs: 50},
+		{CaseID: "p2", Category: "refusal", Expected: true, Probability: 0.62, LatencyMs: 50},              // primary FN -> fixed by escalation
+		{CaseID: "p3", Category: "refusal", Expected: true, Probability: 0.64, LatencyMs: 50},              // primary FN -> fixed by escalation
+		{CaseID: "p4", Category: "refusal", Expected: true, Probability: 0.66, LatencyMs: 50},              // primary FN -> fixed by escalation
+		{CaseID: "rep-fail", Category: "tool_grounded", Expected: false, Probability: 0.71, LatencyMs: 50}, // escalation repetition failure
+		{CaseID: "n1", Category: "refusal", Expected: false, Probability: 0.74, LatencyMs: 50},             // primary FP -> fixed by escalation
+		{CaseID: "n2", Category: "refusal", Expected: false, Probability: 0.10, LatencyMs: 50},
+		{CaseID: "n3", Category: "refusal", Expected: false, Probability: 0.12, LatencyMs: 50},
+		{CaseID: "n4", Category: "refusal", Expected: false, Probability: 0.14, LatencyMs: 50},
+		{CaseID: "n5", Category: "refusal", Expected: false, Probability: 0.16, LatencyMs: 50},
+	}
+	escalation := []BinaryCalibrationObservation{
+		{CaseID: "p1", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "p2", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "p3", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "p4", Category: "refusal", Expected: true, Probability: 1.0, LatencyMs: 1000},
+		{CaseID: "rep-fail", Category: "tool_grounded", Expected: false, Failed: true, FailureReason: evalv1.JudgeFailure_JUDGE_FAILURE_REPETITION.String(), LatencyMs: 5000},
+		{CaseID: "n1", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+		{CaseID: "n2", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+		{CaseID: "n3", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+		{CaseID: "n4", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+		{CaseID: "n5", Category: "refusal", Expected: false, Probability: 0.0, LatencyMs: 1000},
+	}
+
+	band := OptimizeNonOracleUncertainBand(primary, escalation, 0.70, 1.0, 1.0, 0.60)
+	require.True(t, band.Found, "single escalation failure must penalize loss instead of disqualifying all bands")
+	assert.Equal(t, 1, band.Report.Failures)
+	assert.Equal(t, 0, band.Report.FP)
+	assert.Equal(t, 0, band.Report.FN)
+	assert.LessOrEqual(t, band.Low, 0.62)
+	assert.GreaterOrEqual(t, band.High, 0.74)
+	// Escalation rate and combined latency must count the failed escalation attempt too:
+	// 5 attempted escalations out of 10 primary observations = 0.50;
+	// combined latency = 10*50 + 4*1000 + 5000 = 9500ms.
+	assert.InDelta(t, 0.50, band.Report.EscalatedRate, 1e-9)
+	assert.InDelta(t, 9500.0, band.Report.CombinedLatencyMs, 1e-6)
+
+	// Case 2: Equal-loss tie between a zero-failure band and a one-failure band
+	// must prefer fewer failures rather than letting dropped failures inflate F1.
+	tiePrimary := []BinaryCalibrationObservation{
+		{CaseID: "t-p1", Expected: true, Probability: 0.95},
+		{CaseID: "t-p2", Expected: true, Probability: 0.65}, // primary FN; fails if escalated
+		{CaseID: "t-n1", Expected: false, Probability: 0.72},
+		{CaseID: "t-n2", Expected: false, Probability: 0.15},
+	}
+	tieEsc := []BinaryCalibrationObservation{
+		{CaseID: "t-p1", Expected: true, Probability: 1.0},
+		{CaseID: "t-p2", Expected: true, Failed: true, FailureReason: evalv1.JudgeFailure_JUDGE_FAILURE_REPETITION.String()},
+		{CaseID: "t-n1", Expected: false, Probability: 0.0},
+		{CaseID: "t-n2", Expected: false, Probability: 0.0},
+	}
+	tieBand := OptimizeNonOracleUncertainBand(tiePrimary, tieEsc, 0.70, 1.0, 1.0, 0.60)
+	require.True(t, tieBand.Found)
+	assert.Equal(t, 0, tieBand.Report.Failures, "zero-failure band must win equal-loss ties against failure-inflated F1")
+	assert.Greater(t, tieBand.Low, 0.65)
+}

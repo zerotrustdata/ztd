@@ -58,3 +58,9 @@ const PublicMirrorVerificationTimeout = 5 * time.Minute
 // Gateway's response write and the CLI and TUI requests. Verification decrypts
 // every event since the latest checkpoint, so its cost grows with the chain.
 const AuditChainVerifyTimeout = 5 * time.Minute
+
+// PublicFeedPublishRequestTimeout bounds one bulk public-feed publication,
+// assignment proof batch, run-bundle build, or proof-catalog mirror flush end
+// to end: the Gateway's HTTP read/write deadlines and the remote CLI publisher
+// client timeout.
+const PublicFeedPublishRequestTimeout = 10 * time.Minute

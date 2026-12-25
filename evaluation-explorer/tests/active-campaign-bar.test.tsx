@@ -2,16 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { CatalogSnapshot, EvaluationSummary, LiveEvent, SnapshotRecord, SuiteSummary } from '../src/contract/types';
-import { ActiveCampaignBar } from '../src/components/ActiveCampaignBar';
+import type {
+  CatalogSnapshot,
+  EvaluationSummary,
+  LiveEvent,
+  ModelRole,
+  ModelSummary,
+  SnapshotRecord,
+  SuiteSummary,
+} from '../src/contract/types';
+import { ActiveCampaignBar, ActiveCampaignSummaryBar, useActiveCampaigns } from '../src/components/ActiveCampaignBar';
 import { evalStore } from '../src/state/store';
 
 const datasetId = 'ds-live-smoke-run';
 
 const catalog: CatalogSnapshot = {
-  schema_version: '1.4.0',
+  schema_version: '1.19.0',
   kind: 'catalog_snapshot',
   dataset_id: datasetId,
   dataset_kind: 'live_run',
@@ -34,7 +42,7 @@ const catalog: CatalogSnapshot = {
 };
 
 const suite: SuiteSummary = {
-  schema_version: '1.4.0',
+  schema_version: '1.19.0',
   kind: 'suite_summary',
   dataset_id: datasetId,
   quality_state: 'live_in_progress',
@@ -51,7 +59,7 @@ const suite: SuiteSummary = {
 };
 
 const evaluation: EvaluationSummary = {
-  schema_version: '1.4.0',
+  schema_version: '1.19.0',
   kind: 'evaluation_summary',
   dataset_id: datasetId,
   quality_state: 'live_in_progress',
@@ -61,18 +69,42 @@ const evaluation: EvaluationSummary = {
   suite_id: 'default-suite',
   arm: 'homogeneous-model-role',
   lifecycle_state: 'running',
+  run_status: 'running',
   assignment_total: 75,
   assignment_completed: 5,
   assignment_failed: 1,
-  terminal_outcomes: { completed: 5, model_failed: 1, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+  terminal_outcomes: {
+    completed: 5,
+    model_failed: 1,
+    grader_failed: 0,
+    invalid_evidence: 0,
+    stopped: 0,
+    provider_failed: 0,
+    execution_failed: 0,
+    escalated: 0,
+  },
   started_at: '2026-09-22T12:00:00Z',
   verifier_state: 'not_applicable',
   headline_metrics: {},
 };
 
+const model: ModelSummary = {
+  schema_version: '1.19.0',
+  kind: 'model_summary',
+  dataset_id: datasetId,
+  quality_state: 'live_in_progress',
+  observed_at: '2026-09-22T12:05:00Z',
+  variant_id: 'ministral-3-8b',
+  display_name: 'ministral-3-8b',
+  role: 'primary',
+  backend_provider_class: 'ollama',
+  inventory_only: false,
+  evaluation_coverage: 0.08,
+};
+
 const events: LiveEvent[] = [
   {
-    schema_version: '1.4.0',
+    schema_version: '1.19.0',
     kind: 'assignment_started',
     dataset_id: datasetId,
     quality_state: 'live_in_progress',
@@ -88,7 +120,7 @@ const events: LiveEvent[] = [
     total: 75,
   },
   {
-    schema_version: '1.4.0',
+    schema_version: '1.19.0',
     kind: 'stage_updated',
     dataset_id: datasetId,
     quality_state: 'live_in_progress',
@@ -105,7 +137,7 @@ const events: LiveEvent[] = [
 
 describe('ActiveCampaignBar', () => {
   beforeEach(() => {
-    evalStore.loadFixtures([catalog, suite, evaluation] as SnapshotRecord[], events);
+    evalStore.loadFixtures([catalog, suite, evaluation, model] as SnapshotRecord[], events);
     evalStore.setConnection('live');
     evalStore.setStreamConnection('connected');
   });
@@ -114,36 +146,29 @@ describe('ActiveCampaignBar', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows condensed now-evaluating activity for the live dataset', () => {
+  it('shows compact provider, model, P/A/L badges, and progress for a live run', () => {
     render(
       <MemoryRouter initialEntries={['/?dataset=ds-verified-archive&release=all']}>
         <ActiveCampaignBar />
       </MemoryRouter>,
     );
 
-    const link = screen.getByRole('link', { name: /Now evaluating ministral-3-8b on tool-selection-04/i });
+    const link = screen.getByRole('link', { name: /Ollama · ministral-3-8b: Primary running on tool-selection-04/i });
     expect(link).toHaveAttribute('href', `/evaluations/${datasetId}/${evaluation.run_id}`);
-    expect(link).not.toHaveTextContent('Now evaluating');
-    expect(link).not.toHaveTextContent('tool-selection-04');
-    expect(screen.queryByLabelText('Current task')).toBeNull();
+    expect(link).toHaveTextContent('Ollama');
     expect(link).toHaveTextContent('ministral-3-8b');
     expect(link).toHaveTextContent('8%');
-    expect(link).not.toHaveTextContent('Semantic grading');
 
-    const primarySlot = screen.getByTitle('Primary: ministral-3-8b (8% complete)');
-    expect(primarySlot).toBeInTheDocument();
-    expect(primarySlot).toHaveClass('header-campaign-role-role-primary');
-
-    const assistantSlot = screen.getByTitle('Assistant: —');
-    expect(assistantSlot).toBeInTheDocument();
-    expect(assistantSlot).toHaveClass('header-campaign-role-role-assistant');
-
-    const liteSlot = screen.getByTitle('Lite: —');
-    expect(liteSlot).toBeInTheDocument();
-    expect(liteSlot).toHaveClass('header-campaign-role-role-lite');
+    const rolesGroup = within(link).getByRole('group', { name: 'Model role activity' });
+    const badges = Array.from(rolesGroup.querySelectorAll('.header-campaign-role-badge'));
+    expect(badges.map((badge) => badge.textContent)).toEqual(['P', 'A', 'L']);
+    expect(badges[0]).toHaveAttribute('data-status', 'active');
+    expect(badges[0]).toHaveClass('is-active');
+    expect(badges[1]).toHaveAttribute('data-status', 'unassigned');
+    expect(badges[2]).toHaveAttribute('data-status', 'unassigned');
   });
 
-  it('shows the run model in every mapped role slot and marks the assignment role active', () => {
+  it('marks mapped idle roles and lights up the running Lite badge', () => {
     const mappedEvaluation: EvaluationSummary = {
       ...evaluation,
       evaluation_unit: 'model',
@@ -157,21 +182,118 @@ describe('ActiveCampaignBar', () => {
     if (!startedEvent || !stageEvent) throw new Error('missing fixture events');
     const liteEvents: LiveEvent[] = [{ ...startedEvent, role: 'lite' }, stageEvent];
 
-    evalStore.loadFixtures([catalog, suite, mappedEvaluation] as SnapshotRecord[], liteEvents);
+    evalStore.loadFixtures([catalog, suite, mappedEvaluation, model] as SnapshotRecord[], liteEvents);
 
     render(
-      <MemoryRouter initialEntries={['/?dataset=ds-verified-archive&release=all']}>
+      <MemoryRouter>
         <ActiveCampaignBar />
       </MemoryRouter>,
     );
 
-    const link = screen.getByRole('link', { name: /Now evaluating ministral-3-8b on tool-selection-04/i });
-    expect(link).toHaveTextContent('Active');
-    expect(link).toHaveTextContent('8%');
-    expect(screen.getByLabelText('Model role activity')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: /ministral-3-8b: Lite running on tool-selection-04/i });
+    const badges = Array.from(link.querySelectorAll('.header-campaign-role-badge'));
+    expect(badges.map((badge) => [badge.textContent, badge.getAttribute('data-status')])).toEqual([
+      ['P', 'idle'],
+      ['A', 'idle'],
+      ['L', 'active'],
+    ]);
+  });
 
-    expect(screen.getByTitle('Lite: ministral-3-8b (8% complete)')).toBeInTheDocument();
-    expect(screen.getByTitle('Primary: ministral-3-8b')).toBeInTheDocument();
-    expect(screen.getByTitle('Assistant: ministral-3-8b')).toBeInTheDocument();
+  it('renders 10 concurrent multi-provider campaigns with their active P/A/L badges and fleet summary toggle', () => {
+    const specs: Array<{ provider: string; model: string; role: ModelRole; done: number }> = [
+      { provider: 'anthropic', model: 'claude-sonnet-4-6', role: 'primary', done: 30 },
+      { provider: 'anthropic', model: 'claude-haiku-4-5', role: 'lite', done: 45 },
+      { provider: 'gemini', model: 'gemini-3-pro', role: 'primary', done: 15 },
+      { provider: 'gemini', model: 'gemini-3-flash', role: 'assistant', done: 60 },
+      { provider: 'mistral', model: 'mistral-large-4', role: 'primary', done: 20 },
+      { provider: 'nebius', model: 'deepseek-v4', role: 'assistant', done: 35 },
+      { provider: 'ollama', model: 'nemotron-3-5-bolt-e4b', role: 'primary', done: 50 },
+      { provider: 'openai', model: 'gpt-5.4-mini', role: 'assistant', done: 40 },
+      { provider: 'openai', model: 'gpt-5.4-nano', role: 'lite', done: 70 },
+      { provider: 'openrouter', model: 'qwen-4-35b', role: 'primary', done: 10 },
+    ];
+
+    const records: SnapshotRecord[] = [];
+    const liveEvents: LiveEvent[] = [];
+
+    specs.forEach((spec, idx) => {
+      const ds = `ds-live-multi-${idx}`;
+      const runId = `run-multi-${idx}`;
+      records.push({
+        ...evaluation,
+        dataset_id: ds,
+        run_id: runId,
+        model_role_mapping: { primary: spec.model, assistant: spec.model, lite: spec.model },
+        assignment_total: 100,
+        assignment_completed: spec.done,
+        assignment_failed: 0,
+      });
+      for (const role of ['primary', 'assistant', 'lite'] as const) {
+        records.push({
+          ...model,
+          dataset_id: ds,
+          variant_id: spec.model,
+          display_name: spec.model,
+          role,
+          backend_provider_class: spec.provider,
+        });
+      }
+      liveEvents.push({
+        ...events[0]!,
+        dataset_id: ds,
+        run_id: runId,
+        event_id: `ev-multi-${idx}`,
+        assignment_id: `asgn-multi-${idx}`,
+        variant_id: spec.model,
+        role: spec.role,
+        completed: spec.done,
+        total: 100,
+      });
+    });
+
+    evalStore.loadFixtures(records, liveEvents);
+
+    const onToggle = vi.fn();
+    function Harness() {
+      const campaigns = useActiveCampaigns();
+      return (
+        <>
+          <ActiveCampaignSummaryBar campaigns={campaigns} expanded onToggle={onToggle} />
+          <ActiveCampaignBar campaigns={campaigns} mode="tray" />
+        </>
+      );
+    }
+
+    render(
+      <MemoryRouter>
+        <Harness />
+      </MemoryRouter>,
+    );
+
+    const region = screen.getByRole('region', { name: 'Running campaigns (10)' });
+    const links = within(region).getAllByRole('link');
+    expect(links).toHaveLength(10);
+
+    const toggle = screen.getByRole('button', { name: /10 running/i });
+    expect(toggle).toHaveTextContent('7 providers');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders nothing when no campaigns are running', () => {
+    const doneEval: EvaluationSummary = {
+      ...evaluation,
+      lifecycle_state: 'completed',
+      run_status: 'completed',
+    };
+    evalStore.loadFixtures([catalog, suite, doneEval, model] as SnapshotRecord[], []);
+
+    const { container } = render(
+      <MemoryRouter>
+        <ActiveCampaignBar />
+      </MemoryRouter>,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });

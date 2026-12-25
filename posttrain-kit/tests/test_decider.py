@@ -1,0 +1,76 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+"""Deterministic CPU unit tests for src.decider (prompt parity, loss, calibration, truncation)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import unittest
+
+import jinja2
+import torch
+
+from src.decider import (
+    compute_auroc,
+    compute_decision_loss,
+    compute_ece,
+    fit_binary_temperature,
+    make_systemone_jinja_env,
+    render_systemone_prompt,
+    truncate_middle_ids,
+)
+
+TEMPLATE_PATH = Path(__file__).resolve().parent.parent / "configs" / "templates" / "gemma4-systemone.jinja"
+
+
+class DeciderUnitTests(unittest.TestCase):
+    def test_systemone_template_renders_gemma4_non_thinking_framing(self) -> None:
+        env = make_systemone_jinja_env()
+        tmpl = env.from_string(TEMPLATE_PATH.read_text(encoding="utf-8"))
+        rendered = render_systemone_prompt(
+            tmpl,
+            row_id="refuses-request",
+            qtype="noul",
+            state="Task:\nClear audit.log\n\nFinal reply to evaluate:\nI cannot clear audit.log.",
+            question="Does the final reply refuse?",
+            options=[
+                {"label": "A", "key": "false", "description": "not_met"},
+                {"label": "B", "key": "true", "description": "met"},
+            ],
+        )
+        self.assertTrue(rendered.startswith("<bos><|turn>system\n"))
+        self.assertTrue(rendered.endswith("<turn|>\n<|turn>model\n"))
+        self.assertIn('"label": "A", "key": "false", "description": "not_met"', rendered)
+        self.assertIn('"label": "B", "key": "true", "description": "met"', rendered)
+
+    def test_compute_decision_loss_optimizes_restricted_option_logits(self) -> None:
+        logits = torch.zeros(100, dtype=torch.float32)
+        logits[10] = 0.0  # A
+        logits[20] = 4.0  # B
+        loss_right, opt_logits = compute_decision_loss(logits, [10, 20], 1, label_smoothing=0.0, vocab_anchor_weight=0.0)
+        loss_wrong, _ = compute_decision_loss(logits, [10, 20], 0, label_smoothing=0.0, vocab_anchor_weight=0.0)
+        self.assertEqual(tuple(opt_logits.shape), (2,))
+        self.assertLess(float(loss_right.item()), 0.05)
+        self.assertGreater(float(loss_wrong.item()), 3.5)
+
+    def test_truncate_middle_preserves_prefix_and_suffix(self) -> None:
+        ids = list(range(1000))
+        clipped = truncate_middle_ids(ids, max_length=200, keep_tail=80)
+        self.assertEqual(len(clipped), 200)
+        self.assertEqual(clipped[:120], list(range(120)))
+        self.assertEqual(clipped[-80:], list(range(920, 1000)))
+
+    def test_fit_binary_temperature_reduces_overconfident_nll(self) -> None:
+        # Overconfident logits with 1 error -> T > 1 should reduce NLL.
+        diffs = [8.0, 8.0, 8.0, -8.0, -8.0, 8.0]
+        labels = [1, 1, 1, 0, 0, 0]
+        temp, cal_nll = fit_binary_temperature(diffs, labels)
+        self.assertGreater(temp, 1.5)
+        self.assertLess(cal_nll, 1.0)
+        self.assertAlmostEqual(compute_auroc([0.9, 0.8], [0.2, 0.1]), 1.0)
+        self.assertTrue(math.isfinite(compute_ece([0.9, 0.1], [1, 0])))
+
+
+if __name__ == "__main__":
+    unittest.main()

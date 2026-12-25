@@ -294,6 +294,14 @@ func TestCalibrateObservationsAndSummaryValidation(t *testing.T) {
 	// Unknown case_id rejected.
 	_, err = summarizeJudgeCalibration(fixture, []judge.BinaryCalibrationObservation{
 		{CaseID: "unknown", Probability: 0.5},
+	}, nil, &calibrateOptions{Mode: "judge-offline", FNWeight: 1, FPWeight: 1, TargetConfidentAcc: 0.98, MaxEscalationRate: 0.35})
+	require.ErrorIs(t, err, constants.ErrEvaluationContentJudgmentMismatch)
+
+	// Unknown escalation observation case_id rejected.
+	_, err = summarizeJudgeCalibration(fixture, []judge.BinaryCalibrationObservation{
+		{CaseID: "c1", Probability: 0.5},
+	}, []judge.BinaryCalibrationObservation{
+		{CaseID: "unknown-esc", Probability: 1.0},
 	}, &calibrateOptions{Mode: "judge-offline", FNWeight: 1, FPWeight: 1, TargetConfidentAcc: 0.98, MaxEscalationRate: 0.35})
 	require.ErrorIs(t, err, constants.ErrEvaluationContentJudgmentMismatch)
 

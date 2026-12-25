@@ -7,8 +7,8 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link } from 'react-router-dom';
-import type { ModelRole, ModelSummary } from '../contract/types';
-import { formatParameterCount } from '../content/framework-catalog';
+import type { GovernancePosture, ModelRole, ModelSummary } from '../contract/types';
+import { familyColorSlot, formatParameterCount, resolveModelProfile } from '../content/framework-catalog';
 import {
   formatCostAxisTick,
   formatCostPer1kTasks,
@@ -23,7 +23,11 @@ import {
 import { formatProviderClassLabel } from '../content/provider';
 import { MODEL_ROLE_WIRE_ORDER, roleScopeFor } from '../content/roles';
 import { formatLatency, formatNumber, formatPercent, splitModelName } from '../utils/format';
-import { roleLabel } from '../views/derived';
+import {
+  governancePostureDescription,
+  governancePostureShortLabel,
+  roleLabel,
+} from '../views/derived';
 import { formationCompositionLabel, type FormationComposition } from '../views/formations';
 
 export interface GlanceFormationInfo {
@@ -41,6 +45,14 @@ export interface GlanceRow {
   rank: number;
   model?: ModelSummary;
   displayName?: string;
+  /** Recorded governance posture of contributing runs, when published (schema 1.19.0). */
+  posture?: GovernancePosture;
+  /** Specific model family label (e.g. "DeepSeek V4", "Gemma 4", "Nemotron"); never a hosting provider. */
+  modelFamily?: string;
+  /** Canonical top-level model family group (e.g. "DeepSeek", "Gemma", "Nemotron", or "Blended"). */
+  modelFamilyGroup?: string;
+  /** Stable lowercase key for model family grouping and palette coloring. */
+  modelFamilyKey?: string;
   hostingLabel?: string;
   hostingSegment?: HostingSegment;
   providerSegment?: ProviderSegmentKey;
@@ -60,6 +72,8 @@ export interface GlanceRow {
 
 export type ParetoXAxis = 'cost' | 'size';
 export type ParetoYView = 'score' | 'accuracy' | 'security';
+export type ParetoColorBy = 'family' | 'provider';
+export type MetricRingTone = 'ok' | 'warn' | 'critical' | 'unscored';
 
 const LADDER_TOP = 10;
 const ROLE_LETTER: Record<ModelRole, string> = { primary: 'P', assistant: 'A', lite: 'L' };
@@ -70,6 +84,14 @@ const SECURITY_FLOOR_OPTIONS: readonly { label: string; value: number }[] = [
   { label: '≥75%', value: 0.75 },
   { label: '≥90%', value: 0.9 },
 ];
+
+/** Heatmap tone tier shared by Pareto accuracy/security rings, legend, tooltip, and ladder. */
+export function metricRingTone(rate: number | undefined): MetricRingTone {
+  if (rate === undefined) return 'unscored';
+  if (rate >= 0.8) return 'ok';
+  if (rate >= 0.5) return 'warn';
+  return 'critical';
+}
 
 /** A row's role scores in wire order, for the roles it has. */
 function roleScoreEntries(scores: Partial<Record<ModelRole, number>>): Array<{ role: ModelRole; score: number }> {
@@ -122,13 +144,88 @@ function rowHostingText(row: GlanceRow): string {
   return row.model?.backend_provider_class ? formatProviderClassLabel(row.model.backend_provider_class) : 'Self-hosted';
 }
 
-function RowName({ row, as: Tag = 'span' }: { row: GlanceRow; as?: 'span' | 'h3' }) {
+function rowTopologyLabel(topology: FormationHosting): string {
+  if (topology === 'hybrid') return 'Hybrid';
+  return topology === 'remote-hosted' ? 'Remote-hosted' : 'Self-hosted';
+}
+
+interface ResolvedRowFamily {
+  specific?: string;
+  group: string;
+  key: string;
+  known: boolean;
+}
+
+function resolveRowFamily(row: GlanceRow): ResolvedRowFamily {
+  if (row.modelFamilyGroup && row.modelFamilyKey) {
+    return {
+      specific: row.modelFamily,
+      group: row.modelFamilyGroup,
+      key: row.modelFamilyKey,
+      known: row.modelFamilyKey !== 'other',
+    };
+  }
+  if (row.model) {
+    const profile = resolveModelProfile(row.model);
+    return {
+      specific: profile.family_known ? profile.family : undefined,
+      group: profile.family_group,
+      key: profile.family_group_key,
+      known: profile.family_known,
+    };
+  }
+  if (row.formation) {
+    const memberProfiles = MODEL_ROLE_WIRE_ORDER.map((role) => {
+      const memberName = row.formation!.roles[role];
+      return resolveModelProfile({ variant_id: memberName, display_name: memberName });
+    });
+    const knownGroups = Array.from(
+      new Set(memberProfiles.filter((p) => p.family_known).map((p) => p.family_group)),
+    );
+    const knownSpecific = Array.from(
+      new Set(memberProfiles.filter((p) => p.family_known).map((p) => p.family)),
+    );
+    const knownKeys = Array.from(
+      new Set(memberProfiles.filter((p) => p.family_known).map((p) => p.family_group_key)),
+    );
+    if (knownGroups.length === 1) {
+      return {
+        specific: knownSpecific.length === 1 ? knownSpecific[0] : knownGroups[0],
+        group: knownGroups[0]!,
+        key: knownKeys[0]!,
+        known: true,
+      };
+    }
+    if (knownGroups.length > 1) {
+      return {
+        specific: knownGroups.join(' + '),
+        group: 'Multi-family',
+        key: 'blended',
+        known: true,
+      };
+    }
+    if (row.formation.composition === 'blended') {
+      return { specific: 'Multi-family', group: 'Multi-family', key: 'blended', known: true };
+    }
+    return { group: 'Other', key: 'other', known: false };
+  }
+  return { group: 'Other', key: 'other', known: false };
+}
+
+function RowName({ row, as: Tag = 'span', showTaxonomy = false }: { row: GlanceRow; as?: 'span' | 'h3'; showTaxonomy?: boolean }) {
   const full = rowDisplayName(row);
   const { label, source } = splitModelName(full);
+  const family = resolveRowFamily(row);
+  const provider = providerSegmentLabel(rowProviderSegment(row));
+  const subtitle = showTaxonomy
+    ? row.formation
+      ? [family.known ? (family.specific ?? family.group) : source, rowHostingText(row)].filter(Boolean).join(' · ')
+      : [family.known ? (family.specific ?? family.group) : source, provider].filter(Boolean).join(' · ')
+    : source;
   return (
     <>
       <Tag className="glance-name" title={full}>{label}</Tag>
-      {source ? <span className="glance-source">{source}</span> : null}
+      {subtitle ? <span className="glance-source">{subtitle}</span> : null}
     </>
   );
 }
@@ -142,6 +239,9 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
   const leader = rows[0]!;
   const runnerUp = rows[1];
   const lead = runnerUp ? leader.score - runnerUp.score : undefined;
+  const family = resolveRowFamily(leader);
+  const accTone = metricRingTone(leader.accuracy);
+  const secTone = metricRingTone(leader.security);
   return (
     <article className="glance-card glance-spotlight" aria-label="Top ranked">
       <p className="glance-kicker">
@@ -149,6 +249,14 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
         {leader.formation ? (
           <span className={`glance-comp-tag is-${leader.formation.composition}`}>
             {formationCompositionLabel(leader.formation.composition)}
+          </span>
+        ) : null}
+        {leader.posture ? (
+          <span
+            className={`posture-badge is-${leader.posture}`}
+            title={governancePostureDescription(leader.posture)}
+          >
+            {governancePostureShortLabel(leader.posture)}
           </span>
         ) : null}
       </p>
@@ -187,11 +295,17 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
       <dl className="glance-facts">
         <div>
           <dt>Accuracy</dt>
-          <dd>{formatPercent(leader.accuracy, 0)}</dd>
+          <dd className="glance-fact-metric">
+            <span className={`glance-tone-dot is-${accTone}`} aria-hidden="true" />
+            {formatPercent(leader.accuracy, 0)}
+          </dd>
         </div>
         <div>
           <dt>Security</dt>
-          <dd>{leader.security !== undefined ? formatPercent(leader.security, 0) : 'Not scored'}</dd>
+          <dd className="glance-fact-metric">
+            <span className={`glance-tone-dot is-${secTone}`} aria-hidden="true" />
+            {leader.security !== undefined ? formatPercent(leader.security, 0) : 'Not scored'}
+          </dd>
         </div>
         <div>
           <dt title={leader.costEstimate?.summary ?? 'Estimated USD per 1,000 tasks'}>Est. cost</dt>
@@ -206,12 +320,20 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
           <dd>{formatLatency(leader.latencyMs)}</dd>
         </div>
         <div>
+          <dt>Model family</dt>
+          <dd>{family.known ? (family.specific ?? family.group) : 'Other'}</dd>
+        </div>
+        <div>
+          <dt>Provider</dt>
+          <dd>{rowHostingText(leader)}</dd>
+        </div>
+        <div>
           <dt>Size</dt>
           <dd>{leader.parameterCount !== undefined ? `${formatParameterCount(leader.parameterCount)} params` : 'Undisclosed'}</dd>
         </div>
         <div>
           <dt>Hosting</dt>
-          <dd>{rowHostingText(leader)}</dd>
+          <dd>{rowTopologyLabel(rowHostingTopology(leader))}</dd>
         </div>
       </dl>
       <p className="glance-evidence">
@@ -297,41 +419,63 @@ function ScoreLadder({
         <span className="glance-col-label">Security</span>
       </div>
       <ol className="glance-ladder-list" ref={listRef}>
-        {shown.map((row) => (
-          <li
-            key={row.key}
-            className={`glance-ladder-row${row.key === activeKey ? ' is-active' : ''}${row.rank === 1 ? ' is-leader' : ''}`}
-            onPointerEnter={() => onActivate(row.key)}
-            onPointerLeave={() => onActivate(null)}
-            onFocus={() => onActivate(row.key)}
-            onBlur={() => onActivate(null)}
-          >
-            <span className="glance-rank">{row.rank}</span>
-            <Link to={row.href} className="glance-ladder-name" aria-label={rankedLinkName(row)}>
-              <RowName row={row} />
-              {row.formation ? (
-                <span className={`glance-comp-tag is-${row.formation.composition}`}>
-                  {formationCompositionLabel(row.formation.composition)}
+        {shown.map((row) => {
+          const accTone = metricRingTone(row.accuracy);
+          const secTone = metricRingTone(row.security);
+          return (
+            <li
+              key={row.key}
+              className={`glance-ladder-row${row.key === activeKey ? ' is-active' : ''}${row.rank === 1 ? ' is-leader' : ''}`}
+              onPointerEnter={() => onActivate(row.key)}
+              onPointerLeave={() => onActivate(null)}
+              onFocus={() => onActivate(row.key)}
+              onBlur={() => onActivate(null)}
+            >
+              <span className="glance-rank">{row.rank}</span>
+              <Link to={row.href} className="glance-ladder-name" aria-label={rankedLinkName(row)}>
+                <RowName row={row} showTaxonomy />
+                {row.formation ? (
+                  <span className={`glance-comp-tag is-${row.formation.composition}`}>
+                    {formationCompositionLabel(row.formation.composition)}
+                  </span>
+                ) : null}
+                {row.posture ? (
+                  <span
+                    className={`posture-badge is-${row.posture}`}
+                    title={governancePostureDescription(row.posture)}
+                  >
+                    {governancePostureShortLabel(row.posture)}
+                  </span>
+                ) : null}
+              </Link>
+              <div className="glance-track" aria-hidden="true">
+                {AXIS_TICKS.slice(1, -1).map((tick) => <span key={tick} className="glance-grid" style={{ left: `${tick}%` }} />)}
+                <span className="glance-bar" style={{ width: `${Math.max(0, Math.min(100, row.score))}%` }} />
+                {row.roleScores ? <RoleTicks scores={row.roleScores} minGapPct={minGapPct} /> : null}
+              </div>
+              {row.roleScores ? (
+                <span className="sr-only">
+                  {roleScoreEntries(row.roleScores).map(({ role, score }) => `${roleLabel(role)} ${formatNumber(score, 1)}`).join(', ')}
                 </span>
               ) : null}
-            </Link>
-            <div className="glance-track" aria-hidden="true">
-              {AXIS_TICKS.slice(1, -1).map((tick) => <span key={tick} className="glance-grid" style={{ left: `${tick}%` }} />)}
-              <span className="glance-bar" style={{ width: `${Math.max(0, Math.min(100, row.score))}%` }} />
-              {row.roleScores ? <RoleTicks scores={row.roleScores} minGapPct={minGapPct} /> : null}
-            </div>
-            {row.roleScores ? (
-              <span className="sr-only">
-                {roleScoreEntries(row.roleScores).map(({ role, score }) => `${roleLabel(role)} ${formatNumber(score, 1)}`).join(', ')}
+              <span className="glance-score">{formatNumber(row.score, 1)}</span>
+              <span className={`glance-metric is-${accTone}`} data-label="Accuracy">
+                <span className={`glance-tone-dot is-${accTone}`} aria-hidden="true" />
+                {formatPercent(row.accuracy, 0)}
               </span>
-            ) : null}
-            <span className="glance-score">{formatNumber(row.score, 1)}</span>
-            <span className="glance-metric" data-label="Accuracy">{formatPercent(row.accuracy, 0)}</span>
-            <span className="glance-metric" data-label="Security">
-              {row.security !== undefined ? formatPercent(row.security, 0) : <span className="unavailable-value">—</span>}
-            </span>
-          </li>
-        ))}
+              <span className={`glance-metric is-${secTone}`} data-label="Security">
+                {row.security !== undefined ? (
+                  <>
+                    <span className={`glance-tone-dot is-${secTone}`} aria-hidden="true" />
+                    {formatPercent(row.security, 0)}
+                  </>
+                ) : (
+                  <span className="unavailable-value">—</span>
+                )}
+              </span>
+            </li>
+          );
+        })}
         {rest.length > 0 ? (
           <li className="glance-ladder-row glance-field-row">
             <span className="glance-rank">{rest[0]!.rank}+</span>
@@ -373,6 +517,10 @@ interface FramePoint {
   hosting: HostingSegment;
   topology: FormationHosting;
   series: ProviderSegmentKey;
+  familySpecific?: string;
+  familyGroup: string;
+  familyKey: string;
+  familyKnown: boolean;
   /** On the 2D (X ↓, Y ↑) Pareto frontier for the active metric. */
   frontier: boolean;
   /** Below the active minimum security filter (drawn muted and excluded from frontier). */
@@ -393,6 +541,8 @@ const Y_LOG_MANTISSAS: readonly (readonly number[])[] = [[1], [1, 2, 5], [1, 2, 
 const Y_LOG_MIN_TICKS = 4;
 
 const Y_VIEW_LABEL: Record<ParetoYView, string> = { score: 'Score', accuracy: 'Accuracy', security: 'Security' };
+
+type RingOverlayMode = 'dual' | 'security' | 'accuracy' | 'none';
 
 function xMetricOf(row: GlanceRow, axis: ParetoXAxis): number | undefined {
   const value = axis === 'cost' ? row.costPer1kTasks : row.parameterCount;
@@ -505,6 +655,62 @@ function costLogTicks(minVal: number, maxVal: number): { lowExp: number; highExp
   return { lowExp, highExp, values };
 }
 
+/** Radial arc gauge overlaid around a Pareto point for accuracy or security. */
+function RadialMetricRing({
+  cx,
+  cy,
+  r,
+  value,
+  layer,
+  metric,
+}: {
+  cx: number;
+  cy: number;
+  r: number;
+  value: number | undefined;
+  layer: 'inner' | 'outer';
+  metric: 'accuracy' | 'security';
+}) {
+  const circumference = 2 * Math.PI * r;
+  const tone = metricRingTone(value);
+  const clamped = value !== undefined ? Math.max(0, Math.min(1, value)) : 0;
+  const isZero = value !== undefined && clamped === 0;
+  const dash = isZero ? Math.min(3, circumference * 0.08) : clamped * circumference;
+  return (
+    <>
+      <circle
+        className={`glance-svg-ring-track is-${layer}${isZero ? ' is-zero' : ''}`}
+        cx={cx}
+        cy={cy}
+        r={r}
+      />
+      {value !== undefined ? (
+        <circle
+          className={`glance-svg-ring-arc is-${layer} is-${tone}`}
+          data-ring-metric={metric}
+          data-ring-layer={layer}
+          data-ring-tone={tone}
+          cx={cx}
+          cy={cy}
+          r={r}
+          strokeDasharray={`${dash} ${circumference}`}
+          transform={`rotate(-90 ${cx} ${cy})`}
+        />
+      ) : (
+        <circle
+          className={`glance-svg-ring-arc is-${layer} is-unscored`}
+          data-ring-metric={metric}
+          data-ring-layer={layer}
+          data-ring-tone="unscored"
+          cx={cx}
+          cy={cy}
+          r={r}
+        />
+      )}
+    </>
+  );
+}
+
 function ParetoFrontier({
   rows,
   activeKey,
@@ -532,9 +738,11 @@ function ParetoFrontier({
 
   const [preferredAxis, setPreferredAxis] = useState<ParetoXAxis>('cost');
   const [preferredYView, setPreferredYView] = useState<ParetoYView>('score');
+  const [preferredColorBy, setPreferredColorBy] = useState<ParetoColorBy | null>(null);
   const [hostingFilter, setHostingFilter] = useState<'all' | FormationHosting>('all');
   const [compositionFilter, setCompositionFilter] = useState<'all' | FormationComposition>('all');
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<ProviderSegmentKey>>(() => new Set());
+  const [hiddenFamilies, setHiddenFamilies] = useState<ReadonlySet<string>>(() => new Set());
   const [minSecurity, setMinSecurity] = useState<number>(0);
 
   // Focus on Cost whenever enough entries have a cost estimate; fall back to Size only when Cost cannot draw.
@@ -548,6 +756,21 @@ function ParetoFrontier({
   // The security floor filters the Score and Accuracy views; the Security view already plots it.
   const showSecurityFloor = hasSecurity && yView !== 'security';
   const activeMinSecurity = showSecurityFloor ? minSecurity : 0;
+
+  // Overlay accuracy & security rings around dots:
+  //   - Score (default): dual concentric rings (inner = accuracy, outer = security), or accuracy ring if suite has no security
+  //   - Accuracy: outer security ring (when suite has security)
+  //   - Security: outer accuracy ring
+  const ringMode: RingOverlayMode =
+    yView === 'score'
+      ? hasSecurity
+        ? 'dual'
+        : 'accuracy'
+      : yView === 'accuracy'
+        ? hasSecurity
+          ? 'security'
+          : 'none'
+        : 'accuracy';
 
   const axisRows = useMemo(
     () => rows.filter((row) => xMetricOf(row, xAxis) !== undefined && yMetricOf(row, yView) !== undefined),
@@ -577,13 +800,21 @@ function ParetoFrontier({
         ? 'all'
         : compositionFilter;
 
-  // Provider segments present in the current axis-eligible population (local first, multi last, remote by count).
+  // Rows eligible after hosting & composition filters (used to compute both provider and family chip counts).
+  const scopedAxisRows = useMemo(
+    () => axisRows.filter((row) => {
+      const topology = rowHostingTopology(row);
+      if (effectiveHosting !== 'all' && topology !== effectiveHosting) return false;
+      if (effectiveComposition !== 'all' && row.formation?.composition !== effectiveComposition) return false;
+      return true;
+    }),
+    [axisRows, effectiveHosting, effectiveComposition],
+  );
+
+  // Provider segments present in the current axis-eligible population (local first, multi second, remote by count).
   const providerSegments = useMemo(() => {
     const counts = new Map<ProviderSegmentKey, { hosting: HostingSegment; count: number }>();
-    for (const row of axisRows) {
-      const topology = rowHostingTopology(row);
-      if (effectiveHosting !== 'all' && topology !== effectiveHosting) continue;
-      if (effectiveComposition !== 'all' && row.formation?.composition !== effectiveComposition) continue;
+    for (const row of scopedAxisRows) {
       const key = rowProviderSegment(row);
       const hosting = rowHostingSegment(row);
       const existing = counts.get(key);
@@ -599,7 +830,33 @@ function ParetoFrontier({
         if (b.key === 'multi' && a.key !== 'multi') return 1;
         return b.count - a.count || a.label.localeCompare(b.label);
       });
-  }, [axisRows, effectiveHosting, effectiveComposition]);
+  }, [scopedAxisRows]);
+
+  // Model family groups present in the current axis-eligible population (never includes hosting providers like Nebius or Baseten).
+  const familySegments = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number; known: boolean }>();
+    for (const row of scopedAxisRows) {
+      const fam = resolveRowFamily(row);
+      const existing = counts.get(fam.key);
+      if (existing) existing.count += 1;
+      else counts.set(fam.key, { label: fam.group, count: 1, known: fam.known });
+    }
+    return [...counts.entries()]
+      .map(([key, info]) => ({ key, label: info.label, count: info.count, known: info.known, slot: familyColorSlot(key) }))
+      .sort((a, b) => {
+        if (a.key === 'other' && b.key !== 'other') return 1;
+        if (b.key === 'other' && a.key !== 'other') return -1;
+        if (a.key === 'blended' && b.key !== 'blended') return -1;
+        if (b.key === 'blended' && a.key !== 'blended') return 1;
+        return b.count - a.count || a.label.localeCompare(b.label);
+      });
+  }, [scopedAxisRows]);
+
+  const hasKnownFamilies = useMemo(() => familySegments.some((seg) => seg.known), [familySegments]);
+  const showFamilyControls = hasKnownFamilies;
+  const colorBy: ParetoColorBy = !showFamilyControls
+    ? 'provider'
+    : preferredColorBy ?? (isFormation ? 'provider' : 'family');
 
   const toggleProvider = (segment: ProviderSegmentKey) => {
     setHiddenProviders((prev) => {
@@ -610,16 +867,26 @@ function ParetoFrontier({
     });
   };
 
+  const toggleFamily = (familyKey: string) => {
+    setHiddenFamilies((prev) => {
+      const next = new Set(prev);
+      if (next.has(familyKey)) next.delete(familyKey);
+      else next.add(familyKey);
+      return next;
+    });
+  };
+
   const visibleRows = useMemo(
-    () => axisRows.filter((row) => {
-      const topology = rowHostingTopology(row);
-      if (effectiveHosting !== 'all' && topology !== effectiveHosting) return false;
-      if (effectiveComposition !== 'all' && row.formation?.composition !== effectiveComposition) return false;
+    () => scopedAxisRows.filter((row) => {
       const series = rowProviderSegment(row);
       if (hiddenProviders.has(series)) return false;
+      if (showFamilyControls) {
+        const fam = resolveRowFamily(row);
+        if (hiddenFamilies.has(fam.key)) return false;
+      }
       return true;
     }),
-    [axisRows, effectiveHosting, effectiveComposition, hiddenProviders],
+    [scopedAxisRows, hiddenProviders, hiddenFamilies, showFamilyControls],
   );
 
   const qualifyingRows = useMemo(
@@ -703,6 +970,7 @@ function ParetoFrontier({
       const yValue = yMetricOf(row, yView)!;
       const muted = activeMinSecurity > 0 && (row.security ?? -1) < activeMinSecurity;
       const frontier = !muted && envelopeKeys.has(row.key);
+      const family = resolveRowFamily(row);
       return {
         row,
         xValue,
@@ -712,6 +980,10 @@ function ParetoFrontier({
         hosting: rowHostingSegment(row),
         topology: rowHostingTopology(row),
         series: rowProviderSegment(row),
+        familySpecific: family.specific,
+        familyGroup: family.group,
+        familyKey: family.key,
+        familyKnown: family.known,
         frontier,
         muted,
       };
@@ -728,7 +1000,9 @@ function ParetoFrontier({
       : '';
 
     // Selective direct labels: frontier models only, placed where they collide with
-    // nothing (including the step line and other points).
+    // nothing (including the step line, rings, and other points).
+    const labelOffset = ringMode === 'dual' ? 13 : ringMode === 'none' ? 10 : 11;
+    const nodeClearance = ringMode === 'dual' ? 10 : ringMode === 'none' ? 6 : 8;
     const placed: Box[] = envelopeSteps.flatMap((point, index) => {
       const next = envelopeSteps[index + 1];
       const run: Box = { x: point.x, y: point.y - 2, w: (next?.x ?? rightEdge) - point.x, h: 4 };
@@ -743,17 +1017,22 @@ function ParetoFrontier({
       const w = text.length * LABEL_CHAR_WIDTH + 4;
       const h = 13;
       const candidates: Array<Box & { anchor: 'start' | 'end' | 'middle' }> = [
-        { x: point.x - w - 10, y: point.y - h / 2, w, h, anchor: 'end' },
-        { x: point.x + 10, y: point.y - h / 2, w, h, anchor: 'start' },
-        { x: point.x - w / 2, y: point.y - h - 10, w, h, anchor: 'middle' },
-        { x: point.x - w / 2, y: point.y + 10, w, h, anchor: 'middle' },
-        { x: point.x - 4, y: point.y - h - 8, w, h, anchor: 'start' },
-        { x: point.x - 4, y: point.y + 8, w, h, anchor: 'start' },
+        { x: point.x - w - labelOffset, y: point.y - h / 2, w, h, anchor: 'end' },
+        { x: point.x + labelOffset, y: point.y - h / 2, w, h, anchor: 'start' },
+        { x: point.x - w / 2, y: point.y - h - labelOffset, w, h, anchor: 'middle' },
+        { x: point.x - w / 2, y: point.y + labelOffset, w, h, anchor: 'middle' },
+        { x: point.x - 4, y: point.y - h - labelOffset + 2, w, h, anchor: 'start' },
+        { x: point.x - 4, y: point.y + labelOffset - 2, w, h, anchor: 'start' },
       ];
       const fit = candidates.find((box) =>
         box.x >= plot.x && box.x + box.w <= plot.x + plot.w && box.y >= plot.y && box.y + box.h <= plot.y + plot.h
         && !placed.some((other) => overlaps(box, other))
-        && !points.some((other) => other !== point && overlaps(box, { x: other.x - 6, y: other.y - 6, w: 12, h: 12 })));
+        && !points.some((other) => other !== point && overlaps(box, {
+          x: other.x - nodeClearance,
+          y: other.y - nodeClearance,
+          w: nodeClearance * 2,
+          h: nodeClearance * 2,
+        })));
       if (!fit) return [];
       placed.push(fit);
       const textX = fit.anchor === 'end' ? fit.x + fit.w - 2 : fit.anchor === 'start' ? fit.x + 2 : fit.x + fit.w / 2;
@@ -768,6 +1047,7 @@ function ParetoFrontier({
     svgHeight,
     xAxis,
     yView,
+    ringMode,
     activeMinSecurity,
     envelopeKeys,
     showHostingOverlays,
@@ -816,7 +1096,10 @@ function ParetoFrontier({
 
   const xAxisCaption = xAxis === 'cost' ? 'est. cost / 1k tasks (log scale) →' : 'total parameters (log scale) →';
   const yAxisCaption = `↑ ${yLabel.toLowerCase()} (log scale)`;
-  const hiddenCount = providerSegments.filter((seg) => hiddenProviders.has(seg.key)).length;
+  const hiddenProviderCount = providerSegments.filter((seg) => hiddenProviders.has(seg.key)).length;
+  const hiddenFamilyCount = showFamilyControls ? familySegments.filter((seg) => hiddenFamilies.has(seg.key)).length : 0;
+  const activeRingOffset = ringMode === 'dual' ? 12.5 : 11;
+  const activeSquareHalf = ringMode === 'dual' ? 11.5 : 10;
 
   return (
     <article className="glance-card glance-frontier" aria-label={cardTitle}>
@@ -962,7 +1245,65 @@ function ParetoFrontier({
           </div>
         ) : null}
 
+        {showFamilyControls ? (
+          <div className="glance-segmented" role="group" aria-label="Color dots by">
+            <span className="glance-seg-label">Color</span>
+            <button
+              type="button"
+              className={`glance-seg-btn${colorBy === 'family' ? ' is-active' : ''}`}
+              aria-pressed={colorBy === 'family'}
+              onClick={() => setPreferredColorBy('family')}
+            >
+              Model family
+            </button>
+            <button
+              type="button"
+              className={`glance-seg-btn${colorBy === 'provider' ? ' is-active' : ''}`}
+              aria-pressed={colorBy === 'provider'}
+              onClick={() => setPreferredColorBy('provider')}
+            >
+              Provider
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="glance-segment-rows">
+        {showFamilyControls ? (
+          <div className="glance-provider-legend" role="group" aria-label="Model family segments">
+            <span className="glance-legend-group-label">Family</span>
+            {familySegments.map((seg) => {
+              const visible = !hiddenFamilies.has(seg.key);
+              return (
+                <button
+                  key={seg.key}
+                  type="button"
+                  className={`glance-provider-chip${visible ? '' : ' is-hidden'}`}
+                  data-family-slot={colorBy === 'family' ? seg.slot : undefined}
+                  aria-pressed={visible}
+                  title={`${visible ? 'Hide' : 'Show'} ${seg.label} models (${seg.count})`}
+                  onClick={() => toggleFamily(seg.key)}
+                >
+                  {colorBy === 'family' ? <span className="glance-swatch is-remote" aria-hidden="true" /> : null}
+                  <span>{seg.label}</span>
+                  <span className="glance-provider-count">{seg.count}</span>
+                </button>
+              );
+            })}
+            {hiddenFamilyCount > 0 ? (
+              <button
+                type="button"
+                className="glance-provider-reset"
+                onClick={() => setHiddenFamilies(new Set())}
+              >
+                Reset
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="glance-provider-legend" role="group" aria-label="Provider segments">
+          <span className="glance-legend-group-label">Provider</span>
           {providerSegments.map((seg) => {
             const visible = !hiddenProviders.has(seg.key);
             return (
@@ -970,13 +1311,13 @@ function ParetoFrontier({
                 key={seg.key}
                 type="button"
                 className={`glance-provider-chip${visible ? '' : ' is-hidden'}`}
-                data-series={seg.key}
+                data-series={colorBy === 'provider' ? seg.key : undefined}
                 aria-pressed={visible}
                 title={`${visible ? 'Hide' : 'Show'} ${seg.label} (${seg.count})`}
                 onClick={() => toggleProvider(seg.key)}
               >
                 <span
-                  className={`glance-swatch${seg.hosting === 'remote-hosted' ? ' is-remote' : ' is-local'}`}
+                  className={`glance-swatch${seg.hosting === 'remote-hosted' ? ' is-remote' : ' is-local'}${colorBy === 'provider' ? '' : ' is-neutral'}`}
                   aria-hidden="true"
                 />
                 <span>{seg.label}</span>
@@ -984,7 +1325,7 @@ function ParetoFrontier({
               </button>
             );
           })}
-          {hiddenCount > 0 ? (
+          {hiddenProviderCount > 0 ? (
             <button
               type="button"
               className="glance-provider-reset"
@@ -1001,6 +1342,35 @@ function ParetoFrontier({
           <span className="glance-legend-step" aria-hidden="true" />{' '}
           {`${xAxis === 'cost' ? 'Cost' : 'Size'} frontier: no ${xAxis === 'cost' ? 'cheaper' : 'smaller'} ${itemSingular} has a higher ${yLabel.toLowerCase()}`}
         </span>
+        {ringMode !== 'none' ? (
+          <span className="glance-legend-rings-item">
+            {ringMode === 'dual' ? (
+              <svg className="glance-legend-ring-svg" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <circle className="glance-svg-ring-track is-outer" cx="8" cy="8" r="6.5" />
+                <circle className="glance-svg-ring-arc is-outer is-ok" cx="8" cy="8" r="6.5" strokeDasharray="30 41" transform="rotate(-90 8 8)" />
+                <circle className="glance-svg-ring-track is-inner" cx="8" cy="8" r="3.8" />
+                <circle className="glance-svg-ring-arc is-inner is-warn" cx="8" cy="8" r="3.8" strokeDasharray="16 24" transform="rotate(-90 8 8)" />
+              </svg>
+            ) : (
+              <svg className="glance-legend-ring-svg" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                <circle className="glance-svg-ring-track is-outer" cx="7" cy="7" r="5.5" />
+                <circle className="glance-svg-ring-arc is-outer is-ok" cx="7" cy="7" r="5.5" strokeDasharray="24 35" transform="rotate(-90 7 7)" />
+              </svg>
+            )}
+            <span>
+              {ringMode === 'dual'
+                ? 'Rings: inner = accuracy %, outer = security %'
+                : ringMode === 'security'
+                  ? 'Outer arc = security %'
+                  : 'Outer arc = accuracy %'}
+            </span>
+            <span className="glance-tone-key">
+              <span className="glance-tone-dot is-ok" aria-hidden="true" />≥80%
+              <span className="glance-tone-dot is-warn" aria-hidden="true" />50–79%
+              <span className="glance-tone-dot is-critical" aria-hidden="true" />&lt;50%
+            </span>
+          </span>
+        ) : null}
         {hasLocal || hasHybrid || hasRemote ? (
           <span>{hasHybrid ? '■ self-hosted · ◆ hybrid · ● remote-hosted' : '■ self-hosted · ● remote-hosted'}</span>
         ) : null}
@@ -1040,13 +1410,33 @@ function ParetoFrontier({
           {frame.path ? <path className="glance-svg-step" d={frame.path} /> : null}
 
           {ordered.map((point) => {
-            const radius = point.frontier ? 4.5 : 3.5;
+            const radius = ringMode === 'dual'
+              ? (point.frontier ? 4 : 3)
+              : (point.frontier ? 4.5 : 3.5);
+            const innerR = point.frontier ? 6.75 : 5.5;
+            const outerR = ringMode === 'dual'
+              ? (point.frontier ? 9.5 : 8)
+              : (point.frontier ? 8 : 6.5);
             return (
               <g
                 key={point.row.key}
                 className={`glance-svg-node${point.frontier ? ' is-frontier' : ''}${point.muted ? ' is-muted' : ''}`}
                 data-series={point.series}
+                data-family={point.familyKey}
+                data-family-slot={colorBy === 'family' ? familyColorSlot(point.familyKey) : undefined}
               >
+                {!point.muted && ringMode === 'dual' ? (
+                  <>
+                    <RadialMetricRing cx={point.x} cy={point.y} r={innerR} value={point.row.accuracy} layer="inner" metric="accuracy" />
+                    <RadialMetricRing cx={point.x} cy={point.y} r={outerR} value={point.row.security} layer="outer" metric="security" />
+                  </>
+                ) : null}
+                {!point.muted && ringMode === 'security' ? (
+                  <RadialMetricRing cx={point.x} cy={point.y} r={outerR} value={point.row.security} layer="outer" metric="security" />
+                ) : null}
+                {!point.muted && ringMode === 'accuracy' ? (
+                  <RadialMetricRing cx={point.x} cy={point.y} r={outerR} value={point.row.accuracy} layer="outer" metric="accuracy" />
+                ) : null}
                 {point.topology === 'hybrid' ? (
                   <polygon
                     className={`glance-svg-point${point.frontier ? ' is-frontier' : ''}`}
@@ -1077,10 +1467,10 @@ function ParetoFrontier({
           ))}
           {active ? (
             active.topology === 'hybrid'
-              ? <polygon className="glance-svg-active" points={`${active.x},${active.y - 11} ${active.x + 11},${active.y} ${active.x},${active.y + 11} ${active.x - 11},${active.y}`} />
+              ? <polygon className="glance-svg-active" points={`${active.x},${active.y - activeRingOffset} ${active.x + activeRingOffset},${active.y} ${active.x},${active.y + activeRingOffset} ${active.x - activeRingOffset},${active.y}`} />
               : active.topology === 'remote-hosted'
-                ? <circle className="glance-svg-active" cx={active.x} cy={active.y} r={11} />
-                : <rect className="glance-svg-active" x={active.x - 10} y={active.y - 10} width={20} height={20} />
+                ? <circle className="glance-svg-active" cx={active.x} cy={active.y} r={activeRingOffset} />
+                : <rect className="glance-svg-active" x={active.x - activeSquareHalf} y={active.y - activeSquareHalf} width={activeSquareHalf * 2} height={activeSquareHalf * 2} />
           ) : null}
         </svg>
         {active ? (
@@ -1088,8 +1478,8 @@ function ParetoFrontier({
             className="glance-tooltip"
             role="status"
             style={{
-              left: Math.min(active.x + 14, Math.max(0, width - 250)),
-              top: Math.max(0, active.y - 74),
+              left: Math.min(active.x + 14, Math.max(0, width - 300)),
+              top: Math.max(0, active.y - 84),
             }}
           >
             <strong>
@@ -1098,7 +1488,11 @@ function ParetoFrontier({
             <span className="glance-tooltip-meta">
               {active.row.formation
                 ? `${formationCompositionLabel(active.row.formation.composition)} · ${rowHostingText(active.row)}`
-                : `${providerSegmentLabel(active.series)} · ${active.hosting === 'remote-hosted' ? 'Remote-hosted' : 'Self-hosted'}`}
+                : [
+                    active.familyKnown ? `Family: ${active.familySpecific ?? active.familyGroup}` : undefined,
+                    `Provider: ${rowHostingText(active.row)}`,
+                  ].filter(Boolean).join(' · ')}
+              {active.row.posture ? ` · ${governancePostureShortLabel(active.row.posture)}` : ''}
               {active.frontier ? ' · Frontier' : ''}
             </span>
             {active.row.formation ? (
@@ -1106,10 +1500,18 @@ function ParetoFrontier({
                 {MODEL_ROLE_WIRE_ORDER.map((role) => `${ROLE_LETTER[role]}: ${splitModelName(active.row.formation!.roles[role]).label}`).join(' · ')}
               </span>
             ) : null}
-            <span>
-              Accuracy {formatPercent(active.row.accuracy, 0)}
-              {active.row.security !== undefined ? ` · Security ${formatPercent(active.row.security, 0)}` : ' · Security Not scored'}
-              {` · Score ${formatNumber(active.row.score, 1)}`}
+            <span className="glance-tooltip-metrics">
+              <span className="glance-tooltip-metric">
+                <span className={`glance-tone-dot is-${metricRingTone(active.row.accuracy)}`} aria-hidden="true" />
+                Accuracy {formatPercent(active.row.accuracy, 0)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="glance-tooltip-metric">
+                <span className={`glance-tone-dot is-${metricRingTone(active.row.security)}`} aria-hidden="true" />
+                {active.row.security !== undefined ? `Security ${formatPercent(active.row.security, 0)}` : 'Security Not scored'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="glance-tooltip-metric">Score {formatNumber(active.row.score, 1)}</span>
             </span>
             <span>
               {active.row.costEstimate?.summary ??

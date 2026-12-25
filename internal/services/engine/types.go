@@ -41,6 +41,12 @@ type KVConfigurer interface {
 	KVConfig() string
 }
 
+// Decider is implemented by backends that support native in-process System One
+// decision inference (noul, choice, score) over a loaded decision GGUF model.
+type Decider interface {
+	Decide(ctx context.Context, modelName string, requestBody []byte) ([]byte, error)
+}
+
 // Backend is a loaded model that serves one generation at a time.
 type Backend interface {
 	// ModelName is the name clients address the model by.

@@ -747,7 +747,20 @@ func (h *PlatformEnrollmentHandler) HandleRevoke(ctx context.Context, msg *PubSu
 				}
 			}
 			if boundPolicy.PrimaryAppID() == req.ComponentName || isMember {
-				if err := h.deps.DocStore.DocDelete(ctx, marshaler.CollectionName(constants.CollectionConsensus), string(constants.DocIDConsensusBinding)); err != nil {
+				// Preserve a disabled tombstone with a monotonically increasing
+				// BindingVersion (matching HandleUnbindConsensus) instead of
+				// deleting the document. Deleting resets BindingVersion to 1 on
+				// re-bind, which causes live Operators' L2TrustStore.ReplaceIfNewer
+				// to ignore both the revocation and subsequent key rotations.
+				boundPolicy.ID = string(constants.DocIDConsensusBinding)
+				boundPolicy.Enabled = false
+				boundPolicy.BindingVersion = boundPolicy.BindingVersion + 1
+				boundPolicy.UpdatedAt = time.Now().UTC()
+				data, err := json.Marshal(boundPolicy)
+				if err != nil {
+					return "", fmt.Errorf("platform enrollment: marshal consensus binding revocation: %w", err)
+				}
+				if err := h.deps.DocStore.DocSet(ctx, marshaler.CollectionName(constants.CollectionConsensus), string(constants.DocIDConsensusBinding), data); err != nil {
 					return "", fmt.Errorf("platform enrollment: revoke consensus binding: %w", err)
 				}
 			}

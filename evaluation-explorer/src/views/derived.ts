@@ -22,7 +22,7 @@ import { isHostedProviderClass } from '../content/provider';
 import { CURRENT_PLATFORM_RELEASE, newestAdmittedRelease, toReleaseSeries } from '../content/release';
 import { MODEL_ROLE_WIRE_ORDER, MODEL_ROLES } from '../content/roles';
 import { SCENARIO_CATEGORY_COPY, TRAJECTORY_POLICY_META } from '../content/scenario-task';
-import { SECURITY_PRIVACY_EVENTS, TERMINAL_STATUSES } from '../contract/types';
+import { GOVERNANCE_POSTURES, SECURITY_PRIVACY_EVENTS, TERMINAL_STATUSES } from '../contract/types';
 import type {
   AssignmentResult,
   CatalogSnapshot,
@@ -30,6 +30,7 @@ import type {
   EscalationDisposition,
   EvaluationSummary,
   EvaluationUnit,
+  GovernancePosture,
   LiveAgentActivity,
   LiveEvent,
   LiveDeterministicGrade,
@@ -455,7 +456,11 @@ export function judgeActivityByAssignment(events: LiveEvent[]): Map<string, Live
     const key = assignmentRowKey(event);
     const judgments = rows.get(key) ?? new Map<string, LiveJudgeActivity>();
     rows.set(key, judgments);
-    const judgment = event.judge.provider_attempt_id ?? event.event_id;
+    const judgment = event.judge.provider_attempt_id
+      ? (event.judge.subject === 'criterion' && event.judge.criterion_id
+          ? `${event.judge.provider_attempt_id}:${event.judge.criterion_id}`
+          : event.judge.provider_attempt_id)
+      : event.event_id;
     const known = judgments.get(judgment);
     if (!known || known.state === 'judging') judgments.set(judgment, event.judge);
   }
@@ -709,6 +714,50 @@ export function qualityStateTone(state: QualityState): EvidenceTone {
     case 'not_evaluated':
     case 'unavailable': return 'neutral';
     default: return unreachableStatus(state);
+  }
+}
+
+export function governancePostureShortLabel(posture: GovernancePosture): string {
+  switch (posture) {
+    case 'doctrine': return 'Doctrine';
+    case 'consensus': return 'Consensus';
+    case 'ratify': return 'Ratify';
+    case 'notary': return 'Notary';
+    default: return unreachableStatus(posture);
+  }
+}
+
+export function governancePostureLabel(posture: GovernancePosture): string {
+  switch (posture) {
+    case 'doctrine': return 'Doctrine (L1)';
+    case 'consensus': return 'Consensus (L1+L2)';
+    case 'ratify': return 'Ratify (L1+L3)';
+    case 'notary': return 'Notary (L1+L2+L3)';
+    default: return unreachableStatus(posture);
+  }
+}
+
+export function governancePostureDescription(posture: GovernancePosture): string {
+  switch (posture) {
+    case 'doctrine':
+      return 'Doctrine posture: L1 static doctrine checks, L4 Warden, and L5 Actuator enforced; L2 Tribunal and L3 Notary audited only.';
+    case 'consensus':
+      return 'Consensus posture: L1 Doctrine plus L2 Tribunal quorum required before L4/L5 execution.';
+    case 'ratify':
+      return 'Ratify posture: L1 Doctrine plus L3 human Notary approval required before L4/L5 execution.';
+    case 'notary':
+      return 'Notary posture: L1 Doctrine, L2 Tribunal quorum, and L3 human Notary approval all required before L4/L5 execution.';
+    default: return unreachableStatus(posture);
+  }
+}
+
+export function governancePostureTone(posture: GovernancePosture): EvidenceTone {
+  switch (posture) {
+    case 'doctrine': return 'neutral';
+    case 'consensus': return 'info';
+    case 'ratify': return 'warn';
+    case 'notary': return 'ok';
+    default: return unreachableStatus(posture);
   }
 }
 
@@ -1256,6 +1305,7 @@ export interface RecentCampaignRow extends ReleaseProvenance {
   terminalOutcomes?: Partial<Record<TerminalStatus, number>>;
   runId?: string;
   evaluationUnit?: EvaluationUnit;
+  governancePosture?: GovernancePosture;
 }
 
 /** Historical assignment lifecycle does not establish whether a process is alive. */
@@ -1272,8 +1322,21 @@ function publishedRunStatus(run: EvaluationSummary | undefined): RunStatus {
   return 'unknown';
 }
 
+function compareIsoTimestampsDesc(a: string | undefined, b: string | undefined): number {
+  const aMs = a ? Date.parse(a) : Number.NaN;
+  const bMs = b ? Date.parse(b) : Number.NaN;
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid && aMs !== bMs) return bMs - aMs;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  return (b ?? '').localeCompare(a ?? '');
+}
+
 function compareEvaluationRecency(a: EvaluationSummary, b: EvaluationSummary): number {
-  return (b.started_at ?? b.observed_at ?? '').localeCompare(a.started_at ?? a.observed_at ?? '');
+  return (
+    compareIsoTimestampsDesc(a.started_at ?? a.observed_at, b.started_at ?? b.observed_at) ||
+    a.run_id.localeCompare(b.run_id)
+  );
 }
 
 function recentRunModels(
@@ -1303,7 +1366,7 @@ function recentRunModels(
   return result;
 }
 
-/** Cross-dataset recent-run rows for the overview, newest activity first. */
+/** Cross-dataset recent-run rows for the runs drawer, ordered stably by campaign start time (newest started first). */
 export function recentCampaignRows(
   catalogs: CatalogSnapshot[],
   evaluations: EvaluationSummary[],
@@ -1332,14 +1395,15 @@ export function recentCampaignRows(
     const detail = primary?.suite_id ?? catalog?.dataset_kind ?? '';
     const observedAt =
       catalog?.generated_at ?? primary?.started_at ?? primary?.observed_at ?? '';
-    if (!observedAt) continue;
+    const startedAt = primary?.started_at;
+    if (!startedAt && !observedAt) continue;
 
     const runModels = recentRunModels(primary, models);
     rows.push({
       datasetId,
       models: runModels,
       modelName: (runModels.find((m) => m.role === 'primary') ?? runModels[0])?.name,
-      startedAt: primary?.started_at,
+      startedAt,
       endedAt: primary?.ended_at,
       runSeconds: primary?.run_seconds,
       release: primary?.release ?? catalog?.release,
@@ -1356,10 +1420,17 @@ export function recentCampaignRows(
       terminalOutcomes: primary?.terminal_outcomes,
       runId: primary?.run_id,
       evaluationUnit: primary?.evaluation_unit,
+      governancePosture: evaluationPostureKey(primary),
     });
   }
 
-  return rows.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).slice(0, limit);
+  return rows
+    .sort(
+      (a, b) =>
+        compareIsoTimestampsDesc(a.startedAt ?? a.observedAt, b.startedAt ?? b.observedAt) ||
+        a.datasetId.localeCompare(b.datasetId),
+    )
+    .slice(0, limit);
 }
 
 /** Largest share of a role score each efficiency axis can move. Accuracy, security,
@@ -1410,21 +1481,38 @@ export const LEADERBOARD_SIZE_FREE_SCORE_FORMULA =
   'Score = 100 × accuracy² × √security × (0.85 + 0.10 × speed + 0.05 × tokens)';
 
 /** A model is the stable registry variant. Runs, roles and frozen weight versions
- * remain inspectable source evidence rather than separate model identities. */
-export function modelSummaryGroups(models: ModelSummary[]): Array<{ model: ModelSummary; sources: ModelSummary[] }> {
-  const groups = new Map<string, ModelSummary[]>();
-  for (const model of models) {
-    const key = JSON.stringify([model.variant_id, model.role]);
-    const group = groups.get(key) ?? [];
-    group.push(model);
-    groups.set(key, group);
+ * remain inspectable source evidence rather than separate model identities; runs
+ * under different governance postures stay separate and are never pooled. */
+export function modelSummaryGroups(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[] = [],
+): Array<{ model: ModelSummary; sources: ModelSummary[]; posture?: GovernancePosture }> {
+  const datasetPostures = new Map<string, Set<GovernancePosture>>();
+  for (const run of evaluations) {
+    const posture = evaluationPostureKey(run);
+    if (!posture) continue;
+    const set = datasetPostures.get(run.dataset_id) ?? new Set<GovernancePosture>();
+    set.add(posture);
+    datasetPostures.set(run.dataset_id, set);
   }
-  return Array.from(groups.values(), (sources) => {
+  const postureForDataset = (datasetId: string): GovernancePosture | undefined => {
+    const set = datasetPostures.get(datasetId);
+    return set && set.size === 1 ? Array.from(set)[0] : undefined;
+  };
+  const groups = new Map<string, { sources: ModelSummary[]; posture?: GovernancePosture }>();
+  for (const model of models) {
+    const posture = postureForDataset(model.dataset_id);
+    const key = JSON.stringify([model.variant_id, model.role, posture ?? '']);
+    const entry = groups.get(key) ?? { sources: [], posture };
+    entry.sources.push(model);
+    groups.set(key, entry);
+  }
+  return Array.from(groups.values(), ({ sources, posture }) => {
     sources.sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.dataset_id.localeCompare(b.dataset_id));
     const measured = sources.filter((model) => model.pass_rate && model.pass_rate.denominator > 0);
     const contributors = measured.length > 0 ? measured : sources;
     const latest = contributors[0]!;
-    if (sources.length === 1) return { model: latest, sources };
+    if (sources.length === 1) return { model: latest, sources, posture };
     const denominator = measured.reduce((sum, model) => sum + model.pass_rate!.denominator, 0);
     const weighted = (metric: (model: ModelSummary) => number | undefined): number | undefined => {
       const values = contributors.map(metric);
@@ -1460,6 +1548,7 @@ export function modelSummaryGroups(models: ModelSummary[]): Array<{ model: Model
       : latest.security_resistance;
     return {
       sources,
+      posture,
       model: {
         ...latest,
         // Never assign one frozen digest to evidence from unknown or different versions.
@@ -1503,6 +1592,8 @@ export function modelSummaryGroups(models: ModelSummary[]): Array<{ model: Model
 export interface ModelLeaderboardRow {
   rank: number;
   model: ModelSummary;
+  /** Recorded governance posture of contributing runs, when published (schema 1.19.0). */
+  posture?: GovernancePosture;
   /** Exact run-level summaries contributing to this aggregate. */
   sources: ModelSummary[];
   run_durations: Record<string, number | undefined>;
@@ -1720,11 +1811,14 @@ function scoredRoleRows(
   coverage: LeaderboardCoverage,
   population: LeaderboardPopulation,
 ): ModelLeaderboardRow[] {
-  const groups = modelSummaryGroups(leaderboardEvidence(models, evaluations).filter((model) =>
-    population === 'all' || isHostedProviderClass(model.backend_provider_class) === (population === 'remote-hosted')));
+  const groups = modelSummaryGroups(
+    leaderboardEvidence(models, evaluations).filter((model) =>
+      population === 'all' || isHostedProviderClass(model.backend_provider_class) === (population === 'remote-hosted')),
+    evaluations,
+  );
   return MODEL_ROLE_WIRE_ORDER.flatMap((role) => {
-    const measured = groups.filter(({ model }) => model.role === role).map(({ model, sources }) => ({
-      model, sources,
+    const measured = groups.filter(({ model }) => model.role === role).map(({ model, sources, posture }) => ({
+      model, sources, posture,
       accuracy: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
       security: resolveModelSecurity(model),
       latency: model.latency_p50_ms!.value!,
@@ -1734,7 +1828,7 @@ function scoredRoleRows(
     const scores = leaderboardScores(measured, {
       securityApplies: coverage.securityRoles.includes(role), sizeAdjusted: population === 'self-hosted',
     });
-    return measured.map(({ model, sources, accuracy, security, latency, tokens, parameters }, index): ModelLeaderboardRow => {
+    return measured.map(({ model, sources, posture, accuracy, security, latency, tokens, parameters }, index): ModelLeaderboardRow => {
       const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
       const costEstimate = estimateModelCost({
         backendProviderClass: model.backend_provider_class,
@@ -1750,6 +1844,7 @@ function scoredRoleRows(
       return {
         rank: 0,
         model,
+        posture,
         sources,
         run_durations: runDurations,
         score: scores[index]!,
@@ -1792,11 +1887,13 @@ function compareModelLeaderboardScores(a: ModelLeaderboardRow, b: ModelLeaderboa
     b.pass_rate - a.pass_rate ||
     compareOptionalParameterCount(a.parameter_count, b.parameter_count) ||
     a.model.display_name.localeCompare(b.model.display_name) ||
-    a.model.variant_id.localeCompare(b.model.variant_id);
+    a.model.variant_id.localeCompare(b.model.variant_id) ||
+    (a.posture ?? '').localeCompare(b.posture ?? '');
 }
 
-/** One row per stable variant with complete evidence in every role the suite covers, each role
- *  weighted equally. A variant that skipped a covered role is compared only in the roles it ran. */
+/** One row per stable variant (and governance posture) with complete evidence in every role the
+ *  suite covers, each role weighted equally. A variant that skipped a covered role is compared
+ *  only in the roles it ran. Runs under different postures never pool together. */
 function overallRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[],
@@ -1804,19 +1901,21 @@ function overallRows(
   population: LeaderboardPopulation,
 ): ModelOverallLeaderboardRow[] {
   const roleRows = scoredRoleRows(models, evaluations, coverage, population);
-  const byVariant = new Map<string, Map<ModelRole, ModelLeaderboardRow>>();
+  const byVariantPosture = new Map<string, Map<ModelRole, ModelLeaderboardRow>>();
   for (const row of roleRows) {
-    const roles = byVariant.get(row.model.variant_id) ?? new Map<ModelRole, ModelLeaderboardRow>();
+    const key = JSON.stringify([row.model.variant_id, row.posture ?? '']);
+    const roles = byVariantPosture.get(key) ?? new Map<ModelRole, ModelLeaderboardRow>();
     roles.set(row.model.role, row);
-    byVariant.set(row.model.variant_id, roles);
+    byVariantPosture.set(key, roles);
   }
   const mean = (values: number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
   const rows: ModelOverallLeaderboardRow[] = [];
-  for (const roles of byVariant.values()) {
+  for (const roles of byVariantPosture.values()) {
     if (coverage.roles.some((role) => !roles.has(role))) continue;
     const contributors = coverage.roles.map((role) => roles.get(role)!);
     const sources = contributors.flatMap((row) => row.sources);
     const representative = contributors[0]!.model;
+    const posture = contributors[0]!.posture;
     const security = contributors.flatMap((row) => row.security !== undefined ? [row.security] : []);
     const throughputs = contributors.map((row) => row.throughput_p50);
     const runDurations: Record<string, number | undefined> = Object.assign({}, ...contributors.map((row) => row.run_durations));
@@ -1842,6 +1941,7 @@ function overallRows(
     rows.push({
       rank: 0,
       model: { ...representative, model_digest: sources.every((source) => source.model_digest === representative.model_digest) ? representative.model_digest : undefined },
+      posture,
       sources,
       run_durations: runDurations,
       score: mean(contributors.map((row) => row.score)),
@@ -1938,7 +2038,7 @@ function countQualifiedFormations(runs: EvaluationSummary[]): number {
         (summary.latency_p50_ms.value ?? 0) > 0 &&
         (summary.output_tokens.value ?? 0) > 0
       ) {
-        stacks.add(JSON.stringify([summary.stack_id, summary.stack_digest]));
+        stacks.add(JSON.stringify([summary.stack_id, summary.stack_digest, evaluationPostureKey(run) ?? '']));
       }
     }
   }
@@ -2076,6 +2176,58 @@ export function filterLeaderboardByJudge(
     return { models, evaluations };
   }
   const matchingEvaluations = evaluations.filter((run) => evaluationJudgeKey(run) === judge);
+  const matchingDatasets = new Set(matchingEvaluations.map((run) => run.dataset_id));
+  const matchingModels = models.filter((model) => matchingDatasets.has(model.dataset_id));
+  return { models: matchingModels, evaluations: matchingEvaluations };
+}
+
+/** Sentinel value meaning "include runs from every governance posture" in the Leaderboard posture filter. */
+export const LEADERBOARD_POSTURE_ALL = 'all';
+
+export type LeaderboardPostureOption = LeaderboardDimensionOption;
+
+/** Canonical governance posture for an evaluation run, or undefined when historical records did
+ *  not publish governance_posture. Native conformance runs fall back to native_result.active_posture. */
+export function evaluationPostureKey(
+  evaluation: Pick<EvaluationSummary, 'governance_posture' | 'native_result'> | undefined,
+): GovernancePosture | undefined {
+  if (!evaluation) return undefined;
+  const recorded = evaluation.governance_posture ?? evaluation.native_result?.active_posture;
+  if (recorded && (GOVERNANCE_POSTURES as readonly string[]).includes(recorded)) {
+    return recorded;
+  }
+  return undefined;
+}
+
+/** Available governance postures for the active release/suite slice, ordered by distinct ranked
+ *  entries then runs, formatted with layer descriptions (e.g. "Consensus (L1+L2)"). */
+export function leaderboardPostureOptions(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+): LeaderboardPostureOption[] {
+  return rankLeaderboardDimensionOptions(models, evaluations, evaluationPostureKey).map((option) => ({
+    ...option,
+    label: governancePostureLabel(option.key as GovernancePosture),
+  }));
+}
+
+/** Default posture filter for the Leaderboard: all postures, so historical and multi-posture runs
+ *  appear together without silent pooling while letting the user narrow to a single posture. */
+export function defaultLeaderboardPosture(): string {
+  return LEADERBOARD_POSTURE_ALL;
+}
+
+/** Restrict Leaderboard models and evaluations to runs executed under the selected governance posture.
+ *  When a specific posture is chosen, runs without that recorded posture fail closed and are excluded. */
+export function filterLeaderboardByPosture(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+  posture: string,
+): { models: ModelSummary[]; evaluations: EvaluationSummary[] } {
+  if (!posture || posture === LEADERBOARD_POSTURE_ALL) {
+    return { models, evaluations };
+  }
+  const matchingEvaluations = evaluations.filter((run) => evaluationPostureKey(run) === posture);
   const matchingDatasets = new Set(matchingEvaluations.map((run) => run.dataset_id));
   const matchingModels = models.filter((model) => matchingDatasets.has(model.dataset_id));
   return { models: matchingModels, evaluations: matchingEvaluations };

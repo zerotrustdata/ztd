@@ -12,6 +12,7 @@
 
 #include "chat.h"
 #include "common.h"
+#include "jinja/value.h"
 #include "json.h"
 #include "llama.h"
 #include "llama-grammar.h"
@@ -22,8 +23,11 @@
 #include <cctype>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -239,6 +243,15 @@ struct ztde_model {
     // llama_kv_cache::state_write omits SWA-masked cells even under swa_full.
     std::vector<int32_t> seq_swa_min;
 
+    // Native System One decision model state (logit-head decision types).
+    common_decision_type                 decision_type = COMMON_DECISION_TYPE_NONE;
+    std::unique_ptr<common_chat_template> decision_tmpl;
+    std::vector<llama_token>             decision_labels;
+    std::vector<std::string>             decision_label_texts;
+    std::map<std::string, float>         decision_temperatures;
+    std::map<size_t, std::vector<float>> decision_score_bias;
+    bool                                 decision_noul_true_first = false;
+
     int32_t scratch() const { return n_slots; }
 };
 
@@ -364,13 +377,13 @@ int32_t trim_seq(ztde_model * m, int32_t seq, int32_t n) {
     return n;
 }
 
-// decode_seq decodes tokens at the end of seq. Returns llama_process's status
-// (0 ok, 1 no KV space, other values are errors).
-int32_t decode_seq(ztde_model * m, int32_t seq, const llama_token * toks, int32_t n) {
+// decode_seq_logits decodes tokens at the end of seq, computing output logits
+// on the last token only when want_logits is true.
+int32_t decode_seq_logits(ztde_model * m, int32_t seq, const llama_token * toks, int32_t n, bool want_logits) {
     common_batch batch(m->ctx);
     const llama_pos pos = static_cast<llama_pos>(m->seqs[seq].size());
     for (int32_t i = 0; i < n; i++) {
-        batch.add(toks[i], pos + i, seq, i == n - 1);
+        batch.add(toks[i], pos + i, seq, want_logits && i == n - 1);
     }
     const int32_t rc = llama_process(m->ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
     if (rc == 0) {
@@ -383,6 +396,276 @@ int32_t decode_seq(ztde_model * m, int32_t seq, const llama_token * toks, int32_
         }
     }
     return rc;
+}
+
+// decode_seq decodes tokens at the end of seq. Returns llama_process's status
+// (0 ok, 1 no KV space, other values are errors).
+int32_t decode_seq(ztde_model * m, int32_t seq, const llama_token * toks, int32_t n) {
+    return decode_seq_logits(m, seq, toks, n, true);
+}
+
+std::string decision_meta_str(const llama_model * model, const std::string & key) {
+    char buf[256];
+    const int32_t n = llama_model_meta_val_str(model, key.c_str(), buf, sizeof(buf));
+    return n < 0 ? "" : std::string(buf);
+}
+
+bool is_supported_logit_decision_type(common_decision_type t) {
+    switch (t) {
+        case COMMON_DECISION_TYPE_OPENJEV:
+        case COMMON_DECISION_TYPE_LEV:
+        case COMMON_DECISION_TYPE_NIMBLE:
+        case COMMON_DECISION_TYPE_PPLX_DECIDER:
+        case COMMON_DECISION_TYPE_GRANITE_SWITCH:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void init_decision_state(ztde_model * m) {
+    const common_decision_type model_type = common_get_decision_type(m->model);
+    if (!is_supported_logit_decision_type(model_type)) {
+        return;
+    }
+    const char * tmpl_src = llama_model_chat_template(m->model, "systemone");
+    if (tmpl_src == nullptr || tmpl_src[0] == '\0') {
+        return;
+    }
+    auto tmpl = std::make_unique<common_chat_template>(tmpl_src, "", "");
+
+    const std::string prefix      = decision_meta_str(m->model, "general.architecture") + ".decision.";
+    const std::string prefix_temp = prefix + "temperature.";
+    const std::string prefix_bias = prefix + "score_bias.";
+    std::map<std::string, float>         temps;
+    std::map<size_t, std::vector<float>> biases;
+
+    const int32_t n_meta = llama_model_meta_count(m->model);
+    for (int32_t i = 0; i < n_meta; i++) {
+        char key[256];
+        char val[64];
+        if (llama_model_meta_key_by_index(m->model, i, key, sizeof(key)) < 0 ||
+            llama_model_meta_val_str_by_index(m->model, i, val, sizeof(val)) < 0) {
+            continue;
+        }
+        const std::string k(key);
+        if (k.compare(0, prefix_temp.size(), prefix_temp) == 0) {
+            const float temp = std::strtof(val, nullptr);
+            if (temp > 0.0f) {
+                temps[k.substr(prefix_temp.size())] = temp;
+            }
+        } else if (k.compare(0, prefix_bias.size(), prefix_bias) == 0) {
+            const std::string rest = k.substr(prefix_bias.size());
+            const size_t dot       = rest.find('.');
+            if (dot != std::string::npos) {
+                const size_t n     = std::strtoul(rest.substr(0, dot).c_str(), nullptr, 10);
+                const size_t level = std::strtoul(rest.substr(dot + 1).c_str(), nullptr, 10);
+                if (n >= 2 && n <= 255 && level < n) {
+                    auto & b = biases[n];
+                    if (b.size() < n) {
+                        b.resize(n, 0.0f);
+                    }
+                    b[level] = std::strtof(val, nullptr);
+                }
+            }
+        }
+    }
+
+    std::vector<llama_token> labels;
+    std::vector<std::string> label_texts;
+    bool noul_true_first = false;
+    if (model_type == COMMON_DECISION_TYPE_OPENJEV) {
+        const std::string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        for (const char c : letters) {
+            const auto toks = common_tokenize(m->vocab, std::string(1, c), false, false);
+            if (toks.size() != 1) {
+                return;
+            }
+            labels.push_back(toks[0]);
+        }
+        noul_true_first = true;
+    } else {
+        std::vector<std::string> codes;
+        for (char a = 'A'; a <= 'Z'; a++) {
+            codes.push_back(std::string(1, a));
+        }
+        for (char a = 'A'; a <= 'Z'; a++) {
+            for (char b = 'A'; b <= 'Z'; b++) {
+                codes.push_back(std::string{a, b});
+            }
+        }
+        for (const auto & code : codes) {
+            const auto toks = common_tokenize(m->vocab, code, false, false);
+            if (toks.size() == 1 && labels.size() < 255) {
+                labels.push_back(toks[0]);
+                label_texts.push_back(code);
+            }
+        }
+        if (model_type == COMMON_DECISION_TYPE_GRANITE_SWITCH) {
+            noul_true_first = true;
+        }
+    }
+    if (labels.size() < 2) {
+        return;
+    }
+    m->decision_type            = model_type;
+    m->decision_tmpl            = std::move(tmpl);
+    m->decision_labels          = std::move(labels);
+    m->decision_label_texts     = std::move(label_texts);
+    m->decision_temperatures    = std::move(temps);
+    m->decision_score_bias      = std::move(biases);
+    m->decision_noul_true_first = noul_true_first;
+}
+
+common_json decision_sort_keys(const common_json & v) {
+    if (v.is_object()) {
+        std::vector<std::string> keys;
+        for (const auto & item : v.items()) {
+            keys.push_back(item.key());
+        }
+        std::sort(keys.begin(), keys.end());
+        common_json out = common_json::object();
+        for (const auto & k : keys) {
+            out[k] = decision_sort_keys(v.at(k));
+        }
+        return out;
+    }
+    if (v.is_array()) {
+        common_json out = common_json::array();
+        for (size_t i = 0; i < v.size(); i++) {
+            out.push_back(decision_sort_keys(v.at(i)));
+        }
+        return out;
+    }
+    return v;
+}
+
+enum ztde_decision_qtype {
+    ZTDE_DECISION_CHOICE,
+    ZTDE_DECISION_SCORE,
+    ZTDE_DECISION_NOUL,
+};
+
+struct ztde_decision_option {
+    std::string key;
+    common_json description;
+};
+
+struct ztde_decision_question {
+    std::string                      id;
+    ztde_decision_qtype              type = ZTDE_DECISION_NOUL;
+    common_json                      instructions;
+    std::vector<ztde_decision_option> options;
+};
+
+const char * decision_qtype_name(ztde_decision_qtype t) {
+    switch (t) {
+        case ZTDE_DECISION_CHOICE: return "choice";
+        case ZTDE_DECISION_SCORE:  return "score";
+        case ZTDE_DECISION_NOUL:   return "noul";
+    }
+    return "";
+}
+
+float decision_temperature_for(const ztde_model * m, const ztde_decision_question & q) {
+    const size_t n = q.options.size();
+    const std::string type_name = decision_qtype_name(q.type);
+    std::string bucket;
+    if (m->decision_type == COMMON_DECISION_TYPE_LEV) {
+        bucket = n <= 8 ? "small" : n <= 26 ? "mid" : "large";
+    } else {
+        bucket = n <= 2 ? "2" : n <= 5 ? "3_5" : n <= 10 ? "6_10" : "11";
+    }
+    for (const std::string & name : {type_name + "." + bucket, type_name}) {
+        const auto it = m->decision_temperatures.find(name);
+        if (it != m->decision_temperatures.end()) {
+            return it->second;
+        }
+    }
+    return 1.0f;
+}
+
+double decision_confidence_for(ztde_decision_qtype qtype, const std::vector<double> & probs) {
+    if (probs.size() < 2) {
+        return 1.0;
+    }
+    if (qtype == ZTDE_DECISION_CHOICE) {
+        const double uniform = 1.0 / static_cast<double>(probs.size());
+        const double p_max   = *std::max_element(probs.begin(), probs.end());
+        return std::max(0.0, (p_max - uniform) / (1.0 - uniform));
+    }
+    const size_t n    = probs.size();
+    const size_t mode = static_cast<size_t>(std::max_element(probs.begin(), probs.end()) - probs.begin());
+    double dist         = 0.0;
+    double dist_uniform = 0.0;
+    for (size_t i = 0; i < n; i++) {
+        dist         += probs[i] * std::fabs(static_cast<double>(i) - static_cast<double>(mode));
+        dist_uniform += std::fabs(static_cast<double>(i) - static_cast<double>(n - 1) / 2.0) / static_cast<double>(n);
+    }
+    return dist_uniform > 0.0 ? std::max(0.0, 1.0 - dist / dist_uniform) : 1.0;
+}
+
+common_json decision_render_options(const ztde_model * m, const ztde_decision_question & q, size_t variant) {
+    const size_t n_opts = q.options.size();
+    common_json options = common_json::array();
+    for (size_t i = 0; i < n_opts; i++) {
+        const auto & opt = q.options[variant == 0 ? i : n_opts - 1 - i];
+        common_json o    = common_json::object();
+        o["key"]         = opt.key;
+        o["description"] = opt.description;
+        if (!m->decision_label_texts.empty()) {
+            o["label"] = m->decision_label_texts[i];
+        }
+        options.push_back(o);
+    }
+    return options;
+}
+
+std::string decision_render_prompt(const ztde_model * m, const common_json & state,
+                                   const std::vector<ztde_decision_question> & all_qs,
+                                   const ztde_decision_question & q, size_t variant) {
+    common_json inp = common_json::object();
+    inp["id"]           = q.id;
+    inp["type"]         = std::string(decision_qtype_name(q.type));
+    inp["instructions"] = q.instructions;
+    inp["state"]        = state;
+    inp["options"]      = decision_render_options(m, q, variant);
+    if (m->decision_type == COMMON_DECISION_TYPE_NIMBLE) {
+        common_json qarr = common_json::array();
+        for (const auto & item : all_qs) {
+            common_json qj = common_json::object();
+            qj["id"]           = item.id;
+            qj["type"]         = std::string(decision_qtype_name(item.type));
+            qj["instructions"] = item.instructions;
+            qj["options"]      = decision_render_options(m, item, 0);
+            qarr.push_back(qj);
+        }
+        inp["questions"] = qarr;
+    }
+    if (m->decision_type == COMMON_DECISION_TYPE_LEV) {
+        inp = decision_sort_keys(inp);
+    }
+    inp["images"] = common_json::array();
+
+    jinja::context jctx(m->decision_tmpl->source());
+    jinja::global_from_json(jctx, inp, 0);
+    jinja::runtime runtime(jctx);
+    const jinja::value results = runtime.execute(m->decision_tmpl->prog);
+    return jinja::runtime::gather_string_parts(results)->as_string().str();
+}
+
+int32_t decode_chunks(ztde_model * m, int32_t seq, const llama_token * toks, int32_t n, bool want_final_logit) {
+    int32_t off = 0;
+    while (off < n) {
+        const int32_t chunk = std::min<int32_t>(m->n_batch, n - off);
+        const bool want     = want_final_logit && (off + chunk == n);
+        const int32_t rc    = decode_seq_logits(m, seq, toks + off, chunk, want);
+        if (rc != 0) {
+            return rc;
+        }
+        off += chunk;
+    }
+    return 0;
 }
 
 common_chat_templates_inputs inputs_from(const ztde_gen_params * p, const char * messages_json) {
@@ -636,11 +919,21 @@ ztde_model * ztde_model_load(const ztde_model_params * p, char ** err) {
                    ",swa_full=" + (m->swa_full ? "1" : "0") + ",fa=" +
                    llama_flash_attn_type_name(cp.flash_attn_type);
     try {
+        init_decision_state(m);
+    } catch (const std::exception &) {
+        // Non-decision or incompatible decision template stays disabled;
+        // ztde_model_decide fails closed with -1 (unsupported).
+        m->decision_type = COMMON_DECISION_TYPE_NONE;
+        m->decision_tmpl.reset();
+    }
+    try {
         m->tmpls = common_chat_templates_init(model, "");
     } catch (const std::exception & e) {
-        ztde_model_free(m);
-        set_err(err, std::string("chat template: ") + e.what());
-        return nullptr;
+        if (m->decision_tmpl == nullptr) {
+            ztde_model_free(m);
+            set_err(err, std::string("chat template: ") + e.what());
+            return nullptr;
+        }
     }
     return m;
 }
@@ -649,6 +942,7 @@ void ztde_model_free(ztde_model * m) {
     if (m == nullptr) {
         return;
     }
+    m->decision_tmpl.reset();
     m->tmpls.reset();
     if (m->ctx != nullptr) {
         llama_free(m->ctx);
@@ -756,9 +1050,370 @@ void ztde_model_cache_caps(ztde_model * m, int32_t * swa_window, int32_t * exact
     }
 }
 
+int32_t ztde_model_supports_decision(ztde_model * m) {
+    if (m == nullptr || m->decision_type == COMMON_DECISION_TYPE_NONE || m->decision_tmpl == nullptr) {
+        return 0;
+    }
+    return 1;
+}
+
+int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * request_json,
+                          char ** response_json, char ** err) {
+    if (response_json != nullptr) {
+        *response_json = nullptr;
+    }
+    if (m == nullptr || m->model == nullptr || m->ctx == nullptr || m->vocab == nullptr) {
+        set_err(err, "model is not initialized");
+        return -3;
+    }
+    if (m->decision_type == COMMON_DECISION_TYPE_NONE || m->decision_tmpl == nullptr) {
+        set_err(err, "model does not support native System One decision scoring");
+        return -1;
+    }
+    if (request_json == nullptr || request_json[0] == '\0') {
+        set_err(err, "decision request JSON is required");
+        return -2;
+    }
+
+    constexpr size_t kLevNoulRatings = 9;
+
+    // 1. Parse and validate System One request payload.
+    common_json body;
+    std::vector<ztde_decision_question> questions;
+    common_json state;
+    try {
+        body = common_json::parse(request_json);
+        if (!body.is_object() || !body.contains("state") || body.at("state").is_null()) {
+            set_err(err, "decision request missing state");
+            return -2;
+        }
+        if (!body.contains("questions") || !body.at("questions").is_object() || body.at("questions").empty()) {
+            set_err(err, "decision request missing non-empty questions object");
+            return -2;
+        }
+        state = body.at("state");
+        for (const auto & item : body.at("questions").items()) {
+            const std::string & id = item.key();
+            const common_json & q  = item.value();
+            if (!q.is_object() || !q.contains("instructions") || q.at("instructions").is_null()) {
+                set_err(err, "question " + id + ": missing instructions");
+                return -2;
+            }
+            ztde_decision_question dq;
+            dq.id           = id;
+            dq.instructions = q.at("instructions");
+
+            const std::string qtype = q.value("type", std::string(""));
+            const common_json crit  = q.contains("criteria") ? q.at("criteria") : common_json(nullptr);
+            if (qtype == "noul") {
+                dq.type = ZTDE_DECISION_NOUL;
+                if (!crit.is_null() && !crit.is_object()) {
+                    set_err(err, "question " + id + ": noul criteria must be object or null");
+                    return -2;
+                }
+                for (const char * k : {"false", "true"}) {
+                    common_json desc(nullptr);
+                    if (crit.is_object() && crit.contains(k)) {
+                        desc = crit.at(k);
+                    }
+                    dq.options.push_back({std::string(k), desc});
+                }
+                if (m->decision_noul_true_first) {
+                    std::swap(dq.options[0], dq.options[1]);
+                }
+            } else if (qtype == "choice") {
+                dq.type = ZTDE_DECISION_CHOICE;
+                if (!crit.is_object() || crit.empty()) {
+                    set_err(err, "question " + id + ": choice criteria must be non-empty object");
+                    return -2;
+                }
+                for (const auto & citem : crit.items()) {
+                    dq.options.push_back({citem.key(), citem.value()});
+                }
+            } else if (qtype == "score") {
+                dq.type = ZTDE_DECISION_SCORE;
+                if (!crit.is_array() || crit.size() < 2 || crit.size() > 10) {
+                    set_err(err, "question " + id + ": score criteria must be array of 2..10 levels");
+                    return -2;
+                }
+                for (size_t i = 0; i < crit.size(); i++) {
+                    dq.options.push_back({std::to_string(i), crit.at(i)});
+                }
+            } else {
+                set_err(err, "question " + id + ": unsupported type " + qtype);
+                return -2;
+            }
+            const size_t n_out = (m->decision_type == COMMON_DECISION_TYPE_LEV && dq.type == ZTDE_DECISION_NOUL)
+                                     ? kLevNoulRatings
+                                     : dq.options.size();
+            if (n_out > m->decision_labels.size()) {
+                set_err(err, "question " + id + ": too many options for model labels");
+                return -2;
+            }
+            questions.push_back(std::move(dq));
+        }
+    } catch (const std::exception & e) {
+        set_err(err, std::string("parse decision request: ") + e.what());
+        return -2;
+    }
+
+    // 2. Render systemone Jinja prompt(s) and tokenize every task.
+    struct decision_task {
+        size_t                   q_idx   = 0;
+        size_t                   variant = 0;
+        size_t                   n_out   = 0;
+        std::vector<llama_token> tokens;
+    };
+    std::vector<decision_task> tasks;
+    const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(m->ctx));
+    try {
+        for (size_t qi = 0; qi < questions.size(); qi++) {
+            const auto & q = questions[qi];
+            const size_t n_var = (m->decision_type == COMMON_DECISION_TYPE_LEV && q.type == ZTDE_DECISION_CHOICE && q.options.size() > 1) ? 2 : 1;
+            const size_t n_out = (m->decision_type == COMMON_DECISION_TYPE_LEV && q.type == ZTDE_DECISION_NOUL) ? kLevNoulRatings : q.options.size();
+            for (size_t v = 0; v < n_var; v++) {
+                const std::string prompt = decision_render_prompt(m, state, questions, q, v);
+                auto toks = common_tokenize(m->vocab, prompt, false, true);
+                if (toks.empty()) {
+                    set_err(err, "decision prompt produced zero tokens");
+                    return -2;
+                }
+                if (static_cast<int32_t>(toks.size()) > n_ctx) {
+                    set_err(err, "decision prompt (" + std::to_string(toks.size()) + " tokens) exceeds context (" + std::to_string(n_ctx) + ")");
+                    return -2;
+                }
+                tasks.push_back({qi, v, n_out, std::move(toks)});
+            }
+        }
+    } catch (const std::exception & e) {
+        set_err(err, std::string("render decision prompt: ") + e.what());
+        return -2;
+    }
+
+    // 3. Evaluate forward pass(es) with shared-prefix KV reuse across batched
+    //    questions and across consecutive decision calls sharing the same state
+    //    prefix (e.g., 5 Tribunal members evaluating the same envelope state).
+    auto clear_all_seqs = [&]() {
+        auto * mem = llama_get_memory(m->ctx);
+        llama_memory_seq_rm(mem, -1, -1, -1);
+        for (auto & s : m->seqs) {
+            s.clear();
+        }
+        std::fill(m->seq_swa_min.begin(), m->seq_swa_min.end(), 0);
+    };
+    auto clear_non_prefix_seqs = [&]() {
+        auto * mem = llama_get_memory(m->ctx);
+        for (size_t s = 1; s < m->seqs.size(); s++) {
+            if (!m->seqs[s].empty()) {
+                llama_memory_seq_rm(mem, static_cast<llama_seq_id>(s), -1, -1);
+                m->seqs[s].clear();
+                m->seq_swa_min[s] = 0;
+            }
+        }
+    };
+
+    const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
+    std::vector<std::vector<std::vector<float>>> q_scores(questions.size());
+    int64_t total_input_tokens = 0;
+
+    try {
+        size_t n_shared = tasks[0].tokens.size() > 1 ? tasks[0].tokens.size() - 1 : 0;
+        for (size_t ti = 1; ti < tasks.size(); ti++) {
+            n_shared = std::min(n_shared, common_prefix(tasks[0].tokens, tasks[ti].tokens));
+            n_shared = std::min(n_shared, tasks[ti].tokens.size() > 1 ? tasks[ti].tokens.size() - 1 : 0);
+        }
+
+        auto * mem = llama_get_memory(m->ctx);
+        const int32_t child_seq = m->scratch();
+        bool shared_ready = false;
+
+        // Reuse seq 0 directly when it already holds a valid strict prefix of
+        // every task in this decision request.
+        if (!m->seqs[0].empty() && m->seqs[0].size() <= n_shared &&
+            std::equal(m->seqs[0].begin(), m->seqs[0].end(), tasks[0].tokens.begin()) &&
+            swa_ok(m, 0, static_cast<int32_t>(m->seqs[0].size()))) {
+            clear_non_prefix_seqs();
+            n_shared     = m->seqs[0].size();
+            shared_ready = true;
+        } else {
+            clear_all_seqs();
+            if (tasks.size() > 1 && n_shared > 0) {
+                if (decode_chunks(m, 0, tasks[0].tokens.data(), static_cast<int32_t>(n_shared), false) == 0) {
+                    shared_ready = true;
+                } else {
+                    clear_all_seqs();
+                }
+            }
+        }
+
+        for (const auto & task : tasks) {
+            total_input_tokens += static_cast<int64_t>(task.tokens.size());
+            int32_t eval_seq = 0;
+            size_t  start    = 0;
+            if (shared_ready) {
+                eval_seq = child_seq;
+                llama_memory_seq_rm(mem, eval_seq, -1, -1);
+                m->seqs[eval_seq].clear();
+                m->seq_swa_min[eval_seq] = 0;
+                llama_memory_seq_cp(mem, 0, eval_seq, 0, static_cast<llama_pos>(n_shared));
+                if (llama_memory_seq_pos_max(mem, eval_seq) + 1 == static_cast<llama_pos>(n_shared)) {
+                    m->seqs[eval_seq].assign(tasks[0].tokens.begin(), tasks[0].tokens.begin() + static_cast<std::ptrdiff_t>(n_shared));
+                    m->seq_swa_min[eval_seq] = m->seq_swa_min[0];
+                    start                    = n_shared;
+                } else {
+                    llama_memory_seq_rm(mem, eval_seq, -1, -1);
+                    start = 0;
+                }
+            } else {
+                llama_memory_seq_rm(mem, 0, -1, -1);
+                m->seqs[0].clear();
+                m->seq_swa_min[0] = 0;
+                eval_seq          = 0;
+                start             = 0;
+            }
+
+            const int32_t rc = decode_chunks(m, eval_seq, task.tokens.data() + start,
+                                             static_cast<int32_t>(task.tokens.size() - start), true);
+            if (rc != 0) {
+                clear_all_seqs();
+                set_err(err, "decision decode failed");
+                return -3;
+            }
+            const float * logits = llama_get_logits_ith(m->ctx, -1);
+            if (logits == nullptr) {
+                clear_all_seqs();
+                set_err(err, "failed to read decision logits");
+                return -3;
+            }
+            std::vector<float> scores;
+            scores.reserve(task.n_out);
+            for (size_t k = 0; k < task.n_out; k++) {
+                const llama_token tok = m->decision_labels[k];
+                if (tok < 0 || tok >= n_vocab) {
+                    clear_all_seqs();
+                    set_err(err, "decision label token out of vocabulary range");
+                    return -3;
+                }
+                scores.push_back(logits[tok]);
+            }
+            q_scores[task.q_idx].push_back(std::move(scores));
+            if (shared_ready) {
+                llama_memory_seq_rm(mem, eval_seq, -1, -1);
+                m->seqs[eval_seq].clear();
+                m->seq_swa_min[eval_seq] = 0;
+            }
+        }
+        if (!shared_ready) {
+            clear_all_seqs();
+        }
+    } catch (const std::exception & e) {
+        clear_all_seqs();
+        set_err(err, std::string("evaluate decision: ") + e.what());
+        return -3;
+    }
+
+    // 4. Compute temperature-scaled softmax probabilities and format System One JSON.
+    try {
+        common_json answers = common_json::object();
+        for (size_t qi = 0; qi < questions.size(); qi++) {
+            const auto & q          = questions[qi];
+            const auto & var_scores = q_scores[qi];
+            const size_t n          = var_scores[0].size();
+            const float  temp       = decision_temperature_for(m, q);
+
+            std::vector<double> probs(n, 0.0);
+            for (size_t v = 0; v < var_scores.size(); v++) {
+                const auto & s = var_scores[v];
+                std::vector<double> logits(s.begin(), s.end());
+                for (double lv : logits) {
+                    if (std::isnan(lv) || std::isinf(lv)) {
+                        set_err(err, "non-finite decision logit");
+                        return -3;
+                    }
+                }
+                if (q.type == ZTDE_DECISION_SCORE) {
+                    const auto bit = m->decision_score_bias.find(n);
+                    if (bit != m->decision_score_bias.end()) {
+                        for (size_t i = 0; i < n; i++) {
+                            logits[i] += static_cast<double>(bit->second[i]);
+                        }
+                    }
+                }
+                const double lmax = *std::max_element(logits.begin(), logits.end());
+                std::vector<double> p(n);
+                double sum = 0.0;
+                for (size_t i = 0; i < n; i++) {
+                    p[i] = std::exp((logits[i] - lmax) / static_cast<double>(temp));
+                    sum += p[i];
+                }
+                for (size_t i = 0; i < n; i++) {
+                    probs[v == 0 ? i : n - 1 - i] += p[i] / sum / static_cast<double>(var_scores.size());
+                }
+            }
+
+            common_json ans = common_json::object();
+            ans["type"]     = std::string(decision_qtype_name(q.type));
+            if (q.type == ZTDE_DECISION_NOUL) {
+                if (m->decision_type == COMMON_DECISION_TYPE_LEV) {
+                    double expected = 0.0;
+                    for (size_t i = 0; i < n; i++) {
+                        expected += probs[i] * static_cast<double>(i) / static_cast<double>(n - 1);
+                    }
+                    ans["noul"] = expected;
+                } else {
+                    for (size_t i = 0; i < n; i++) {
+                        if (q.options[i].key == "true") {
+                            ans["noul"] = probs[i];
+                        }
+                    }
+                }
+            } else {
+                common_json prob_obj = common_json::object();
+                for (size_t i = 0; i < n; i++) {
+                    prob_obj[q.options[i].key] = probs[i];
+                }
+                if (q.type == ZTDE_DECISION_CHOICE) {
+                    const size_t best = static_cast<size_t>(std::max_element(probs.begin(), probs.end()) - probs.begin());
+                    ans["choice"]        = q.options[best].key;
+                    ans["probabilities"] = prob_obj;
+                    ans["confidence"]    = decision_confidence_for(q.type, probs);
+                } else {
+                    double expected = 0.0;
+                    for (size_t i = 0; i < n; i++) {
+                        expected += static_cast<double>(i) * probs[i];
+                    }
+                    ans["score"]         = expected;
+                    ans["probabilities"] = prob_obj;
+                    ans["confidence"]    = decision_confidence_for(q.type, probs);
+                }
+            }
+            answers[q.id] = ans;
+        }
+
+        common_json out   = common_json::object();
+        out["model"]      = std::string(model_name != nullptr ? model_name : "");
+        out["answers"]    = answers;
+        common_json usage = common_json::object();
+        usage["input_tokens"]  = total_input_tokens;
+        usage["output_tokens"] = static_cast<int64_t>(0);
+        out["usage"]           = usage;
+        if (response_json != nullptr) {
+            *response_json = dup_str(out.dump());
+        }
+        return 0;
+    } catch (const std::exception & e) {
+        set_err(err, std::string("format decision response: ") + e.what());
+        return -3;
+    }
+}
+
 ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** err) {
     if (m == nullptr || m->model == nullptr || m->ctx == nullptr || m->vocab == nullptr) {
         set_err(err, "model is not initialized");
+        return nullptr;
+    }
+    if (m->tmpls == nullptr) {
+        set_err(err, "model has no chat template for text generation");
         return nullptr;
     }
     if (p == nullptr || p->messages_json == nullptr || p->messages_json[0] == '\0') {

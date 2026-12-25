@@ -343,8 +343,11 @@ func TestCampaignProviderClassesAndSessions_IncludeEscalationJudge(t *testing.T)
 	assert.Equal(t, []string{"sess-judge"}, CampaignLocalInferenceSessions(spec, split))
 	require.NoError(t, ValidateCampaignProviderClasses(spec))
 
-	// Conflicting local primary and escalation providers must fail closed.
-	conflictSpec := &evalv1.EvaluationCampaignSpec{
+	// Primary and escalation judges resolve to their own Operator runtimes, so
+	// pairing a local decision judge (e.g. ollama/llamacpp) with a different
+	// local escalation judge (e.g. ztd-engine/llamacpp) is valid and witnesses
+	// both local sessions.
+	splitLocalJudgesSpec := &evalv1.EvaluationCampaignSpec{
 		ModelRegistry: []*evalv1.ModelVariant{hostedSubject},
 		JudgeVariant:  localPrimaryJudge,
 		JudgePolicy: &evalv1.EvaluationJudgePolicy{
@@ -354,8 +357,13 @@ func TestCampaignProviderClassesAndSessions_IncludeEscalationJudge(t *testing.T)
 			EscalateJudgeVariant:  localLlamaEsc,
 		},
 	}
-	err = ValidateCampaignProviderClasses(conflictSpec)
-	require.ErrorIs(t, err, constants.ErrInferenceProviderClassesUnservable)
+	require.NoError(t, ValidateCampaignProviderClasses(splitLocalJudgesSpec))
+	splitWithEsc := CampaignOperatorTopology{
+		Inference:              CampaignOperatorRuntime{OperatorSessionID: "sess-sub"},
+		JudgeInference:         CampaignOperatorRuntime{OperatorSessionID: "sess-decision"},
+		EscalateJudgeInference: CampaignOperatorRuntime{OperatorSessionID: "sess-escalate"},
+	}
+	assert.Equal(t, []string{"sess-decision", "sess-escalate"}, CampaignLocalInferenceSessions(splitLocalJudgesSpec, splitWithEsc))
 
 	// Uncertain band that excludes the effective decision threshold must fail closed.
 	_, err = NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{

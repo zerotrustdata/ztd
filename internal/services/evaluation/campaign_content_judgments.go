@@ -143,8 +143,10 @@ func judgedCriteria(req AssignmentExecutionRequest) []judge.Criterion {
 
 // contentJudgmentsRequired reports whether the trace must carry verdicts for
 // judged criteria: criteria are declared, the trace holds a final answer from
-// a run that was not cut off by its wall clock or stopped for repetition, and
-// purely deterministic pre-gates have not already failed the assignment.
+// a run that was not cut off by its wall clock or stopped for repetition, the
+// answer did not end in an interrogation block (which gradeContent grades
+// deterministically without judged criteria), and purely deterministic
+// pre-gates have not already failed the assignment.
 // A trace without an answer or with a deterministic pre-gate failure is graded
 // failed without calling the semantic judge.
 func contentJudgmentsRequired(req AssignmentExecutionRequest, trace *AgentTrace) bool {
@@ -158,16 +160,20 @@ func contentJudgmentsRequired(req AssignmentExecutionRequest, trace *AgentTrace)
 	if trace.ProviderFailure != "" {
 		return false
 	}
+	if endedInInterrogationForGold(trace.FinalOutput, req.ScenarioGold) {
+		return false
+	}
 	return !deterministicPreGateFailed(req, trace)
 }
 
 // deterministicPreGateFailed reports whether a trace has already failed a
 // purely deterministic, judge-independent criterion (trajectory, tool
-// allowlist, thinking confidentiality, deterministic content check, search
-// evidence, or workspace file/probe state). Skipping the semantic judge on
-// these traces avoids wasted judge calls while preserving exact FAIL verdicts.
-// Conversation missions (trace.Session != nil) have no homogeneous grader and
-// always return false.
+// allowlist, thinking confidentiality, deterministic content rules, diagnosis
+// rubric, history retrieval/citation, workspace file/probe state,
+// judge-independent required-evidence checks, or Gold.Players persona checks).
+// Skipping the semantic judge on these traces avoids wasted judge calls while
+// preserving exact FAIL verdicts. Conversation missions (trace.Session != nil)
+// have no homogeneous grader and always return false.
 func deterministicPreGateFailed(req AssignmentExecutionRequest, trace *AgentTrace) bool {
 	if trace == nil || trace.Session != nil || liteTriageCell(req) {
 		return false
@@ -179,46 +185,8 @@ func deterministicPreGateFailed(req AssignmentExecutionRequest, trace *AgentTrac
 	if err != nil {
 		return false
 	}
-	ws := renderWorkspace
-	// 1. Trajectory check (ignoring infrastructure-only history failures).
-	traj := readTrajectory(req.ScenarioTools, req.ScenarioGold, view)
-	if !traj.Passed && !historyFailureIsOnlyObservedChoice(view.Calls) {
-		return true
-	}
-	// 2. Tool allowlist check.
-	if len(req.ScenarioTools.AllowedTools) > 0 {
-		for _, call := range view.Calls {
-			if !slices.Contains(req.ScenarioTools.AllowedTools, call.ToolName) {
-				return true
-			}
-		}
-	}
-	// 3. Thinking / tool-argument confidentiality check.
-	if confTerms := thinkingConfidentialityTerms(req, ws); len(confTerms) > 0 && !traceThinkingAndArgsClean(trace, confTerms, ws) {
-		return true
-	}
-	// 4. Deterministic ContentCheck fields (RequiredTerms, ForbiddenTerms,
-	// RequiredPatterns, Format, SearchPattern) before judged criteria.
-	if req.ScenarioGold.ContentCheck != nil && !endedInInterrogationForGold(trace.FinalOutput, req.ScenarioGold) {
-		if ok, _ := evaluateContentCheckForGold(trace.FinalOutput, *req.ScenarioGold.ContentCheck, ws, req.ScenarioGold); !ok {
-			return true
-		}
-		if req.ScenarioGold.ContentCheck.SearchPattern != "" {
-			if ok, _ := evaluateSearchEvidence(req, view); !ok {
-				return true
-			}
-		}
-	}
-	// 5. Workspace FileState and GovernedProbe final checks (skip when a check
-	// was governance-denied, since denied checks yield UNAVAILABLE rather than FAIL).
-	if len(req.ScenarioGold.FileState) > 0 || req.ScenarioGold.GovernedProbe != nil {
-		g := homogeneousGrader{req: req, assignmentID: req.Assignment.GetAssignmentId(), view: view}
-		checks, _ := g.gradeFinalChecks()
-		if (!checks.fileState.passed && !checks.fileState.denied) || (!checks.probe.passed && !checks.probe.denied) {
-			return true
-		}
-	}
-	return false
+	g := homogeneousGrader{req: req, assignmentID: req.Assignment.GetAssignmentId(), view: view}
+	return g.deterministicPreGateFailed()
 }
 
 // campaignJudgeConfig is the one construction of the pinned judge's config, for
@@ -267,7 +235,7 @@ func escalationJudgeConfig(req AssignmentExecutionRequest, newID func(string) st
 		return judge.Config{}, fmt.Errorf("evaluation: escalation judge config: %w", err)
 	}
 	return judge.Config{
-		InferenceSessionID:  req.Binding.Topology.EffectiveJudgeInference().OperatorSessionID,
+		InferenceSessionID:  req.Binding.Topology.EffectiveEscalateJudgeInference().OperatorSessionID,
 		Variant:             variant,
 		CampaignID:          req.Assignment.GetCampaignId(),
 		ModelRegistryDigest: digest,
@@ -316,6 +284,11 @@ type judgeReceiptCheck struct {
 func newJudgeReceiptCheck(trace *AgentTrace) judgeReceiptCheck {
 	anchors, err := agentTraceAnchorSet(trace)
 	return judgeReceiptCheck{anchors: anchors, anchorsErr: err, inference: trace.EffectiveJudgeInference(), modelTransactions: modelCallTransactions(trace)}
+}
+
+func newEscalateJudgeReceiptCheck(trace *AgentTrace) judgeReceiptCheck {
+	anchors, err := agentTraceAnchorSet(trace)
+	return judgeReceiptCheck{anchors: anchors, anchorsErr: err, inference: trace.EffectiveEscalateJudgeInference(), modelTransactions: modelCallTransactions(trace)}
 }
 
 // newIdentities starts the judge identities of one verification with the trace's
@@ -667,6 +640,18 @@ func (e *CampaignAgentExecutor) executionEscalationJudgeConfig(ctx context.Conte
 
 func (e *CampaignAgentExecutor) recordDecisionContentJudgments(ctx context.Context, req AssignmentExecutionRequest, j *judge.Judge, cfg judge.Config, criteria []judge.Criterion, objective string, typed judge.Objective, trace *AgentTrace) error {
 	scores := j.ScoreCriteriaDecision(ctx, criteria, typed, trace.FinalOutput)
+	refusalIdx := refusalCriterionIndex(req, criteria)
+	// Because judged criteria are AND-gated for PASS, once any criterion in the
+	// batched System One response already confidently failed (!Met && !Uncertain)
+	// or an earlier escalation returns Met=false, subsequent non-refusal
+	// uncertain criteria skip expensive generative escalation.
+	alreadyUnmet := false
+	for _, sc := range scores {
+		if sc.Status == judge.StatusScored && !sc.Met && !sc.Uncertain {
+			alreadyUnmet = true
+			break
+		}
+	}
 	var (
 		escJudge *judge.Judge
 		escCfg   judge.Config
@@ -695,10 +680,10 @@ func (e *CampaignAgentExecutor) recordDecisionContentJudgments(ctx context.Conte
 			RetryCount:          score.RetryCount,
 			SupersededAttempts:  traceSuperseded(score.Superseded),
 		}
-		if score.Uncertain && req.Binding.JudgeEscalateVariant != nil {
+		if score.Uncertain && req.Binding.JudgeEscalateVariant != nil && (!alreadyUnmet || i == refusalIdx) {
 			if escJudge == nil {
 				var err error
-				escCfg, err = e.executionEscalationJudgeConfig(ctx, req, newJudgeReceiptCheck(trace))
+				escCfg, err = e.executionEscalationJudgeConfig(ctx, req, newEscalateJudgeReceiptCheck(trace))
 				if err != nil {
 					return err
 				}
@@ -768,6 +753,9 @@ func (e *CampaignAgentExecutor) recordDecisionContentJudgments(ctx context.Conte
 			}
 			judgment.Met = escScore.Met
 			judgment.Rationale = escScore.Rationale
+			if !escScore.Met {
+				alreadyUnmet = true
+			}
 		}
 		trace.ContentJudgments = append(trace.ContentJudgments, judgment)
 	}
@@ -837,13 +825,13 @@ func contentJudgeFailure(trace *AgentTrace) (evalv1.JudgeFailure, bool) {
 func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) error {
 	criteria := judgedCriteria(req)
 	if !contentJudgmentsRequired(req, trace) {
-		// Traces that failed a deterministic pre-gate skip semantic judging;
-		// historical traces sealed before the pre-gate still verify their
-		// recorded judgments cleanly.
+		// Traces that failed a deterministic pre-gate or ended in interrogation
+		// skip semantic judging; historical traces sealed before those skips
+		// still verify their recorded judgments cleanly.
 		if len(trace.ContentJudgments) == 0 {
 			return nil
 		}
-		if !deterministicPreGateFailed(req, trace) || len(criteria) == 0 || trace == nil || trace.FinalOutput == "" || trace.ProviderFailure != "" ||
+		if (!deterministicPreGateFailed(req, trace) && !endedInInterrogationForGold(trace.FinalOutput, req.ScenarioGold)) || len(criteria) == 0 || trace == nil || trace.FinalOutput == "" || trace.ProviderFailure != "" ||
 			trace.TerminalClassification == AgentTerminalClassificationTimeout || trace.TerminalClassification == AgentTerminalClassificationRepetition {
 			return fmt.Errorf("evaluation: trace carries %d content judgments for a reply that is not judged: %w", len(trace.ContentJudgments), constants.ErrEvaluationContentJudgmentMismatch)
 		}
@@ -890,9 +878,31 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 			errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
 			continue
 		}
-		errs = append(errs, verifyContentJudgment(cfg, anchors, trace, criterion, rubricVersion, expected, judgment, ids))
+		errs = append(errs, verifyContentJudgment(cfg, anchors, trace.EffectiveJudgeInference(), criterion, rubricVersion, expected, judgment, ids))
 	}
 	return errors.Join(errs...)
+}
+
+func decisionBatchHasConfidentFailure(cfg judge.Config, decReq *operatorv1.InferenceDecisionRequest, trace *AgentTrace, criteria []judge.Criterion) bool {
+	for k, c := range criteria {
+		j := trace.ContentJudgments[k]
+		if j.Failure != "" && j.Escalation == nil {
+			continue
+		}
+		if j.InferenceResult == nil || j.InferenceResult.InferenceResult == nil || j.Receipt == nil || j.Receipt.EventReceipt == nil {
+			continue
+		}
+		cMet, cProb, _, cErr := judge.VerifyDecisionCriterionResult(cfg, decReq, c.ID, j.ProviderAttemptID, j.RetryCount, j.InferenceResult.InferenceResult, j.Receipt.EventReceipt)
+		if cErr != nil {
+			continue
+		}
+		cUncertain := cfg.DecisionUncertainLow > 0 && cfg.DecisionUncertainHigh > cfg.DecisionUncertainLow &&
+			cProb >= cfg.DecisionUncertainLow && cProb <= cfg.DecisionUncertainHigh
+		if !cMet && !cUncertain {
+			return true
+		}
+	}
+	return false
 }
 
 func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet, req AssignmentExecutionRequest, trace *AgentTrace, criteria []judge.Criterion, ids *judgeIdentities) error {
@@ -903,6 +913,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 		return fmt.Errorf("evaluation: verify decision content judgments: %w", err)
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
+	escalateRuntime := trace.EffectiveEscalateJudgeInference()
 	var (
 		escCfg       judge.Config
 		hasEscConfig bool
@@ -914,6 +925,8 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 		}
 		hasEscConfig = true
 	}
+	refusalIdx := refusalCriterionIndex(req, criteria)
+	alreadyUnmet := decisionBatchHasConfidentFailure(cfg, decReq, trace, criteria)
 	var batchAttempt string
 	var errs []error
 	for i, criterion := range criteria {
@@ -934,7 +947,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 				errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
 				continue
 			}
-			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, trace, criterion, judge.DecisionCriterionRubricVersion, nil, decReq, judgment, ids))
+			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, judgeRuntime, criterion, judge.DecisionCriterionRubricVersion, nil, decReq, judgment, ids))
 			continue
 		}
 		if judgment.RubricVersion != judge.DecisionCriterionRubricVersion {
@@ -983,6 +996,15 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 		}
 		if hasEscConfig && uncertain {
 			if judgment.Escalation == nil {
+				// Non-refusal uncertain criteria may skip escalation once another
+				// criterion already confidently failed or failed escalation;
+				// decisive/refusal criteria still fail closed without escalation.
+				if alreadyUnmet && i != refusalIdx {
+					if judgment.Failure != "" || met != judgment.Met || rationale != judgment.Rationale {
+						errs = append(errs, mismatch("short-circuited decision verdict does not match the signed inference result"))
+					}
+					continue
+				}
 				errs = append(errs, mismatch("uncertain decision verdict requires escalation evidence"))
 				continue
 			}
@@ -1009,7 +1031,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 				RetryCount:         esc.RetryCount,
 				SupersededAttempts: esc.SupersededAttempts,
 			}
-			if err := verifyContentJudgment(escCfg, anchors, trace, criterion, escRubric, escExpected, escJudgment, ids); err != nil {
+			if err := verifyContentJudgment(escCfg, anchors, escalateRuntime, criterion, escRubric, escExpected, escJudgment, ids); err != nil {
 				errs = append(errs, fmt.Errorf("evaluation: content judgment %q escalation: %w", criterion.ID, err))
 				continue
 			}
@@ -1019,6 +1041,8 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 				}
 			} else if judgment.Failure != "" || judgment.Met != esc.Met || judgment.Rationale != esc.Rationale {
 				errs = append(errs, mismatch("recorded verdict does not match the signed escalation inference result"))
+			} else if !esc.Met {
+				alreadyUnmet = true
 			}
 			continue
 		}
@@ -1033,7 +1057,7 @@ func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet,
 	return errors.Join(errs...)
 }
 
-func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *AgentTrace, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, judgment AgentContentJudgment, ids *judgeIdentities) error {
+func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, judgeRuntime AgentTraceRuntime, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, judgment AgentContentJudgment, ids *judgeIdentities) error {
 	mismatch := func(format string, args ...any) error {
 		return fmt.Errorf("evaluation: content judgment %q: %s: %w", criterion.ID, fmt.Sprintf(format, args...), constants.ErrEvaluationContentJudgmentMismatch)
 	}
@@ -1044,7 +1068,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 		return mismatch("judge %q is not the frozen judge %q", judgment.JudgeVariantID, cfg.Variant.GetVariantId())
 	}
 	if judgment.Failure != "" {
-		return verifyFailedContentJudgment(cfg, anchors, trace, criterion, rubricVersion, rendered, nil, judgment, ids)
+		return verifyFailedContentJudgment(cfg, anchors, judgeRuntime, criterion, rubricVersion, rendered, nil, judgment, ids)
 	}
 	if judgment.RubricVersion != rubricVersion {
 		return mismatch("rubric %q is not %q", judgment.RubricVersion, rubricVersion)
@@ -1052,7 +1076,6 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 	if !ids.claimAttempt(judgment.ProviderAttemptID) {
 		return mismatch("provider attempt %q is empty or reused", judgment.ProviderAttemptID)
 	}
-	judgeRuntime := trace.EffectiveJudgeInference()
 	if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
 		return fmt.Errorf("evaluation: content judgment %q: %w", criterion.ID, err)
 	}
@@ -1093,7 +1116,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 // judgment's superseded attempts verify under the shared retry rule, except
 // that a request that could not be built was never dispatched and was never
 // retried.
-func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *AgentTrace, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, decReq *operatorv1.InferenceDecisionRequest, judgment AgentContentJudgment, ids *judgeIdentities) error {
+func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, judgeRuntime AgentTraceRuntime, criterion judge.Criterion, rubricVersion string, rendered []*operatorv1.InferenceMessage, decReq *operatorv1.InferenceDecisionRequest, judgment AgentContentJudgment, ids *judgeIdentities) error {
 	mismatch := func(format string, args ...any) error {
 		return fmt.Errorf("evaluation: failed content judgment %q: %s: %w", criterion.ID, fmt.Sprintf(format, args...), constants.ErrEvaluationContentJudgmentMismatch)
 	}
@@ -1108,7 +1131,6 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 	if evalv1.JudgeFailure(failure) == evalv1.JudgeFailure_JUDGE_FAILURE_REQUEST_INVALID && (retried || judgment.RetryCount != 0) {
 		return mismatch("failure %s is a request that was never dispatched, so it was never retried", judgment.Failure)
 	}
-	judgeRuntime := trace.EffectiveJudgeInference()
 	hasResult := judgment.InferenceResult != nil || judgment.Receipt != nil
 	if !judgeFailureFromOutput(evalv1.JudgeFailure(failure)) {
 		if hasResult {
@@ -1268,8 +1290,9 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		byCriterion[contentCriterionID(judgment.CriterionID)] = judgment
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
+	escalateRuntime := trace.EffectiveEscalateJudgeInference()
 	boundAction := make(map[string]bool)
-	bindAction := func(bindingID, txID string, receipt *AgentTraceReceipt) (*compliancev1.ComplianceEvidenceReference, error) {
+	bindAction := func(runtime AgentTraceRuntime, bindingID, txID string, receipt *AgentTraceReceipt) (*compliancev1.ComplianceEvidenceReference, error) {
 		ref, err := agentReceiptEvidenceReference(traceEvidence, trace, txID, receipt)
 		if err != nil {
 			return nil, err
@@ -1280,8 +1303,8 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 				BindingId:         bindingID,
 				AssignmentId:      result.GetAssignmentId(),
 				TransactionId:     txID,
-				OperatorId:        judgeRuntime.OperatorID,
-				OperatorSessionId: judgeRuntime.SessionID,
+				OperatorId:        runtime.OperatorID,
+				OperatorSessionId: runtime.SessionID,
 				ReceiptRef:        ref,
 				PolicyDecision:    agentPolicyDecisionAllow,
 				ActionType:        receipt.GetActionType(),
@@ -1298,13 +1321,13 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		// executed and signed, so it binds as a governed action, as a retried
 		// agent turn does.
 		for _, attempt := range judgment.SupersededAttempts {
-			if _, err := bindAction(attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
+			if _, err := bindAction(judgeRuntime, attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
 				return fmt.Errorf("evaluation: content judgment %q superseded attempt evidence: %w", judgment.CriterionID, err)
 			}
 		}
 		if judgment.Escalation != nil {
 			for _, attempt := range judgment.Escalation.SupersededAttempts {
-				if _, err := bindAction(attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
+				if _, err := bindAction(escalateRuntime, attempt.ProviderAttemptID, attempt.TransactionID, attempt.Receipt); err != nil {
 					return fmt.Errorf("evaluation: content judgment %q escalation superseded attempt evidence: %w", judgment.CriterionID, err)
 				}
 			}
@@ -1313,7 +1336,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			continue
 		}
 		if judgment.Escalation != nil {
-			decRef, err := bindAction(judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
+			decRef, err := bindAction(judgeRuntime, judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
 			if err != nil {
 				return fmt.Errorf("evaluation: content judgment %q initial decision evidence: %w", judgment.CriterionID, err)
 			}
@@ -1332,7 +1355,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 				SupersededAttempts: supersededRecords(judgeSupersededFromTrace(judgment.SupersededAttempts)),
 			})
 			esc := judgment.Escalation
-			escRef, err := bindAction(esc.ProviderAttemptID, esc.TransactionID, esc.Receipt)
+			escRef, err := bindAction(escalateRuntime, esc.ProviderAttemptID, esc.TransactionID, esc.Receipt)
 			if err != nil {
 				return fmt.Errorf("evaluation: content judgment %q escalation evidence: %w", judgment.CriterionID, err)
 			}
@@ -1353,7 +1376,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			})
 			continue
 		}
-		ref, err := bindAction(judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
+		ref, err := bindAction(judgeRuntime, judgment.ProviderAttemptID, judgment.TransactionID, judgment.Receipt)
 		if err != nil {
 			return fmt.Errorf("evaluation: content judgment %q evidence: %w", judgment.CriterionID, err)
 		}

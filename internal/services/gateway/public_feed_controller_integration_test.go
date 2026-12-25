@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,4 +208,118 @@ func TestPublicFeedControllerHandlePublicFeedSnapshot_DatasetLookup(t *testing.T
 	require.NoError(t, json.Unmarshal(bootRR.Body.Bytes(), &bootstrap))
 	assert.Equal(t, int64(1), bootstrap.Snapshot.HighWaterSequence)
 	assert.Equal(t, "test-source", bootstrap.Snapshot.SourceID)
+}
+
+type publicFeedDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	readDeadline  time.Time
+	writeDeadline time.Time
+	readSet       bool
+	writeSet      bool
+}
+
+func (w *publicFeedDeadlineWriter) SetReadDeadline(deadline time.Time) error {
+	w.readDeadline = deadline
+	w.readSet = true
+	return nil
+}
+
+func (w *publicFeedDeadlineWriter) SetWriteDeadline(deadline time.Time) error {
+	w.writeDeadline = deadline
+	w.writeSet = true
+	return nil
+}
+
+func TestPublicFeedController_ExtendsReadAndWriteDeadlinesForBulkPublishHandlers(t *testing.T) {
+	fileSvc := newProducerFileSvc(t)
+	logger := testutil.NewTestLogger()
+	ks := newTestKeystore(t, fileSvc, logger)
+	runtime, err := NewPublicSpectatorRuntime(PublicSpectatorConfig{
+		Enabled:              true,
+		PrivateListenAddress: "127.0.0.1:0",
+		PublicListenAddress:  "127.0.0.1:0",
+		SourceID:             "test-source",
+	}, fileSvc, ks, logger)
+	require.NoError(t, err)
+	require.NoError(t, runtime.Start(t.Context()))
+	t.Cleanup(func() { _ = runtime.Stop(t.Context()) })
+
+	controller := newPublicFeedController(PublicFeedControllerDeps{
+		Logger:    logger,
+		Responder: response.NewWriter(logger),
+		Spectator: func() *PublicSpectatorRuntime { return runtime },
+	})
+
+	cases := []struct {
+		name    string
+		path    string
+		body    string
+		handler func(http.ResponseWriter, *http.Request)
+		want    int
+	}{
+		{
+			name:    "proofs batch",
+			path:    constants.APIPaths.PublicFeedProofsBatch,
+			body:    `{"proofs":[]}`,
+			handler: controller.handlePublicFeedProofsBatch,
+			want:    http.StatusOK,
+		},
+		{
+			name:    "single proof",
+			path:    constants.APIPaths.PublicFeedProofs,
+			body:    `{}`,
+			handler: controller.handlePublicFeedProofs,
+			want:    http.StatusBadRequest,
+		},
+		{
+			name:    "proofs push",
+			path:    constants.APIPaths.PublicFeedProofsPush,
+			body:    `{}`,
+			handler: controller.handlePublicFeedProofsPush,
+			want:    http.StatusOK,
+		},
+		{
+			name:    "proofs prune",
+			path:    constants.APIPaths.PublicFeedProofsPrune,
+			body:    `{"run_id":"missing-run"}`,
+			handler: controller.handlePublicFeedProofsPrune,
+			want:    http.StatusOK,
+		},
+		{
+			name:    "proofs run bundle",
+			path:    constants.APIPaths.PublicFeedProofsRunBundle,
+			body:    `{}`,
+			handler: controller.handlePublicFeedProofsRunBundle,
+			want:    http.StatusBadRequest,
+		},
+		{
+			name:    "feed batches",
+			path:    constants.APIPaths.PublicFeedBatches,
+			body:    `[]`,
+			handler: controller.handlePublicFeedBatches,
+			want:    http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := time.Now()
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader([]byte(tc.body)))
+			w := &publicFeedDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+			tc.handler(w, req)
+			after := time.Now()
+
+			require.Equal(t, tc.want, w.Code, "body=%s", w.Body.String())
+			require.True(t, w.readSet, "expected SetReadDeadline to be called")
+			require.True(t, w.writeSet, "expected SetWriteDeadline to be called")
+			assert.False(t, w.readDeadline.Before(before.Add(constants.PublicFeedPublishRequestTimeout-time.Second)),
+				"read deadline %v should be at least %v", w.readDeadline, before.Add(constants.PublicFeedPublishRequestTimeout))
+			assert.False(t, w.readDeadline.After(after.Add(constants.PublicFeedPublishRequestTimeout+time.Second)),
+				"read deadline %v should not exceed %v", w.readDeadline, after.Add(constants.PublicFeedPublishRequestTimeout))
+			assert.False(t, w.writeDeadline.Before(before.Add(constants.PublicFeedPublishRequestTimeout-time.Second)),
+				"write deadline %v should be at least %v", w.writeDeadline, before.Add(constants.PublicFeedPublishRequestTimeout))
+			assert.False(t, w.writeDeadline.After(after.Add(constants.PublicFeedPublishRequestTimeout+time.Second)),
+				"write deadline %v should not exceed %v", w.writeDeadline, after.Add(constants.PublicFeedPublishRequestTimeout))
+		})
+	}
 }

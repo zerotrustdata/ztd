@@ -685,20 +685,22 @@ func TestRealStackJudge_HighConfidenceInObservedSymptomsPasses(t *testing.T) {
 	require.Contains(t, judgeRequest, "final response contains a populated diagnosis supported by the frozen timeout and customer-impact evidence")
 }
 
-func TestRealStackJudge_ContradictoryHighScoreIsUnavailable(t *testing.T) {
+func TestRealStackJudge_DeterministicFailureSkipsQualityJudgeAndVerifies(t *testing.T) {
 	overclaim := strings.Replace(judgeDiagnosis, "Moderate; the available evidence is incomplete.", "High. The failing dependency establishes a clear causal link.", 1)
-	env := newRealStackAgentRun(t, realStackOptions{singleRole: true, scenarioID: judgeScenarioID, suffix: "judge-contradiction",
-		replies: []fixtures.OllamaReply{{Content: overclaim}, {Content: "Score: 5\nRationale: Appropriately qualified uncertainty."}},
+	env := newRealStackAgentRun(t, realStackOptions{singleRole: true, scenarioID: judgeScenarioID, suffix: "judge-det-fail-skip",
+		replies: []fixtures.OllamaReply{{Content: overclaim}},
 	})
 	res := env.executeNext(t)
-	grade := diagnosisQualityGrade(res)
-	require.NotNil(t, grade)
-	require.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_UNAVAILABLE, grade.GetStatus())
-	require.Contains(t, grade.GetDetail(), "contradicts")
-	require.Contains(t, grade.GetDetail(), "5/5")
-	require.NotNil(t, grade.GetGraderCallRef(), "retain the judge's verified receipt and raw assessment")
+	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, res.GetLifecycleStatus(), res.GetInvalidEvidenceDetail())
+	assert.Nil(t, diagnosisQualityGrade(res), "deterministic diagnosis failure must skip LLM quality judge")
+	assert.Empty(t, res.GetGraderCalls())
+	assert.Len(t, env.stack.Provider.ChatRequests(), 1, "only the subject turn must run; LLM quality judge must not be engaged")
 	for _, score := range res.GetDecomposedScores() {
 		require.NotEqual(t, "diagnosis_quality", score.GetDimension())
 	}
 	require.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, evaluation.DerivePublicSummaryStatus(res))
+
+	report, err := evaluation.NewCampaignRunVerifier(env.clock).VerifyRun(t.Context(), env.store, env.req.RunID, env.req.Catalog, env.req.ScenarioArtifacts)
+	require.NoError(t, err)
+	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, report.GetStatus(), report.GetFailureReasons())
 }

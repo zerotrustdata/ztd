@@ -160,6 +160,7 @@ func verifyGraderCalls(req CampaignAssignmentVerificationRequest, result *evalv1
 		escCfg = &built
 	}
 	receipts := newJudgeReceiptCheck(req.AgentTrace)
+	escReceipts := newEscalateJudgeReceiptCheck(req.AgentTrace)
 	ids := receipts.newIdentities()
 	verifiedDecisionTxs := make(map[string]string)
 	var failures []string
@@ -184,7 +185,7 @@ func verifyGraderCalls(req CampaignAssignmentVerificationRequest, result *evalv1
 			continue
 		}
 		seen[call.GetCriterionId()] = true
-		if err := verifyGraderCall(cfg, escCfg, receipts, req, call, grade, ids, verifiedDecisionTxs); err != nil {
+		if err := verifyGraderCall(cfg, escCfg, receipts, escReceipts, req, call, grade, ids, verifiedDecisionTxs); err != nil {
 			failures = append(failures, fmt.Sprintf("grader call %s: %v", call.GetGraderCallId(), err))
 		}
 	}
@@ -273,7 +274,7 @@ func verifyEscalatedInitialDecisionGraderCall(cfg judge.Config, receipts judgeRe
 // rule. ids spends the attempts and transactions of every grader call of the
 // result, so no judge attempt backs two of them (batched System One decision
 // criterion calls legitimately share one governed transaction and attempt).
-func verifyGraderCall(cfg judge.Config, escCfg *judge.Config, receipts judgeReceiptCheck, req CampaignAssignmentVerificationRequest, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade, ids *judgeIdentities, verifiedDecisionTxs map[string]string) error {
+func verifyGraderCall(cfg judge.Config, escCfg *judge.Config, receipts, escReceipts judgeReceiptCheck, req CampaignAssignmentVerificationRequest, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade, ids *judgeIdentities, verifiedDecisionTxs map[string]string) error {
 	if call.GetProviderAttemptId() == "" || call.GetTransactionId() == "" || call.GetInferenceResult() == nil || call.GetReceipt() == nil {
 		return fmt.Errorf("signed judge evidence: %w", constants.ErrMissingRequiredField)
 	}
@@ -286,19 +287,25 @@ func verifyGraderCall(cfg judge.Config, escCfg *judge.Config, receipts judgeRece
 		RetryCount:    call.GetRetryCount(),
 		Superseded:    superseded,
 	}
+	activeReceipts := receipts
+	if criterionID, ok := strings.CutPrefix(call.GetCriterionId(), contentCriterionPrefix); ok && req.AgentTrace != nil {
+		if judgment, exists := req.AgentTrace.contentJudgment(criterionID); exists && judgment.Escalation != nil {
+			activeReceipts = escReceipts
+		}
+	}
 	isBatchedDecision := req.Binding.JudgeDecisionMode && call.GetRubricVersion() == judge.DecisionCriterionRubricVersion && strings.HasPrefix(call.GetCriterionId(), contentCriterionPrefix)
 	if priorAttempt, alreadyVerified := verifiedDecisionTxs[call.GetTransactionId()]; isBatchedDecision && alreadyVerified {
 		if priorAttempt != call.GetProviderAttemptId() {
 			return fmt.Errorf("batched decision attempt %q differs from %q: %w", call.GetProviderAttemptId(), priorAttempt, constants.ErrEvaluationContentJudgmentMismatch)
 		}
-		if err := receipts.verify(score); err != nil {
+		if err := activeReceipts.verify(score); err != nil {
 			return err
 		}
 	} else {
 		if len(superseded) > 0 && !ids.claimAttempt(call.GetProviderAttemptId()) {
 			return fmt.Errorf("provider attempt %q is reused: %w", call.GetProviderAttemptId(), constants.ErrEvaluationContentJudgmentMismatch)
 		}
-		if err := receipts.verifyIn(score, ids); err != nil {
+		if err := activeReceipts.verifyIn(score, ids); err != nil {
 			return err
 		}
 		if isBatchedDecision {

@@ -198,6 +198,13 @@
   height: 6px;
 }
 
+.campaign-outcome-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .campaign-outcome-track {
   display: flex;
   height: 3px;
@@ -206,8 +213,24 @@
   background: var(--border);
 }
 
+.campaign-outcome-summary > .campaign-outcome-track {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
 .campaign-outcome-track span {
   height: 100%;
+}
+
+.campaign-outcome-rate {
+  flex-shrink: 0;
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .campaign-evidence-foot {
@@ -217,7 +240,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.campaign-evidence-foot span:last-child {
+.campaign-evidence-verification {
+  flex-shrink: 0;
   text-align: right;
 }
 
@@ -277,13 +301,19 @@
 .campaign-evidence-times {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 2px 12px;
+  gap: 2px 8px;
   margin-top: 6px;
   color: var(--fg-dim);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   font-family: var(--mono);
+}
+
+.campaign-evidence-runtime {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .campaign-evidence-foot-unavailable {

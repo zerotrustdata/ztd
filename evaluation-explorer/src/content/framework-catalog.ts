@@ -860,34 +860,140 @@ const VARIANT_ALIASES: Record<string, string> = {
   "gemma4-e2b-alt": "gemma4-e2b"
 };
 
-const FAMILY_LABELS: Record<string, { family: string; provider: string }> = {
-  nemotron: { family: "Nemotron", provider: "NVIDIA" },
-  deepseek: { family: "DeepSeek R1", provider: "DeepSeek" },
-  gemma2: { family: "Gemma 2", provider: "Google" },
-  gemma3: { family: "Gemma 3", provider: "Google" },
-  gemma4: { family: "Gemma 4", provider: "Google" },
-  qwen2: { family: "Qwen 2.5", provider: "Alibaba" },
-  qwen3: { family: "Qwen 3", provider: "Alibaba" },
-  qwen35: { family: "Qwen 3.5", provider: "Alibaba" },
-  llama: { family: "Llama 3", provider: "Meta" },
-  mistral3: { family: "Mistral 3", provider: "Mistral" },
-  phi3: { family: "Phi 3.5 / 4", provider: "Microsoft" },
-  phi4: { family: "Phi 4", provider: "Microsoft" },
-  granite: { family: "Granite", provider: "IBM" },
-  granitehybrid: { family: "Granite 4.2", provider: "IBM" },
-  glm4: { family: "GLM 4", provider: "Zhipu GLM" },
-  smollm3: { family: "SmolLM 3", provider: "HuggingFace" },
-  lfm2: { family: "LFM2", provider: "Liquid AI" },
-  lfm2moe: { family: "LFM2.5 MoE", provider: "Liquid AI" },
-  minicpm: { family: "MiniCPM", provider: "OpenBMB" },
-  olmo3: { family: "OLMo 3", provider: "Ai2" },
-  spark2_5: { family: "Spark X2.6", provider: "SparkLLM" },
-  gemini: { family: "Gemini", provider: "Google" },
-  claude: { family: "Claude", provider: "Anthropic" },
-  anthropic: { family: "Claude", provider: "Anthropic" },
-  gpt: { family: "GPT", provider: "OpenAI" },
-  openai: { family: "OpenAI", provider: "OpenAI" },
+interface FamilyTaxonomyEntry {
+  /** Specific model family label (e.g. "DeepSeek V4", "Gemma 4", "Qwen 3.8"). */
+  family: string;
+  /** Top-level model family group (e.g. "DeepSeek", "Gemma", "Qwen"). */
+  group: string;
+  /** Stable lowercase slug for the top-level model family group. */
+  groupKey: string;
+  /** Model creator / developer organization (never a third-party hosting provider). */
+  creator: string;
+}
+
+/** Inference hosting providers and vendor-org slugs that are not model families.
+ *  A record whose `model_family` carries one of these is resolved from its model
+ *  identity instead, and never displayed as a model family. */
+export const NON_FAMILY_PROVIDER_SLUGS: ReadonlySet<string> = new Set([
+  "nebius",
+  "baseten",
+  "openrouter",
+  "ollama",
+  "llamacpp",
+  "ztd-engine",
+  "local",
+  "hosted",
+  "multi",
+  "nvidia",
+  "openai",
+  "anthropic",
+  "meta",
+  "google",
+  "alibaba",
+  "zai-org",
+  "moonshotai",
+  "minimaxai",
+  "nousresearch",
+  "thinkingmachines",
+  "reflection",
+  "deepseek-ai",
+]);
+
+const FAMILY_LABELS: Record<string, FamilyTaxonomyEntry> = {
+  nemotron: { family: "Nemotron", group: "Nemotron", groupKey: "nemotron", creator: "NVIDIA" },
+  nemotron_h: { family: "Nemotron", group: "Nemotron", groupKey: "nemotron", creator: "NVIDIA" },
+  deepseek_r1: { family: "DeepSeek R1", group: "DeepSeek", groupKey: "deepseek", creator: "DeepSeek" },
+  deepseek_v4: { family: "DeepSeek V4", group: "DeepSeek", groupKey: "deepseek", creator: "DeepSeek" },
+  deepseek_v3: { family: "DeepSeek V3", group: "DeepSeek", groupKey: "deepseek", creator: "DeepSeek" },
+  deepseek: { family: "DeepSeek", group: "DeepSeek", groupKey: "deepseek", creator: "DeepSeek" },
+  deepseek2: { family: "DeepSeek", group: "DeepSeek", groupKey: "deepseek", creator: "DeepSeek" },
+  gemma2: { family: "Gemma 2", group: "Gemma", groupKey: "gemma", creator: "Google" },
+  gemma3: { family: "Gemma 3", group: "Gemma", groupKey: "gemma", creator: "Google" },
+  gemma3n: { family: "Gemma 3n", group: "Gemma", groupKey: "gemma", creator: "Google" },
+  gemma4: { family: "Gemma 4", group: "Gemma", groupKey: "gemma", creator: "Google" },
+  gemma: { family: "Gemma", group: "Gemma", groupKey: "gemma", creator: "Google" },
+  gemini: { family: "Gemini", group: "Gemini", groupKey: "gemini", creator: "Google" },
+  qwen2: { family: "Qwen 2.5", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen3: { family: "Qwen 3", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen35: { family: "Qwen 3.5", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen35moe: { family: "Qwen 3.5", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen36: { family: "Qwen 3.6", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen38: { family: "Qwen 3.8", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen4: { family: "Qwen 4", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  qwen: { family: "Qwen", group: "Qwen", groupKey: "qwen", creator: "Alibaba" },
+  llama: { family: "Llama 3", group: "Llama", groupKey: "llama", creator: "Meta" },
+  muse: { family: "Muse", group: "Muse", groupKey: "muse", creator: "Meta" },
+  mistral: { family: "Mistral", group: "Mistral", groupKey: "mistral", creator: "Mistral" },
+  mistral3: { family: "Mistral 3", group: "Mistral", groupKey: "mistral", creator: "Mistral" },
+  ministral: { family: "Ministral", group: "Mistral", groupKey: "mistral", creator: "Mistral" },
+  magistral: { family: "Magistral", group: "Mistral", groupKey: "mistral", creator: "Mistral" },
+  codestral: { family: "Codestral", group: "Mistral", groupKey: "mistral", creator: "Mistral" },
+  phi3: { family: "Phi 3.5 / 4", group: "Phi", groupKey: "phi", creator: "Microsoft" },
+  phi4: { family: "Phi 4", group: "Phi", groupKey: "phi", creator: "Microsoft" },
+  granite: { family: "Granite", group: "Granite", groupKey: "granite", creator: "IBM" },
+  granitehybrid: { family: "Granite 4.2", group: "Granite", groupKey: "granite", creator: "IBM" },
+  granite42: { family: "Granite 4.2", group: "Granite", groupKey: "granite", creator: "IBM" },
+  glm4: { family: "GLM 4", group: "GLM", groupKey: "glm", creator: "Zhipu AI" },
+  glm4moelite: { family: "GLM 4", group: "GLM", groupKey: "glm", creator: "Zhipu AI" },
+  glm5: { family: "GLM 5", group: "GLM", groupKey: "glm", creator: "Zhipu AI" },
+  glm: { family: "GLM", group: "GLM", groupKey: "glm", creator: "Zhipu AI" },
+  smollm2: { family: "SmolLM 2", group: "SmolLM", groupKey: "smollm", creator: "HuggingFace" },
+  smollm3: { family: "SmolLM 3", group: "SmolLM", groupKey: "smollm", creator: "HuggingFace" },
+  lfm2: { family: "LFM2", group: "LFM", groupKey: "lfm", creator: "Liquid AI" },
+  lfm2moe: { family: "LFM2.5 MoE", group: "LFM", groupKey: "lfm", creator: "Liquid AI" },
+  lfm3: { family: "LFM3", group: "LFM", groupKey: "lfm", creator: "Liquid AI" },
+  minicpm: { family: "MiniCPM", group: "MiniCPM", groupKey: "minicpm", creator: "OpenBMB" },
+  olmo3: { family: "OLMo 3", group: "OLMo", groupKey: "olmo", creator: "Ai2" },
+  spark2_5: { family: "Spark X2.6", group: "Spark", groupKey: "spark", creator: "SparkLLM" },
+  claude: { family: "Claude", group: "Claude", groupKey: "claude", creator: "Anthropic" },
+  gpt_oss: { family: "GPT-OSS", group: "GPT", groupKey: "gpt", creator: "OpenAI" },
+  gpt: { family: "GPT", group: "GPT", groupKey: "gpt", creator: "OpenAI" },
+  kimi: { family: "Kimi", group: "Kimi", groupKey: "kimi", creator: "Moonshot AI" },
+  minimax: { family: "MiniMax", group: "MiniMax", groupKey: "minimax", creator: "MiniMax" },
+  hermes: { family: "Hermes", group: "Hermes", groupKey: "hermes", creator: "Nous Research" },
+  beam: { family: "Beam", group: "Beam", groupKey: "beam", creator: "Reflection" },
+  inkling: { family: "Inkling", group: "Inkling", groupKey: "inkling", creator: "Thinking Machines" },
+  cohere2moe: { family: "Cohere", group: "Cohere", groupKey: "cohere", creator: "Cohere" },
 };
+
+const FAMILY_COLOR_PALETTE_SIZE = 10;
+
+const KNOWN_FAMILY_COLOR_SLOTS: Record<string, number> = {
+  qwen: 0,
+  gpt: 1,
+  gemini: 2,
+  claude: 3,
+  mistral: 4,
+  muse: 5,
+  glm: 6,
+  nemotron: 7,
+  kimi: 8,
+  deepseek: 9,
+  gemma: 2,
+  llama: 5,
+  minimax: 4,
+  granite: 0,
+  phi: 8,
+  lfm: 7,
+  hermes: 6,
+  beam: 9,
+  inkling: 1,
+  smollm: 3,
+  blended: 9,
+};
+
+/** Deterministic palette slot (0–9) for a top-level model family group key, mapping
+ *  cleanly onto the WCAG-verified series color tokens in tokens.css. */
+export function familyColorSlot(familyGroupKey: string): number {
+  const key = familyGroupKey.trim().toLowerCase();
+  const known = KNOWN_FAMILY_COLOR_SLOTS[key];
+  if (known !== undefined) return known;
+  let hash = 0;
+  for (let index = 0; index < key.length; index += 1) {
+    hash = (hash * 31 + key.charCodeAt(index)) >>> 0;
+  }
+  return hash % FAMILY_COLOR_PALETTE_SIZE;
+}
 
 export function formatParameterCount(params?: number): string | undefined {
   if (!params || params <= 0) return undefined;
@@ -953,8 +1059,15 @@ function capabilityDetailFor(
 export interface ResolvedModelProfile {
   variant_id: string;
   served_model_tag?: string;
+  /** Specific model family label (e.g. "DeepSeek V4", "Gemma 4", "Qwen 3.8"); never a hosting provider. */
   family: string;
   family_key: string;
+  /** Canonical top-level model family group (e.g. "DeepSeek", "Gemma", "Qwen"); never a hosting provider. */
+  family_group: string;
+  family_group_key: string;
+  /** True when a real model family was identified (false for unclassified fallback). */
+  family_known: boolean;
+  /** Model creator / developer organization (e.g. "Google", "NVIDIA", "DeepSeek"). */
   provider: string;
   backend_provider_class?: string;
   is_hosted: boolean;
@@ -971,6 +1084,19 @@ export interface ResolvedModelProfile {
   capability_list: CapabilityObservation[];
   passed_capability_count: number;
   probed_capability_count: number;
+}
+
+function normalizeModelFamilySlug(rawFamily?: string): string | undefined {
+  if (!rawFamily) return undefined;
+  const trimmed = rawFamily.trim().toLowerCase();
+  if (!trimmed || NON_FAMILY_PROVIDER_SLUGS.has(trimmed)) return undefined;
+  const compact = trimmed.replace(/\s+/g, "");
+  if (NON_FAMILY_PROVIDER_SLUGS.has(compact)) return undefined;
+  if (compact === "qwen3.8" || compact === "qwen3-8") return "qwen38";
+  if (compact === "qwen3.6" || compact === "qwen3-6") return "qwen36";
+  if (compact === "qwen3.5" || compact === "qwen3-5") return "qwen35";
+  if (compact === "gpt-oss" || compact === "gptoss") return "gpt_oss";
+  return compact;
 }
 
 export function resolveModelProfile(
@@ -992,15 +1118,48 @@ export function resolveModelProfile(
   const canonicalId = VARIANT_ALIASES[model.variant_id] ?? model.variant_id;
   const raw = RAW_MODEL_INVENTORY[canonicalId] ?? RAW_MODEL_INVENTORY[model.variant_id];
 
-  // Provider families describe architecture; named derivatives retain their
-  // own identity even when their weights use a Gemma, Llama, or Qwen base.
+  // Separate model family from hosting provider:
+  // 1. Named model lines / derivatives take precedence over base GGUF architecture or host slugs.
+  // 2. Frozen model_family (or catalog family) fills in architecture families for custom names,
+  //    explicitly rejecting pure hosting provider slugs like "nebius" or "baseten".
   const identity = `${model.served_model_tag ?? raw?.tag ?? ""} ${model.variant_id} ${model.display_name}`.toLowerCase();
-  const namedFamily = identity.includes("nemotron") ? "nemotron" : identity.includes("deepseek") ? "deepseek" : undefined;
-  const familyKey = namedFamily ?? model.model_family ?? raw?.family ?? inferFamilyKey(model.variant_id, model.display_name);
-  const familyInfo = FAMILY_LABELS[familyKey] ?? {
-    family: capitalizeWords(familyKey),
-    provider: model.backend_provider_class ?? "Ollama",
-  };
+  const inferredFromIdentity = inferFamilyKey(identity);
+  const normalizedDeclared = normalizeModelFamilySlug(model.model_family);
+  const normalizedRaw = normalizeModelFamilySlug(raw?.family);
+  const resolvedKey = inferredFromIdentity ?? normalizedDeclared ?? normalizedRaw;
+
+  let familyKey: string;
+  let family: string;
+  let familyGroup: string;
+  let familyGroupKey: string;
+  let creator: string;
+  let familyKnown: boolean;
+
+  if (!resolvedKey) {
+    familyKey = "other";
+    family = "Other";
+    familyGroup = "Other";
+    familyGroupKey = "other";
+    creator = "Unknown";
+    familyKnown = false;
+  } else {
+    familyKey = resolvedKey;
+    const known = FAMILY_LABELS[resolvedKey];
+    if (known) {
+      family = known.family;
+      familyGroup = known.group;
+      familyGroupKey = known.groupKey;
+      creator = known.creator;
+      familyKnown = true;
+    } else {
+      const display = capitalizeWords(resolvedKey);
+      family = display;
+      familyGroup = display;
+      familyGroupKey = resolvedKey;
+      creator = "Unknown";
+      familyKnown = true;
+    }
+  }
 
   const servedTag = model.served_model_tag;
 
@@ -1037,9 +1196,12 @@ export function resolveModelProfile(
   return {
     variant_id: model.variant_id,
     served_model_tag: servedTag,
-    family: familyInfo.family,
+    family,
     family_key: familyKey,
-    provider: familyInfo.provider,
+    family_group: familyGroup,
+    family_group_key: familyGroupKey,
+    family_known: familyKnown,
+    provider: creator,
     backend_provider_class: model.backend_provider_class,
     is_hosted: isHostedProviderClass(model.backend_provider_class),
     parameter_count: parameterCount,
@@ -1058,29 +1220,57 @@ export function resolveModelProfile(
   };
 }
 
-function inferFamilyKey(variantId: string, displayName: string): string {
-  const lower = `${variantId} ${displayName}`.toLowerCase();
-  if (lower.includes("gemma4") || lower.includes("gemma 4")) return "gemma4";
-  if (lower.includes("gemma3") || lower.includes("gemma 3")) return "gemma3";
-  if (lower.includes("gemma2") || lower.includes("gemma 2")) return "gemma2";
-  if (lower.includes("qwen3.5") || lower.includes("qwen3-5") || lower.includes("qwen35") || lower.includes("qwen 3.5")) return "qwen35";
-  if (lower.includes("qwen3") || lower.includes("qwen 3")) return "qwen3";
-  if (lower.includes("qwen")) return "qwen2";
-  if (lower.includes("llama")) return "llama";
-  if (lower.includes("ministral") || lower.includes("mistral")) return "mistral3";
-  if (lower.includes("phi4") || lower.includes("phi 4")) return "phi4";
-  if (lower.includes("phi")) return "phi3";
-  if (lower.includes("granite")) return "granite";
-  if (lower.includes("glm")) return "glm4";
-  if (lower.includes("smollm")) return "smollm3";
-  if (lower.includes("minicpm")) return "minicpm";
-  if (lower.includes("olmo")) return "olmo3";
-  if (lower.includes("spark")) return "spark2_5";
-  if (lower.includes("lfm")) return "lfm2";
+function inferFamilyKey(lower: string): string | undefined {
+  if (lower.includes("nemotron")) return "nemotron";
+  if (lower.includes("deepseek")) {
+    if (/\bdeepseek[-_\s]*r1\b/.test(lower)) return "deepseek_r1";
+    if (/\bdeepseek[-_\s]*v4(?:\.\d+)?\b/.test(lower)) return "deepseek_v4";
+    if (/\bdeepseek[-_\s]*v3(?:\.\d+)?\b/.test(lower)) return "deepseek_v3";
+    return "deepseek";
+  }
+  if (/\bgpt[-_\s]?oss\b/.test(lower)) return "gpt_oss";
+  if (/\bmuse\b|muse[-_]/.test(lower)) return "muse";
+  if (/gemma[-_\s]?4\b/.test(lower)) return "gemma4";
+  if (/gemma[-_\s]?3n\b/.test(lower)) return "gemma3n";
+  if (/gemma[-_\s]?3\b|functiongemma/.test(lower)) return "gemma3";
+  if (/gemma[-_\s]?2\b/.test(lower)) return "gemma2";
+  if (/\bgemma\b/.test(lower)) return "gemma";
   if (lower.includes("gemini")) return "gemini";
   if (lower.includes("claude")) return "claude";
-  if (lower.includes("gpt") || /^o[134](?:\b|-)/.test(lower)) return "gpt";
-  return "general";
+  if (/qwen[-_\s]?4\b/.test(lower)) return "qwen4";
+  if (/qwen[-_\s]?3[._-]8\b/.test(lower)) return "qwen38";
+  if (/qwen[-_\s]?3[._-]6\b/.test(lower)) return "qwen36";
+  if (/qwen[-_\s]?3[._-]?5\b/.test(lower)) return "qwen35";
+  if (/qwen[-_\s]?3\b/.test(lower)) return "qwen3";
+  if (/qwen[-_\s]?2[._-]?5\b/.test(lower)) return "qwen2";
+  if (lower.includes("qwen")) return "qwen";
+  if (/glm[-_\s]?5(?:\.\d+)?\b/.test(lower)) return "glm5";
+  if (/glm[-_\s]?4(?:\.\d+)?\b/.test(lower)) return "glm4";
+  if (/\bglm\b|glm[-_]/.test(lower)) return "glm";
+  if (/\bkimi\b|kimi[-_]/.test(lower)) return "kimi";
+  if (lower.includes("minimax")) return "minimax";
+  if (lower.includes("magistral")) return "magistral";
+  if (lower.includes("ministral")) return "ministral";
+  if (lower.includes("codestral")) return "codestral";
+  if (lower.includes("mistral")) return "mistral";
+  if (lower.includes("hermes")) return "hermes";
+  if (lower.includes("inkling")) return "inkling";
+  if (/reflection\/beam|\bbeam(?:[-_\s]*\d|\b)/.test(lower)) return "beam";
+  if (/granite[-_\s]?4[._-]2\b/.test(lower)) return "granite42";
+  if (lower.includes("granite")) return "granite";
+  if (/lfm[-_\s]?3\b/.test(lower)) return "lfm3";
+  if (/lfm[-_\s]?2\b|\blfm2\b|\blfm\b/.test(lower)) return "lfm2";
+  if (/smollm[-_\s]?3\b/.test(lower)) return "smollm3";
+  if (/smollm[-_\s]?2\b/.test(lower)) return "smollm2";
+  if (lower.includes("smollm")) return "smollm3";
+  if (/phi[-_\s]?4\b/.test(lower)) return "phi4";
+  if (/\bphi[-_\s]?3\b|\bphi[-_\s]/.test(lower)) return "phi3";
+  if (/\b(?:tiny)?llama(?:\b|[-_\d])/.test(lower)) return "llama";
+  if (lower.includes("minicpm")) return "minicpm";
+  if (lower.includes("olmo")) return "olmo3";
+  if (/\bspark(?:\b|[-_\d])/.test(lower)) return "spark2_5";
+  if (/\bgpt\b|gpt[-_\d]|\bo[134](?:\b|-)/.test(lower)) return "gpt";
+  return undefined;
 }
 
 function capitalizeWords(input: string): string {

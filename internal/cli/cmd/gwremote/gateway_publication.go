@@ -36,7 +36,7 @@ import (
 
 // campaignPublicationAPIClientTimeout covers bulk mirror restore work such as
 // large proof-catalog flushes while the gateway is signing and ingesting.
-const campaignPublicationAPIClientTimeout = 10 * time.Minute
+const campaignPublicationAPIClientTimeout = constants.PublicFeedPublishRequestTimeout
 
 func campaignPublicationAPIClientFactory(fileSvc fs.RuntimeFileService, cfg *config.Config) (authcmd.APIClient, error) {
 	return api.NewClientWithTimeout(fileSvc, cfg, campaignPublicationAPIClientTimeout)

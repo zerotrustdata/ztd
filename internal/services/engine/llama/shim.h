@@ -74,6 +74,17 @@ char *       ztde_model_info(ztde_model * m); // JSON
 // architectures such as Gemma 4) and exact_only (1 for recurrent/hybrid models).
 void         ztde_model_cache_caps(ztde_model * m, int32_t * swa_window, int32_t * exact_only);
 
+// Native System One decision scoring (logit-head decision models such as
+// pplx-decider / tev1, openjev, lev, nimble, granite-switch).
+// ztde_model_supports_decision returns 1 if m supports decision scoring, 0 otherwise.
+// ztde_model_decide evaluates request_json ({"model","state","questions"}) in-process
+// with shared-prefix KV reuse and sets *response_json (freed with ztde_str_free).
+// Return codes: 0 = ok, -1 = unsupported model, -2 = invalid request / exceeds context,
+// -3 = runtime decode error.
+int32_t      ztde_model_supports_decision(ztde_model * m);
+int32_t      ztde_model_decide(ztde_model * m, const char * model_name, const char * request_json,
+                               char ** response_json, char ** err);
+
 // Generation. One generation per model at a time; the caller serializes.
 // prepare renders the template and builds the tool-call grammar; begin
 // initializes the sampler (optionally with a narrowed grammar, which must

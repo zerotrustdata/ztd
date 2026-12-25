@@ -5,7 +5,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useFeedStatus, useConnection, useStoreState, evalStore } from './state/store';
 import { startFeed, stopFeed } from './state/startup';
-import { ActiveCampaignBar } from './components/ActiveCampaignBar';
+import {
+  ActiveCampaignBar,
+  ActiveCampaignSummaryBar,
+  DEFAULT_INLINE_CAMPAIGN_CAPACITY,
+  MIN_INLINE_CAMPAIGN_TILE_WIDTH,
+  useActiveCampaigns,
+} from './components/ActiveCampaignBar';
 import { PoweredByZtdLink } from './components/PoweredByZtdLink';
 import { ErrorBanner, FreshnessBadge } from './components/shared';
 import { AboutView } from './views/AboutView';
@@ -42,6 +48,31 @@ function Shell() {
   const feedStatus = useFeedStatus();
   const connection = useConnection();
   const errors = useStoreState((state) => state.errors);
+  const activeCampaigns = useActiveCampaigns();
+  const campaignAreaRef = useRef<HTMLDivElement>(null);
+  const [campaignAreaWidth, setCampaignAreaWidth] = useState(0);
+  const [trayExpanded, setTrayExpanded] = useState(true);
+
+  useEffect(() => {
+    const element = campaignAreaRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const updateWidth = (width: number) => {
+      setCampaignAreaWidth((previous) => (Math.abs(previous - width) >= 1 ? width : previous));
+    };
+    updateWidth(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) updateWidth(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const inlineCapacity =
+    campaignAreaWidth > 0
+      ? Math.floor(campaignAreaWidth / MIN_INLINE_CAMPAIGN_TILE_WIDTH)
+      : DEFAULT_INLINE_CAMPAIGN_CAPACITY;
+  const useCampaignTray =
+    activeCampaigns.length > 0 && (inlineCapacity < 1 || activeCampaigns.length > inlineCapacity);
 
   useEffect(() => {
     // Start the feed. The startup orchestrator retains only accepted mirror
@@ -97,7 +128,18 @@ function Shell() {
             </Link>
           </div>
           <div className="header-campaign-slot">
-            <ActiveCampaignBar />
+            <div className="header-campaign-area" ref={campaignAreaRef}>
+              {activeCampaigns.length > 0 && !useCampaignTray ? (
+                <ActiveCampaignBar campaigns={activeCampaigns} mode="inline" />
+              ) : null}
+              {useCampaignTray ? (
+                <ActiveCampaignSummaryBar
+                  campaigns={activeCampaigns}
+                  expanded={trayExpanded}
+                  onToggle={() => setTrayExpanded((open) => !open)}
+                />
+              ) : null}
+            </div>
             <PoweredByZtdLink />
           </div>
           <div className="header-utilities">
@@ -108,6 +150,11 @@ function Shell() {
             {feedStatus ? <FreshnessBadge feedStatus={feedStatus} /> : null}
           </div>
         </div>
+        {useCampaignTray && trayExpanded ? (
+          <div id="header-campaign-tray" className="header-campaign-tray">
+            <ActiveCampaignBar campaigns={activeCampaigns} mode="tray" />
+          </div>
+        ) : null}
       </header>
       <div className="app-workspace">
         <NavDrawer isOpen={drawerOpen} onClose={closeDrawer} />

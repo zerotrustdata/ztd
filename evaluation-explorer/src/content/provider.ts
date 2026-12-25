@@ -31,6 +31,24 @@ const LOCAL_PROVIDER_LABELS: Partial<Record<LocalProviderClass, string>> = {
   'ztd-engine': 'ZTD Engine',
 };
 
+/** Compact display titles for dense status bars (header campaign tiles). */
+const COMPACT_PROVIDER_LABELS: Record<string, string> = {
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  anthropic: 'Anthropic',
+  mistral: 'Mistral',
+  meta: 'Meta',
+  nebius: 'Nebius',
+  baseten: 'Baseten',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+  llamacpp: 'llama.cpp',
+  'ztd-engine': 'ZTD',
+  multi: 'Multi',
+};
+
+export type ProviderSeriesKey = 'local' | HostedProviderClass | 'multi';
+
 /** Explicit label rendered in GPU / provider-boundary telemetry panels for hosted cells. */
 export const HOSTED_NO_TELEMETRY_LABEL = 'hosted: no provider-boundary telemetry';
 
@@ -46,8 +64,24 @@ export function isLocalProviderClass(providerClass?: string): boolean {
 
 export function formatProviderClassLabel(providerClass?: string): string {
   if (!providerClass) return '';
+  if (providerClass === 'multi') return 'Multi-provider';
   if (isHostedProviderClass(providerClass)) return `${providerClass} (hosted)`;
   return LOCAL_PROVIDER_LABELS[providerClass as LocalProviderClass] ?? providerClass;
+}
+
+/** Succinct provider label for compact UI surfaces like the active campaign header bar. */
+export function formatCompactProviderLabel(providerClass?: string): string {
+  if (!providerClass) return '';
+  return COMPACT_PROVIDER_LABELS[providerClass] ?? providerClass;
+}
+
+/** Maps a backend provider class to its design-system series token key, or undefined if unknown. */
+export function providerSeriesForClass(providerClass?: string): ProviderSeriesKey | undefined {
+  if (!providerClass) return undefined;
+  if (providerClass === 'multi') return 'multi';
+  if (isHostedProviderClass(providerClass)) return providerClass as HostedProviderClass;
+  if (isLocalProviderClass(providerClass)) return 'local';
+  return undefined;
 }
 
 /** Resolves a variant's backend_provider_class from normalized model summaries in the store. */

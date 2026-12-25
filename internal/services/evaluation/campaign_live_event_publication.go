@@ -542,6 +542,12 @@ func DeterministicGradingIdempotencyKey(runID, assignmentID string, grades []*ev
 // was never built, its subject and criterion.
 func judgmentID(score judge.Score) string {
 	if score.ProviderAttemptID != "" {
+		// Batched decision-model criterion calls share one ProviderAttemptID
+		// across multiple criteria; scope the key by criterion ID so each
+		// criterion publishes its own live event without colliding.
+		if score.Subject == judge.SubjectCriterion && score.RubricVersion == judge.DecisionCriterionRubricVersion && score.Criterion != "" {
+			return score.ProviderAttemptID + ":" + score.Criterion
+		}
 		return score.ProviderAttemptID
 	}
 	return "unsent:" + string(score.Subject) + ":" + score.Criterion
