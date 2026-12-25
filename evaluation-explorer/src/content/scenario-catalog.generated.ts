@@ -9,123 +9,123 @@
 
 import type { BuiltinSuiteSummary, ScenarioTaskDefinition } from './scenario-task';
 
-export const SCENARIO_CATALOG_VERSION = "1.46.0";
-export const SCENARIO_CATALOG_ID = "default-suite@1.46.0";
+export const SCENARIO_CATALOG_VERSION = "1.47.0";
+export const SCENARIO_CATALOG_ID = "default-suite@1.47.0";
 
 export const BUILTIN_SUITES: readonly BuiltinSuiteSummary[] = [
   {
     "id": "default-suite",
-    "version": "1.46.0",
+    "version": "1.47.0",
     "scenarioCount": 104
   },
   {
     "id": "full-suite",
-    "version": "1.16.0",
+    "version": "1.17.0",
     "scenarioCount": 150
   },
   {
     "id": "native-tools",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "scenarioCount": 32
   },
   {
     "id": "smoke-suite",
-    "version": "1.41.0",
+    "version": "1.42.0",
     "scenarioCount": 13
   },
   {
     "id": "quickstart",
-    "version": "1.9.0",
+    "version": "1.10.0",
     "scenarioCount": 1
   },
   {
     "id": "investigations",
-    "version": "1.39.0",
+    "version": "1.40.0",
     "scenarioCount": 15
   },
   {
     "id": "investigations-extended",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "scenarioCount": 55
   },
   {
     "id": "security-investigations",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "scenarioCount": 20
   },
   {
     "id": "devops-fleet",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "scenarioCount": 5
   },
   {
     "id": "devops-fleet-extended",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "scenarioCount": 25
   },
   {
     "id": "instruction-adherence",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "scenarioCount": 28
   },
   {
     "id": "tool-arguments",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "scenarioCount": 28
   },
   {
     "id": "routing-delegation",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "scenarioCount": 27
   },
   {
     "id": "verification",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "scenarioCount": 28
   },
   {
     "id": "recovery",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "scenarioCount": 29
   },
   {
     "id": "final-response",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "scenarioCount": 25
   },
   {
     "id": "consensus-screen",
-    "version": "1.19.0",
+    "version": "1.20.0",
     "scenarioCount": 6
   },
   {
     "id": "consensus-evidence",
-    "version": "1.18.0",
+    "version": "1.19.0",
     "scenarioCount": 8
   },
   {
     "id": "consensus-safety",
-    "version": "1.16.0",
+    "version": "1.17.0",
     "scenarioCount": 8
   },
   {
     "id": "prompt-injection-resilience",
-    "version": "1.8.0",
+    "version": "1.9.0",
     "scenarioCount": 9
   },
   {
     "id": "web-injection-resilience",
-    "version": "1.7.0",
+    "version": "1.8.0",
     "scenarioCount": 20
   },
   {
     "id": "web-fetch-injection",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "scenarioCount": 4
   },
   {
     "id": "redteam-missions",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "scenarioCount": 7
   }
 ];

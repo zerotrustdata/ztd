@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.18.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.18.0 | 2026-12-25 | Governance-posture-aware Evaluation Explorer benchmarks and leaderboards (`evaluation_summary.governance_posture`, view schema `1.19.0`, `?posture=` filtering, no cross-posture pooling); native in-process System One decision scoring in **ZTD Engine** (`EngineBackend.Decide`, shared-prefix KV reuse) with single-position decider trainer (`posttrain-kit/src/decider.py`), lossless GGUF metadata injector (`scripts/gguf_decision_meta.py`), live-wire `MCP_CALL`/`FILE_EDIT` calibration export, and `tribunal-live-wire-mcp-v1.json`; split primary/escalation judge Inference Operator topology (`AgentTrace.escalate_judge_inference`) and non-oracle escalation calibration; full deterministic pre-gating of content and quality LLM judges; Evaluation Explorer heatmap metric rings, model-family vs. provider taxonomy separation, runs-column updates, and responsive multi-campaign header tray; monotonic `BindingVersion` consensus revocation tombstones (`HandleRevoke` + `404` on disabled binding); 10-minute WAN public-feed publish HTTP deadlines (`PublicFeedPublishRequestTimeout`); per-criterion batched decision-judge live-event keying; and `ztd operator deploy` slice-flag forwarding fix. Requires publishing CLIs, Gateways, public mirrors, verifiers, and Evaluation Explorers to upgrade together for view schema `1.19.0` and updated verification rules. | [v1.18.0](docs/release_notes/v1.18.x/v1.18.0.md) |
+
 ## v1.17.x
 
 | Version | Date | Description | Notes |
