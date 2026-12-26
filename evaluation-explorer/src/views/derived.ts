@@ -132,8 +132,38 @@ function currentAssignmentEvent(current: LiveEvent, candidate: LiveEvent): LiveE
 
 export const TRIBUNAL_VOTE_PREFIX = 'tribunal vote\n';
 
+/** Canonical Tribunal seats in vote order (constants.TribunalConsensusMemberAppIDs). */
+export const TRIBUNAL_SEATS = [
+  { id: 'axiom', name: 'Axiom', office: 'Coherent Composer', symbol: '✶' },
+  { id: 'concord', name: 'Concord', office: 'Vigilant Guardian', symbol: '⛨' },
+  { id: 'variance', name: 'Variance', office: 'Exhaustive Analyst', symbol: '⋮' },
+  { id: 'pragma', name: 'Pragma', office: 'Practical Tactician', symbol: '≡' },
+  { id: 'nemesis', name: 'Nemesis', office: 'Endemic Adversary', symbol: '⚔' },
+] as const;
+
+export type TribunalSeatId = (typeof TRIBUNAL_SEATS)[number]['id'];
+
 export function isTribunalVoteEvent(event: LiveEvent): boolean {
   return event.stage_label?.startsWith(TRIBUNAL_VOTE_PREFIX) ?? false;
+}
+
+/** The audit record carried on a consensus-posture vote event, unchanged. */
+export function tribunalVoteRecord(event: LiveEvent): Record<string, unknown> | undefined {
+  if (!isTribunalVoteEvent(event) || event.stage_label === undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(event.stage_label.slice(TRIBUNAL_VOTE_PREFIX.length));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+}
+
+export function tribunalSeatId(record: Record<string, unknown>): TribunalSeatId | undefined {
+  const member = record.member_app_id;
+  if (typeof member !== 'string' || !member.startsWith('tribunal-')) return undefined;
+  const id = member.slice('tribunal-'.length);
+  return TRIBUNAL_SEATS.some((seat) => seat.id === id) ? id as TribunalSeatId : undefined;
 }
 
 const SETTLED_LIFECYCLES = new Set<LiveEvent['lifecycle_status']>(['completed', 'failed', 'stopped']);

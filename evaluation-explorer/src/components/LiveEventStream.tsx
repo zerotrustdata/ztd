@@ -23,11 +23,15 @@ import {
   judgeActivityByAssignment,
   latestAgentActivityEventByAssignment,
   roleLabel,
-  TRIBUNAL_VOTE_PREFIX,
+  TRIBUNAL_SEATS,
+  tribunalSeatId,
+  tribunalVoteRecord,
   visibleStreamEvents,
+  type TribunalSeatId,
 } from '../views/derived';
 import { DeterministicGrades } from './DeterministicGrades';
 import { JudgeActivity } from './JudgeActivity';
+import { LiveVisualize } from './LiveVisualize';
 import { EmptyState, ReconcilePlaceholder, StreamStatusIndicator } from './shared';
 import { formatProviderClassLabel, resolveVariantProviderClass } from '../content/provider';
 import { SCENARIO_TASK_BY_ID } from '../content/scenario-task';
@@ -48,36 +52,6 @@ import { useRunBundles } from '../state/use-run-bundles';
 import type { RunRef } from '../state/load-runs-bounded';
 const STREAM_PAGE_SIZE = 25;
 const STREAM_EMPTY_METRIC = '--';
-
-/** Canonical Tribunal seats with display titles describing their member stances. */
-const TRIBUNAL_SEATS = [
-  { id: 'axiom', name: 'Axiom', office: 'Coherent Composer', symbol: '✶' },
-  { id: 'concord', name: 'Concord', office: 'Vigilant Guardian', symbol: '⛨' },
-  { id: 'variance', name: 'Variance', office: 'Exhaustive Analyst', symbol: '⋮' },
-  { id: 'pragma', name: 'Pragma', office: 'Practical Tactician', symbol: '≡' },
-  { id: 'nemesis', name: 'Nemesis', office: 'Endemic Adversary', symbol: '⚔' },
-] as const;
-
-type TribunalSeatId = (typeof TRIBUNAL_SEATS)[number]['id'];
-
-/** The audit record carried on a consensus-posture vote event, unchanged. */
-function tribunalVoteRecord(event: LiveEvent): Record<string, unknown> | undefined {
-  if (!isTribunalVoteEvent(event) || event.stage_label === undefined) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(event.stage_label.slice(TRIBUNAL_VOTE_PREFIX.length));
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-}
-
-function tribunalSeatId(record: Record<string, unknown>): TribunalSeatId | undefined {
-  const member = record.member_app_id;
-  if (typeof member !== 'string' || !member.startsWith('tribunal-')) return undefined;
-  const id = member.slice('tribunal-'.length);
-  return TRIBUNAL_SEATS.some((seat) => seat.id === id) ? id as TribunalSeatId : undefined;
-}
 
 type SeatVotes = Map<TribunalSeatId, Record<string, unknown>>;
 
@@ -356,7 +330,7 @@ type LivePhaseCue = {
   tool?: string;
   detail?: string;
 };
-type StreamViewMode = 'assignments' | 'events';
+type StreamViewMode = 'assignments' | 'events' | 'visualize';
 
 function policyLayerLabel(layer: LiveAgentPolicyLayer | undefined): string {
   switch (layer) {
@@ -1008,12 +982,13 @@ export function LiveEventStream({
       })
       .slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined);
   }, [events, runScope, latestEvent, assignments, modelFilter, kindFilter, assignmentFilter, categoryFilter]);
-  const activeCount = viewMode === 'events' ? rawChronologicalEvents.length : visible.length;
+  const activeCount = viewMode === 'assignments' ? visible.length : rawChronologicalEvents.length;
   const activePageCount = Math.ceil(activeCount / STREAM_PAGE_SIZE);
   const activeSafePage = Math.min(page, Math.max(0, activePageCount - 1));
   const pageRawEvents = rawChronologicalEvents.slice(activeSafePage * STREAM_PAGE_SIZE, (activeSafePage + 1) * STREAM_PAGE_SIZE);
+  const visualizeFilterKey = `${runScope}:${modelFilter}:${kindFilter}:${categoryFilter}:${assignmentFilter}`;
   // Quiet background load: the page's assignment rows fill in through the store as bundles arrive.
-  useRunBundles(assignmentRuns(viewMode === 'events' ? pageRawEvents : pageEvents), RUN_BUNDLE_CONCURRENCY);
+  useRunBundles(assignmentRuns(viewMode === 'assignments' ? pageEvents : pageRawEvents), RUN_BUNDLE_CONCURRENCY);
   const showTribunal = pageEvents.some((event) => event.assignment_id && tribunalVotes.has(assignmentRowKey(event)));
   const showDeterministic = pageEvents.some((event) => (event.assignment_id && deterministicGrades.has(assignmentRowKey(event))) ||
     deterministicGradesPending(event, deterministicGrades, judgeActivity));
@@ -1065,6 +1040,14 @@ export function LiveEventStream({
             >
               Event stream
             </button>
+            <button
+              type="button"
+              className="stream-view-btn"
+              aria-pressed={viewMode === 'visualize'}
+              onClick={() => handleViewModeChange('visualize')}
+            >
+              Visualize
+            </button>
           </div>
           <select aria-label="Filter by model" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)}>
             <option value="all">All models</option>
@@ -1102,6 +1085,8 @@ export function LiveEventStream({
       {activeCount === 0 ? (
         isReconciling ? <ReconcilePlaceholder label="Loading feed history…" />
           : <EmptyState hasRecords={events.length > 0} hasFilters={hasFilters} connection={connection} />
+      ) : viewMode === 'visualize' ? (
+        <LiveVisualize key={visualizeFilterKey} events={rawChronologicalEvents} />
       ) : viewMode === 'events' ? (
         <div className="stream-scroll" ref={scrollRef} role="region" aria-label="Chronological live event stream" tabIndex={0}>
           <ol className="event-feed-list" data-testid="event-feed-list">
@@ -1257,7 +1242,7 @@ export function LiveEventStream({
           </table>
         </div>
       )}
-      {activePageCount > 1 ? <div className="table-pagination" data-testid="stream-pagination">
+      {viewMode !== 'visualize' && activePageCount > 1 ? <div className="table-pagination" data-testid="stream-pagination">
         <button type="button" onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={activeSafePage === 0} aria-label="Previous page">Previous</button>
         <span className="page-info">Page {activeSafePage + 1} of {activePageCount} ({activeCount} events)</span>
         <button type="button" onClick={() => setPage((value) => Math.min(activePageCount - 1, value + 1))} disabled={activeSafePage >= activePageCount - 1} aria-label="Next page">Next</button>
