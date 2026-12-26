@@ -113,6 +113,8 @@ var p = encodeURIComponent, m = {
 	cliRecoveryApprove: "/api/v1/auth/cli/recovery/approve",
 	platformEnrollmentsPending: "/api/v1/auth/platform-enrollments/pending",
 	platformEnrollmentDecision: "/api/v1/auth/platform-enrollments/decision",
+	platformEnrollmentsEnrolled: "/api/v1/auth/platform-enrollments/enrolled",
+	platformEnrollmentReceipts: (e) => `/api/v1/auth/platform-enrollments/receipts?request_id=${p(e)}`,
 	operators: "/api/v1/operators",
 	operator: (e) => `/api/v1/operators/${p(e)}`,
 	operatorStop: (e) => `/api/v1/operators/${p(e)}/stop`,

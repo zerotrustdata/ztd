@@ -13,7 +13,7 @@ import { EvalRunsSection } from './EvalRunsSection';
 import { EvalTasksSection } from './EvalTasksSection';
 import { EvalWorkflowsSection } from './EvalWorkflowsSection';
 
-type EvalSection = 'runs' | 'campaigns' | 'catalog' | 'workflows' | 'ops' | 'tasks' | 'commands';
+export type EvalSection = 'runs' | 'campaigns' | 'catalog' | 'workflows' | 'ops' | 'tasks' | 'commands';
 
 const SECTIONS: { id: EvalSection; label: string }[] = [
   { id: 'runs', label: 'Runs' },
@@ -25,7 +25,14 @@ const SECTIONS: { id: EvalSection; label: string }[] = [
   { id: 'commands', label: 'All Commands' },
 ];
 
-export function EvalView() {
+export interface EvalViewProps {
+  /** The tab to open first (default Runs). */
+  initialSection?: EvalSection;
+  /** Shown inside another page: no page heading of its own. */
+  embedded?: boolean;
+}
+
+export function EvalView({ initialSection = 'runs', embedded = false }: EvalViewProps = {}) {
   const {
     catalog,
     catalogLoaded,
@@ -37,7 +44,7 @@ export function EvalView() {
     selectTask,
     reloadCatalog,
   } = useEval();
-  const [section, setSection] = useState<EvalSection>('runs');
+  const [section, setSection] = useState<EvalSection>(initialSection);
 
   const drawerSpec = commandDrawer ? findCommand(catalog, commandDrawer.commandKey) : undefined;
   const totalCommands = catalog?.groups.reduce((acc, g) => acc + g.commands.length, 0) ?? 0;
@@ -49,7 +56,14 @@ export function EvalView() {
   };
 
   return (
-    <div className="page eval-page">
+    <div className={embedded ? 'eval-page' : 'page eval-page'}>
+      {embedded ? (
+        <p className="muted" style={{ marginTop: 0 }}>
+          Every <code className="mono">ztd eval</code> command the Gateway allows
+          {totalCommands > 0 ? ` (${catalog?.groups.length} groups, ${totalCommands} commands)` : ''}, with red-team
+          missions, rollouts, training, traces and evidence.
+        </p>
+      ) : (
       <div className="page-head">
         <div>
           <h1>Evaluations</h1>
@@ -66,6 +80,7 @@ export function EvalView() {
           )}
         </div>
       </div>
+      )}
 
       {catalogError && (
         <div className="notice notice-error" style={{ marginBottom: 16 }}>

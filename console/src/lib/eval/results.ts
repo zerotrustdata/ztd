@@ -4,6 +4,7 @@
 // What runs and their cases add up to: progress, pass rates and the results
 // matrix.
 
+import { parseTarget } from './format';
 import type { Run, RunCase, RunStatus } from './model';
 
 export interface Progress {
@@ -86,6 +87,25 @@ export function resultsMatrix(cases: readonly RunCase[]): Matrix {
   }));
   rows.sort((a, b) => failures(b) - failures(a) || a.scenario.localeCompare(b.scenario));
   return { targets: targets.map((target) => ({ target, tally: tally(byTarget.get(target) ?? []) })), rows };
+}
+
+const ROLE_ORDER = ['primary', 'assistant', 'lite'];
+
+/** Orders matrix target columns by model, then by role as campaigns name them: primary, assistant, lite. */
+export function orderMatrixByRole(m: Matrix): Matrix {
+  const rank = (target: string) => {
+    const { model, role } = parseTarget(target);
+    const r = role ? ROLE_ORDER.indexOf(role) : -1;
+    return [model, r < 0 ? ROLE_ORDER.length : r] as const;
+  };
+  const order = m.targets
+    .map((t, i) => ({ i, k: rank(t.target) }))
+    .sort((a, b) => a.k[0].localeCompare(b.k[0]) || a.k[1] - b.k[1])
+    .map((x) => x.i);
+  return {
+    targets: order.map((i) => m.targets[i]!),
+    rows: m.rows.map((row) => ({ ...row, cells: order.map((i) => row.cells[i]!) })),
+  };
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {

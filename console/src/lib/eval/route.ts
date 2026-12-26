@@ -19,6 +19,7 @@ export const EVAL_PAGES = [
   'checks',
   'storage',
   'activity',
+  'advanced',
 ] as const;
 
 export type EvalPage = (typeof EVAL_PAGES)[number];
@@ -78,6 +79,7 @@ export const EVAL_SECTIONS: readonly EvalSection[] = [
     ],
   },
   { id: 'activity', label: 'Activity', pages: [{ page: 'activity', label: 'Activity' }] },
+  { id: 'advanced', label: 'Advanced', pages: [{ page: 'advanced', label: 'All commands' }] },
 ];
 
 export function sectionOf(page: EvalPage): EvalSection {

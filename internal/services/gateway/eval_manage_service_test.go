@@ -478,3 +478,45 @@ func TestEvalManageService_AsyncTaskLifecycleAndCancellation(t *testing.T) {
 	assert.Empty(t, failResp.Data)
 	_ = json.Valid(failResp.Data)
 }
+
+// The Gateway's cfg.WorkDir is the embedded Operator's isolated execution
+// directory. Console eval commands must instead run from the Gateway's project
+// root, where its CLI identity, vault, and evaluation registry live.
+func TestEvalManageService_RunsFromGatewayProjectRootNotEmbeddedOperatorDir(t *testing.T) {
+	var got EvalCommandInvocation
+	runner := &fakeEvalCommandRunner{
+		startFn: func(_ context.Context, inv EvalCommandInvocation) (EvalProcessHandle, error) {
+			got = inv
+			_, _ = io.WriteString(inv.Stdout, `{"campaigns":[]}`)
+			return &fakeEvalProcessHandle{}, nil
+		},
+	}
+	baseDir := testutil.TempDir(t)
+	fileSvc, err := fs.NewRuntimeFileService(baseDir, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	require.NoError(t, fileSvc.CreateRuntimeTree(t.Context()))
+	embeddedDir := fileSvc.Resolve(filepath.Join(constants.OperatorsDirname, constants.EmbeddedOperatorDirname))
+	cfg := &config.Config{WorkDir: embeddedDir}
+	svc, err := NewEvalManageService(EvalManageServiceDeps{
+		Cfg:        cfg,
+		FileSvc:    fileSvc,
+		Logger:     slog.New(slog.DiscardHandler),
+		BinaryPath: "/usr/local/bin/ztd",
+		Runner:     runner,
+		Catalog:    testEvalCatalog(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		svc.Stop(stopCtx)
+	})
+
+	_, err = svc.Exec(t.Context(), models.EvalCommandRequest{Command: []string{"campaigns", "list"}})
+	require.NoError(t, err)
+
+	wantRoot := filepath.Dir(fileSvc.Resolve(""))
+	assert.Equal(t, wantRoot, got.WorkDir)
+	assert.Contains(t, got.Argv, "--project-root="+wantRoot)
+	assert.NotContains(t, got.Argv, "--project-root="+embeddedDir)
+}

@@ -41,7 +41,7 @@ The console covers core platform administrative operations:
 - **Authentication**: First-owner passkey enrollment, passkey sign-in, and CLI-initiated passkey enrollment (`#enroll=1&token=…`).
 - **Approvals**: L3 Notary approval of suspended transactions (`#approve=…`), CLI recovery approval (`#recovery=…`), and platform workload enrollment review (`#platform-enrollment=…`).
 - **Operator Inventory**: List of Operators with type (`embedded` vs `remote`), capabilities, and advertised `inference_hosted_providers`, deploy commands, web session binding/unbinding, and remote Operator stop. Liveness is rendered dynamically from the Gateway's `stale_at` calculation.
-- **Evaluations**: Owner-only management control plane (`?view=eval`) over the Gateway's allowlisted `ztd eval` command catalog, guided parameter and inline-file execution (`CommandRunner`), background task monitoring/cancellation, and domain sections for runs, campaigns, models/suites, rollouts/missions/jobs, and query/gates/evidence.
+- **Evaluations**: Owner-only management control plane (`?view=eval`) with dedicated Overview, Runs (results matrix, case checks, sealed transcripts, run comparison), Campaigns, Models, Suites, and Activity views backed by `console/src/lib/eval/` and `EvalDataProvider`, plus the full allowlisted `ztd eval` command catalog and `CommandRunner` under **Advanced**.
 - **API Reference**: Native, browsable reference for the Gateway's OpenAPI 2.0 specification (`?view=api`).
 - **Account**: User identity, registered passkeys, and passkey revocation.
 
@@ -98,7 +98,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Embedded build and handler | `internal/services/gateway/console/` | `./ztd test unit --pkg ./internal/services/gateway/console` |
 | Generated event registry | `console/src/generated/events.ts` | `make constants-check` |
 | Browser Operator routes | `internal/services/gateway/operator_browser.go`, `operator_controller.go` | `./ztd test unit --pkg ./internal/services/gateway --run TestOperator` |
-| Eval management control plane | `internal/services/gateway/eval_manage_controller.go`, `eval_manage_service.go`, `internal/cli/cmd/eval/manage_catalog.go`, `internal/models/eval_manage.go`, `console/src/features/eval/` | `./ztd test unit --pkg ./internal/services/gateway --run TestEvalManage` and `make console-test` |
+| Eval management control plane | `internal/services/gateway/eval_manage_controller.go`, `eval_manage_service.go`, `internal/cli/cmd/eval/manage_catalog.go`, `internal/models/eval_manage.go`, `console/src/lib/eval/`, `console/src/features/evals/`, `console/src/features/eval/` | `./ztd test unit --pkg ./internal/services/gateway --run TestEvalManage` and `make console-test` |
 | API reference view | `console/src/features/api/`, `console/src/lib/openapi.ts` | `make console-test` |
 
 ## Source Layout
@@ -110,13 +110,15 @@ console/
     App.tsx               Signed-out vs signed-in shell, navigation, views
     lib/                  Pure modules: paths, api (credentialed fetch), webauthn,
                           sse (normalize + GatewayStream), liveness, fragment,
-                          events, openapi (Swagger 2.0 reader for API view),
-                          evalClient, evalHelpers, evalTypes, types
+                          events, enrollmentOutcome, openapi (Swagger 2.0 reader),
+                          evalClient, evalHelpers, evalTypes, eval/* (typed eval
+                          queries, actions, activity, results, setup, route, cache), types
     state/                React providers: session, stream (SSE), operators,
-                          approvals, eval, toast
+                          approvals, eval, evalData, toast
     features/             auth (AuthScreen), operators (OperatorsView, DeployPanel),
                           approvals (ApprovalsView, RecoveryCard),
-                          eval (EvalView, CommandRunner, section views),
+                          evals (EvalsView, Overview, Runs, Campaigns, Models, Suites, Activity),
+                          eval (EvalView, CommandRunner, section views under Advanced),
                           api (ApiView), account (AccountView)
     components/ui.tsx     Shared UI primitives (status pills, empty states, code lines) and formatting helpers
     styles.css            Global stylesheet
@@ -140,7 +142,7 @@ The Approvals view handles human-in-the-loop decisions:
 - The verify request returns only after the approved transaction executes. The browser runs one WebAuthn ceremony at a time, so the view locks every decision only during a ceremony. Once the assertion is signed, the view marks that transaction `Executing…` and keeps the others approvable, because its execution may suspend another transaction, such as a Tribunal command's contextual review inference ([AI Agents](agents.md#production-tribunal-intent-deliberation-pipeline)).
 - **Deny** on a suspended transaction posts `{approval_id, approved: false}` to `POST /api/v1/approvals/respond`. Denial does not prompt for a fresh WebAuthn assertion, but requires an authenticated caller; under `ratify` or `notary`, a web caller must have a registered passkey and a CLI caller must use mTLS. The Gateway resubmits the denial marker to the executing Operator; L4 rejects it with `GOVERNANCE_REJECTION_CODE_L3_DENIED`, L5 signs the rejection receipt, and the Gateway returns and publishes that receipt. Approval itself requires a WebAuthn assertion through the verify route.
 - `#recovery=<token>`: Reviews a CLI recovery request (`POST /api/v1/auth/cli/recovery/approve`).
-- `#platform-enrollment=<id>`: Owner review of pending workload enrollment requests (`POST /api/v1/auth/platform-enrollments/decision`).
+- `#platform-enrollment=<id>`: Owner review of pending workload enrollment requests (`POST /api/v1/auth/platform-enrollments/decision`). After approval, `ApprovalsView` follows issuance through `GET /api/v1/auth/platform-enrollments/receipts` and `GET /api/v1/auth/platform-enrollments/enrolled` (`console/src/lib/enrollmentOutcome.ts`) to report whether the workload enrolled or why issuance failed.
 
 ## Operator Inventory and Binding
 
@@ -159,7 +161,8 @@ The Evaluations view (`?view=eval`, `console/src/features/eval/EvalView.tsx`) pr
 - **Allowlisted Command Catalog**: At Gateway startup (`gateway.go`), `BuildManageCatalog()` (`internal/cli/cmd/eval/manage_catalog.go`) inspects the canonical `ztd eval` Cobra tree and builds a typed `models.EvalCommandCatalog` listing every visible group, leaf command, flag, destructive/long-running/stdin flags, and inline-file slots (`suites create`, `suites update`, `missions import`, `jobs check`, `query`). `GET /api/v1/eval/manage/catalog` returns this catalog; unknown commands or flags fail closed (`ErrEvalManageCommandUnknown`, `ErrEvalManageFlagUnknown`).
 - **Owner-Only Authorization**: Every `/api/v1/eval/manage/*` route is classified `RouteAuthDual` in `gateway_auth.go` (accepting browser session cookie or mTLS CLI cert; app and Operator certs are excluded by route allowlists) and requires an active first-owner user (`requireActiveFirstUser`).
 - **Synchronous vs Background Tasks**: `POST /api/v1/eval/manage/exec` executes short commands synchronously (default timeout `90s`, capped at `5m`), while `POST /api/v1/eval/manage/tasks` starts long-running workflows (runs, rollouts, missions, model pulls/training, backups, restores, exports, imports, compaction, conformance) asynchronously. `GET /api/v1/eval/manage/tasks`, `GET /api/v1/eval/manage/tasks/{id}`, `POST /api/v1/eval/manage/tasks/{id}/cancel`, and `DELETE /api/v1/eval/manage/tasks/{id}` track, interrupt/kill, and clean up up to 100 retained tasks, capping captured stdout/stderr at `2 MiB` per stream and inline file uploads at 8 files of `4 MiB` each.
-- **Console Sections**: `EvalView` organizes workflows into seven sections backed by `EvalProvider` (`console/src/state/eval.tsx`) and `CommandRunner`: **Runs**, **Campaigns**, **Models & Suites**, **Rollouts, Missions & Jobs**, **Query, Gates & Evidence**, **Tasks**, and **All Commands**.
+- **Console Sections**: `EvalsView` (`console/src/features/evals/EvalsView.tsx`) renders URL-backed **Overview**, **Runs**, **Campaigns**, **Models**, **Suites**, **Activity**, and **Advanced** tabs backed by `EvalDataProvider` (`console/src/state/evalData.tsx`), `EvalProvider` (`console/src/state/eval.tsx`), and `console/src/lib/eval/`. The **Advanced** tab embeds `EvalView` (`console/src/features/eval/EvalView.tsx`) and `CommandRunner` for the full allowlisted command catalog (workflows, rollouts, missions, training, traces, checks, storage, and all commands).
+- **Working Directory**: `EvalManageService` runs allowlisted `ztd eval` commands from the Gateway project root (parent of `.ztd/` resolved via `RuntimeFileService`) rather than the embedded Operator's isolated execution directory (`cfg.WorkDir`), falling back to `cfg.WorkDir` only when `FileSvc` is unavailable.
 
 ## Native API Reference View
 
