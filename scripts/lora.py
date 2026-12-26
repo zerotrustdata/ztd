@@ -856,7 +856,7 @@ def offload_multimodal_towers(model) -> list[str]:
     for container in (model, getattr(model, "model", None)):
         if container is None:
             continue
-        for attr in ("vision_tower", "audio_tower", "embed_vision", "embed_audio"):
+        for attr in ("vision_tower", "audio_tower", "embed_vision", "embed_audio", "vision_embedder"):
             sub = getattr(container, attr, None)
             if sub is not None and hasattr(sub, "to"):
                 sub.to("cpu")
@@ -936,13 +936,13 @@ def lora_config_for_model(model, rank: int, targets: str = "all", dropout: float
         "target_modules": "all-linear",
         "task_type": "CAUSAL_LM",
     }
-    multimodal_attrs = ("vision_tower", "audio_tower", "embed_vision", "embed_audio")
+    multimodal_attrs = ("vision_tower", "audio_tower", "embed_vision", "embed_audio", "vision_embedder")
     containers = (model, getattr(model, "model", None))
     has_multimodal = any(
         hasattr(obj, attr) for obj in containers if obj is not None for attr in multimodal_attrs
     )
     model_type = getattr(getattr(model, "config", None), "model_type", "")
-    if model_type in ("gemma4", "gemma4_text"):
+    if model_type in ("gemma4", "gemma4_text", "gemma4_unified"):
         # Gemma 4 has per-layer embedding projections (per_layer_model_projection,
         # per_layer_projection, embedding_projection) and multimodal towers whose
         # clippable/projection layers are corrupted by "all-linear". Target only
