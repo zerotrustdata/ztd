@@ -28,7 +28,7 @@ import (
 
 const (
 	ScenarioSchemaVersion = "1.0.0"
-	MaxToolTurns          = 32
+	MaxToolTurns          = 64
 	MaxWallClockMS        = 30 * 60 * 1000
 )
 

@@ -9,6 +9,7 @@
 // owns which tools and argument shapes reach the template and the grammar.
 
 #include "shim.h"
+#include "chat_templates.h"
 
 #include "chat.h"
 #include "common.h"
@@ -927,7 +928,8 @@ ztde_model * ztde_model_load(const ztde_model_params * p, char ** err) {
         m->decision_tmpl.reset();
     }
     try {
-        m->tmpls = common_chat_templates_init(model, "");
+        const std::string tmpl_override = ztde::resolve_model_chat_template_override(model);
+        m->tmpls = common_chat_templates_init(model, tmpl_override);
     } catch (const std::exception & e) {
         if (m->decision_tmpl == nullptr) {
             ztde_model_free(m);
@@ -2071,6 +2073,63 @@ int32_t ztde_seq_restore(ztde_model * m, int32_t seq, const void * data, size_t 
         return -1;
     }
     return 0;
+}
+
+char * ztde_chat_template_resolve(const char * arch, const char * default_tmpl,
+                                  const char * tool_use_tmpl, uint32_t vocab_caps_mask) {
+    ztde::chat_template_vocab_caps caps;
+    caps.has_im_start      = (vocab_caps_mask & ZTDE_VOCAB_CAP_IM_START) != 0;
+    caps.has_im_end        = (vocab_caps_mask & ZTDE_VOCAB_CAP_IM_END) != 0;
+    caps.has_think         = (vocab_caps_mask & ZTDE_VOCAB_CAP_THINK) != 0;
+    caps.has_think_end     = (vocab_caps_mask & ZTDE_VOCAB_CAP_THINK_END) != 0;
+    caps.has_tool_call     = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_CALL) != 0;
+    caps.has_tool_call_end = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_CALL_END) != 0;
+    caps.has_tool_resp     = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_RESP) != 0;
+    caps.has_tool_resp_end = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_RESP_END) != 0;
+    return dup_str(ztde::resolve_chat_template_override(
+        arch != nullptr ? std::string(arch) : "",
+        default_tmpl != nullptr ? std::string(default_tmpl) : "",
+        tool_use_tmpl != nullptr ? std::string(tool_use_tmpl) : "",
+        caps));
+}
+
+char * ztde_chat_template_parse_sample(const char * tmpl_src, const char * messages_json,
+                                       const char * tools_json, const char * assistant_raw,
+                                       char ** err) {
+    if (tmpl_src == nullptr || tmpl_src[0] == '\0' || messages_json == nullptr || messages_json[0] == '\0') {
+        set_err(err, "tmpl_src and messages_json are required");
+        return nullptr;
+    }
+    try {
+        auto tmpls = common_chat_templates_init(nullptr, tmpl_src);
+        common_chat_templates_inputs inputs;
+        inputs.messages = common_chat_msgs_parse_oaicompat(common_json::parse(messages_json));
+        if (tools_json != nullptr && tools_json[0] != '\0') {
+            inputs.tools = common_chat_tools_parse_oaicompat(common_json::parse(tools_json));
+        }
+        inputs.tool_choice      = COMMON_CHAT_TOOL_CHOICE_AUTO;
+        inputs.use_jinja        = true;
+        inputs.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
+
+        common_chat_session session(tmpls.get(), nullptr, inputs, {});
+        common_chat_input chunk;
+        if (assistant_raw != nullptr && assistant_raw[0] != '\0') {
+            chunk.append(std::string(assistant_raw), LLAMA_TOKEN_NULL);
+        }
+        session.feed(chunk);
+        const common_chat_msg & msg = session.finish();
+
+        auto j = common_json::object();
+        j["prompt"]            = session.prompt().str();
+        j["generation_prompt"] = session.generation_prompt();
+        j["grammar"]           = session.grammar();
+        j["chat_format"]       = std::string(common_chat_format_name(session.format()));
+        j["message"]           = msg.to_json_oaicompat();
+        return dup_str(j.dump());
+    } catch (const std::exception & e) {
+        set_err(err, e.what());
+        return nullptr;
+    }
 }
 
 void ztde_str_free(char * s) {

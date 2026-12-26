@@ -40,7 +40,7 @@ const (
 	// cybersecurity DFIR investigations under SECURITY_POLICY, and 16 frontier
 	// adversarial security tasks).
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.17.0"
+	FullSuiteVersion = "1.18.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.20.0"

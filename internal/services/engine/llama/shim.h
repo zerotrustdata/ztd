@@ -144,6 +144,27 @@ size_t  ztde_seq_snapshot(ztde_model * m, int32_t seq, int32_t start, int32_t en
 int32_t ztde_seq_restore(ztde_model * m, int32_t seq, const void * data, size_t size, int32_t start,
                          const int32_t * tokens, int32_t n_total, char ** err);
 
+// Vocab token capability bits for ztde_chat_template_resolve.
+#define ZTDE_VOCAB_CAP_IM_START      (1u << 0)
+#define ZTDE_VOCAB_CAP_IM_END        (1u << 1)
+#define ZTDE_VOCAB_CAP_THINK         (1u << 2)
+#define ZTDE_VOCAB_CAP_THINK_END     (1u << 3)
+#define ZTDE_VOCAB_CAP_TOOL_CALL     (1u << 4)
+#define ZTDE_VOCAB_CAP_TOOL_CALL_END (1u << 5)
+#define ZTDE_VOCAB_CAP_TOOL_RESP     (1u << 6)
+#define ZTDE_VOCAB_CAP_TOOL_RESP_END (1u << 7)
+
+// Resolves a chat template override from GGUF metadata and vocabulary token
+// capabilities. Returns "" when the model's embedded template is used verbatim.
+char * ztde_chat_template_resolve(const char * arch, const char * default_tmpl,
+                                  const char * tool_use_tmpl, uint32_t vocab_caps_mask);
+
+// Renders a prompt/grammar with tmpl_src and parses assistant_raw through
+// llama.cpp's chat parser, returning JSON {prompt, grammar, chat_format, message}.
+char * ztde_chat_template_parse_sample(const char * tmpl_src, const char * messages_json,
+                                       const char * tools_json, const char * assistant_raw,
+                                       char ** err);
+
 void ztde_str_free(char * s);
 
 #ifdef __cplusplus

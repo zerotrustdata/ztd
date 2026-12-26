@@ -30,6 +30,13 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.48.0":               "46c2c1914e4586d40d36d70ea9bed442009c49e5940ee86ca299a332b1a214fa",
+	FullSuiteID + "@1.18.0":                  "c0535e49eb809fb96471fb677f48d0ab7b1a65aeebcc4509f2ea371ca297ec6f",
+	InvestigationsSuiteID + "@1.41.0":        "50dbe22fe866154db99e035e5ac7603a011694e5d188db91bf8f74eb698401fe",
+	InvestigationsExtendedSuiteID + "@1.6.0": "c689e312a0898d16500510639570e803999ac582131fc622cde11f87c36f35d0",
+	SecurityInvestigationsSuiteID + "@1.6.0": "05028014a9b3ddb99d200049732314af3a5bf53bbd17a4d6a08509b103b9abd5",
+	DevOpsFleetSuiteID + "@1.10.0":           "a08ca9495dec7a920409fc3c29e205150aaf223d7c17a23572dd08dd6f485333",
+	DevOpsFleetExtendedSuiteID + "@1.4.0":    "b0fb346675aca2fe8931a53f0f1730ef4de6c425c6278bc140d98fb6f020b7d6",
 	DefaultSuiteID + "@1.47.0":               "ccdb903e8cb73951030771a974d61af4f2aec523c12f24df0af086b3edbd2093",
 	FullSuiteID + "@1.17.0":                  "cbf5be9bf5f8232d753f742e7b4fa733f36fcd420430075febca03244cc4199c",
 	NativeToolsSuiteID + "@1.8.0":            "e6454febaf3f4c7ba8f7b24062bf312956c5215d5ae5b02830c81f49924cb0fd",

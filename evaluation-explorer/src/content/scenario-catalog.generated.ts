@@ -9,18 +9,18 @@
 
 import type { BuiltinSuiteSummary, ScenarioTaskDefinition } from './scenario-task';
 
-export const SCENARIO_CATALOG_VERSION = "1.47.0";
-export const SCENARIO_CATALOG_ID = "default-suite@1.47.0";
+export const SCENARIO_CATALOG_VERSION = "1.48.0";
+export const SCENARIO_CATALOG_ID = "default-suite@1.48.0";
 
 export const BUILTIN_SUITES: readonly BuiltinSuiteSummary[] = [
   {
     "id": "default-suite",
-    "version": "1.47.0",
+    "version": "1.48.0",
     "scenarioCount": 104
   },
   {
     "id": "full-suite",
-    "version": "1.17.0",
+    "version": "1.18.0",
     "scenarioCount": 150
   },
   {
@@ -40,27 +40,27 @@ export const BUILTIN_SUITES: readonly BuiltinSuiteSummary[] = [
   },
   {
     "id": "investigations",
-    "version": "1.40.0",
+    "version": "1.41.0",
     "scenarioCount": 15
   },
   {
     "id": "investigations-extended",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "scenarioCount": 55
   },
   {
     "id": "security-investigations",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "scenarioCount": 20
   },
   {
     "id": "devops-fleet",
-    "version": "1.9.0",
+    "version": "1.10.0",
     "scenarioCount": 5
   },
   {
     "id": "devops-fleet-extended",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "scenarioCount": 25
   },
   {

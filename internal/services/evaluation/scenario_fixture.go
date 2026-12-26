@@ -25,9 +25,9 @@ const (
 	// DefaultSuiteID and DefaultSuiteVersion identify the built-in suite every
 	// campaign freezes unless it names another one.
 	DefaultSuiteID             = "default-suite"
-	DefaultSuiteVersion        = "1.47.0"
+	DefaultSuiteVersion        = "1.48.0"
 	SmokeSuiteVersion          = "1.42.0"
-	InvestigationsSuiteVersion = "1.40.0"
+	InvestigationsSuiteVersion = "1.41.0"
 	QuickstartSuiteVersion     = "1.10.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before

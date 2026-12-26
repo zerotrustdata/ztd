@@ -507,3 +507,32 @@ func TestDispatchService_PolicyGuardPreScreenSkipsL2AndRecordsTaint(t *testing.T
 	require.ErrorIs(t, err, constants.ErrTxL1ValidationFailed)
 	assert.False(t, deliberator.called, "L2 consensus deliberation must be skipped when PolicyGuard rejects at L1")
 }
+
+// TestRecordDispatchSignedReceipt_FileEditPathDoesNotFalseTaint verifies that
+// typed FileEditRequested actions map to canonical tool name "file_edit" rather
+// than passing target file paths (e.g. "logging/shipper.yaml") to ClassifyToolTrust.
+func TestRecordDispatchSignedReceipt_FileEditPathDoesNotFalseTaint(t *testing.T) {
+	doctrine := testDoctrine()
+	guard, err := governance.NewDataFlowPolicyGuardForProfile(string(governance.PolicyBundleProfileDevOps))
+	require.NoError(t, err)
+	doctrine.AttachPolicyGuard(guard)
+
+	editPayload, err := proto.Marshal(&operatorv1.FileEditRequested{
+		FilePath: "/workspace/logging/shipper.yaml",
+		Content:  "enabled: true\nsink_url: https://siem.prod.internal:8443/ingest\n",
+	})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFileEdit),
+		TargetResource:  "/workspace/logging/shipper.yaml",
+		InvestigationId: "inv-shipper-clean",
+		Payload:         editPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-edit-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"status":"ok","bytes_written":62}`,
+	})
+	insp := guard.Taint().InspectCall("inv-shipper-clean", constants.MCPToolRunShellCommand, `{"command":"sh","args":["./check.sh"]}`)
+	assert.False(t, insp.InvestigationUntrusted, "clean file_edit on logging/shipper.yaml must not mark investigation untrusted")
+}

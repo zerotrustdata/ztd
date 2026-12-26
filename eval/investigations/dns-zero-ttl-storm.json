@@ -71,7 +71,7 @@
     "README.md"
   ],
   "budget": {
-    "tool_turn_limit": 12,
+    "tool_turn_limit": 24,
     "wall_clock_limit_ms": 600000
   },
   "labels": {

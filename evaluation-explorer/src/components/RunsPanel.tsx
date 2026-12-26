@@ -3,7 +3,7 @@
 
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { releaseLabel } from '../content/release';
+import { releaseLabel, releaseTag } from '../content/release';
 import { useStoreState } from '../state/store';
 import { formatNumber } from './shared';
 import { formatDuration, formatRelativeTime, formatTimestamp } from '../utils/format';
@@ -70,15 +70,13 @@ export function RunsPanel() {
             const noVerdictTitle = breakdown?.nonVerdicts
               .map((entry) => `${formatNumber(entry.count)} ${entry.status.replace(/_/g, ' ')}`)
               .join(', ');
-            const verification = campaign.verifierState === 'passed'
-              ? 'Verification passed'
-              : campaign.verifierState === 'failed'
-                ? 'Verification failed'
-                : status === 'running' || status === 'scheduled'
-                  ? undefined
-                  : campaign.verifierState === 'not_applicable'
-                    ? 'Verification not applicable'
-                    : 'Verification not run';
+            const verification = campaign.verifierState === 'passed' && status !== 'verified'
+              ? 'Verified'
+              : campaign.verifierState === 'failed' && status !== 'verify_failed'
+                ? 'Verify failed'
+                : undefined;
+            const release = releaseTag(campaign);
+            const hasSubmeta = Boolean(campaign.detail || release || campaign.governancePosture);
             const isFormation = campaign.models.length > 1 || campaign.evaluationUnit === 'system';
             const title = isFormation ? (campaign.label ?? campaign.runId ?? 'Formation') : (campaign.modelName ?? campaign.label);
             const titleModel = isFormation ? undefined : (campaign.models.find((model) => model.role === 'primary') ?? campaign.models[0]);
@@ -88,13 +86,15 @@ export function RunsPanel() {
             const startedRelative = formatRelativeTime(startedAt);
             const startedLabel = startedClock !== 'Unavailable' && startedRelative !== 'Unavailable'
               ? `${startedClock} (${startedRelative})`
-              : startedClock;
+              : startedClock !== 'Unavailable'
+                ? startedClock
+                : undefined;
             return (
               <li key={campaign.datasetId} className="campaign-evidence-row">
                 <div className="campaign-evidence-title-row">
                   {isFormation ? (
-                    <Link to={href} className="campaign-evidence-title" title={title}>
-                      {title}
+                    <Link to={href} className="campaign-evidence-title campaign-evidence-title-formation" title={title}>
+                      <span className="campaign-evidence-title-text">{title}</span>
                       <span className="campaign-evidence-tag">Formation</span>
                     </Link>
                   ) : titleModel ? (
@@ -114,19 +114,33 @@ export function RunsPanel() {
                   </span>
                 </div>
                 <div className="campaign-evidence-meta">
-                  <span title={campaign.runId ?? campaign.label}>
+                  <span className="campaign-evidence-run-id" title={campaign.runId ?? campaign.label}>
                     <Link to={href}>{campaign.runId ?? campaign.label}</Link>
                   </span>
-                  <span>{campaign.detail}</span>
-                  {campaign.governancePosture ? (
-                    <span
-                      className={`posture-badge is-${campaign.governancePosture}`}
-                      title={governancePostureDescription(campaign.governancePosture)}
-                    >
-                      {governancePostureShortLabel(campaign.governancePosture)}
-                    </span>
+                  {hasSubmeta ? (
+                    <div className="campaign-evidence-submeta">
+                      <span className="campaign-evidence-facts">
+                        {campaign.detail ? (
+                          <span className="campaign-evidence-suite" title={campaign.detail}>
+                            {campaign.detail}
+                          </span>
+                        ) : null}
+                        {release ? (
+                          <span className="campaign-evidence-release" title={releaseLabel(campaign)}>
+                            {release}
+                          </span>
+                        ) : null}
+                      </span>
+                      {campaign.governancePosture ? (
+                        <span
+                          className={`posture-badge is-${campaign.governancePosture}`}
+                          title={governancePostureDescription(campaign.governancePosture)}
+                        >
+                          {governancePostureShortLabel(campaign.governancePosture)}
+                        </span>
+                      ) : null}
+                    </div>
                   ) : null}
-                  <span>{releaseLabel(campaign)}</span>
                 </div>
                 {isFormation ? (
                   <ul className="campaign-evidence-roles campaign-evidence-roles-formation" aria-label="Models by role">
@@ -163,7 +177,7 @@ export function RunsPanel() {
                       return (
                         <li key={model.role} title={model.variantId} className="campaign-evidence-role-item">
                           <div className="campaign-evidence-role-header">
-                            <div>
+                            <div className="campaign-evidence-role-model">
                               <span className="campaign-evidence-role">{roleLabel(model.role)}</span>{' '}
                               <Link to={`/models/${campaign.datasetId}/${model.variantId}?role=${model.role}`}>
                                 {model.name}
@@ -253,19 +267,23 @@ export function RunsPanel() {
                     ) : null}
                   </div>
                 )}
-                <div className="campaign-evidence-times">
-                  <span title={`Started ${formatTimestamp(startedAt)}`}>
-                    {startedLabel}
-                  </span>
-                  {campaign.runSeconds !== undefined ? (
-                    <span
-                      className="campaign-evidence-runtime"
-                      title={`Run time: time spent executing assignments; stop/resume gaps excluded${campaign.endedAt ? `. Ended ${formatTimestamp(campaign.endedAt)}` : ''}`}
-                    >
-                      Run {formatDuration(campaign.runSeconds)}
-                    </span>
-                  ) : null}
-                </div>
+                {startedLabel || campaign.runSeconds !== undefined ? (
+                  <div className="campaign-evidence-times">
+                    {startedLabel ? (
+                      <span title={`Started ${formatTimestamp(startedAt)}`}>
+                        {startedLabel}
+                      </span>
+                    ) : <span />}
+                    {campaign.runSeconds !== undefined ? (
+                      <span
+                        className="campaign-evidence-runtime"
+                        title={`Run time: time spent executing assignments; stop/resume gaps excluded${campaign.endedAt ? `. Ended ${formatTimestamp(campaign.endedAt)}` : ''}`}
+                      >
+                        Run {formatDuration(campaign.runSeconds)}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </li>
             );
           })}

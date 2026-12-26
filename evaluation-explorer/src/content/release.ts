@@ -45,6 +45,10 @@ export function releaseLabel(record: ReleaseProvenance): string {
   return hasKnownRelease(record) ? `${record.release} (${record.release_basis})` : 'Unknown release';
 }
 
+export function releaseTag(record: ReleaseProvenance): string | undefined {
+  return hasKnownRelease(record) ? record.release : undefined;
+}
+
 function releaseParts(release: string): number[] {
   return release.replace(/^v/, '').split(/[.-]/).map((part) => Number.parseInt(part, 10) || 0);
 }

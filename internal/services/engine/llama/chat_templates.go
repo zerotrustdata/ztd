@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// SPDX-License-Identifier: Apache-2.0
+
+//go:build llamaengine
+
+package llama
+
+/*
+#include <stdlib.h>
+#include "shim.h"
+*/
+import "C"
+
+import (
+	"encoding/json"
+	"unsafe"
+
+	"github.com/zerotrustdata/ztd/internal/services/engine"
+)
+
+const (
+	vocabCapImStart     uint32 = C.ZTDE_VOCAB_CAP_IM_START
+	vocabCapImEnd       uint32 = C.ZTDE_VOCAB_CAP_IM_END
+	vocabCapThink       uint32 = C.ZTDE_VOCAB_CAP_THINK
+	vocabCapThinkEnd    uint32 = C.ZTDE_VOCAB_CAP_THINK_END
+	vocabCapToolCall    uint32 = C.ZTDE_VOCAB_CAP_TOOL_CALL
+	vocabCapToolCallEnd uint32 = C.ZTDE_VOCAB_CAP_TOOL_CALL_END
+	vocabCapToolResp    uint32 = C.ZTDE_VOCAB_CAP_TOOL_RESP
+	vocabCapToolRespEnd uint32 = C.ZTDE_VOCAB_CAP_TOOL_RESP_END
+)
+
+type parsedTemplateSample struct {
+	Prompt           string         `json:"prompt"`
+	GenerationPrompt string         `json:"generation_prompt"`
+	Grammar          string         `json:"grammar"`
+	ChatFormat       string         `json:"chat_format"`
+	Message          engine.Message `json:"message"`
+}
+
+func resolveChatTemplate(arch, defaultTmpl, toolUseTmpl string, caps uint32) string {
+	ca := C.CString(arch)
+	defer C.free(unsafe.Pointer(ca))
+	cd := C.CString(defaultTmpl)
+	defer C.free(unsafe.Pointer(cd))
+	ct := C.CString(toolUseTmpl)
+	defer C.free(unsafe.Pointer(ct))
+	return takeStr(C.ztde_chat_template_resolve(ca, cd, ct, C.uint32_t(caps)))
+}
+
+func parseChatTemplateSample(tmplSrc, messagesJSON, toolsJSON, assistantRaw string) (parsedTemplateSample, error) {
+	ct := C.CString(tmplSrc)
+	defer C.free(unsafe.Pointer(ct))
+	cm := C.CString(messagesJSON)
+	defer C.free(unsafe.Pointer(cm))
+	cto := C.CString(toolsJSON)
+	defer C.free(unsafe.Pointer(cto))
+	cr := C.CString(assistantRaw)
+	defer C.free(unsafe.Pointer(cr))
+
+	var cerr *C.char
+	raw := C.ztde_chat_template_parse_sample(ct, cm, cto, cr, &cerr)
+	if raw == nil {
+		return parsedTemplateSample{}, takeErr(cerr)
+	}
+	var out parsedTemplateSample
+	if err := json.Unmarshal([]byte(takeStr(raw)), &out); err != nil {
+		return parsedTemplateSample{}, err
+	}
+	return out, nil
+}

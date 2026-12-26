@@ -43,7 +43,7 @@ import (
 const (
 	// agentMaxLoopTurns bounds the scored tool loop; a model still calling
 	// tools on the last turn is graded LOOP_EXHAUSTED.
-	agentMaxLoopTurns = 8
+	agentMaxLoopTurns = 24
 	// agentMaxMessages stays under the Inference Operator's message bound with
 	// room for one more turn's tool results.
 	agentMaxMessages = 224
@@ -816,7 +816,7 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 	r.trace.Input = input
 	messages := append(append(make([]*operatorv1.InferenceMessage, 0, len(r.held)+len(opening)), r.held...), opening...)
 	turnLimit := agentMaxLoopTurns
-	if budget := r.req.ScenarioInput.Budget; budget != nil {
+	if budget := r.req.ScenarioInput.Budget; budget != nil && budget.ToolTurnLimit > 0 {
 		turnLimit = int(budget.ToolTurnLimit)
 	}
 	usedFollowUps := make(map[string]bool)

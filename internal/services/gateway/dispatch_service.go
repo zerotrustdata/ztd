@@ -891,13 +891,51 @@ func recordDispatchSignedReceipt(doctrine *governance.L1Doctrine, env *commonv1.
 	toolName := env.GetTargetResource()
 	argsJSON := ""
 	if decoded, err := governance.DecodePayloadForAction(actionType, env.GetPayload()); err == nil && decoded != nil {
-		if mcpReq, ok := decoded.(*operatorv1.McpCallRequested); ok {
-			if mcpReq.GetToolName() != "" {
-				toolName = mcpReq.GetToolName()
+		switch p := decoded.(type) {
+		case *operatorv1.McpCallRequested:
+			if p.GetToolName() != "" {
+				toolName = p.GetToolName()
 			}
-			argsJSON = mcpReq.GetArgumentsJson()
-		} else if encoded, merr := protojson.Marshal(decoded); merr == nil {
-			argsJSON = string(encoded)
+			argsJSON = p.GetArgumentsJson()
+		case *operatorv1.CommandRequested:
+			toolName = constants.MCPToolRunShellCommand
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.FileEditRequested:
+			toolName = "file_edit"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.RestoreFileRequested:
+			toolName = "restore_file"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.A2ACallRequested:
+			toolName = "a2a_call"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.DocumentUpdateRequested:
+			toolName = "document_update"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.DocumentDeleteRequested:
+			toolName = "document_delete"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.OperatorDeployRequested:
+			toolName = "operator_deploy"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		default:
+			if encoded, merr := protojson.Marshal(decoded); merr == nil {
+				argsJSON = string(encoded)
+			}
 		}
 	}
 	if toolName == "" {
