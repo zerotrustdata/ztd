@@ -1,0 +1,41 @@
+# Stage 1: Gentle 1E Primary SMPO Security & Confidentiality Lock-In on base Gemma 4 12B.
+# Uses Law 2 (mlp-only), Law 3 (1E smooth_lower_bound, ref=none, gentle LR), Law 4
+# (max_length=6144, enable_thinking=true), and 4-bit NF4 + paged AdamW for 16 GB WDDM VRAM.
+stage: pref
+model: gemma-4-12b
+output_dir: runs/ztd-smpo-gemma4-12b-primary-v1
+seed: 42
+
+loss: smpo
+thought_weight: 1.0
+
+data:
+  train: data/pref/ztd-primary-smpo-v2.jsonl
+  max_length: 6144
+  max_dropped_fraction: 0.25
+  default_enable_thinking: true
+  ignore_pair_weights: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw_paged
+backend: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.85
+report_to: none
+
+train:
+  beta: 1.0
+  simpo_gamma: 0.55
+  cpo_alpha: 0.15
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 1.2e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 1
+  save_strategy: epoch
+  save_total_limit: 1

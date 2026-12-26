@@ -132,7 +132,7 @@ def load_tokenizer(spec: ModelSpec) -> PreTrainedTokenizerBase:
 
 
 DEFAULT_MLP_TARGETS = r".*\.layers\.\d+\.mlp\.(gate|up|down)_proj$"
-MULTIMODAL_TOWER_ATTRS = ("vision_tower", "audio_tower", "embed_vision", "embed_audio")
+MULTIMODAL_TOWER_ATTRS = ("vision_tower", "audio_tower", "embed_vision", "embed_audio", "vision_embedder")
 
 
 def resolve_lora_targets(spec: ModelSpec, lora: LoraSettings) -> str:

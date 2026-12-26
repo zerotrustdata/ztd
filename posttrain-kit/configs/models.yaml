@@ -21,6 +21,17 @@
 # weights            false for models that are here only for tokenizer and template coverage.
 
 models:
+  gemma-4-12b:
+    repo: google/gemma-4-12b-it
+    revision: 43c9d014b231474fa7212dbb48a762566c2b255d
+    end_of_turn: ["<turn|>", "<|tool_response>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    reasoning: {open: "<|channel>thought\n", close: "<channel|>"}
+    lora_targets: '.*language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+    lora_targets_mlp: '.*language_model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, gemma4, --reasoning-parser, gemma4]
+
   gemma-4-e4b:
     repo: google/gemma-4-E4B-it
     revision: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
