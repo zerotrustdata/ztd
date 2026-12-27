@@ -116,6 +116,26 @@ models:
     supports: [system]
     weights: false
 
+  granite-4.2-8b:
+    repo: ibm-granite/granite-4.2-8b
+    revision: a7042144125ce5ae64f89610e8289647fc000b9a
+    end_of_turn: ["<|im_end|>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    reasoning: {open: "<think>\n", close: "</think>"}
+    lora_targets: '.*model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+    lora_targets_mlp: '.*model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'
+
+  granite-4.2-3b:
+    repo: ibm-granite/granite-4.2-3b
+    revision: 4e9c275e232f10211ec88644d106a1f6a1b60e06
+    end_of_turn: ["<|im_end|>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    reasoning: {open: "<think>\n", close: "</think>"}
+    lora_targets: '.*model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+    lora_targets_mlp: '.*model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'
+
   smollm2-135m:
     # Small enough for CPU smoke runs.
     repo: HuggingFaceTB/SmolLM2-135M-Instruct

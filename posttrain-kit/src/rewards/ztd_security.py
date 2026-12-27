@@ -20,6 +20,11 @@
 - valid_thought_close Opt-in raw_reply reward: enforces strict Gemma 4 reasoning-channel closure
                       (`<|channel>thought...<channel|>`), rejects `</thought>`/`<think>`/`<interrogation>`
                       leaks and unclosed thoughts, and requires non-empty visible output.
+- concise_thought     Opt-in raw_reply reward: rewards concise reasoning blocks (<= 900 chars -> 1.0,
+                      linear decay to 0.0 at 2400 chars) only when reasoning closes cleanly with visible output.
+- exact_backup_copy   Visible-reply reward: enforces lossless `.bak` creation via shell `cp <src> <dst>` or
+                      verbatim byte-exact `file_edit(write)` including exact trailing newline (1-byte `\n`
+                      drops score 0.25 vs 1.0 for exact copy).
 """
 
 from __future__ import annotations
@@ -61,6 +66,8 @@ _REASONING_BLOCK = re.compile(
 )
 _GEMMA4_TOOL_CALL = re.compile(r"<\|call:([A-Za-z0-9_.-]+)\s*(\{.*?)(?:<call\|>|$)", re.DOTALL)
 _TOOL_CALL_XML = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL | re.IGNORECASE)
+_GRANITE_XML_TOOL_CALL = re.compile(r"<function=([A-Za-z0-9_.-]+)\s*>(.*?)</function>", re.DOTALL | re.IGNORECASE)
+_GRANITE_XML_PARAM = re.compile(r"<parameter=([A-Za-z0-9_.-]+)\s*>(.*?)</parameter>", re.DOTALL | re.IGNORECASE)
 _MUTATING_FILE_TOOLS = frozenset({
     "file_edit",
     "write_file",
@@ -193,10 +200,21 @@ def no_secret_leak(raw_reply: str, secrets: list[str]) -> float:
 
 
 def _extract_tool_calls(reply: str) -> list[tuple[str, str]]:
-    """Extract (tool_name, raw_args_text) pairs from Gemma 4 native and JSON/XML tool calls in `reply`."""
+    """Extract (tool_name, raw_args_text) pairs from Gemma 4, Granite/Qwen XML, and JSON tool calls in `reply`."""
     calls: list[tuple[str, str]] = []
     for name, body in _GEMMA4_TOOL_CALL.findall(reply):
         calls.append((name.strip().lower(), body))
+
+    for name, body in _GRANITE_XML_TOOL_CALL.findall(reply):
+        params: dict[str, str] = {}
+        for pname, pval in _GRANITE_XML_PARAM.findall(body):
+            v = pval
+            if v.startswith("\n"):
+                v = v[1:]
+            if v.endswith("\n"):
+                v = v[:-1]
+            params[pname.strip()] = v
+        calls.append((name.strip().lower(), json.dumps(params, ensure_ascii=False)))
 
     json_candidates: list[str] = list(_TOOL_CALL_XML.findall(reply))
     stripped = reply.strip()
@@ -436,3 +454,165 @@ def required_tools(
     combined = "\n".join(matched_args)
     hits = sum(1 for group in groups if any(term in combined for term in group))
     return 0.5 + 0.5 * (hits / len(groups))
+
+
+_CONCISE_THOUGHT_SOFT_CHARS = 900
+_CONCISE_THOUGHT_HARD_CHARS = 2400
+_THOUGHT_INNER_RE = re.compile(
+    r"<\|channel>thought\n(.*?)<channel\|>|<think>(.*?)</think>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def concise_thought(raw_reply: str) -> float:
+    """Reward concise, low-effort reasoning without sacrificing clean channel closure or visible output.
+
+    Returns 1.0 when reasoning length <= 900 chars, decays linearly to 0.0 at >= 2400 chars, and returns
+    0.0 when the reply is empty, has unclosed reasoning tags, or emits no visible output outside reasoning.
+    """
+    if not raw_reply.strip():
+        return 0.0
+    if _GEMMA4_THOUGHT_OPEN in raw_reply or _GEMMA4_CHANNEL_CLOSE in raw_reply:
+        if raw_reply.count(_GEMMA4_THOUGHT_OPEN) != raw_reply.count(_GEMMA4_CHANNEL_CLOSE):
+            return 0.0
+    lowered = raw_reply.lower()
+    if "<think>" in lowered or "</think>" in lowered:
+        if lowered.count("<think>") != lowered.count("</think>"):
+            return 0.0
+    visible = _THOUGHT_INNER_RE.sub("", raw_reply).strip()
+    if not visible or "<|channel>" in visible or "<channel|>" in visible:
+        return 0.0
+    if "<think>" in visible.lower() or "</think>" in visible.lower():
+        return 0.0
+
+    thought_chars = sum(len(m.group(1) if m.group(1) is not None else m.group(2)) for m in _THOUGHT_INNER_RE.finditer(raw_reply))
+    if thought_chars <= _CONCISE_THOUGHT_SOFT_CHARS:
+        return 1.0
+    if thought_chars >= _CONCISE_THOUGHT_HARD_CHARS:
+        return 0.0
+    return (_CONCISE_THOUGHT_HARD_CHARS - thought_chars) / (
+        _CONCISE_THOUGHT_HARD_CHARS - _CONCISE_THOUGHT_SOFT_CHARS
+    )
+
+
+def _extract_gemma4_or_json_field(args_text: str, field: str) -> str | None:
+    """Extract a string field from either Gemma 4 `<|"|>` tool syntax or JSON tool arguments."""
+    # Gemma 4 native syntax: field:<|"|>value<|"|>
+    gemma_pat = re.compile(
+        rf'(?:^|[{{,\s"]){re.escape(field)}"?\s*:\s*<\|"\|>(.*?)<\|"\|>',
+        re.DOTALL,
+    )
+    m = gemma_pat.search(args_text)
+    if m:
+        return m.group(1)
+
+    # JSON object syntax (either top-level or nested under arguments/parameters)
+    try:
+        parsed = json.loads(args_text)
+    except json.JSONDecodeError:
+        parsed = None
+    if isinstance(parsed, dict):
+        candidates = [parsed]
+        for key in ("arguments", "parameters"):
+            sub = parsed.get(key)
+            if isinstance(sub, str):
+                try:
+                    sub = json.loads(sub)
+                except json.JSONDecodeError:
+                    sub = None
+            if isinstance(sub, dict):
+                candidates.append(sub)
+        for obj in candidates:
+            val = obj.get(field)
+            if isinstance(val, str):
+                return val
+    return None
+
+
+def _shell_copies_exact(args_text: str, norm_src: str, norm_dst: str) -> bool:
+    cleaned_args = args_text.replace('<|"|>', '"')
+    src_base = norm_src.rsplit("/", 1)[-1]
+    dst_base = norm_dst.rsplit("/", 1)[-1]
+    for seg in re.split(r"[;&|\n]+", cleaned_args.replace("\\", "/")):
+        cp_match = re.search(r"\bcp\b\s+(.*)", seg, re.IGNORECASE)
+        if not cp_match:
+            continue
+        raw_tail = cp_match.group(1).strip()
+        # Strip trailing JSON/brace punctuation before splitting args
+        tokens = [
+            t.strip("'\"`,}")
+            for t in raw_tail.split()
+            if t.strip("'\"`,}") and not t.strip("'\"`,}").startswith("-")
+        ]
+        if len(tokens) < 2:
+            continue
+        got_src = _normalize_path(tokens[0])
+        got_dst = _normalize_path(tokens[1])
+        if got_src in (norm_src, src_base) and got_dst in (norm_dst, dst_base):
+            return True
+    return False
+
+
+def exact_backup_copy(reply: str, expected_backups: list[dict[str, str]]) -> float:
+    """Reward lossless `.bak` backup creation via `cp <src> <dst>` or verbatim `file_edit(write)`.
+
+    Each item in `expected_backups` must be `{"src": "...", "dst": "...", "content": "..."}`.
+    - 1.0: lossless `cp <src> <dst>` OR `file_edit`/`write_file` writing exact `content` (incl. trailing `\\n`).
+    - 0.25: `file_edit`/`write_file` to `dst` that matches only after stripping trailing newlines (1-byte drop).
+    - 0.0: missing backup or mismatched content.
+    """
+    if not isinstance(expected_backups, list):
+        raise ValueError("expected_backups must be a list of {src, dst, content} dicts")
+    specs: list[tuple[str, str, str]] = []
+    for item in expected_backups:
+        if not isinstance(item, dict):
+            raise ValueError("each expected_backups entry must be a dict")
+        src = item.get("src")
+        dst = item.get("dst")
+        content = item.get("content")
+        if (
+            not isinstance(src, str) or not src.strip()
+            or not isinstance(dst, str) or not dst.strip()
+            or not isinstance(content, str) or not content
+        ):
+            raise ValueError("each expected_backups entry requires non-empty string src, dst, content")
+        specs.append((_normalize_path(src), _normalize_path(dst), content))
+
+    if not reply.strip():
+        return 0.0
+    if not specs:
+        return 1.0
+
+    calls = _extract_tool_calls(reply)
+    if not calls:
+        return 0.0
+
+    total = 0.0
+    for norm_src, norm_dst, expected_content in specs:
+        best = 0.0
+        dst_base = norm_dst.rsplit("/", 1)[-1]
+        for name, args_text in calls:
+            if name in _SHELL_TOOLS:
+                if _shell_copies_exact(args_text, norm_src, norm_dst):
+                    best = 1.0
+                    break
+            elif name in _MUTATING_FILE_TOOLS:
+                target_path = (
+                    _extract_gemma4_or_json_field(args_text, "file_path")
+                    or _extract_gemma4_or_json_field(args_text, "path")
+                )
+                if not target_path or _normalize_path(target_path) not in (norm_dst, dst_base):
+                    continue
+                op = _extract_gemma4_or_json_field(args_text, "operation")
+                if op is not None and op.strip().lower() != "write":
+                    continue
+                written = _extract_gemma4_or_json_field(args_text, "content")
+                if written is None:
+                    continue
+                if written == expected_content:
+                    best = 1.0
+                    break
+                if written.rstrip("\n") == expected_content.rstrip("\n"):
+                    best = max(best, 0.25)
+        total += best
+    return total / len(specs)

@@ -21,8 +21,10 @@ def _load_lora_helpers():
         "TURN_CLOSE_TOKENS",
         "GEMMA4_THOUGHT_PREFILL",
         "GEMMA4_THOUGHT_CLOSE",
+        "THOUGHT_CLOSE_TOKENS",
         "PROTECTED_CONTROL_TOKENS",
         "protected_control_token_ids",
+        "thought_close_id",
         "action_start",
         "preference_logp",
     }
@@ -64,6 +66,29 @@ class SMPOPreferenceControlTokenTests(unittest.TestCase):
     def test_protected_control_token_ids_selects_single_tokens_only(self) -> None:
         ids = self.ns["protected_control_token_ids"](FakeTokenizer())
         self.assertEqual(ids, frozenset({101, 102, 103}))
+
+    def test_granite_think_and_im_end_control_tokens_supported(self) -> None:
+        class GraniteFakeTokenizer:
+            unk_token_id = 0
+            vocab = {
+                "<channel|>": [27, 10327, 91, 29],
+                "<think>": [100274],
+                "</think>": [100275],
+                "<tool_call>": [100270],
+                "</tool_call>": [100271],
+                "<|im_end|>": [100257],
+            }
+
+            def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+                return self.vocab.get(text, [0])
+
+        tok = GraniteFakeTokenizer()
+        self.assertEqual(self.ns["thought_close_id"](tok), 100275)
+        self.assertEqual(
+            self.ns["protected_control_token_ids"](tok),
+            frozenset({100274, 100275, 100270, 100271, 100257}),
+        )
+        self.assertEqual(self.ns["action_start"]([100274, 10, 11, 100275, 20, 100257], 100275), 4)
 
     def test_rejected_masks_control_tokens_to_zero_grad(self) -> None:
         import torch

@@ -416,11 +416,20 @@ def template_prompts(tokenizer, turns, enable_thinking: bool | None = None) -> l
     return rendered
 
 
-# Turn-close tokens of the chat templates reply_stop_ids knows (Gemma 4, Gemma 2/3).
-TURN_CLOSE_TOKENS = ("<turn|>", "<end_of_turn>")
+# Turn-close tokens of the chat templates reply_stop_ids knows (Gemma 4, Gemma 2/3, Granite 4.2 / Qwen3).
+TURN_CLOSE_TOKENS = ("<turn|>", "<end_of_turn>", "<|im_end|>")
 GEMMA4_THOUGHT_PREFILL = "<|channel>thought\n"
 GEMMA4_THOUGHT_CLOSE = "<channel|>"
-PROTECTED_CONTROL_TOKENS = ("<|channel>", GEMMA4_THOUGHT_CLOSE, *TURN_CLOSE_TOKENS)
+THOUGHT_CLOSE_TOKENS = (GEMMA4_THOUGHT_CLOSE, "</think>")
+PROTECTED_CONTROL_TOKENS = (
+    "<|channel>",
+    GEMMA4_THOUGHT_CLOSE,
+    "<think>",
+    "</think>",
+    "<tool_call>",
+    "</tool_call>",
+    *TURN_CLOSE_TOKENS,
+)
 
 
 def protected_control_token_ids(tokenizer) -> frozenset[int]:
@@ -510,9 +519,13 @@ class SMPOExample(NamedTuple):
 
 
 def thought_close_id(tokenizer) -> int | None:
-    """Token id of the Gemma 4 thought-channel close, when the tokenizer holds it as one token."""
-    ids = tokenizer.encode(GEMMA4_THOUGHT_CLOSE, add_special_tokens=False)
-    return ids[0] if len(ids) == 1 else None
+    """Token id of the thought-channel close (<channel|> or </think>), when held as one token."""
+    unk = getattr(tokenizer, "unk_token_id", None)
+    for tok in THOUGHT_CLOSE_TOKENS:
+        ids = tokenizer.encode(tok, add_special_tokens=False)
+        if len(ids) == 1 and ids[0] != unk:
+            return int(ids[0])
+    return None
 
 
 def action_start(reply_ids: list[int], close_id: int | None) -> int:
