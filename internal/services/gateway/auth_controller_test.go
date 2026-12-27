@@ -85,7 +85,7 @@ func setupTestPasskeyService(t *testing.T) (*PasskeyHandler, *UserService, stora
 	userSvc := NewUserService(db.GetDocStore(), logger)
 	resp := response.NewWriter(logger)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
-	passkey, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	passkey, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 
 	suspendedTxService := db.GetSuspendedStore()

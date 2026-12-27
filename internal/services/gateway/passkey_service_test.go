@@ -52,10 +52,11 @@ func newPasskeyServiceForTest(t *testing.T) (*PasskeyService, *models.User) {
 
 	db := newTestDB(t)
 	logger := testutil.NewTestLogger()
-	user, err := NewUserService(db.GetDocStore(), logger).CreateUser(t.Context())
+	userSvc := NewUserService(db.GetDocStore(), logger)
+	user, err := userSvc.CreateUser(t.Context())
 	require.NoError(t, err)
 
-	svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 	return svc, user
 }
@@ -418,18 +419,6 @@ func TestPasskeyService_setCredentials(t *testing.T) {
 	})
 }
 
-func TestPasskeyService_updateUser(t *testing.T) {
-
-	t.Run("Success - updates user", func(t *testing.T) {
-		svc, user := newPasskeyServiceForTest(t)
-
-		user.Status = "test-status"
-		err := svc.updateUser(t.Context(), user.ID, user)
-		require.NoError(t, err)
-	})
-
-}
-
 // mockWebauthnClient implements webauthnClient for testing.
 // It returns predictable challenges and credentials without real crypto.
 type mockWebauthnClient struct {
@@ -461,9 +450,10 @@ func newPasskeyServiceWithMock(t *testing.T) (*PasskeyService, *models.User) {
 	t.Helper()
 	db := newTestDB(t)
 	logger := testutil.NewTestLogger()
-	user, err := NewUserService(db.GetDocStore(), logger).CreateUser(t.Context())
+	userSvc := NewUserService(db.GetDocStore(), logger)
+	user, err := userSvc.CreateUser(t.Context())
 	require.NoError(t, err)
-	svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 	svc.webauthn = &mockWebauthnClient{
 		credential: &webauthn.Credential{

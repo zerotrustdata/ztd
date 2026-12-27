@@ -56,10 +56,11 @@ func (s *UserService) CreateUser(ctx context.Context) (*models.User, error) {
 }
 
 // CreateUserWithOSUser creates a new active user with a generated ID, the
-// provided local OS user info attached, and the owner role. Used by the CLI
-// bootstrap path (handleLocalBootstrapWithURL) so the first human enrollee
-// carries the zero-PII OS-user metadata from the enrollment request and is
-// marked as the gateway owner.
+// provided local OS user info attached (falling back to the gateway's local
+// OS user when nil), an owned organization, and the owner role. Used by both
+// CLI bootstrap (handleLocalBootstrapWithURL) and browser bootstrap
+// (PasskeyHandler.RegisterChallenge) so the first human enrollee is marked as
+// the gateway owner with a complete organization record.
 func (s *UserService) CreateUserWithOSUser(ctx context.Context, localOSUser *models.LocalOSUser) (*models.User, error) {
 	return s.createUser(ctx, localOSUser, []string{string(constants.UserRoleOwner)})
 }

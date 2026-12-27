@@ -21,7 +21,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/response"
-	"github.com/zerotrustdata/ztd/internal/uuid"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -36,14 +35,6 @@ type MCPServiceProvider interface {
 	GetSuspendedTransaction(ctx context.Context, txHash string) (*models.SuspendedTransaction, bool, error)
 	ResumeWithL3Proof(ctx context.Context, txHash, userID string, proof *commonv1.L3Proof) (*operatorv1.EventReceipt, error)
 	DenySuspendedTransaction(ctx context.Context, txHash, userID string) (*operatorv1.EventReceipt, error)
-}
-
-// userStore defines the interface for user storage operations.
-type userStore interface {
-	GetUser(ctx context.Context, userID string) (*models.User, error)
-	UpdateUser(ctx context.Context, userID string, user *models.User) error
-	CreateUser(ctx context.Context) (*models.User, error)
-	HasAnyUsers(ctx context.Context) (bool, error)
 }
 
 // webauthnCeremonyStore defines the interface for WebAuthn ceremony storage.
@@ -64,7 +55,7 @@ type webauthnClient interface {
 // PasskeyService handles L3 proof brokerage for passkey/WebAuthn operations.
 // This moves the L3 authorization from client into ztdo as the sovereign authority.
 type PasskeyService struct {
-	userStore     userStore
+	userSvc       *UserService
 	ceremonyStore webauthnCeremonyStore
 	webauthn      webauthnClient
 	logger        *slog.Logger
@@ -91,73 +82,6 @@ func encodeCredID(id []byte) string {
 // base64 URL. Semantically distinct from encodeCredID but uses the same encoding.
 func encodeChallenge(challenge []byte) string {
 	return base64.RawURLEncoding.EncodeToString(challenge)
-}
-
-// dbUserStore implements userStore using DocumentStoreService.
-type dbUserStore struct {
-	db *DocumentStoreService
-}
-
-func (s *dbUserStore) GetUser(ctx context.Context, userID string) (*models.User, error) {
-	doc, err := s.db.DocGet(ctx, marshaler.CollectionName(constants.CollectionUsers), userID)
-	if err != nil {
-		return nil, err
-	}
-	if doc == nil {
-		return nil, nil
-	}
-
-	var user models.User
-	if err := doc.DecodeData(&user); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal user: %w", err)
-	}
-	user.ID = doc.ID
-	return &user, nil
-}
-
-func (s *dbUserStore) UpdateUser(ctx context.Context, userID string, user *models.User) error {
-	data, err := json.Marshal(user)
-	if err != nil {
-		return fmt.Errorf("failed to marshal user: %w", err)
-	}
-	_, err = s.db.DocUpdate(ctx, marshaler.CollectionName(constants.CollectionUsers), userID, data)
-	return err
-}
-
-func (s *dbUserStore) CreateUser(ctx context.Context) (*models.User, error) {
-	userID, err := uuid.NewString()
-	if err != nil {
-		return nil, err
-	}
-	webAuthnUserID, err := uuid.NewString()
-	if err != nil {
-		return nil, err
-	}
-
-	u := &models.User{
-		ID:                 userID,
-		PasskeyCredentials: []models.PasskeyCredential{},
-		Provider:           string(constants.AuthProviderPasskey),
-		Status:             constants.UserStatusActive,
-		WebAuthnUserID:     webAuthnUserID,
-	}
-
-	data, err := json.Marshal(u)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal user: %w", err)
-	}
-	if err := s.db.DocSet(ctx, marshaler.CollectionName(constants.CollectionUsers), userID, data); err != nil {
-		return nil, fmt.Errorf("failed to store user: %w", err)
-	}
-	return u, nil
-}
-
-func (s *dbUserStore) HasAnyUsers(ctx context.Context) (bool, error) {
-	docs, err := s.db.DocQuery(ctx, marshaler.CollectionName(constants.CollectionUsers), []models.DocFilter{}, "", 1)
-	if err != nil {
-		return false, err
-	}
-	return len(docs) > 0, nil
 }
 
 // dbWebAuthnCeremonyStore implements webauthnCeremonyStore using DocumentStoreService.
@@ -240,7 +164,20 @@ func buildRPOrigins(cfg *PasskeyConfig) []string {
 }
 
 // NewPasskeyService creates a new PasskeyService with the given configuration.
-func NewPasskeyService(docStore *DocumentStoreService, logger *slog.Logger, cfg *PasskeyConfig) (*PasskeyService, error) {
+func NewPasskeyService(docStore *DocumentStoreService, userSvc *UserService, logger *slog.Logger, cfg *PasskeyConfig) (*PasskeyService, error) {
+	if docStore == nil {
+		return nil, fmt.Errorf("passkey service: docStore: %w", constants.ErrMissingRequiredField)
+	}
+	if userSvc == nil {
+		return nil, fmt.Errorf("passkey service: userSvc: %w", constants.ErrMissingRequiredField)
+	}
+	if logger == nil {
+		return nil, fmt.Errorf("passkey service: logger: %w", constants.ErrMissingRequiredField)
+	}
+	if cfg == nil {
+		return nil, fmt.Errorf("passkey service: cfg: %w", constants.ErrMissingRequiredField)
+	}
+
 	rpName := cfg.RpName
 	if rpName == "" {
 		rpName = "ztd"
@@ -264,7 +201,7 @@ func NewPasskeyService(docStore *DocumentStoreService, logger *slog.Logger, cfg 
 	}
 
 	return &PasskeyService{
-		userStore:     &dbUserStore{db: docStore},
+		userSvc:       userSvc,
 		ceremonyStore: &dbWebAuthnCeremonyStore{db: docStore},
 		webauthn:      &realWebauthnClient{w: w},
 		logger:        logger,
@@ -699,7 +636,7 @@ func (s *PasskeyService) recordCredentialUse(ctx context.Context, userID string,
 		return nil, fmt.Errorf("passkey: %w: credential not registered to user", constants.ErrNotFound)
 	}
 
-	if err := s.updateUser(ctx, userID, user); err != nil {
+	if err := s.userSvc.UpdatePasskeyCredentials(ctx, userID, user.PasskeyCredentials); err != nil {
 		return nil, err
 	}
 	return storedCred, nil
@@ -715,7 +652,7 @@ func storedSignCount(user *models.User, credentialID []byte) uint32 {
 }
 
 func (s *PasskeyService) getUser(ctx context.Context, userID string) (*models.User, error) {
-	return s.userStore.GetUser(ctx, userID)
+	return s.userSvc.GetByID(ctx, userID)
 }
 
 func (s *PasskeyService) addCredential(ctx context.Context, userID string, cred models.PasskeyCredential) error {
@@ -732,7 +669,7 @@ func (s *PasskeyService) addCredential(ctx context.Context, userID string, cred 
 
 	user.PasskeyCredentials = append(user.PasskeyCredentials, cred)
 
-	return s.updateUser(ctx, userID, user)
+	return s.userSvc.UpdatePasskeyCredentials(ctx, userID, user.PasskeyCredentials)
 }
 
 func (s *PasskeyService) setCredentials(ctx context.Context, userID string, creds []models.PasskeyCredential) error {
@@ -745,11 +682,7 @@ func (s *PasskeyService) setCredentials(ctx context.Context, userID string, cred
 	}
 
 	user.PasskeyCredentials = creds
-	return s.updateUser(ctx, userID, user)
-}
-
-func (s *PasskeyService) updateUser(ctx context.Context, userID string, user *models.User) error {
-	return s.userStore.UpdateUser(ctx, userID, user)
+	return s.userSvc.UpdatePasskeyCredentials(ctx, userID, creds)
 }
 
 func (s *PasskeyService) storeWebAuthnCeremony(ctx context.Context, userID string, session *webauthn.SessionData) error {

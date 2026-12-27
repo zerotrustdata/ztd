@@ -140,7 +140,8 @@ func TestGateway_JWTIntegration(t *testing.T) {
 	operatorSessionSvc := newTestOperatorSessionService(t, db.GetDocStore(), db.GetLocalFirstEventsStore(), logger)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	reg := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	passkey, _ := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	passkey, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	require.NoError(t, err)
 
 	suspendedTxService := db.GetSuspendedStore()
 
@@ -371,7 +372,8 @@ func TestGateway_JITPasskeyBootstrapWithURL(t *testing.T) {
 	operatorSessionSvc := newTestOperatorSessionService(t, db.GetDocStore(), db.GetLocalFirstEventsStore(), logger)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	reg := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	passkey, _ := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	passkey, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	require.NoError(t, err)
 
 	suspendedTxService := db.GetSuspendedStore()
 
@@ -617,7 +619,8 @@ func TestGateway_JITPasskeyStepUpRequired(t *testing.T) {
 	operatorSessionSvc := newTestOperatorSessionService(t, db.GetDocStore(), db.GetLocalFirstEventsStore(), logger)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	reg := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	passkey, _ := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	passkey, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	require.NoError(t, err)
 
 	suspendedTxService := db.GetSuspendedStore()
 

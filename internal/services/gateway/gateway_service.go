@@ -333,7 +333,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		RpOrigins: cfg.Gateway.PasskeyRpOrigins,
 		HTTPSPort: cfg.Gateway.HTTPSPort,
 	}
-	passkey, err := NewPasskeyService(docStore, logger, passkeyCfg)
+	passkey, err := NewPasskeyService(docStore, userSvc, logger, passkeyCfg)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: failed to initialize passkey service: %w", err)
 	}

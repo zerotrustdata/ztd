@@ -155,7 +155,7 @@ func setupTestInfrastructure(t *testing.T, _ bool) *TestInfrastructure {
 	embeddedOperator := embedded.New(docStore, operatorSessionSvc)
 	webSessionSvc := NewWebSessionService(docStore, logger)
 	reg := NewRegistrationService(docStore, kvStore, pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	passkey, err := NewPasskeyService(docStore, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	passkey, err := NewPasskeyService(docStore, userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 
 	// The suspended transaction store is owned by the canonical DB.

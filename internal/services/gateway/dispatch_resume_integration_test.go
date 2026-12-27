@@ -173,7 +173,7 @@ func runOutboundHumanDecisions(t *testing.T, posture constants.Posture, mechanis
 			userBytes, err := json.Marshal(user)
 			require.NoError(t, err)
 			require.NoError(t, infra.DocStore.DocSet(t.Context(), marshaler.CollectionName(constants.CollectionUsers), userID, userBytes))
-			passkeyService, err := NewPasskeyService(infra.DocStore, infra.Logger, &PasskeyConfig{RpID: "localhost"})
+			passkeyService, err := NewPasskeyService(infra.DocStore, infra.UserSvc, infra.Logger, &PasskeyConfig{RpID: "localhost"})
 			require.NoError(t, err)
 			preparer, err := NewOutboundApprovalService(govsvc.NewGatewayL3Notary(NewCLISessionVerifier(infra.DocStore, infra.PKI, infra.Logger, infra.UserSvc, infra.CLISessionSvc), passkeyService, infra.Logger), passkeyService)
 			require.NoError(t, err)

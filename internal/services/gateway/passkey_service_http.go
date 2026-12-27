@@ -189,7 +189,7 @@ func (h *PasskeyHandler) RegisterChallenge(cfg passkeyHandlerConfig) http.Handle
 				h.responder.Error(w, http.StatusBadRequest, constants.ErrUserIDRequired.Error())
 				return
 			}
-			hasUsers, err := h.userStore.HasAnyUsers(r.Context())
+			hasUsers, err := h.userSvc.HasAnyUsers(r.Context())
 			if err != nil {
 				h.logger.Error("Failed to check for existing users during bootstrap", "error", err)
 				h.responder.Error(w, http.StatusInternalServerError, "failed to check bootstrap status")
@@ -199,7 +199,7 @@ func (h *PasskeyHandler) RegisterChallenge(cfg passkeyHandlerConfig) http.Handle
 				h.responder.Error(w, http.StatusBadRequest, constants.ErrUserIDRequired.Error())
 				return
 			}
-			newUser, err := h.userStore.CreateUser(r.Context())
+			newUser, err := h.userSvc.CreateUserWithOSUser(r.Context(), nil)
 			if err != nil {
 				h.logger.Error("Failed to create user during bootstrap", "error", err)
 				h.responder.Error(w, http.StatusInternalServerError, "failed to create user")

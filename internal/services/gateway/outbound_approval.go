@@ -22,7 +22,7 @@ type OutboundApprovalService struct {
 }
 
 func NewOutboundApprovalService(notary governance.L3Notary, passkey *PasskeyService) (*OutboundApprovalService, error) {
-	if notary == nil || passkey == nil || passkey.userStore == nil {
+	if notary == nil || passkey == nil || passkey.userSvc == nil {
 		return nil, constants.ErrTxL3NotaryNotConfigured
 	}
 	return &OutboundApprovalService{notary: notary, passkey: passkey}, nil
@@ -39,7 +39,7 @@ func (s *OutboundApprovalService) PrepareOutboundL3Proof(ctx context.Context, us
 		return nil, constants.ErrTxL3ProofInvalid
 	}
 	prepared := proto.Clone(proof).(*commonv1.L3Proof)
-	user, err := s.passkey.userStore.GetUser(ctx, userID)
+	user, err := s.passkey.userSvc.GetByID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("outbound approval: load user: %w", err)
 	}
