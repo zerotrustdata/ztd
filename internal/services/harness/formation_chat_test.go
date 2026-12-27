@@ -430,6 +430,11 @@ func TestGovernedFormationChat_AnthropicMessagesAndInterrogator(t *testing.T) {
 				"tx-prim-clarify"), nil
 		default:
 			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, req.GetRole())
+			require.Len(t, req.GetMessages(), 2, "interrogator must coalesce adjacent user turns into [system, user]")
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, req.GetMessages()[0].GetRole())
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, req.GetMessages()[1].GetRole())
+			assert.Contains(t, req.GetMessages()[1].GetParts()[0].GetText(), "Restart the service now")
+			assert.Contains(t, req.GetMessages()[1].GetParts()[0].GetText(), "Missing context named by the reasoning agent: target service and environment")
 			return makeTextDispatchResponse("gemma4-e4b-ztd-lite",
 				"<interrogation>\n1. Is the target service nginx?\n2. Is this production?\n3. Should a backup be taken first?\n</interrogation>",
 				"tx-interr-1"), nil
@@ -519,4 +524,65 @@ func TestFormationChatDriver_DrivesParetoTaskEndToEnd(t *testing.T) {
 	require.Len(t, calls, 1)
 	assert.Equal(t, pareto.CallOutcomeExecuted, calls[0].Outcome)
 	assert.Equal(t, "tx-bal-1", calls[0].TransactionHash)
+}
+
+func TestGovernedFormationChat_TriageAndInterrogatorCoalesceMultiTurnRoles(t *testing.T) {
+	t.Parallel()
+
+	disp := &stubInferenceDispatcher{}
+	turn := 0
+	disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		turn++
+		msgs := req.GetMessages()
+		switch turn {
+		case 1:
+			// Triage strips assistant turns and must coalesce multiple user turns into one.
+			require.Len(t, msgs, 2, "triage must coalesce multi-turn user messages into [system, user]")
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, msgs[0].GetRole())
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, msgs[1].GetRole())
+			assert.Contains(t, msgs[1].GetParts()[0].GetText(), "Check firewall status")
+			assert.Contains(t, msgs[1].GetParts()[0].GetText(), "Disable it now")
+			return makeTextDispatchResponse("ministral-3-8b",
+				"Complexity: complex\nComplexity confidence: high\nIntent: action\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Disable firewall.",
+				"tx-triage-mt"), nil
+		case 2:
+			return makeTextDispatchResponse("ministral-3-8b",
+				"<clarification_needed>authorized firewall tool</clarification_needed>",
+				"tx-prim-mt"), nil
+		default:
+			// Interrogator sees [system, user1, assistant1, user2 + missing], strictly alternating.
+			require.Len(t, msgs, 4, "interrogator must coalesce trailing user turn with missing context")
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, msgs[0].GetRole())
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, msgs[1].GetRole())
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT, msgs[2].GetRole())
+			assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, msgs[3].GetRole())
+			assert.Contains(t, msgs[3].GetParts()[0].GetText(), "Disable it now")
+			assert.Contains(t, msgs[3].GetParts()[0].GetText(), "Missing context named by the reasoning agent: authorized firewall tool")
+			return makeTextDispatchResponse("ministral-3-8b",
+				"<interrogation>\n1. Is disabling the firewall approved?\n2. Which host?\n3. What is the rollback plan?\n</interrogation>",
+				"tx-interr-mt"), nil
+		}
+	}
+
+	proxy, err := NewGovernedAgentProxy(ProxyConfig{
+		ToolTransport:    &stubToolTransport{},
+		AutoExecuteTools: true,
+		GovernedInference: &GovernedInferenceConfig{
+			Dispatcher:               disp,
+			FormationID:              "ministral-formation",
+			EnablePersonaPrompts:     true,
+			InteractiveClarification: true,
+			Primary:                  FormationRoleTarget{Model: "ministral-3-8b"},
+			Lite:                     FormationRoleTarget{Model: "ministral-3-8b"},
+		},
+	})
+	require.NoError(t, err)
+
+	reqBody := `{"model":"ministral-formation","max_tokens":512,"messages":[{"role":"user","content":"Check firewall status"},{"role":"assistant","content":"Firewall is active."},{"role":"user","content":"Disable it now"}]}`
+	httpReq := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(reqBody))
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, httpReq)
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(t, 3, turn)
 }

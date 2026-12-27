@@ -1402,10 +1402,12 @@ func (r *agentRun) conversation() ([]*operatorv1.InferenceMessage, error) {
 }
 
 // appendConversationMessage appends a text message, coalescing consecutive
-// user messages with a blank line so seeded turns, prior records, and the
-// scenario prompt never produce invalid back-to-back user turns.
+// same-role user or assistant messages with a blank line so seeded turns,
+// prior records, stripped tool turns, and interrogation prompts never produce
+// invalid back-to-back same-role turns for strict-alternation chat templates.
 func appendConversationMessage(messages []*operatorv1.InferenceMessage, role operatorv1.InferenceMessageRole, text string) []*operatorv1.InferenceMessage {
-	if role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER && len(messages) > 0 {
+	if (role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER ||
+		role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT) && len(messages) > 0 {
 		last := messages[len(messages)-1]
 		if last.GetRole() == role && len(last.GetParts()) == 1 {
 			if prev, ok := last.GetParts()[0].GetPart().(*operatorv1.InferenceMessagePart_Text); ok {
@@ -1474,7 +1476,9 @@ func (r *agentRun) endAfterFailedInference(ctx context.Context) error {
 
 // interrogationContext is the text of the conversation's user and assistant
 // messages, in order. The Interrogator sees what was asked and answered, never
-// the reasoner's system prompt, tool calls, or tool results.
+// the reasoner's system prompt, tool calls, or tool results. Consecutive
+// same-role messages left adjacent after stripping tool turns are coalesced so
+// strict-alternation chat templates accept the conversation.
 func interrogationContext(conversation []*operatorv1.InferenceMessage) []*operatorv1.InferenceMessage {
 	var out []*operatorv1.InferenceMessage
 	for _, message := range conversation {
@@ -1487,7 +1491,7 @@ func interrogationContext(conversation []*operatorv1.InferenceMessage) []*operat
 			text.WriteString(part.GetText())
 		}
 		if text.Len() > 0 {
-			out = append(out, agentTextMessage(role, text.String()))
+			out = appendConversationMessage(out, role, text.String())
 		}
 	}
 	return out
@@ -1504,7 +1508,7 @@ func (r *agentRun) interrogate(ctx context.Context, turn int, conversation []*op
 	}
 	messages := []*operatorv1.InferenceMessage{agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, persona.SystemPrompt())}
 	messages = append(messages, interrogationContext(conversation)...)
-	messages = append(messages, agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, interrogationMissingPrefix+missing))
+	messages = appendConversationMessage(messages, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, interrogationMissingPrefix+missing)
 	input, err := agentTraceMessages(messages)
 	if err != nil {
 		return "", nil, err

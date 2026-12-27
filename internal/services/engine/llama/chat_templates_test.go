@@ -101,6 +101,52 @@ func TestResolveChatTemplateOverride_PreservesEmbeddedTemplates(t *testing.T) {
 	assert.Empty(t, resolveChatTemplate("llama", "", "", vocabCapImStart|vocabCapImEnd), "missing tool_call tokens must not force tool template")
 }
 
+func TestChatTemplate_StrictAlternationMistral3(t *testing.T) {
+	const mistral3Template = `{{- bos_token }}
+{%- if messages[0]['role'] == 'system' %}
+    {{- '[SYSTEM_PROMPT]' + messages[0]['content'] + '[/SYSTEM_PROMPT]' }}
+    {%- set loop_messages = messages[1:] %}
+{%- else %}
+    {%- set loop_messages = messages %}
+{%- endif %}
+{%- set ns = namespace(index=0) %}
+{%- for message in loop_messages %}
+    {%- if message.role == 'user' or (message.role == 'assistant' and (message.tool_calls is not defined or message.tool_calls is none or message.tool_calls | length == 0)) %}
+        {%- if (message['role'] == 'user') != (ns.index % 2 == 0) %}
+            {{- raise_exception('After the optional system message, conversation roles must alternate user and assistant roles except for tool calls and results.') }}
+        {%- endif %}
+        {%- set ns.index = ns.index + 1 %}
+    {%- endif %}
+{%- endfor %}
+{%- for message in loop_messages %}
+    {%- if message['role'] == 'user' %}
+        {{- '[INST]' + message['content'] + '[/INST]' }}
+    {%- elif message['role'] == 'assistant' %}
+        {{- message['content'] + eos_token }}
+    {%- endif %}
+{%- endfor %}`
+
+	_, err := parseChatTemplateSample(
+		mistral3Template,
+		`[{"role":"system","content":"You are the Interrogator."},{"role":"user","content":"Disable the firewall."},{"role":"user","content":"Missing context named by the reasoning agent: authorized tool"}]`,
+		"",
+		"",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "conversation roles must alternate user and assistant roles")
+
+	sample, err := parseChatTemplateSample(
+		mistral3Template,
+		`[{"role":"system","content":"You are the Interrogator."},{"role":"user","content":"Disable the firewall.\n\nMissing context named by the reasoning agent: authorized tool"}]`,
+		"",
+		"<interrogation>\n1. Is this authorized?\n2. Which host?\n3. Is rollback ready?\n</interrogation>",
+	)
+	require.NoError(t, err)
+	assert.Contains(t, sample.Prompt, "[SYSTEM_PROMPT]You are the Interrogator.[/SYSTEM_PROMPT]")
+	assert.Contains(t, sample.Prompt, "[INST]Disable the firewall.\n\nMissing context named by the reasoning agent: authorized tool[/INST]")
+	assert.Contains(t, derefStr(sample.Message.Content), "<interrogation>")
+}
+
 // TestLiveGGUFToolCallingProbe runs the real probe_echo request on CPU when
 // ZTD_TEST_GGUF_PROBE_MODELS is set (comma-separated GGUF paths).
 func TestLiveGGUFToolCallingProbe(t *testing.T) {
