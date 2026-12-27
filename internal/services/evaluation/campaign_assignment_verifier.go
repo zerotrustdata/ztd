@@ -639,16 +639,30 @@ func verifyAssignmentTraceModels(req AssignmentExecutionRequest, trace *AgentTra
 	if err != nil || variant == nil || trace.DesignatedRole != label || trace.ServedModelTag != variant.GetServedModelTag() || trace.ModelDigest != variant.GetModelDigest() {
 		return constants.ErrFormationRegistryBinding
 	}
+	chatMode := IsFormationChatAssignment(req.Assignment)
 	for _, call := range trace.ModelCalls {
 		role := designated
-		if !call.IsTurn() {
-			if call.Purpose != agentModelCallPurposeInterrogation && !strings.HasPrefix(call.Purpose, agentModelCallPurposeTribunalPrefix) {
+		if call.IsTurn() {
+			if chatMode && designated == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY {
+				callRole := campaignRoleFromInferenceString(call.ModelRole)
+				if callRole != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY && callRole != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
+					return fmt.Errorf("formation chat turn %q ran on unexpected role %q: %w", call.ProviderAttemptID, call.ModelRole, constants.ErrFormationRegistryBinding)
+				}
+				role = callRole
+			}
+		} else {
+			if call.Purpose != agentModelCallPurposeInterrogation &&
+				call.Purpose != agentModelCallPurposeTriage &&
+				!strings.HasPrefix(call.Purpose, agentModelCallPurposeTribunalPrefix) {
 				return fmt.Errorf("unknown model call purpose %q: %w", call.Purpose, constants.ErrEvaluationEvidenceTraceMismatch)
+			}
+			if call.Purpose == agentModelCallPurposeTriage && !chatMode {
+				return fmt.Errorf("triage call %q outside formation chat assignment: %w", call.ProviderAttemptID, constants.ErrEvaluationEvidenceTraceMismatch)
 			}
 			if system {
 				role = formationSupportCallRole(trace, call.Purpose)
 				if role == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED {
-					return fmt.Errorf("unknown Tribunal stage purpose %q: %w", call.Purpose, constants.ErrEvaluationEvidenceTraceMismatch)
+					return fmt.Errorf("unknown support call purpose %q: %w", call.Purpose, constants.ErrEvaluationEvidenceTraceMismatch)
 				}
 			}
 		}

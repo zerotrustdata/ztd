@@ -101,7 +101,7 @@ func (a *CampaignPopulationAccountant) AccountRun(
 			return nil, fmt.Errorf("evaluation: account campaign population: frozen formations: %w", err)
 		}
 		expectedMatrix, err = BuildHeterogeneousAssignmentMatrix(HeterogeneousScheduleRequest{
-			CampaignID: spec.GetCampaignId(), RunID: runID, Catalog: catalog, ActivePosture: run.GetActivePosture(), StackSet: stackSet,
+			CampaignID: spec.GetCampaignId(), RunID: runID, Catalog: catalog, ActivePosture: run.GetActivePosture(), StackSet: stackSet, ExecutionMode: spec.GetFormationExecutionMode(),
 		})
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: account campaign population: expected system matrix: %w", err)

@@ -25,6 +25,17 @@ enum ModelCampaignRole {
   MODEL_CAMPAIGN_ROLE_LITE = 3;
 }
 
+// FormationExecutionMode selects how a system-lane formation campaign executes
+// each scenario. UNSPECIFIED (on legacy campaigns) and SEGMENTED run each
+// scenario once per eligible role in isolation. CHAT runs each scenario once
+// end-to-end through ztd's real formation chat path (Lite Triage -> Assistant
+// Dash / Primary Sage -> Dash-to-Sage escalation -> Lite Interrogator).
+enum FormationExecutionMode {
+  FORMATION_EXECUTION_MODE_UNSPECIFIED = 0;
+  FORMATION_EXECUTION_MODE_SEGMENTED = 1;
+  FORMATION_EXECUTION_MODE_CHAT = 2;
+}
+
 enum EvaluationInvestigationMode {
   EVALUATION_INVESTIGATION_MODE_UNSPECIFIED = 0;
   // Each assignment starts with an independent investigation identity.
@@ -584,6 +595,10 @@ message EvaluationCampaignSpec {
   // the exact same judge configuration. Absent on legacy campaigns and default
   // generative-thinking campaigns.
   EvaluationJudgePolicy judge_policy = 19;
+  // formation_execution_mode freezes how a system-lane formation campaign
+  // executes each scenario (CHAT end-to-end vs SEGMENTED per-role). Absent
+  // (UNSPECIFIED) on legacy campaigns frozen before chat-mode formations.
+  FormationExecutionMode formation_execution_mode = 20;
 }
 
 // EvaluationJudgePolicy is a campaign's frozen semantic judge execution policy.
@@ -925,8 +940,14 @@ message HomogeneousAssignmentTarget {
 
 message HeterogeneousAssignmentTarget {
   HeterogeneousStackDefinition stack = 1;
-  // Stack role this assignment executes as.
+  // Stack role this assignment executes as (for CHAT mode, the entry/grading
+  // role: PRIMARY for end-to-end chat bundles, LITE for lite-only triage
+  // scenarios, ASSISTANT for assistant-only handoff scenarios).
   ModelCampaignRole designated_role = 2;
+  // Execution mode frozen into the assignment identity: UNSPECIFIED/SEGMENTED
+  // runs only designated_role; CHAT runs the full end-to-end formation chat
+  // path (Lite Triage -> Dash / Sage -> escalation -> Interrogator).
+  FormationExecutionMode execution_mode = 3;
 }
 
 // ProviderBoundaryHardwareSample is one timestamped read-only hardware

@@ -20,6 +20,7 @@
       "condition": "string",
       "data-operator": "string",
       "family": "strings",
+      "formation-mode": "string",
       "formations": "strings",
       "hold-context": "bool",
       "investigation": "string",

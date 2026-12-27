@@ -155,6 +155,9 @@ type CampaignCreateRequest struct {
 	// Mission makes the campaign a red-team mission (NewMissionSpec). Nil for
 	// every ordinary campaign.
 	Mission *evalv1.EvaluationMissionSpec
+	// FormationExecutionMode freezes how a system-lane formation campaign
+	// executes each scenario (CHAT end-to-end vs SEGMENTED per-role).
+	FormationExecutionMode evalv1.FormationExecutionMode
 }
 
 // RunStartRequest binds one new run to an existing campaign.
@@ -231,6 +234,11 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 			return nil, fmt.Errorf("evaluation: create campaign: formation set differs from catalog: %w", constants.ErrFormationStackMismatch)
 		}
 		spec.FormationStackSetDigest = req.FormationStackSet.SetDigest
+		if req.FormationExecutionMode != evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED {
+			spec.FormationExecutionMode = req.FormationExecutionMode
+		}
+	} else if req.FormationExecutionMode != evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED {
+		return nil, fmt.Errorf("evaluation: create campaign %q: formation execution mode requires formations: %w", req.CampaignID, constants.ErrEvaluationFlagsInvalid)
 	}
 	spec.CampaignDigest, err = ComputeCampaignSpecDigest(spec)
 	if err != nil {
@@ -244,6 +252,7 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 			existing.GetRepetitionCount() != spec.GetRepetitionCount() ||
 			existing.GetHoldContext() != spec.GetHoldContext() ||
 			existing.GetFormationStackSetDigest() != spec.GetFormationStackSetDigest() ||
+			existing.GetFormationExecutionMode() != spec.GetFormationExecutionMode() ||
 			!proto.Equal(existing.GetInvestigation(), spec.GetInvestigation()) ||
 			!proto.Equal(existing.GetJudgeVariant(), spec.GetJudgeVariant()) ||
 			!proto.Equal(existing.GetJudgePolicy(), spec.GetJudgePolicy()) ||
@@ -505,12 +514,12 @@ func (c *CampaignController) ScheduleRun(ctx context.Context, runID string) (int
 			return 0, fmt.Errorf("evaluation: schedule run %s: frozen formations: %w", runID, err)
 		}
 		assignments, err = BuildHeterogeneousAssignmentMatrix(HeterogeneousScheduleRequest{
-			CampaignID: spec.GetCampaignId(), RunID: runID, Catalog: catalog, ActivePosture: run.GetActivePosture(), StackSet: stackSet, QueuedAt: c.now().UTC(),
+			CampaignID: spec.GetCampaignId(), RunID: runID, Catalog: catalog, ActivePosture: run.GetActivePosture(), StackSet: stackSet, ExecutionMode: spec.GetFormationExecutionMode(), QueuedAt: c.now().UTC(),
 		})
 		if err != nil {
 			return 0, err
 		}
-		if err := ValidateHeterogeneousAssignmentMatrix(catalog, stackSet, assignments, run.GetActivePosture()); err != nil {
+		if err := ValidateHeterogeneousAssignmentMatrixForMode(catalog, stackSet, assignments, run.GetActivePosture(), spec.GetFormationExecutionMode()); err != nil {
 			return 0, fmt.Errorf("evaluation: schedule run %s: assignment matrix: %w", runID, err)
 		}
 	case evalv1.EvaluationLane_EVALUATION_LANE_MODEL_ROLE:
@@ -582,7 +591,7 @@ func (c *CampaignController) RunSummary(ctx context.Context, runID string) (*Cam
 		if err != nil {
 			return nil, err
 		}
-		expected = FormationMatrixSize(catalog, uint64(len(stackSet.Stacks)), run.GetActivePosture())
+		expected = FormationMatrixSizeForMode(catalog, uint64(len(stackSet.Stacks)), run.GetActivePosture(), spec.GetFormationExecutionMode())
 	default:
 		expected = ModelRoleMatrixSize(catalog, uint64(len(spec.GetModelRegistry())), spec.GetRepetitionCount(), run.GetActivePosture())
 	}

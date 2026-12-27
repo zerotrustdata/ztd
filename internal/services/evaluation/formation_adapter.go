@@ -110,7 +110,7 @@ func formationRegistryStack(formation Formation, registry formationVariantRegist
 		}
 		bound[role] = variant
 	}
-	return materializeStack(formation.ID, bound[FormationRolePrimary], bound[FormationRoleAssistant], bound[FormationRoleLite])
+	return materializeStackWithOptions(formation.ID, bound[FormationRolePrimary], bound[FormationRoleAssistant], bound[FormationRoleLite], formation.RelaxedValidation)
 }
 
 type formationVariantRegistry struct {

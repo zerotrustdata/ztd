@@ -735,25 +735,7 @@ func extractResultTextAndCalls(res *operatorv1.InferenceResult) (string, []*oper
 }
 
 func assistantRequestedPrimaryEscalation(text string) bool {
-	if strings.Contains(text, "<clarification_needed>") {
-		return true
-	}
-	lower := strings.ToLower(text)
-	for _, marker := range []string{
-		"need sage",
-		"needs sage",
-		"require sage",
-		"requires sage",
-		"escalate to sage",
-		"hand off to sage",
-		"handoff to sage",
-		"beyond my lane",
-	} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
+	return agentpersona.AssistantRequestedPrimaryEscalation(text)
 }
 
 // RunFormationChat executes one end-to-end governed ZTD formation chat turn:
@@ -994,10 +976,12 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 		}
 
 		// Escalate Assistant (Dash) -> Primary (Sage) if governance rejected a call
-		// or the task exceeds Dash's 2-round bounded lane.
-		if activeRole == "assistant" && govCfg.Primary.Model != "" && (sawRejection || round >= 1) {
-			activeRole = "primary"
-			meta.EscalatedToPrimary = true
+		// or the task exceeds Dash's bounded lane.
+		if activeRole == "assistant" && govCfg.Primary.Model != "" {
+			if escalate, _ := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, round+1); escalate {
+				activeRole = "primary"
+				meta.EscalatedToPrimary = true
+			}
 		}
 	}
 
@@ -1126,8 +1110,7 @@ func (p *GovernedAgentProxy) runFormationTriage(
 	usage.TotalTokens += tRes.GetTotalTokens()
 
 	// Route simple + normal requests to Assistant (Dash); fail closed to Primary (Sage).
-	if valid && parsed.Complexity == constants.TriageComplexitySimple &&
-		parsed.RequestPosture == constants.TriagePostureNormal && govCfg.Assistant.Model != "" {
+	if agentpersona.FormationInitialRoleFromTriage(parsed, valid, govCfg.Assistant.Model != "") == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
 		return "assistant"
 	}
 	return "primary"

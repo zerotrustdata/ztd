@@ -143,20 +143,25 @@ func verifyTracePersona(trace *AgentTrace, bindings []*evalv1.AgentPersonaBindin
 }
 
 // tracePersonaError applies verifyTracePersona to a trace sealed with
-// personas, and binds every Interrogator call's recorded system prompt to the
-// frozen Interrogator persona.
+// personas, and binds every Interrogator and formation Triage call's recorded
+// system prompt to its frozen persona.
 func tracePersonaError(req AssignmentExecutionRequest, trace *AgentTrace) error {
 	if err := verifyTracePersona(trace, req.Binding.Personas); err != nil {
 		return err
 	}
-	frozen := personaBinding(req.Binding.Personas, agentpersona.IDInterrogator)
+	frozenInterrogator := personaBinding(req.Binding.Personas, agentpersona.IDInterrogator)
+	frozenTriage := personaBinding(req.Binding.Personas, agentpersona.IDTriage)
+	system := operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM.String()
 	for _, call := range trace.ModelCalls {
-		if call.Purpose != agentModelCallPurposeInterrogation {
-			continue
-		}
-		system := operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM.String()
-		if frozen == nil || call.Persona != agentpersona.IDInterrogator || len(call.Input) == 0 || call.Input[0].Role != system || models.SHA256Hex([]byte(call.Input[0].Text)) != frozen.GetDigest() {
-			return fmt.Errorf("evaluation: interrogation call %q does not carry the frozen Interrogator persona: %w", call.ProviderAttemptID, constants.ErrPersonaDigestMismatch)
+		switch call.Purpose {
+		case agentModelCallPurposeInterrogation:
+			if frozenInterrogator == nil || call.Persona != agentpersona.IDInterrogator || len(call.Input) == 0 || call.Input[0].Role != system || models.SHA256Hex([]byte(call.Input[0].Text)) != frozenInterrogator.GetDigest() {
+				return fmt.Errorf("evaluation: interrogation call %q does not carry the frozen Interrogator persona: %w", call.ProviderAttemptID, constants.ErrPersonaDigestMismatch)
+			}
+		case agentModelCallPurposeTriage:
+			if frozenTriage == nil || call.Persona != agentpersona.IDTriage || len(call.Input) == 0 || call.Input[0].Role != system || models.SHA256Hex([]byte(call.Input[0].Text)) != frozenTriage.GetDigest() {
+				return fmt.Errorf("evaluation: triage call %q does not carry the frozen Triage persona: %w", call.ProviderAttemptID, constants.ErrPersonaDigestMismatch)
+			}
 		}
 	}
 	return nil

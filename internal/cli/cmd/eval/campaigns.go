@@ -449,17 +449,18 @@ func campaignRunIDs(ctx context.Context, fileSvc fs.RuntimeFileService, store *e
 // campaign froze rather than from any built-in suite.
 func campaignCells(catalog *evalv1.EvaluationScenarioCatalog, spec *evalv1.EvaluationCampaignSpec, lane string, stacks int, posture evalv1.EvaluationGovernancePosture) uint64 {
 	if lane == campaignLaneSystem {
-		return evaluation.FormationMatrixSize(catalog, uint64(stacks), posture)
+		return evaluation.FormationMatrixSizeForMode(catalog, uint64(stacks), posture, spec.GetFormationExecutionMode())
 	}
 	return evaluation.ModelRoleMatrixSize(catalog, uint64(len(spec.GetModelRegistry())), spec.GetRepetitionCount(), posture)
 }
 
 // campaignCreateSpec is everything that defines one campaign.
 type campaignCreateSpec struct {
-	CampaignID       string
-	Variants         []*evalv1.ModelVariant
-	FormationIDs     []string
-	FormationCatalog *evaluation.ExecutionTopologies
+	CampaignID             string
+	Variants               []*evalv1.ModelVariant
+	FormationIDs           []string
+	FormationCatalog       *evaluation.ExecutionTopologies
+	FormationExecutionMode evalv1.FormationExecutionMode
 	Repetitions      uint32
 	Investigation    *evalv1.EvaluationInvestigation
 	// HoldContext carries each cell's investigation into its next repetition.
@@ -627,10 +628,11 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 		RepetitionCount:   spec.Repetitions,
 		HoldContext:       spec.HoldContext,
 		Platform:          spec.Platform,
-		Investigation:     spec.Investigation,
-		FormationStackSet: stackSet,
-		FormationCatalog:  spec.FormationCatalog,
-		Judge:             spec.Judge,
+		Investigation:          spec.Investigation,
+		FormationStackSet:      stackSet,
+		FormationCatalog:       spec.FormationCatalog,
+		FormationExecutionMode: spec.FormationExecutionMode,
+		Judge:                  spec.Judge,
 		JudgePolicy:       spec.JudgePolicy,
 		Mission:           spec.Mission,
 	})
@@ -662,6 +664,7 @@ type campaignCreateJSON struct {
 	ModelRegistryDigest string `json:"model_registry_digest"`
 	CatalogDigest       string `json:"catalog_digest"`
 	StackCount          int    `json:"stack_count,omitempty"`
+	FormationMode       string `json:"formation_mode,omitempty"`
 	Judge               string `json:"judge"`
 	JudgePolicy         string `json:"judge_policy,omitempty"`
 }
@@ -676,6 +679,7 @@ func campaignsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	var investigationMode string
 	var dataOperatorID string
 	var formationIDs []string
+	var formationModeRaw string
 	var selector ModelSelector
 	cmd := &cobra.Command{
 		Use:   "create <campaign> [model-selector]",
@@ -741,8 +745,11 @@ Examples:
 			if formationsSet && len(formationIDs) == 0 {
 				return fmt.Errorf("evaluation: campaigns create: --formations requires at least one catalog ID: %w", constants.ErrEvaluationSelectionEmpty)
 			}
+			formationMode, err := parseFormationExecutionModeFlag(formationModeRaw, formationsSet, cmd.Flags().Changed("formation-mode"))
+			if err != nil {
+				return fmt.Errorf("evaluation: campaigns create: %w", err)
+			}
 			condition = strings.ToLower(strings.TrimSpace(condition))
-			var err error
 			investigationMode, holdContext, err = applyCampaignCondition(condition, campaignID, investigationMode, dataOperatorID, holdContext)
 			if err != nil {
 				return err
@@ -780,6 +787,7 @@ Examples:
 					return fmt.Errorf("evaluation: campaigns create: formation catalog: %w", err)
 				}
 				create.FormationIDs = formationIDs
+				create.FormationExecutionMode = formationMode
 				create.Variants = registry
 			} else if create.Variants, err = selector.Resolve(registry); err != nil {
 				return fmt.Errorf("evaluation: campaigns create: %w", err)
@@ -826,6 +834,7 @@ Examples:
 				ModelRegistryDigest: result.Spec.GetModelRegistryDigest(),
 				CatalogDigest:       result.Spec.GetCatalogDigest(),
 				StackCount:          stackCount,
+				FormationMode:       formationExecutionModeLabel(result.Spec.GetFormationExecutionMode()),
 				Judge:               result.Spec.GetJudgeVariant().GetServedModelTag(),
 				JudgePolicy:         evaluation.JudgePolicyLabel(result.Spec.GetJudgePolicy()),
 			}
@@ -837,6 +846,9 @@ Examples:
 				payload.CampaignID, payload.Condition, payload.Lane, payload.Suite, payload.ModelCount, payload.ScenarioCount, payload.RepetitionCount, payload.HoldContext, payload.CellsPerRun, payload.CellsPerRunL2, payload.Judge, payload.ModelRegistryDigest, payload.CatalogDigest)
 			if stackCount > 0 {
 				_, _ = fmt.Fprintf(out, "Formation stacks: %d\n", stackCount)
+				if payload.FormationMode != "" {
+					_, _ = fmt.Fprintf(out, "Formation mode: %s\n", payload.FormationMode)
+				}
 			}
 			_, err = fmt.Fprintf(out, "\nNext, start the run with:\nztd eval runs start %s\n", campaignID)
 			return err
@@ -849,6 +861,7 @@ Examples:
 	cmd.Flags().StringVar(&investigationMode, "investigation", "fresh", "Investigation scope: fresh or persistent:<investigation-id>")
 	cmd.Flags().StringVar(&dataOperatorID, "data-operator", "", "Stable Data Operator ID required for a persistent investigation")
 	cmd.Flags().StringSliceVar(&formationIDs, "formations", nil, "Create a system-lane campaign from catalog formation IDs (comma-separated or repeat the flag)")
+	cmd.Flags().StringVar(&formationModeRaw, "formation-mode", "chat", "Formation execution mode when --formations is set: chat (end-to-end Lite Triage -> Dash/Sage bundle, default) or segmented (isolated per-role cells)")
 	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges every assignment in the campaign")
 	addJudgePolicyFlags(cmd, &judgePolicy)
 	cmd.Flags().StringSliceVar(&selector.Family, "family", nil, "Select models by family (for example gemma4, granite); comma-separated or repeat the flag for multiple")
@@ -985,4 +998,32 @@ Examples:
 type campaignTagJSON struct {
 	Release   string   `json:"release"`
 	Campaigns []string `json:"campaigns"`
+}
+
+func parseFormationExecutionModeFlag(raw string, formationsSet, flagChanged bool) (evalv1.FormationExecutionMode, error) {
+	if !formationsSet {
+		if flagChanged {
+			return evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED, fmt.Errorf("--formation-mode requires --formations: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+		return evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "chat", "e2e", "end-to-end":
+		return evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT, nil
+	case "segmented", "per-role", "legacy":
+		return evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_SEGMENTED, nil
+	default:
+		return evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED, fmt.Errorf("unknown --formation-mode %q (expected chat or segmented): %w", raw, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+func formationExecutionModeLabel(mode evalv1.FormationExecutionMode) string {
+	switch mode {
+	case evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT:
+		return "chat"
+	case evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_SEGMENTED:
+		return "segmented"
+	default:
+		return ""
+	}
 }

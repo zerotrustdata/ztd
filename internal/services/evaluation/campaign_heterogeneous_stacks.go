@@ -89,13 +89,11 @@ func ValidateFormationStackSetBinding(set *HeterogeneousStackSet, campaignID str
 	}
 	used := make(map[string]struct{})
 	for _, stack := range set.Stacks {
-		seen := make(map[string]bool)
 		for i, slot := range []*evalv1.RoleAssignment{stack.GetPrimarySlot(), stack.GetAssistantSlot(), stack.GetLiteSlot()} {
 			roles := []evalv1.ModelCampaignRole{evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE}
-			if slot == nil || slot.GetDesignatedRole() != roles[i] || registry[slot.GetVariantId()] == nil || seen[slot.GetVariantId()] {
+			if slot == nil || slot.GetDesignatedRole() != roles[i] || registry[slot.GetVariantId()] == nil {
 				return fmt.Errorf("evaluation: validate formation stack binding: invalid slot: %w", constants.ErrFormationRegistryBinding)
 			}
-			seen[slot.GetVariantId()] = true
 			used[slot.GetVariantId()] = struct{}{}
 		}
 	}
@@ -145,10 +143,14 @@ func recordRoleCoverage(coverage map[string]map[string]struct{}, variantID, role
 }
 
 func materializeStack(stackID string, primary, assistant, lite *evalv1.ModelVariant) (*evalv1.HeterogeneousStackDefinition, error) {
+	return materializeStackWithOptions(stackID, primary, assistant, lite, false)
+}
+
+func materializeStackWithOptions(stackID string, primary, assistant, lite *evalv1.ModelVariant, allowSharedVariants bool) (*evalv1.HeterogeneousStackDefinition, error) {
 	if primary == nil || assistant == nil || lite == nil {
 		return nil, fmt.Errorf("evaluation: materialize heterogeneous stack: %w", constants.ErrMissingRequiredField)
 	}
-	if primary.GetVariantId() == assistant.GetVariantId() || primary.GetVariantId() == lite.GetVariantId() || assistant.GetVariantId() == lite.GetVariantId() {
+	if !allowSharedVariants && (primary.GetVariantId() == assistant.GetVariantId() || primary.GetVariantId() == lite.GetVariantId() || assistant.GetVariantId() == lite.GetVariantId()) {
 		return nil, fmt.Errorf("evaluation: materialize heterogeneous stack %s: roles must bind distinct variants", stackID)
 	}
 	stack := &evalv1.HeterogeneousStackDefinition{
@@ -195,6 +197,19 @@ func IsHeterogeneousAssignment(assignment *evalv1.EvaluationAssignment) bool {
 	}
 	heterogeneous, ok := assignment.GetTarget().(*evalv1.EvaluationAssignment_Heterogeneous)
 	return ok && heterogeneous.Heterogeneous != nil && heterogeneous.Heterogeneous.GetStack() != nil
+}
+
+// IsFormationChatMode reports whether a formation execution mode runs each
+// scenario end-to-end through the real formation chat pipeline (Lite Triage ->
+// Assistant Dash / Primary Sage -> Dash-to-Sage escalation -> Interrogator).
+func IsFormationChatMode(mode evalv1.FormationExecutionMode) bool {
+	return mode == evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT
+}
+
+// IsFormationChatAssignment reports whether assignment executes a heterogeneous
+// formation end-to-end through the real ZTD formation chat pipeline.
+func IsFormationChatAssignment(assignment *evalv1.EvaluationAssignment) bool {
+	return IsHeterogeneousAssignment(assignment) && IsFormationChatMode(assignment.GetHeterogeneous().GetExecutionMode())
 }
 
 // AssignmentDesignatedRole returns the model role one assignment executes,

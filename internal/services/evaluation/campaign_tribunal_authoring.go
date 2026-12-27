@@ -46,10 +46,12 @@ func formationTribunalRoleForPurpose(purpose string) evalv1.ModelCampaignRole {
 const formationInterrogatorRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
 
 // formationSupportCallRole is the stack slot a formation assignment dispatches a
-// non-turn model call on: the Interrogator's, or a historical Tribunal stage's.
-// It is UNSPECIFIED for any other purpose.
+// non-turn model call on: Lite Triage, the Interrogator, or a historical
+// Tribunal stage. It is UNSPECIFIED for any other purpose.
 func formationSupportCallRole(_ *AgentTrace, purpose string) evalv1.ModelCampaignRole {
 	switch {
+	case purpose == agentModelCallPurposeTriage:
+		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
 	case purpose == agentModelCallPurposeInterrogation:
 		return formationInterrogatorRole
 	case strings.HasPrefix(purpose, agentModelCallPurposeTribunalPrefix):

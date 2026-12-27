@@ -195,6 +195,9 @@ func ComputeAssignmentDeterministicIdentity(assignment *evalv1.EvaluationAssignm
 			return "", fmt.Errorf("evaluation: compute assignment identity: %w", constants.ErrMissingRequiredField)
 		}
 		parts = append(parts, "heterogeneous", target.Heterogeneous.GetStack().GetStackId(), target.Heterogeneous.GetDesignatedRole().String())
+		if target.Heterogeneous.GetExecutionMode() == evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT {
+			parts = append(parts, "chat")
+		}
 	default:
 		return "", fmt.Errorf("evaluation: compute assignment identity: target binding: %w", constants.ErrMissingRequiredField)
 	}

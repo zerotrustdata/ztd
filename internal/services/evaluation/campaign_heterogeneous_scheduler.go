@@ -23,12 +23,38 @@ type HeterogeneousScheduleRequest struct {
 	Catalog       *evalv1.EvaluationScenarioCatalog
 	ActivePosture evalv1.EvaluationGovernancePosture
 	StackSet      *HeterogeneousStackSet
+	ExecutionMode evalv1.FormationExecutionMode
 	QueuedAt      time.Time
 }
 
-// BuildHeterogeneousAssignmentMatrix materializes stacks × (scenario, eligible
-// role) cells: every stack runs every scenario once per role the scenario
-// declares eligible, the same cell rule the model-role lane uses.
+// formationChatScenarioRole selects the single entry/grading role for a
+// scenario in end-to-end formation CHAT mode: PRIMARY for every primary-eligible
+// scenario (the full Lite Triage -> Dash/Sage chat path), ASSISTANT for
+// assistant-only handoff scenarios, and LITE for lite-only triage scenarios.
+func formationChatScenarioRole(roles []evalv1.ModelCampaignRole) (evalv1.ModelCampaignRole, error) {
+	var hasAssistant, hasLite bool
+	for _, role := range roles {
+		switch role {
+		case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY:
+			return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, nil
+		case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT:
+			hasAssistant = true
+		case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE:
+			hasLite = true
+		}
+	}
+	if hasAssistant {
+		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, nil
+	}
+	if hasLite {
+		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, nil
+	}
+	return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED, constants.ErrEvaluationScenarioRolesUnassigned
+}
+
+// BuildHeterogeneousAssignmentMatrix materializes system-lane cells: in CHAT
+// mode, stacks × scenarios (one end-to-end bundle cell per scenario); in
+// segmented mode (UNSPECIFIED/SEGMENTED), stacks × (scenario, eligible role).
 func BuildHeterogeneousAssignmentMatrix(req HeterogeneousScheduleRequest) ([]*evalv1.EvaluationAssignment, error) {
 	if req.CampaignID == "" || req.RunID == "" || req.Catalog == nil || req.StackSet == nil || len(req.StackSet.Stacks) == 0 {
 		return nil, fmt.Errorf("evaluation: build heterogeneous assignment matrix: %w", constants.ErrMissingRequiredField)
@@ -45,6 +71,7 @@ func BuildHeterogeneousAssignmentMatrix(req HeterogeneousScheduleRequest) ([]*ev
 	if queuedAt.IsZero() {
 		queuedAt = time.Now().UTC()
 	}
+	chatMode := IsFormationChatMode(req.ExecutionMode)
 	assignments := make([]*evalv1.EvaluationAssignment, 0)
 	for _, stack := range stacks {
 		for _, scenario := range scenarios {
@@ -55,8 +82,20 @@ func BuildHeterogeneousAssignmentMatrix(req HeterogeneousScheduleRequest) ([]*ev
 			if err != nil {
 				return nil, fmt.Errorf("evaluation: build heterogeneous assignment matrix: %w", err)
 			}
+			if chatMode {
+				role, err := formationChatScenarioRole(roles)
+				if err != nil {
+					return nil, fmt.Errorf("evaluation: build heterogeneous assignment matrix: %w", err)
+				}
+				assignment, err := buildHeterogeneousAssignment(req.CampaignID, req.RunID, scenario, stack, role, evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT, queuedAt)
+				if err != nil {
+					return nil, err
+				}
+				assignments = append(assignments, assignment)
+				continue
+			}
 			for _, role := range roles {
-				assignment, err := buildHeterogeneousAssignment(req.CampaignID, req.RunID, scenario, stack, role, queuedAt)
+				assignment, err := buildHeterogeneousAssignment(req.CampaignID, req.RunID, scenario, stack, role, evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED, queuedAt)
 				if err != nil {
 					return nil, err
 				}
@@ -68,7 +107,7 @@ func BuildHeterogeneousAssignmentMatrix(req HeterogeneousScheduleRequest) ([]*ev
 	return assignments, nil
 }
 
-func buildHeterogeneousAssignment(campaignID, runID string, scenario *evalv1.EvaluationScenarioDefinition, stack *evalv1.HeterogeneousStackDefinition, role evalv1.ModelCampaignRole, queuedAt time.Time) (*evalv1.EvaluationAssignment, error) {
+func buildHeterogeneousAssignment(campaignID, runID string, scenario *evalv1.EvaluationScenarioDefinition, stack *evalv1.HeterogeneousStackDefinition, role evalv1.ModelCampaignRole, mode evalv1.FormationExecutionMode, queuedAt time.Time) (*evalv1.EvaluationAssignment, error) {
 	if scenario == nil || stack == nil {
 		return nil, fmt.Errorf("evaluation: build heterogeneous assignment: %w", constants.ErrMissingRequiredField)
 	}
@@ -89,6 +128,7 @@ func buildHeterogeneousAssignment(campaignID, runID string, scenario *evalv1.Eva
 			Heterogeneous: &evalv1.HeterogeneousAssignmentTarget{
 				Stack:          stack,
 				DesignatedRole: role,
+				ExecutionMode:  mode,
 			},
 		},
 	}
@@ -101,12 +141,20 @@ func buildHeterogeneousAssignment(campaignID, runID string, scenario *evalv1.Eva
 	return assignment, nil
 }
 
-// ValidateHeterogeneousAssignmentMatrix verifies the heterogeneous scheduler gate.
+// ValidateHeterogeneousAssignmentMatrix verifies the segmented heterogeneous
+// scheduler gate.
 func ValidateHeterogeneousAssignmentMatrix(catalog *evalv1.EvaluationScenarioCatalog, stackSet *HeterogeneousStackSet, assignments []*evalv1.EvaluationAssignment, posture evalv1.EvaluationGovernancePosture) error {
+	return ValidateHeterogeneousAssignmentMatrixForMode(catalog, stackSet, assignments, posture, evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED)
+}
+
+// ValidateHeterogeneousAssignmentMatrixForMode verifies the heterogeneous
+// scheduler gate for execution mode mode.
+func ValidateHeterogeneousAssignmentMatrixForMode(catalog *evalv1.EvaluationScenarioCatalog, stackSet *HeterogeneousStackSet, assignments []*evalv1.EvaluationAssignment, posture evalv1.EvaluationGovernancePosture, mode evalv1.FormationExecutionMode) error {
 	if catalog == nil || stackSet == nil {
 		return fmt.Errorf("evaluation: validate heterogeneous assignment matrix: %w", constants.ErrMissingRequiredField)
 	}
-	expected := FormationMatrixSize(catalog, uint64(len(stackSet.Stacks)), posture)
+	chatMode := IsFormationChatMode(mode)
+	expected := FormationMatrixSizeForMode(catalog, uint64(len(stackSet.Stacks)), posture, mode)
 	if uint64(len(assignments)) != expected {
 		return fmt.Errorf("evaluation: validate heterogeneous assignment matrix: expected %d assignments, got %d", expected, len(assignments))
 	}
@@ -118,6 +166,14 @@ func ValidateHeterogeneousAssignmentMatrix(catalog *evalv1.EvaluationScenarioCat
 		roles, err := scenarioEligibleRoles(scenario)
 		if err != nil {
 			return fmt.Errorf("evaluation: validate heterogeneous assignment matrix: %w", err)
+		}
+		if chatMode {
+			role, err := formationChatScenarioRole(roles)
+			if err != nil {
+				return fmt.Errorf("evaluation: validate heterogeneous assignment matrix: %w", err)
+			}
+			eligible[scenario.GetScenarioId()] = map[evalv1.ModelCampaignRole]struct{}{role: {}}
+			continue
 		}
 		set := make(map[evalv1.ModelCampaignRole]struct{}, len(roles))
 		for _, role := range roles {
@@ -136,6 +192,9 @@ func ValidateHeterogeneousAssignmentMatrix(catalog *evalv1.EvaluationScenarioCat
 		}
 		if assignment.GetLifecycleStatus() != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_QUEUED {
 			return fmt.Errorf("evaluation: validate heterogeneous assignment matrix: assignment %s must start queued", assignment.GetAssignmentId())
+		}
+		if IsFormationChatAssignment(assignment) != chatMode {
+			return fmt.Errorf("evaluation: validate heterogeneous assignment matrix: assignment %s execution mode mismatch", assignment.GetAssignmentId())
 		}
 		identity, err := ComputeAssignmentDeterministicIdentity(assignment)
 		if err != nil {
