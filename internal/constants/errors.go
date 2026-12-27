@@ -1804,6 +1804,8 @@ var (
 	ErrEngineListenAddress      = errors.New("inference engine: invalid or disallowed listen address")
 	ErrEngineRequestInvalid     = errors.New("inference engine: invalid chat completion request")
 	ErrEngineBackendFailed      = errors.New("inference engine: backend execution failed")
+	ErrEngineChatTemplateFailed = errors.New("inference engine: chat template rendering failed")
+	ErrEngineGrammarFailed      = errors.New("inference engine: grammar or sampler initialization failed")
 	ErrEngineModelClosed        = errors.New("inference engine: model is closed")
 	ErrEnginePromptCacheConfig  = errors.New("inference engine: invalid prompt cache configuration")
 	ErrEnginePromptCacheInvalid = errors.New("inference engine: prompt cache entry failed verification")

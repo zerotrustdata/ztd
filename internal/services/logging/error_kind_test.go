@@ -40,6 +40,10 @@ func TestErrorKind_ClassifiesWrappedProviderFailuresWithoutContent(t *testing.T)
 		{"empty file content", constants.ErrFileEditContentRequired, "invalid_input"},
 		{"Ollama API failure", constants.ErrOllamaAPI, "provider"},
 		{"Ollama pull failure", constants.ErrOllamaPull, "provider"},
+		{"context overflow", constants.ErrInferenceContextOverflow, "context_overflow"},
+		{"engine chat template failure", constants.ErrEngineChatTemplateFailed, "chat_template"},
+		{"engine grammar failure", constants.ErrEngineGrammarFailed, "grammar"},
+		{"engine backend failure", constants.ErrEngineBackendFailed, "engine_backend"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := &url.Error{Op: "Post", URL: "http://private.example/private", Err: fmt.Errorf("private data: %w", test.err)}

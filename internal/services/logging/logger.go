@@ -48,20 +48,24 @@ const ErrorKindKey = "error_kind"
 // Error kinds ErrorKind reports. They are a closed set so a log line carries a
 // category and never the error text.
 const (
-	errorKindNotFound      = "not_found"
-	errorKindPermission    = "permission"
-	errorKindExists        = "exists"
-	errorKindTimeout       = "timeout"
-	errorKindCanceled      = "canceled"
-	ErrorKindOther         = "other"
-	errorKindRefused       = "connection_refused"
-	errorKindReset         = "connection_reset"
-	errorKindBrokenPipe    = "broken_pipe"
-	errorKindEOF           = "eof"
-	errorKindUnexpectedEOF = "unexpected_eof"
-	errorKindDNS           = "dns"
-	errorKindInvalidInput  = "invalid_input"
-	errorKindProvider      = "provider"
+	errorKindNotFound        = "not_found"
+	errorKindPermission      = "permission"
+	errorKindExists          = "exists"
+	errorKindTimeout         = "timeout"
+	errorKindCanceled        = "canceled"
+	ErrorKindOther           = "other"
+	errorKindRefused         = "connection_refused"
+	errorKindReset           = "connection_reset"
+	errorKindBrokenPipe      = "broken_pipe"
+	errorKindEOF             = "eof"
+	errorKindUnexpectedEOF   = "unexpected_eof"
+	errorKindDNS             = "dns"
+	errorKindInvalidInput    = "invalid_input"
+	errorKindProvider        = "provider"
+	errorKindChatTemplate    = "chat_template"
+	errorKindGrammar         = "grammar"
+	errorKindContextOverflow = "context_overflow"
+	errorKindEngineBackend   = "engine_backend"
 )
 
 // ErrorKind returns a log attribute that classifies err without its text.
@@ -115,6 +119,14 @@ func ErrorKindValue(err error) string {
 		kind = errorKindInvalidInput
 	case errors.Is(err, constants.ErrOllamaAPI), errors.Is(err, constants.ErrOllamaPull):
 		kind = errorKindProvider
+	case errors.Is(err, constants.ErrInferenceContextOverflow):
+		kind = errorKindContextOverflow
+	case errors.Is(err, constants.ErrEngineChatTemplateFailed):
+		kind = errorKindChatTemplate
+	case errors.Is(err, constants.ErrEngineGrammarFailed):
+		kind = errorKindGrammar
+	case errors.Is(err, constants.ErrEngineBackendFailed):
+		kind = errorKindEngineBackend
 	}
 	return kind
 }

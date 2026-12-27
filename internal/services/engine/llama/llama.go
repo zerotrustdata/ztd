@@ -130,11 +130,25 @@ var (
 )
 
 func takeErr(cerr *C.char) error {
-	if cerr == nil {
-		return fmt.Errorf("%w: unknown llama.cpp error", constants.ErrEngineBackendFailed)
+	return takeErrCode(C.ZTDE_ERR_OTHER, cerr)
+}
+
+func takeErrCode(code C.int32_t, cerr *C.char) error {
+	msg := "unknown llama.cpp error"
+	if cerr != nil {
+		defer C.ztde_str_free(cerr)
+		msg = C.GoString(cerr)
 	}
-	defer C.ztde_str_free(cerr)
-	return fmt.Errorf("%w: %s", constants.ErrEngineBackendFailed, C.GoString(cerr))
+	switch code {
+	case C.ZTDE_ERR_CHAT_TEMPLATE:
+		return fmt.Errorf("%w: %w: %s", constants.ErrEngineChatTemplateFailed, constants.ErrEngineBackendFailed, msg)
+	case C.ZTDE_ERR_GRAMMAR:
+		return fmt.Errorf("%w: %w: %s", constants.ErrEngineGrammarFailed, constants.ErrEngineBackendFailed, msg)
+	case C.ZTDE_ERR_CONTEXT_OVERFLOW:
+		return fmt.Errorf("%w: %s", constants.ErrInferenceContextOverflow, msg)
+	default:
+		return fmt.Errorf("%w: %s", constants.ErrEngineBackendFailed, msg)
+	}
 }
 
 func takeStr(s *C.char) string {
@@ -377,10 +391,11 @@ func (m *Model) prepare(ctx context.Context, p engine.GenParams, withSegments bo
 	var g *C.ztde_gen
 	var serr error
 	m.do(func() {
+		var code C.int32_t
 		var cerr *C.char
-		g = C.ztde_gen_prepare(m.m, &gp, &cerr)
+		g = C.ztde_gen_prepare(m.m, &gp, &code, &cerr)
 		if g == nil {
-			serr = fmt.Errorf("llama: start: %w", takeErr(cerr))
+			serr = fmt.Errorf("llama: start: %w", takeErrCode(code, cerr))
 		}
 	})
 	if serr != nil {
@@ -402,9 +417,10 @@ func (m *Model) prepare(ctx context.Context, p engine.GenParams, withSegments bo
 		return nil, fmt.Errorf("llama: start: %w", err)
 	}
 	m.do(func() {
+		var code C.int32_t
 		var cerr *C.char
-		if C.ztde_gen_begin(g, override, boolInt(p.JumpForward), boolInt(withSegments), &cerr) != 0 {
-			serr = fmt.Errorf("llama: start: %w", takeErr(cerr))
+		if C.ztde_gen_begin(g, override, boolInt(p.JumpForward), boolInt(withSegments), &code, &cerr) != 0 {
+			serr = fmt.Errorf("llama: start: %w", takeErrCode(code, cerr))
 		}
 	})
 	if serr != nil {

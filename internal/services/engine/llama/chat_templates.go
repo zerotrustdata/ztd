@@ -48,6 +48,10 @@ func resolveChatTemplate(arch, defaultTmpl, toolUseTmpl string, caps uint32) str
 }
 
 func parseChatTemplateSample(tmplSrc, messagesJSON, toolsJSON, assistantRaw string) (parsedTemplateSample, error) {
+	return parseChatTemplateSampleWithOptions(tmplSrc, messagesJSON, toolsJSON, assistantRaw, false, true, `"auto"`)
+}
+
+func parseChatTemplateSampleWithOptions(tmplSrc, messagesJSON, toolsJSON, assistantRaw string, normalizeMessages, parallelToolCalls bool, toolChoiceJSON string) (parsedTemplateSample, error) {
 	ct := C.CString(tmplSrc)
 	defer C.free(unsafe.Pointer(ct))
 	cm := C.CString(messagesJSON)
@@ -56,9 +60,11 @@ func parseChatTemplateSample(tmplSrc, messagesJSON, toolsJSON, assistantRaw stri
 	defer C.free(unsafe.Pointer(cto))
 	cr := C.CString(assistantRaw)
 	defer C.free(unsafe.Pointer(cr))
+	ctc := C.CString(toolChoiceJSON)
+	defer C.free(unsafe.Pointer(ctc))
 
 	var cerr *C.char
-	raw := C.ztde_chat_template_parse_sample(ct, cm, cto, cr, &cerr)
+	raw := C.ztde_chat_template_parse_sample(ct, cm, cto, cr, boolInt(normalizeMessages), boolInt(parallelToolCalls), ctc, &cerr)
 	if raw == nil {
 		return parsedTemplateSample{}, takeErr(cerr)
 	}
