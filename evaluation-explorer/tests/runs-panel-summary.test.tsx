@@ -316,4 +316,114 @@ describe('RunsPanel run figures from summaries', () => {
     // Genuine verification failures remain surfaced when run status doesn't already say verify_failed.
     expect(within(verifyFailedCard!).getByText('Verify failed')).toHaveClass('campaign-verification-failed');
   });
+
+  it('keeps running runs at the top in start order, inserts new runs at the top, and moves runs down on completion without reshuffling on verification', () => {
+    const makeRun = (
+      dataset: string,
+      id: string,
+      status: EvaluationSummary['run_status'],
+      startedAt: string,
+      observedAt: string,
+    ): EvaluationSummary => ({
+      ...settledFormation,
+      schema_version: '1.19.0',
+      dataset_id: dataset,
+      run_id: id,
+      campaign_id: id,
+      evaluation_unit: 'model',
+      run_status: status,
+      lifecycle_state: status === 'running' ? 'running' : 'completed',
+      quality_state: status === 'verified' ? 'exploratory_verified' : 'live_in_progress',
+      verifier_state: status === 'verified' ? 'passed' : 'not_run',
+      verification_metadata: status === 'verified'
+        ? {
+            provenance: 'bound',
+            verifier_state: 'passed',
+            verifier_release_version: 'v1.18.1',
+            verifier_contract_version: '1.19.0',
+            report_digest: 'a'.repeat(64),
+            population_digest: 'b'.repeat(64),
+            verified_at: observedAt,
+          }
+        : undefined,
+      started_at: startedAt,
+      ended_at: status === 'running' ? undefined : observedAt,
+      observed_at: observedAt,
+      headline_metrics: {
+        pass_rate: { value: 0.5, unit: 'ratio', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        latency_p50_ms: { unavailable_reason: 'no_scored_calls', unit: 'milliseconds', observed_count: 0, eligible_count: 0, unavailable_count: 0 },
+        output_throughput_p50_tokens_per_second: { unavailable_reason: 'no_scored_calls', unit: 'tokens_per_second', observed_count: 0, eligible_count: 0, unavailable_count: 0 },
+      },
+      model_role_mapping: { primary: `model-${id}` },
+    });
+
+    const r1 = makeRun('ds-r1', 'run-1', 'running', '2026-12-27T07:50:00Z', '2026-12-27T08:20:00Z');
+    const v1 = makeRun('ds-v1', 'run-v1', 'verified', '2026-12-27T08:10:00Z', '2026-12-27T08:21:00Z');
+    const r2 = makeRun('ds-r2', 'run-2', 'running', '2026-12-27T08:25:00Z', '2026-12-27T08:26:00Z');
+
+    evalStore.loadFixtures([r1, v1, r2] as SnapshotRecord[], []);
+    renderRunsPanel();
+
+    const list = screen.getByRole('list', { name: 'Recent runs' });
+    const getCardIds = () =>
+      Array.from(list.querySelectorAll(':scope > li')).map((item) => item.querySelector('.campaign-evidence-meta a')?.textContent);
+
+    // Running runs stay above verified runs, each group newest-started first.
+    expect(getCardIds()).toEqual(['run-2', 'run-1', 'run-v1']);
+
+    // Starting a new run puts it at the top; existing cards shift down without reordering.
+    const r3 = makeRun('ds-r3', 'run-3', 'running', '2026-12-27T08:30:00Z', '2026-12-27T08:30:05Z');
+    act(() => {
+      evalStore.acceptProjection({
+        sequence: 1,
+        record_type: 'projection',
+        record_bytes: JSON.stringify(r3),
+      });
+    });
+    expect(getCardIds()).toEqual(['run-3', 'run-2', 'run-1', 'run-v1']);
+
+    // A live progress update on the older running run (run-1) does not move it ahead of newer running runs.
+    act(() => {
+      evalStore.acceptProjection({
+        sequence: 2,
+        record_type: 'projection',
+        record_bytes: JSON.stringify({ ...r1, observed_at: '2026-12-27T08:35:00Z', assignment_completed: 8 }),
+      });
+    });
+    expect(getCardIds()).toEqual(['run-3', 'run-2', 'run-1', 'run-v1']);
+
+    // When run-2 completes, it moves down below all running runs (above older-started run-v1).
+    const r2Completed = makeRun('ds-r2', 'run-2', 'completed', '2026-12-27T08:25:00Z', '2026-12-27T08:36:00Z');
+    act(() => {
+      evalStore.acceptProjection({
+        sequence: 3,
+        record_type: 'projection',
+        record_bytes: JSON.stringify(r2Completed),
+      });
+    });
+    expect(getCardIds()).toEqual(['run-3', 'run-1', 'run-2', 'run-v1']);
+
+    // When run-2 subsequently transitions from completed to verified, its position does not change again.
+    const r2Verified = makeRun('ds-r2', 'run-2', 'verified', '2026-12-27T08:25:00Z', '2026-12-27T08:37:00Z');
+    act(() => {
+      evalStore.acceptProjection({
+        sequence: 4,
+        record_type: 'projection',
+        record_bytes: JSON.stringify(r2Verified),
+      });
+    });
+    expect(getCardIds()).toEqual(['run-3', 'run-1', 'run-2', 'run-v1']);
+
+    // When run-3 completes, it moves below run-1 and above run-2 (preserving start order among settled runs).
+    const r3Verified = makeRun('ds-r3', 'run-3', 'verified', '2026-12-27T08:30:00Z', '2026-12-27T08:38:00Z');
+    act(() => {
+      evalStore.acceptProjection({
+        sequence: 5,
+        record_type: 'projection',
+        record_bytes: JSON.stringify(r3Verified),
+      });
+    });
+    expect(evalStore.getState().errors).toEqual([]);
+    expect(getCardIds()).toEqual(['run-1', 'run-3', 'run-2', 'run-v1']);
+  });
 });

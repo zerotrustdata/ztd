@@ -1352,6 +1352,10 @@ function publishedRunStatus(run: EvaluationSummary | undefined): RunStatus {
   return 'unknown';
 }
 
+function isRunningCampaignStatus(status: RunStatus): boolean {
+  return status === 'running';
+}
+
 function compareIsoTimestampsDesc(a: string | undefined, b: string | undefined): number {
   const aMs = a ? Date.parse(a) : Number.NaN;
   const bMs = b ? Date.parse(b) : Number.NaN;
@@ -1363,9 +1367,22 @@ function compareIsoTimestampsDesc(a: string | undefined, b: string | undefined):
 }
 
 function compareEvaluationRecency(a: EvaluationSummary, b: EvaluationSummary): number {
+  const aRunning = isRunningCampaignStatus(publishedRunStatus(a));
+  const bRunning = isRunningCampaignStatus(publishedRunStatus(b));
+  if (aRunning !== bRunning) return aRunning ? -1 : 1;
   return (
     compareIsoTimestampsDesc(a.started_at ?? a.observed_at, b.started_at ?? b.observed_at) ||
     a.run_id.localeCompare(b.run_id)
+  );
+}
+
+function compareRecentCampaignRows(a: RecentCampaignRow, b: RecentCampaignRow): number {
+  const aRunning = isRunningCampaignStatus(a.runStatus);
+  const bRunning = isRunningCampaignStatus(b.runStatus);
+  if (aRunning !== bRunning) return aRunning ? -1 : 1;
+  return (
+    compareIsoTimestampsDesc(a.startedAt ?? a.observedAt, b.startedAt ?? b.observedAt) ||
+    a.datasetId.localeCompare(b.datasetId)
   );
 }
 
@@ -1396,7 +1413,11 @@ function recentRunModels(
   return result;
 }
 
-/** Cross-dataset recent-run rows for the runs drawer, ordered stably by campaign start time (newest started first). */
+/** Cross-dataset recent-run rows for the runs drawer. Running runs stay pinned
+ *  at the top ordered stably by start time (newest started first); completed,
+ *  verified, and other non-running runs move below them in start-time order
+ *  (newest started first). All active running runs are always included, followed
+ *  by up to `limit` recent non-running runs. */
 export function recentCampaignRows(
   catalogs: CatalogSnapshot[],
   evaluations: EvaluationSummary[],
@@ -1454,13 +1475,10 @@ export function recentCampaignRows(
     });
   }
 
-  return rows
-    .sort(
-      (a, b) =>
-        compareIsoTimestampsDesc(a.startedAt ?? a.observedAt, b.startedAt ?? b.observedAt) ||
-        a.datasetId.localeCompare(b.datasetId),
-    )
-    .slice(0, limit);
+  const sorted = rows.sort(compareRecentCampaignRows);
+  const running = sorted.filter((row) => isRunningCampaignStatus(row.runStatus));
+  const settled = sorted.filter((row) => !isRunningCampaignStatus(row.runStatus));
+  return [...running, ...settled.slice(0, limit)];
 }
 
 /** Largest share of a role score each efficiency axis can move. Accuracy, security,

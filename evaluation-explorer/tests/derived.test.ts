@@ -1259,6 +1259,97 @@ describe('recentCampaignRows', () => {
     const rows = recentCampaignRows(catalogs, [olderStartedEval, newerStartedEval]);
     expect(rows.map((row) => row.runId)).toEqual(['run-newer', 'run-older']);
   });
+
+  it('pins running runs at the top ordered by start time descending and moves completed/verified runs below in start-time order', () => {
+    const runningNewest = evaluationSummary({
+      dataset_id: 'ds-running-newest',
+      run_id: 'run-running-newest',
+      campaign_id: 'running-newest',
+      run_status: 'running',
+      lifecycle_state: 'running',
+      started_at: '2026-12-27T08:27:00Z',
+      observed_at: '2026-12-27T08:30:00Z',
+    });
+    const verifiedMiddle = evaluationSummary({
+      dataset_id: 'ds-verified-middle',
+      run_id: 'run-verified-middle',
+      campaign_id: 'verified-middle',
+      run_status: 'verified',
+      lifecycle_state: 'completed',
+      quality_state: 'exploratory_verified',
+      verifier_state: 'passed',
+      started_at: '2026-12-27T08:11:00Z',
+      observed_at: '2026-12-27T08:22:00Z',
+    });
+    const verifiedOlder = evaluationSummary({
+      dataset_id: 'ds-verified-older',
+      run_id: 'run-verified-older',
+      campaign_id: 'verified-older',
+      run_status: 'verified',
+      lifecycle_state: 'completed',
+      quality_state: 'exploratory_verified',
+      verifier_state: 'passed',
+      started_at: '2026-12-27T07:52:00Z',
+      observed_at: '2026-12-27T08:10:00Z',
+    });
+    const runningOlder = evaluationSummary({
+      dataset_id: 'ds-running-older',
+      run_id: 'run-running-older',
+      campaign_id: 'running-older',
+      run_status: 'running',
+      lifecycle_state: 'running',
+      started_at: '2026-12-27T07:50:00Z',
+      observed_at: '2026-12-27T08:55:00Z',
+    });
+
+    const rows = recentCampaignRows([], [verifiedOlder, runningOlder, verifiedMiddle, runningNewest]);
+    expect(rows.map((row) => row.runId)).toEqual([
+      'run-running-newest',
+      'run-running-older',
+      'run-verified-middle',
+      'run-verified-older',
+    ]);
+  });
+
+  it('retains every active running run even when more than limit campaigns run concurrently', () => {
+    const running = Array.from({ length: 6 }, (_, index) =>
+      evaluationSummary({
+        dataset_id: `ds-run-${index}`,
+        run_id: `run-active-${index}`,
+        run_status: 'running',
+        lifecycle_state: 'running',
+        started_at: `2026-12-27T08:0${index}:00Z`,
+        observed_at: `2026-12-27T08:1${index}:00Z`,
+      }),
+    );
+    const verified = Array.from({ length: 7 }, (_, index) =>
+      evaluationSummary({
+        dataset_id: `ds-verified-${index}`,
+        run_id: `run-verified-${index}`,
+        run_status: 'verified',
+        lifecycle_state: 'completed',
+        quality_state: 'exploratory_verified',
+        verifier_state: 'passed',
+        started_at: `2026-12-27T07:0${index}:00Z`,
+        observed_at: `2026-12-27T07:2${index}:00Z`,
+      }),
+    );
+
+    const rows = recentCampaignRows([], [...verified, ...running], [], 5);
+    expect(rows.map((row) => row.runId)).toEqual([
+      'run-active-5',
+      'run-active-4',
+      'run-active-3',
+      'run-active-2',
+      'run-active-1',
+      'run-active-0',
+      'run-verified-6',
+      'run-verified-5',
+      'run-verified-4',
+      'run-verified-3',
+      'run-verified-2',
+    ]);
+  });
 });
 
 

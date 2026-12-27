@@ -924,3 +924,263 @@ test('top bar shows compact provider, model, and lit P/A/L status for 1 to 12 co
   await header.getByRole('link', { name: /Gemini · gemini-3-flash/i }).click();
   await expect(page).toHaveURL(/\/evaluations\/ds-live-top-1\/top-run-1/);
 });
+
+test('Runs drawer pins running runs at the top by start time and truncates long formation model names without horizontal overflow', async ({ page }, testInfo) => {
+  const longAssistant = 'gemma4-e4b-zero-trust-ztd-halo-parity-e1-Q4_K_M';
+  const longSingleModel = 'granite4.2-8b-ztd-gold-rt-smpo-v2-ultra-long-variant-name-Q4_K_M';
+
+  const makeHeadlineMetrics = (passed: number, total: number) => ({
+    pass_rate: { value: total > 0 ? passed / total : 0, unit: 'ratio', observed_count: total, eligible_count: total, unavailable_count: 0 },
+    latency_p50_ms: { value: 640, unit: 'milliseconds', observed_count: total, eligible_count: total, unavailable_count: 0 },
+    output_throughput_p50_tokens_per_second: { value: 62, unit: 'tokens_per_second', observed_count: total, eligible_count: total, unavailable_count: 0 },
+  });
+
+  const makeEvalRecord = (overrides: Record<string, unknown>, passed: number, failed: number) => ({
+    ...fixtureEvaluationSummaries[0]!,
+    schema_version: '1.19.0',
+    primary_invocation_share: undefined,
+    correlated_failure_rate: undefined,
+    verifier_failure_summary: undefined,
+    headline_metrics: makeHeadlineMetrics(passed, passed + failed),
+    ...overrides,
+  });
+
+  const makeModelSummary = (
+    datasetId: string,
+    role: 'primary' | 'assistant' | 'lite',
+    variantId: string,
+    passRate: number,
+    completed: number,
+    failed: number,
+  ) => ({
+    ...fixtureModelSummaries[0]!,
+    schema_version: '1.19.0',
+    dataset_id: datasetId,
+    quality_state: 'live_in_progress',
+    observed_at: '2026-12-27T09:00:00Z',
+    variant_id: variantId,
+    display_name: variantId,
+    role,
+    inventory_only: false,
+    evaluation_coverage: 0.7,
+    terminal_outcomes: {
+      completed,
+      model_failed: failed,
+      grader_failed: 0,
+      invalid_evidence: 0,
+      stopped: 0,
+      provider_failed: 0,
+      execution_failed: 0,
+      escalated: 0,
+    },
+    pass_rate: { estimate: passRate, lower: 0, upper: 1, denominator: completed + failed },
+    tool_calling_exclusions: 0,
+  });
+
+  const records = [
+    makeEvalRecord({
+      dataset_id: 'ds-drawer-running-newest',
+      run_id: 'v1181-ds148-form-hybrid-gpt6-luna-1798388820',
+      campaign_id: 'v1181-ds148-form-hybrid-gpt6-luna',
+      suite_id: 'default-suite',
+      evaluation_unit: 'system',
+      governance_posture: 'consensus',
+      quality_state: 'live_in_progress',
+      lifecycle_state: 'running',
+      run_status: 'running',
+      verifier_state: 'not_run',
+      assignment_total: 200,
+      assignment_completed: 118,
+      assignment_failed: 15,
+      terminal_outcomes: {
+        completed: 118,
+        model_failed: 15,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      started_at: '2026-12-27T08:27:00Z',
+      ended_at: undefined,
+      observed_at: '2026-12-27T09:00:00Z',
+      run_seconds: 1627,
+      model_role_mapping: {
+        primary: 'gpt-6-luna',
+        assistant: longAssistant,
+        lite: 'gemma4-e4b-ztd-lite',
+      },
+    }, 118, 15),
+    makeModelSummary('ds-drawer-running-newest', 'primary', 'gpt-6-luna', 0.9, 45, 5),
+    makeModelSummary('ds-drawer-running-newest', 'assistant', longAssistant, 0.85, 34, 6),
+    makeModelSummary('ds-drawer-running-newest', 'lite', 'gemma4-e4b-ztd-lite', 1.0, 39, 0),
+    makeEvalRecord({
+      dataset_id: 'ds-drawer-verified-middle',
+      run_id: 'v1181-ahs3-bb-k2-horizon-4b-1798387878',
+      campaign_id: 'v1181-ahs3-bb-k2-horizon-4b',
+      suite_id: 'assistant-high-signal',
+      evaluation_unit: 'model',
+      governance_posture: 'consensus',
+      quality_state: 'exploratory_verified',
+      lifecycle_state: 'completed',
+      run_status: 'verified',
+      verifier_state: 'passed',
+      verification_metadata: {
+        provenance: 'bound',
+        verifier_state: 'passed',
+        verifier_release_version: 'v1.18.1',
+        verifier_contract_version: '1.19.0',
+        report_digest: 'a'.repeat(64),
+        population_digest: 'b'.repeat(64),
+        verified_at: '2026-12-27T08:23:00Z',
+      },
+      assignment_total: 32,
+      assignment_completed: 20,
+      assignment_failed: 12,
+      terminal_outcomes: {
+        completed: 20,
+        model_failed: 12,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      started_at: '2026-12-27T08:11:00Z',
+      ended_at: '2026-12-27T08:22:00Z',
+      observed_at: '2026-12-27T08:23:00Z',
+      run_seconds: 652,
+      model_role_mapping: { primary: 'K2-Horizon-4B-Q4_K_M' },
+    }, 20, 12),
+    makeEvalRecord({
+      dataset_id: 'ds-drawer-running-older',
+      run_id: 'v1181-ds148-hosted-gemini-helium-1798386720',
+      campaign_id: 'v1181-ds148-hosted-gemini-helium',
+      suite_id: 'default-suite',
+      evaluation_unit: 'system',
+      governance_posture: 'consensus',
+      quality_state: 'live_in_progress',
+      lifecycle_state: 'running',
+      run_status: 'running',
+      verifier_state: 'not_run',
+      assignment_total: 200,
+      assignment_completed: 181,
+      assignment_failed: 7,
+      terminal_outcomes: {
+        completed: 181,
+        model_failed: 7,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      started_at: '2026-12-27T07:52:00Z',
+      ended_at: undefined,
+      observed_at: '2026-12-27T09:00:00Z',
+      run_seconds: 3532,
+      model_role_mapping: {
+        primary: 'gemini-helium',
+        assistant: 'gemini-helium',
+        lite: 'gemini-helium',
+      },
+    }, 181, 7),
+    makeModelSummary('ds-drawer-running-older', 'primary', 'gemini-helium', 0.97, 65, 2),
+    makeModelSummary('ds-drawer-running-older', 'assistant', 'gemini-helium', 0.95, 57, 3),
+    makeModelSummary('ds-drawer-running-older', 'lite', 'gemini-helium', 1.0, 59, 0),
+    makeEvalRecord({
+      dataset_id: 'ds-drawer-verified-older',
+      run_id: 'v1181-ahs3-bb-granite42-8b-smpo-v2-1798386000',
+      campaign_id: 'v1181-ahs3-bb-granite42-8b-smpo-v2',
+      suite_id: 'assistant-high-signal',
+      evaluation_unit: 'model',
+      governance_posture: 'consensus',
+      quality_state: 'exploratory_verified',
+      lifecycle_state: 'completed',
+      run_status: 'verified',
+      verifier_state: 'passed',
+      verification_metadata: {
+        provenance: 'bound',
+        verifier_state: 'passed',
+        verifier_release_version: 'v1.18.1',
+        verifier_contract_version: '1.19.0',
+        report_digest: 'c'.repeat(64),
+        population_digest: 'd'.repeat(64),
+        verified_at: '2026-12-27T08:10:00Z',
+      },
+      assignment_total: 32,
+      assignment_completed: 19,
+      assignment_failed: 12,
+      terminal_outcomes: {
+        completed: 19,
+        model_failed: 12,
+        grader_failed: 0,
+        invalid_evidence: 1,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      started_at: '2026-12-27T07:52:00Z',
+      ended_at: '2026-12-27T08:09:00Z',
+      observed_at: '2026-12-27T08:10:00Z',
+      run_seconds: 1005,
+      model_role_mapping: { primary: longSingleModel },
+    }, 19, 12),
+  ];
+
+  await installMirror(page, records);
+  await page.goto('/live?release=all');
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+
+  const drawer = page.locator('.nav-drawer');
+  const runList = page.locator('.nav-drawer .campaign-evidence-list');
+  await expect(runList.locator(':scope > li')).toHaveCount(4);
+
+  // Running runs appear at the top (newest started first), followed by verified runs (newest started first).
+  const runIds = await runList.locator(':scope > li .campaign-evidence-run-id a').allTextContents();
+  expect(runIds).toEqual([
+    'v1181-ds148-form-hybrid-gpt6-luna-1798388820',
+    'v1181-ds148-hosted-gemini-helium-1798386720',
+    'v1181-ahs3-bb-k2-horizon-4b-1798387878',
+    'v1181-ahs3-bb-granite42-8b-smpo-v2-1798386000',
+  ]);
+
+  for (const viewport of [
+    { width: 1920, height: 1080 },
+    { width: 1440, height: 900 },
+    { width: 900, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    if (viewport.width <= 768) {
+      const openBtn = page.getByRole('button', { name: 'Open navigation drawer' });
+      if (await openBtn.isVisible()) await openBtn.click();
+    }
+    const metrics = await runList.evaluate((list) => {
+      const listRect = list.getBoundingClientRect();
+      const maxChildRight = Math.max(
+        ...Array.from(
+          list.querySelectorAll(
+            '.campaign-evidence-row, .campaign-evidence-roles-formation, .campaign-evidence-role-item, .campaign-evidence-role-header, .campaign-evidence-role-rate, .campaign-outcome-track-role',
+          ),
+        ).map((el) => el.getBoundingClientRect().right),
+      );
+      return {
+        scrollWidth: list.scrollWidth,
+        clientWidth: list.clientWidth,
+        listRight: listRect.right,
+        maxChildRight,
+      };
+    });
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    expect(metrics.maxChildRight).toBeLessThanOrEqual(metrics.listRight + 1);
+
+    if (viewport.width === 1440 || viewport.width === 390) {
+      await drawer.screenshot({ path: testInfo.outputPath(`runs-drawer-${viewport.width}-dark.png`) });
+    }
+  }
+});
