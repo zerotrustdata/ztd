@@ -214,7 +214,7 @@ describe('visualize view model', () => {
 });
 
 describe('LiveVisualize', () => {
-  it('renders the Gateway, layers, Tribunal seats, capabilities and every node the events name', () => {
+  it('renders the Gateway, layers, Tribunal seats, capabilities and every node the events name', async () => {
     const events = [liveEvent(), ...governedToolCall('fs_file_match', 'allowed'), vote('tribunal-axiom', 'approve')];
     render(<MemoryRouter><LiveVisualize events={events} /></MemoryRouter>);
     const scene = screen.getByRole('img', { name: /ztd in motion/ });
@@ -225,7 +225,11 @@ describe('LiveVisualize', () => {
     expect(within(scene).getByText('toy-primary-1m')).toBeInTheDocument();
     expect(within(scene).getByText('tool-select-file-read')).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Platform totals from the feed' })).toHaveTextContent('Tool calls1');
-    // Buffered history fills the ticker without replaying it as motion.
+    // The event text stream is off by default.
+    expect(screen.queryByRole('list', { name: 'Latest feed events' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show event text' })).toHaveAttribute('aria-pressed', 'false');
+    // Opening event text fills the ticker from buffered history without replaying it as motion.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Show event text' }));
     expect(screen.getByRole('list', { name: 'Latest feed events' })).toHaveTextContent('Axiom votes approve (toy-tribunal:1m)');
     expect(document.querySelectorAll('.viz-pulse')).toHaveLength(0);
   });
@@ -282,15 +286,31 @@ describe('LiveVisualize', () => {
   it('replays buffered events and restores live ticker cleanly when returning to live', async () => {
     const user = userEvent.setup();
     const initial = [liveEvent(), ...governedToolCall('fs_file_match', 'allowed')];
-    const view = render(<MemoryRouter><LiveVisualize events={initial} /></MemoryRouter>);
+    const view = render(<MemoryRouter><LiveVisualize events={initial} showTextDefault /></MemoryRouter>);
     await user.click(screen.getByRole('button', { name: 'Replay buffered events' }));
     expect(screen.getByRole('status')).toHaveTextContent(/Replaying recorded feed events 1\/7/);
     // Even if new events arrive during replay, stopping replay syncs back to the latest live feed.
     const arrived = vote('tribunal-axiom', 'approve');
-    view.rerender(<MemoryRouter><LiveVisualize events={[...initial, arrived]} /></MemoryRouter>);
+    view.rerender(<MemoryRouter><LiveVisualize events={[...initial, arrived]} showTextDefault /></MemoryRouter>);
     await user.click(screen.getByRole('button', { name: 'Back to live' }));
     expect(screen.getByRole('button', { name: 'Replay buffered events' })).toBeEnabled();
     expect(screen.getByRole('list', { name: 'Latest feed events' })).toHaveTextContent('Axiom votes approve (toy-tribunal:1m)');
+  });
+});
+
+describe('LiveVisualize event text', () => {
+  it('keeps the ticker empty while hidden and shows the current events when turned on', async () => {
+    const user = userEvent.setup();
+    const first = [liveEvent()];
+    const view = render(<MemoryRouter><LiveVisualize events={first} /></MemoryRouter>);
+    const more = governedToolCall('fs_file_match', 'allowed');
+    act(() => { view.rerender(<MemoryRouter><LiveVisualize events={[...first, ...more]} /></MemoryRouter>); });
+    expect(screen.queryByRole('list', { name: 'Latest feed events' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show event text' }));
+    expect(screen.getByRole('list', { name: 'Latest feed events' })).toHaveTextContent('fs_file_match succeeded on data');
+    await user.click(screen.getByRole('button', { name: 'Hide event text' }));
+    expect(screen.queryByRole('list', { name: 'Latest feed events' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Every pulse is one published feed event/)).not.toBeInTheDocument();
   });
 });
 
@@ -309,12 +329,15 @@ describe('Live view mode toggle', () => {
     expect(screen.getByTestId('live-visualize')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.queryByTestId('stream-pagination')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show event text' }));
 
     // Filtering by model resets Visualize without firing bogus historical pulses or leaving stale ticker items.
     await user.selectOptions(screen.getByLabelText('Filter by model'), 'model-b');
     expect(document.querySelectorAll('.viz-pulse')).toHaveLength(0);
     expect(screen.getByRole('list', { name: 'Latest feed events' })).toHaveTextContent('task-b started');
     expect(screen.getByRole('list', { name: 'Latest feed events' })).not.toHaveTextContent('fs_file_match');
+    // The text choice survives the remount a filter change causes.
+    expect(screen.getByRole('button', { name: 'Hide event text' })).toHaveAttribute('aria-pressed', 'true');
 
     await user.click(within(toggle).getByRole('button', { name: 'Assignments' }));
     expect(screen.queryByTestId('live-visualize')).not.toBeInTheDocument();

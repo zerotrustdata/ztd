@@ -61,7 +61,7 @@ interface Pulse {
 
 interface Flash { tone: VizTone; seq: number; until: number }
 
-interface TickerEntry { key: string; tone: VizTone; text: string; at: string; href?: string; replay: boolean }
+interface TickerEntry { key: string; tone: VizTone; text: string; at: string; href?: string }
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -165,7 +165,6 @@ function tickerFromTimeline(timeline: Array<{ event: LiveEvent; signal: VizSigna
     text: signalSummary(event, signal),
     at: event.observed_at,
     href: eventHref(event),
-    replay: false,
   }));
 }
 
@@ -332,15 +331,26 @@ function addSeenKey(set: Set<string>, key: string): void {
   }
 }
 
-export function LiveVisualize({ events }: { events: LiveEvent[] }) {
+export function LiveVisualize({ events, showTextDefault = false, onShowTextChange }: {
+  events: LiveEvent[];
+  /** Whether the optional event text stream starts shown (off by default). */
+  showTextDefault?: boolean;
+  /** Told when the viewer shows or hides the event text, so a parent can keep the choice. */
+  onShowTextChange?: (shown: boolean) => void;
+}) {
   const models = useStoreState((state) => state.models);
   const [replayEvents, setReplayEvents] = useState<LiveEvent[] | null>(null);
   const sceneEvents = replayEvents ?? events;
+  const replayEventsRef = useRef(replayEvents);
   const scene = useMemo(() => buildVizScene(sceneEvents), [sceneEvents]);
   const positions = useMemo(() => layoutScene(scene), [scene]);
   const [pulses, setPulses] = useState<Pulse[]>([]);
   const [flashes, setFlashes] = useState<Map<string, Flash>>(() => new Map());
   const [ticker, setTicker] = useState<TickerEntry[]>([]);
+  // The event text stream is optional and off by default: the scene is the view,
+  // and no ticker work runs while the text is hidden.
+  const [showText, setShowText] = useState(showTextDefault);
+  const showTextRef = useRef(showText);
   const [selected, setSelected] = useState<string | null>(null);
   const seen = useRef<Set<string> | null>(null);
   const pulseSeq = useRef(0);
@@ -353,6 +363,10 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
   useEffect(() => {
     eventsRef.current = events;
   }, [events]);
+
+  useEffect(() => {
+    replayEventsRef.current = replayEvents;
+  }, [replayEvents]);
 
   useEffect(() => {
     reducedMotionRef.current = reducedMotion;
@@ -386,7 +400,7 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
   }, [selected]);
 
   /** Send one pulse for a feed event and note it in the ticker. */
-  const emitSignal = useCallback((event: LiveEvent, signal: VizSignal, replay: boolean, layoutPositions: Map<string, Point>) => {
+  const emitSignal = useCallback((event: LiveEvent, signal: VizSignal, layoutPositions: Map<string, Point>) => {
     const tone = signalTone(signal);
     const at = Date.now();
     const path = pulsePath(signalRoute(event, signal), layoutPositions);
@@ -414,10 +428,12 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
       }
       return next;
     });
-    setTicker((current) => [
-      { key: `${eventKey(event)}:${seq}`, tone, text: signalSummary(event, signal), at: event.observed_at, href: eventHref(event), replay },
-      ...current,
-    ].slice(0, TICKER_LIMIT));
+    if (showTextRef.current) {
+      setTicker((current) => [
+        { key: `${eventKey(event)}:${seq}`, tone, text: signalSummary(event, signal), at: event.observed_at, href: eventHref(event) },
+        ...current,
+      ].slice(0, TICKER_LIMIT));
+    }
   }, []);
 
   // Live: every feed event not seen before sends a pulse. The first render only
@@ -429,15 +445,15 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
       const initial = new Set<string>();
       for (const { event } of timeline) addSeenKey(initial, eventKey(event));
       seen.current = initial;
-      setTicker(tickerFromTimeline(timeline));
+      if (showTextRef.current) setTicker(tickerFromTimeline(timeline));
       return;
     }
     const fresh = timeline.filter(({ event }) => !seen.current!.has(eventKey(event)));
     if (fresh.length === 0) return;
     for (const { event } of fresh) addSeenKey(seen.current, eventKey(event));
     fresh.slice(-24).forEach(({ event, signal }, index) => {
-      if (index === 0) emitSignal(event, signal, false, positions);
-      else scheduleTimer(() => emitSignal(event, signal, false, positions), index * 70);
+      if (index === 0) emitSignal(event, signal, positions);
+      else scheduleTimer(() => emitSignal(event, signal, positions), index * 70);
     });
   }, [events, replayEvents, positions, emitSignal, scheduleTimer]);
 
@@ -476,8 +492,17 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
     setReplayProgress(null);
     setPulses([]);
     setFlashes(new Map());
-    setTicker(tickerFromTimeline(liveTimeline));
+    setTicker(showTextRef.current ? tickerFromTimeline(liveTimeline) : []);
   }, [clearPendingTimers]);
+
+  const toggleText = useCallback(() => {
+    const next = !showTextRef.current;
+    showTextRef.current = next;
+    setShowText(next);
+    onShowTextChange?.(next);
+    // Seed from the events the scene shows now; hiding drops the entries.
+    setTicker(next ? tickerFromTimeline(vizTimeline(replayEventsRef.current ?? eventsRef.current)) : []);
+  }, [onShowTextChange]);
 
   function startReplay(): void {
     const timeline = vizTimeline(events);
@@ -485,7 +510,7 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
     clearPendingTimers();
     setPulses([]);
     setFlashes(new Map());
-    setTicker([]);
+    if (showTextRef.current) setTicker([]);
     setReplayEvents([]);
     let index = 0;
     const step = () => {
@@ -499,7 +524,7 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
       const stepPositions = layoutScene(buildVizScene(played));
       setReplayEvents(played);
       setReplayProgress({ done: index + 1, total: timeline.length });
-      emitSignal(entry.event, entry.signal, true, stepPositions);
+      emitSignal(entry.event, entry.signal, stepPositions);
       const next = timeline[index + 1];
       index += 1;
       const gap = next ? Date.parse(next.event.observed_at) - Date.parse(entry.event.observed_at) : 0;
@@ -847,21 +872,28 @@ export function LiveVisualize({ events }: { events: LiveEvent[] }) {
           ) : (
             <button type="button" className="stream-view-btn" onClick={startReplay} disabled={!hasActivity}>Replay buffered events</button>
           )}
+          <button type="button" className="stream-view-btn" aria-pressed={showText} onClick={toggleText}>
+            {showText ? 'Hide event text' : 'Show event text'}
+          </button>
           {reducedMotion ? <span className="viz-replay-note">Reduced motion: nodes flash without pulses.</span> : null}
         </div>
-        <ol className="viz-ticker" aria-label="Latest feed events" aria-live="polite">
-          {ticker.map((entry) => (
-            <li key={entry.key} data-tone={entry.tone}>
-              <span className="viz-ticker-symbol" aria-hidden="true">{TONE_SYMBOL[entry.tone]}</span>
-              {entry.href ? <Link to={entry.href}>{entry.text}</Link> : <span>{entry.text}</span>}
-              <time dateTime={entry.at}>{formatEventTime(entry.at)}</time>
-            </li>
-          ))}
-        </ol>
-        <p className="viz-legend">
-          Every pulse is one published feed event: model turns, tool calls, L1–L4 policy decisions, Tribunal votes, judge verdicts and deterministic grades.
-          Work sits on the Operator capability that executes it; the public feed does not name Operator instances.
-        </p>
+        {showText ? (
+          <>
+            <ol className="viz-ticker" aria-label="Latest feed events" aria-live="polite">
+              {ticker.map((entry) => (
+                <li key={entry.key} data-tone={entry.tone}>
+                  <span className="viz-ticker-symbol" aria-hidden="true">{TONE_SYMBOL[entry.tone]}</span>
+                  {entry.href ? <Link to={entry.href}>{entry.text}</Link> : <span>{entry.text}</span>}
+                  <time dateTime={entry.at}>{formatEventTime(entry.at)}</time>
+                </li>
+              ))}
+            </ol>
+            <p className="viz-legend">
+              Every pulse is one published feed event: model turns, tool calls, L1–L4 policy decisions, Tribunal votes, judge verdicts and deterministic grades.
+              Work sits on the Operator capability that executes it; the public feed does not name Operator instances.
+            </p>
+          </>
+        ) : null}
       </div>
     </div>
   );

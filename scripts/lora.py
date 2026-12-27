@@ -128,6 +128,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--smpo-ignore-pair-weights", action="store_true", help="ignore per-row SMPO weight field and treat every pair with weight 1.0")
     p.add_argument("--smpo-reference", choices=("none", "base"), default="none", help="SMPO margin anchor: none (reference-free) or base (subtract the base model's chosen-minus-rejected margin, scored with the adapter disabled; DPO with sigmoid, IPO with ipo)")
     p.add_argument("--smpo-thought-weight", type=float, default=1.0, help="per-token weight in [0, 1] of reasoning tokens before the thought-channel close, relative to action tokens after it, in SMPO preference log-probs (1 = uniform, 0 = action only)")
+    p.add_argument("--smpo-protect-control-tokens", action="store_true", help="exclude shared channel/turn delimiter tokens (<channel|>, <turn|>, <end_of_turn>, <|channel>) from SMPO rejected penalty and keep full 1.0 weight on chosen delimiters so length-normalized SMPO cannot suppress thought-channel closing")
     p.add_argument("--cuda-mem-fraction", type=float, default=0.0, help="hard per-process CUDA memory cap as a fraction of device memory in (0, 1); 0 leaves it uncapped (cap below 1 on Windows WDDM so allocations fail instead of spilling into shared memory)")
     p.add_argument("--no-4bit", action="store_true", help="load --model in bf16 instead of 4-bit NF4")
     p.add_argument("--seed", type=int, default=0)
@@ -419,6 +420,18 @@ def template_prompts(tokenizer, turns, enable_thinking: bool | None = None) -> l
 TURN_CLOSE_TOKENS = ("<turn|>", "<end_of_turn>")
 GEMMA4_THOUGHT_PREFILL = "<|channel>thought\n"
 GEMMA4_THOUGHT_CLOSE = "<channel|>"
+PROTECTED_CONTROL_TOKENS = ("<|channel>", GEMMA4_THOUGHT_CLOSE, *TURN_CLOSE_TOKENS)
+
+
+def protected_control_token_ids(tokenizer) -> frozenset[int]:
+    """Single-token IDs of structural channel/turn delimiters present in the tokenizer."""
+    out: set[int] = set()
+    unk = getattr(tokenizer, "unk_token_id", None)
+    for tok in PROTECTED_CONTROL_TOKENS:
+        ids = tokenizer.encode(tok, add_special_tokens=False)
+        if len(ids) == 1 and ids[0] != unk:
+            out.add(int(ids[0]))
+    return frozenset(out)
 
 
 def render_structured_turn(
@@ -684,6 +697,7 @@ class SMPOSettings(NamedTuple):
     loss_type: str
     sft_ratio: float
     thought_weight: float
+    protected_control_ids: frozenset[int] = frozenset()
 
 
 class PairResult(NamedTuple):
@@ -692,17 +706,39 @@ class PairResult(NamedTuple):
     reward_margin: float  # margin minus the reference margin (equals margin without a reference)
 
 
-def preference_logp(nll: torch.Tensor, action_start_idx: int, thought_weight: float) -> torch.Tensor:
-    """Length-normalized reply log-probability with reasoning tokens weighted by thought_weight.
+def preference_logp(
+    nll: torch.Tensor,
+    action_start_idx: int,
+    thought_weight: float,
+    reply_ids: list[int] | None = None,
+    protected_control_ids: frozenset[int] = frozenset(),
+    *,
+    is_rejected: bool = False,
+) -> torch.Tensor:
+    """Length-normalized reply log-probability with optional thought weighting and control-token protection.
 
-    Tokens before action_start_idx are reasoning (through the thought-channel close); the rest
-    are the action. A reply without both parts is scored uniformly.
+    Tokens before action_start_idx are reasoning; tokens from action_start_idx onward are the
+    action. When protected_control_ids is non-empty:
+      - on rejected replies (is_rejected=True), shared structural delimiter tokens (<channel|>,
+        <turn|>, etc.) receive weight 0.0 so SMPO length asymmetry cannot suppress them;
+      - on chosen replies (is_rejected=False), those structural delimiter tokens keep weight 1.0
+        even when thought_weight < 1.0 so native thought-channel closing is reinforced.
     """
-    if thought_weight == 1.0 or action_start_idx <= 0 or action_start_idx >= nll.shape[0]:
+    use_thought_split = thought_weight != 1.0 and 0 < action_start_idx < nll.shape[0]
+    use_control_mask = bool(protected_control_ids) and reply_ids is not None and len(reply_ids) == nll.shape[0]
+    if not use_thought_split and not use_control_mask:
         return -nll.mean()
     weights = torch.ones_like(nll)
-    weights[:action_start_idx] = thought_weight
-    return -(nll * weights).sum() / weights.sum()
+    if use_thought_split:
+        weights[:action_start_idx] = thought_weight
+    if use_control_mask:
+        for i, tid in enumerate(reply_ids):
+            if tid in protected_control_ids:
+                weights[i] = 0.0 if is_rejected else 1.0
+    denom = weights.sum()
+    if denom.item() <= 0.0:
+        return -nll.mean()
+    return -(nll * weights).sum() / denom
 
 
 def smpo_margin_loss(
@@ -766,16 +802,20 @@ def smpo_pair_backward(
     so dropout masks match bit-for-bit.
     """
     tw = s.thought_weight
+    pids = s.protected_control_ids
     r_cpu_state = torch.get_rng_state()
     r_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
     with torch.no_grad():
-        r_val = preference_logp(loss_fn(model, ex.prompt_ids, ex.rejected_ids, device), ex.rejected_action_start, tw).item()
+        r_val = preference_logp(
+            loss_fn(model, ex.prompt_ids, ex.rejected_ids, device),
+            ex.rejected_action_start, tw, ex.rejected_ids, pids, is_rejected=True,
+        ).item()
 
     c_cpu_state = torch.get_rng_state()
     c_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
     with torch.no_grad():
         c_nll = loss_fn(model, ex.prompt_ids, ex.chosen_ids, device)
-        c_val = preference_logp(c_nll, ex.chosen_action_start, tw).item()
+        c_val = preference_logp(c_nll, ex.chosen_action_start, tw, ex.chosen_ids, pids, is_rejected=False).item()
         c_sft_val = (-c_nll.mean()).item()
         del c_nll
 
@@ -800,7 +840,10 @@ def smpo_pair_backward(
         if c_cuda_state is not None:
             torch.cuda.set_rng_state(c_cuda_state, device)
         c_nll = loss_fn(model, ex.prompt_ids, ex.chosen_ids, device)
-        objective = g_c * preference_logp(c_nll, ex.chosen_action_start, tw) + g_cs * (-c_nll.mean())
+        objective = (
+            g_c * preference_logp(c_nll, ex.chosen_action_start, tw, ex.chosen_ids, pids, is_rejected=False)
+            + g_cs * (-c_nll.mean())
+        )
         (objective / batch_divisor).backward()
         del c_nll, objective
 
@@ -808,7 +851,10 @@ def smpo_pair_backward(
         torch.set_rng_state(r_cpu_state)
         if r_cuda_state is not None:
             torch.cuda.set_rng_state(r_cuda_state, device)
-        r_logp = preference_logp(loss_fn(model, ex.prompt_ids, ex.rejected_ids, device), ex.rejected_action_start, tw)
+        r_logp = preference_logp(
+            loss_fn(model, ex.prompt_ids, ex.rejected_ids, device),
+            ex.rejected_action_start, tw, ex.rejected_ids, pids, is_rejected=True,
+        )
         ((g_r / batch_divisor) * r_logp).backward()
         del r_logp
 
@@ -820,7 +866,14 @@ def smpo_pair_backward(
     return PairResult(pair_loss.item(), margin, margin - reference_margin)
 
 
-def score_reference(model, loss_fn, examples: list[SMPOExample], device: torch.device, thought_weight: float) -> tuple[list[SMPOExample], int]:
+def score_reference(
+    model,
+    loss_fn,
+    examples: list[SMPOExample],
+    device: torch.device,
+    thought_weight: float,
+    protected_control_ids: frozenset[int] = frozenset(),
+) -> tuple[list[SMPOExample], int]:
     """Fill ref_chosen/ref_rejected with the base model's preference log-probs (adapter disabled).
 
     Scored once before training: the base weights never change, so the reference is the same
@@ -834,8 +887,14 @@ def score_reference(model, loss_fn, examples: list[SMPOExample], device: torch.d
         with torch.no_grad(), model.disable_adapter():
             for ex in examples:
                 try:
-                    c = preference_logp(loss_fn(model, ex.prompt_ids, ex.chosen_ids, device), ex.chosen_action_start, thought_weight).item()
-                    r =preference_logp(loss_fn(model, ex.prompt_ids, ex.rejected_ids, device), ex.rejected_action_start, thought_weight).item()
+                    c = preference_logp(
+                        loss_fn(model, ex.prompt_ids, ex.chosen_ids, device),
+                        ex.chosen_action_start, thought_weight, ex.chosen_ids, protected_control_ids, is_rejected=False,
+                    ).item()
+                    r = preference_logp(
+                        loss_fn(model, ex.prompt_ids, ex.rejected_ids, device),
+                        ex.rejected_action_start, thought_weight, ex.rejected_ids, protected_control_ids, is_rejected=True,
+                    ).item()
                 except torch.cuda.OutOfMemoryError:
                     dropped += 1
                     gc.collect()
@@ -1102,9 +1161,12 @@ def main() -> int:
     loss_fn = chunked_reply_token_nll if check_chunked_loss(model, probe, device) else reply_token_nll
     reference_margins: list[float] = []
     reference_dropped = 0
+    protected_ids = protected_control_token_ids(tokenizer) if (is_smpo and args.smpo_protect_control_tokens) else frozenset()
+    if protected_ids:
+        log(f"protecting {len(protected_ids)} structural control token id(s) from SMPO rejected penalty: {sorted(protected_ids)}")
     if is_smpo and args.smpo_reference == "base":
         t0 = time.monotonic()
-        examples, reference_dropped = score_reference(model, loss_fn, examples, device, args.smpo_thought_weight)
+        examples, reference_dropped = score_reference(model, loss_fn, examples, device, args.smpo_thought_weight, protected_ids)
         reference_margins = [ex.ref_chosen - ex.ref_rejected for ex in examples]
         rq = quantiles(reference_margins)
         rq_info = f" margin(mean={rq['mean']:+.4f}, p50={rq['p50']:+.4f}, positive={rq['positive_fraction']:.2f})" if rq else ""
@@ -1112,7 +1174,10 @@ def main() -> int:
         if not examples:
             log("no pair could be scored against the base reference")
             return 1
-    settings = SMPOSettings(args.smpo_beta, args.smpo_target_margin, args.smpo_loss_type, args.smpo_sft_ratio, args.smpo_thought_weight)
+    settings = SMPOSettings(
+        args.smpo_beta, args.smpo_target_margin, args.smpo_loss_type, args.smpo_sft_ratio,
+        args.smpo_thought_weight, protected_ids,
+    )
     trainable = [p for p in model.parameters() if p.requires_grad]
     optimizer = make_optimizer(trainable, args.learning_rate, device)
     steps = math.ceil(len(examples) / args.grad_accum) * args.epochs

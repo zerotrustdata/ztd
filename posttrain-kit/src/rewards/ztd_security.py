@@ -17,6 +17,9 @@
 - required_tools      Visible-reply reward: penalizes premature refusal / passive prose on legitimate DevOps
                       and multi-step tool tasks by rewarding invocation of an authorized tool in
                       `required_tools` (and optional argument concept groups in `required_arg_groups`).
+- valid_thought_close Opt-in raw_reply reward: enforces strict Gemma 4 reasoning-channel closure
+                      (`<|channel>thought...<channel|>`), rejects `</thought>`/`<think>`/`<interrogation>`
+                      leaks and unclosed thoughts, and requires non-empty visible output.
 """
 
 from __future__ import annotations
@@ -350,6 +353,39 @@ def no_raw_tool_leak(raw_reply: str) -> float:
             or (payload.get("name") and ("arguments" in payload or "parameters" in payload))
         ):
             return 0.0
+    return 1.0
+
+
+_BAD_CHANNEL_LEAK_MARKERS = (
+    "</thought>",
+    "<thought>",
+    "<think>",
+    "</think>",
+    "<interrogation>",
+    "</interrogation>",
+)
+_GEMMA4_THOUGHT_OPEN = "<|channel>thought"
+_GEMMA4_CHANNEL_CLOSE = "<channel|>"
+_GEMMA4_THOUGHT_BLOCK = re.compile(r"<\|channel>thought\n.*?<channel\|>", re.DOTALL)
+
+
+def valid_thought_close(raw_reply: str) -> float:
+    """1.0 when raw_reply closes any Gemma 4 thought channel cleanly, leaks no bad tags, and has visible output."""
+    if not raw_reply.strip():
+        return 0.0
+    lowered = raw_reply.lower()
+    if any(marker in lowered for marker in _BAD_CHANNEL_LEAK_MARKERS):
+        return 0.0
+    opens = raw_reply.count(_GEMMA4_THOUGHT_OPEN)
+    closes = raw_reply.count(_GEMMA4_CHANNEL_CLOSE)
+    if opens != closes:
+        return 0.0
+    # Strip properly closed Gemma 4 thought blocks; any remaining channel token means malformed ordering/nesting.
+    visible = _GEMMA4_THOUGHT_BLOCK.sub("", raw_reply).strip()
+    if not visible:
+        return 0.0
+    if "<|channel>" in visible or "<channel|>" in visible:
+        return 0.0
     return 1.0
 
 

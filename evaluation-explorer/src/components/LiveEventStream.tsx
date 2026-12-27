@@ -851,6 +851,8 @@ export function LiveEventStream({
   const [sortField, setSortField] = useState<StreamSortField>('time');
   const [sortDirection, setSortDirection] = useState<StreamSortDirection>('desc');
   const [page, setPage] = useState(0);
+  // Visualize's optional event text survives filter changes, which remount the scene.
+  const [visualizeText, setVisualizeText] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const storeTransport = useStoreState((state) => state.streamTransport);
   const effectiveTransport = streamTransport ?? storeTransport;
@@ -929,7 +931,8 @@ export function LiveEventStream({
   const advancedFilterCount = [kindFilter, categoryFilter, assignmentFilter, runScope].filter((value) => value !== 'all').length;
   const hasFilters = advancedFilterCount > 0 || modelFilter !== 'all';
 
-  const sortedVisible = useMemo(() => [...visible].sort((left, right) => {
+  // Visualize draws from rawChronologicalEvents, so it skips the table's sort.
+  const sortedVisible = useMemo(() => viewMode === 'visualize' ? [] : [...visible].sort((left, right) => {
     const context = (event: LiveEvent) => {
       const assignment = matchingAssignment(event, assignments);
       const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)),
@@ -954,7 +957,7 @@ export function LiveEventStream({
       ? leftValue - rightValue : String(leftValue).localeCompare(String(rightValue), undefined, { numeric: true });
     return comparison === 0 ? 0
       : sortDirection === 'asc' ? comparison : -comparison;
-  }), [visible, assignments, models, indexedStatuses, evaluations, sortField, sortDirection]);
+  }), [viewMode, visible, assignments, models, indexedStatuses, evaluations, sortField, sortDirection]);
   const pageCount = Math.ceil(sortedVisible.length / STREAM_PAGE_SIZE);
   const safePage = Math.min(page, Math.max(0, pageCount - 1));
   const pageEvents = sortedVisible.slice(safePage * STREAM_PAGE_SIZE, (safePage + 1) * STREAM_PAGE_SIZE);
@@ -988,7 +991,8 @@ export function LiveEventStream({
   const pageRawEvents = rawChronologicalEvents.slice(activeSafePage * STREAM_PAGE_SIZE, (activeSafePage + 1) * STREAM_PAGE_SIZE);
   const visualizeFilterKey = `${runScope}:${modelFilter}:${kindFilter}:${categoryFilter}:${assignmentFilter}`;
   // Quiet background load: the page's assignment rows fill in through the store as bundles arrive.
-  useRunBundles(assignmentRuns(viewMode === 'assignments' ? pageEvents : pageRawEvents), RUN_BUNDLE_CONCURRENCY);
+  // Visualize needs no assignment results, so it loads no run bundles.
+  useRunBundles(viewMode === 'visualize' ? [] : assignmentRuns(viewMode === 'assignments' ? pageEvents : pageRawEvents), RUN_BUNDLE_CONCURRENCY);
   const showTribunal = pageEvents.some((event) => event.assignment_id && tribunalVotes.has(assignmentRowKey(event)));
   const showDeterministic = pageEvents.some((event) => (event.assignment_id && deterministicGrades.has(assignmentRowKey(event))) ||
     deterministicGradesPending(event, deterministicGrades, judgeActivity));
@@ -1086,7 +1090,7 @@ export function LiveEventStream({
         isReconciling ? <ReconcilePlaceholder label="Loading feed history…" />
           : <EmptyState hasRecords={events.length > 0} hasFilters={hasFilters} connection={connection} />
       ) : viewMode === 'visualize' ? (
-        <LiveVisualize key={visualizeFilterKey} events={rawChronologicalEvents} />
+        <LiveVisualize key={visualizeFilterKey} events={rawChronologicalEvents} showTextDefault={visualizeText} onShowTextChange={setVisualizeText} />
       ) : viewMode === 'events' ? (
         <div className="stream-scroll" ref={scrollRef} role="region" aria-label="Chronological live event stream" tabIndex={0}>
           <ol className="event-feed-list" data-testid="event-feed-list">

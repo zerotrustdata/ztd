@@ -22,6 +22,7 @@
 }
 
 .viz-hud {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 1px;
@@ -62,17 +63,25 @@
 }
 
 .viz-stage {
+  /* The stage keeps the scene's aspect ratio but may shrink to the height the
+     panel leaves; the scene fills it and scales to fit, centered, so it never
+     spills over the controls below. */
   position: relative;
+  flex: 0 1 auto;
+  aspect-ratio: 1280 / 760;
+  width: 100%;
+  min-height: 240px;
+  overflow: hidden;
   border: 1px solid var(--border-strong);
   background: var(--viz-stage);
-  min-height: 0;
 }
 
 .viz-scene {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  height: auto;
-  max-height: min(72vh, 760px);
+  height: 100%;
   font-family: var(--mono);
 }
 
@@ -243,7 +252,7 @@
 .viz-detail-list time { color: var(--viz-ink-dim); font-family: var(--mono); font-size: var(--text-xs); white-space: nowrap; }
 
 /* Footer: replay, ticker, legend */
-.viz-footer { display: flex; flex-direction: column; gap: 8px; }
+.viz-footer { flex: none; display: flex; flex-direction: column; gap: 8px; }
 .viz-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .viz-controls .stream-view-btn { border: 1px solid var(--border-strong); }
 .viz-controls .stream-view-btn:disabled { opacity: 0.5; cursor: default; }
@@ -280,6 +289,8 @@
 }
 
 @media (max-width: 768px) {
+  .viz-stage { aspect-ratio: auto; min-height: 0; overflow: visible; }
+  .viz-scene { position: static; height: auto; aspect-ratio: 1280 / 760; }
   .viz-detail { position: static; width: auto; max-height: none; }
   .viz-ticker { grid-template-columns: 1fr; }
 }

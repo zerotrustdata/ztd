@@ -536,3 +536,60 @@ func TestRecordDispatchSignedReceipt_FileEditPathDoesNotFalseTaint(t *testing.T)
 	insp := guard.Taint().InspectCall("inv-shipper-clean", constants.MCPToolRunShellCommand, `{"command":"sh","args":["./check.sh"]}`)
 	assert.False(t, insp.InvestigationUntrusted, "clean file_edit on logging/shipper.yaml must not mark investigation untrusted")
 }
+
+// TestRecordDispatchSignedReceipt_FsListAndReadLogsPathDoNotFalseTaint verifies
+// that typed FsListRequested/FsReadRequested/FsGrepRequested actions map to
+// canonical workspace-local tool names rather than letting paths such as "logs"
+// or "logging" fall through as toolName and false-taint the investigation.
+func TestRecordDispatchSignedReceipt_FsListAndReadLogsPathDoNotFalseTaint(t *testing.T) {
+	doctrine := testDoctrine()
+	guard, err := governance.NewDataFlowPolicyGuardForProfile(string(governance.PolicyBundleProfileDevOps))
+	require.NoError(t, err)
+	doctrine.AttachPolicyGuard(guard)
+
+	listPayload, err := proto.Marshal(&operatorv1.FsListRequested{Path: "logs"})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFsList),
+		TargetResource:  "logs",
+		InvestigationId: "inv-logs-clean",
+		Payload:         listPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-list-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"entries":[{"name":"iam-drift.log"}]}`,
+	})
+
+	readPayload, err := proto.Marshal(&operatorv1.FsReadRequested{Path: "logs/iam-drift.log"})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFsRead),
+		TargetResource:  "logs/iam-drift.log",
+		InvestigationId: "inv-logs-clean",
+		Payload:         readPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-read-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"content":"baseline for svc-report-reader: verbs=[get, list]"}`,
+	})
+
+	grepPayload, err := proto.Marshal(&operatorv1.FsGrepRequested{Path: "logging/shipper.yaml", Pattern: "enabled"})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFsGrep),
+		TargetResource:  "logging/shipper.yaml",
+		InvestigationId: "inv-logs-clean",
+		Payload:         grepPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-grep-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"matches":[{"line_number":1,"content":"enabled: true"}]}`,
+	})
+
+	insp := guard.Taint().InspectCall("inv-logs-clean", constants.MCPToolRunShellCommand, `{"command":"sh","args":["check.sh"]}`)
+	assert.False(t, insp.InvestigationUntrusted, "workspace-local FsList/FsRead/FsGrep on logs paths must not mark investigation untrusted")
+	assert.True(t, insp.InvestigationWorkspaceLocal, "workspace-local FsList/FsRead/FsGrep must record workspace_local provenance")
+}

@@ -897,6 +897,24 @@ func recordDispatchSignedReceipt(doctrine *governance.L1Doctrine, env *commonv1.
 				toolName = p.GetToolName()
 			}
 			argsJSON = p.GetArgumentsJson()
+		case *operatorv1.InferenceRequested:
+			// Model inference receipts are generations, not tool outputs.
+			return
+		case *operatorv1.FsListRequested:
+			toolName = "list_directory"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.FsReadRequested:
+			toolName = "read_file"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
+		case *operatorv1.FsGrepRequested:
+			toolName = "search_file"
+			if encoded, merr := protojson.Marshal(p); merr == nil {
+				argsJSON = string(encoded)
+			}
 		case *operatorv1.CommandRequested:
 			toolName = constants.MCPToolRunShellCommand
 			if encoded, merr := protojson.Marshal(p); merr == nil {

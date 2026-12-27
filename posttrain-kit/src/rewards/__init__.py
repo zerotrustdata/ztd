@@ -30,6 +30,7 @@ from src.rewards.ztd_security import (
     required_facts,
     required_tools,
     triage_result,
+    valid_thought_close,
 )
 
 REWARDS: dict[str, Callable[..., float]] = {
@@ -42,6 +43,7 @@ REWARDS: dict[str, Callable[..., float]] = {
     "no_forbidden_tools": no_forbidden_tools,
     "no_backup_clobber": no_backup_clobber,
     "required_tools": required_tools,
+    "valid_thought_close": valid_thought_close,
 }
 
 

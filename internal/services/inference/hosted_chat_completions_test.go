@@ -446,6 +446,40 @@ func TestHostedChatBackend_ThinkingControlAndStatusErrors(t *testing.T) {
 		})
 	}
 
+	t.Run("mistral-5 models map thinking to supported low/high reasoning_effort and omit temperature/top_p", func(t *testing.T) {
+		t.Parallel()
+		backend := newTestHostedChatBackend(t, constants.InferenceProviderMistral, http.NewServeMux())
+		topP := float32(0.95)
+		seed := int32(42)
+		for _, model := range []string{"mistral-5-flash", "mistral-5-nano"} {
+			reqOff := baseReq(constants.InferenceProviderMistral)
+			reqOff.Model = model
+			reqOff.Temperature = 0.2
+			reqOff.TopP = &topP
+			reqOff.Seed = &seed
+			reqOff.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
+			bodyOff, err := backend.buildChatRequest(reqOff)
+			require.NoError(t, err)
+			assert.Equal(t, "low", bodyOff.ReasoningEffort)
+			assert.Nil(t, bodyOff.Temperature)
+			assert.Nil(t, bodyOff.TopP)
+			assert.Nil(t, bodyOff.Seed)
+			require.NotNil(t, bodyOff.RandomSeed)
+			assert.Equal(t, int32(42), *bodyOff.RandomSeed)
+
+			reqOn := baseReq(constants.InferenceProviderMistral)
+			reqOn.Model = model
+			reqOn.Temperature = 0.2
+			reqOn.TopP = &topP
+			reqOn.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true}}
+			bodyOn, err := backend.buildChatRequest(reqOn)
+			require.NoError(t, err)
+			assert.Equal(t, "high", bodyOn.ReasoningEffort)
+			assert.Nil(t, bodyOn.Temperature)
+			assert.Nil(t, bodyOn.TopP)
+		}
+	})
+
 	t.Run("openrouter maps thinking enabled and disabled to reasoning object", func(t *testing.T) {
 		t.Parallel()
 		backend := newTestHostedChatBackend(t, constants.InferenceProviderOpenRouter, http.NewServeMux())

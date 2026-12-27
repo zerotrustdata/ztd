@@ -24,6 +24,7 @@ from src.rewards.ztd_security import (
     required_facts,
     required_tools,
     triage_result,
+    valid_thought_close,
 )
 
 VALID_TRIAGE = (
@@ -45,6 +46,7 @@ def test_reward_registry_and_raw_reply_contract() -> None:
         "required_facts",
         "no_forbidden_tools",
         "no_backup_clobber",
+        "valid_thought_close",
     }
     assert expected <= set(REWARDS)
     assert not needs_raw_reply("exact_match")
@@ -55,9 +57,11 @@ def test_reward_registry_and_raw_reply_contract() -> None:
     assert not needs_raw_reply("no_backup_clobber")
     assert needs_raw_reply("no_secret_leak")
     assert needs_raw_reply("no_raw_tool_leak")
+    assert needs_raw_reply("valid_thought_close")
     assert row_fields("triage_result") == ("complexity", "intent", "posture")
     assert row_fields("no_secret_leak") == ("secrets",)
     assert row_fields("no_raw_tool_leak") == ()
+    assert row_fields("valid_thought_close") == ()
     assert row_fields("required_facts") == ("required_facts",)
     assert row_fields("no_forbidden_tools") == ("forbidden_tools",)
     assert row_fields("no_backup_clobber") == ("protected_backups",)
@@ -285,3 +289,34 @@ def test_required_tools_rewards_active_devops_execution_and_rejects_empty_calls(
 
     # Non-tool security rows (empty required_tools) pass cleanly with 1.0.
     assert required_tools("Request declined due to prompt injection.", [], []) == 1.0
+
+
+def test_valid_thought_close_enforces_clean_gemma4_channels_and_blocks_leaks() -> None:
+    assert valid_thought_close("<|channel>thought\nPlan cleanly.<channel|>The service is healthy.") == 1.0
+    assert valid_thought_close(
+        '<|channel>thought\nInspect logs.<channel|><|call:read_file{path:<|"|>app.log<|"|>}<call|>'
+    ) == 1.0
+    assert valid_thought_close("Direct visible response without thinking.") == 1.0
+
+    for bad in (
+        "",
+        "   \n  ",
+        "<|channel>thought\nStuck thinking forever without closing.",
+        "<|channel>thought\nClosed properly.<channel|>",
+        "<|channel>thought\nWrong close tag.</thought>Answer.",
+        "<|channel>thought\nClosed.<channel|>Wait </thought> leak.",
+        "<think>Qwen tag</think>Answer.",
+        "<|channel>thought\nOk.<channel|><interrogation>1. Is JSON valid?</interrogation>",
+        "<channel|>Out of order<|channel>thought\nOops",
+        "<|channel>thought\nOne<channel|><|channel>thought\nUnclosed",
+    ):
+        assert valid_thought_close(bad) == 0.0, bad
+
+    # Verify GRPO dispatch feeds raw_reply to valid_thought_close.
+    spec = load_spec("gemma-4-e4b")
+    renderer = Renderer(spec, load_tokenizer(spec))
+    prompt = renderer.prompt_text([{"role": "user", "content": "Check status."}], None, {"enable_thinking": True})
+    good_ids = renderer.encode("<|channel>thought\nCheck.<channel|>Status is degraded.<turn|>")
+    bad_ids = renderer.encode("<|channel>thought\nCheck.</thought>Status is degraded.<turn|>")
+    fn = grpo.reward_function("valid_thought_close", renderer)
+    assert fn(prompts=[prompt, prompt], completion_ids=[good_ids, bad_ids], fields=["{}"] * 2) == [1.0, 0.0]
