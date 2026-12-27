@@ -155,6 +155,82 @@ func (r *agentRun) emitToolPolicyDecision(
 	r.emitAgentActivity(ctx, activity)
 }
 
+// emitReceiptPolicyDecisions publishes one ALLOWED policy_decision milestone per
+// verified governance layer in the executing Operator's signed EventReceipt,
+// following canonical L1 -> L2 -> L3 -> L4 Warden order.
+func (r *agentRun) emitReceiptPolicyDecisions(
+	ctx context.Context,
+	record AgentToolCall,
+	receipt *operatorv1.EventReceipt,
+	env *commonv1.GovernanceEnvelope,
+) {
+	stages := receipt.GetDeterministicStageEvidence()
+	if len(stages) == 0 {
+		r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, "", env)
+		if receipt.GetL2Status() == operatorv1.L2Status_L2_STATUS_REQUIRED_VALID || len(env.GetGovernance().GetL2().GetVotes()) > 0 {
+			r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL, "", env)
+		}
+		if receipt.GetL3Status() == operatorv1.L3Status_L3_STATUS_REQUIRED_VALID {
+			r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY, "", env)
+		}
+		r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN, "", env)
+		return
+	}
+	for _, stage := range stages {
+		if stage.GetOutcome() != operatorv1.DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_VERIFIED {
+			continue
+		}
+		layer, ok := policyLayerForStageKind(stage.GetKind())
+		if !ok {
+			continue
+		}
+		r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, layer, "", env)
+	}
+}
+
+// emitRejectionPolicyDecisions publishes ALLOWED for each prerequisite layer
+// verified in the executing Operator's signed rejection receipt, followed by
+// DENIED for the layer named by receipt.RejectionCode.
+func (r *agentRun) emitRejectionPolicyDecisions(
+	ctx context.Context,
+	record AgentToolCall,
+	receipt *operatorv1.EventReceipt,
+	env *commonv1.GovernanceEnvelope,
+) {
+	code := receipt.GetRejectionCode()
+	codeStr := ""
+	if code != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
+		codeStr = code.String()
+	}
+	failingLayer := classifyRejectionPolicyLayer(code)
+	for _, stage := range receipt.GetDeterministicStageEvidence() {
+		if stage.GetOutcome() != operatorv1.DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_VERIFIED {
+			continue
+		}
+		layer, ok := policyLayerForStageKind(stage.GetKind())
+		if !ok || layer == evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN || layer == failingLayer {
+			continue
+		}
+		r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, layer, "", env)
+	}
+	r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, failingLayer, codeStr, env)
+}
+
+func policyLayerForStageKind(kind operatorv1.DeterministicStageKind) (evalv1.AgentPolicyLayer, bool) {
+	switch kind {
+	case operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_L1_DOCTRINE:
+		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, true
+	case operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_PROTOCOL_L2:
+		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL, true
+	case operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_L3_NOTARY:
+		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY, true
+	case operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_L4_VERIFICATION:
+		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN, true
+	default:
+		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, false
+	}
+}
+
 func (r *agentRun) emitToolCallCompleted(ctx context.Context, lead AgentToolCall, records []AgentToolCall, targetCount uint32, elapsed time.Duration) {
 	toolName := sanitizeLiveToolName(lead.ToolName)
 	if r == nil || r.req.AgentActivity == nil || toolName == "" {
@@ -245,10 +321,12 @@ func classifyRejectionPolicyLayer(code operatorv1.GovernanceRejectionCode) evalv
 	case operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_PROOF_MISSING,
 		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_SIGNATURE_INVALID,
 		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET,
-		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_DUPLICATE_SIGNER:
+		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_DUPLICATE_SIGNER,
+		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_CONSENSUS_SET_UNKNOWN:
 		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL
 	case operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_PROOF_MISSING,
-		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_PROOF_INVALID:
+		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_PROOF_INVALID,
+		operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_DENIED:
 		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY
 	default:
 		return evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN

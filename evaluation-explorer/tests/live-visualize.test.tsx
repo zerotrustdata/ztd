@@ -65,7 +65,7 @@ function vote(member: string, outcome: string, tx = 'tx-1'): LiveEvent {
   });
 }
 
-/** One governed tool call: requested, admitted at L1, L2 by Tribunal, executed. */
+/** One governed tool call: requested, admitted at L1, L2 by Tribunal, verified by L4 Warden, executed. */
 function governedToolCall(tool: string, layerOutcome: 'allowed' | 'denied'): LiveEvent[] {
   const events = [
     liveEvent(activity({ step: 'model_turn_started' })),
@@ -75,6 +75,7 @@ function governedToolCall(tool: string, layerOutcome: 'allowed' | 'denied'): Liv
   ];
   if (layerOutcome === 'allowed') {
     events.push(liveEvent(activity({ step: 'policy_decision', tool_name: tool, policy_layer: 'l2_tribunal', outcome: 'allowed', tribunal_approves: 4, tribunal_denies: 1, tribunal_total: 5 })));
+    events.push(liveEvent(activity({ step: 'policy_decision', tool_name: tool, policy_layer: 'l4_warden', outcome: 'allowed' })));
     events.push(liveEvent(activity({ step: 'tool_call_completed', tool_name: tool, action_type: 'MCP_CALL', outcome: 'succeeded' })));
   }
   return events;
@@ -145,6 +146,7 @@ describe('visualize view model', () => {
     expect(scene.totals.doctrineBlocks).toBe(1);
     expect(scene.layers.l1_doctrine).toMatchObject({ allowed: 1, denied: 1, lastCode: 'DOCTRINE_FORBIDDEN_PATTERN', lastTool: 'run_shell_command' });
     expect(scene.layers.l2_tribunal.allowed).toBe(1);
+    expect(scene.layers.l4_warden.allowed).toBe(1);
     expect(scene.totals.votes).toBe(3);
     expect(scene.totals.voteRounds).toBe(1);
     expect(scene.round?.outcomes).toEqual({ axiom: 'approve', concord: 'approve', nemesis: 'deny' });
@@ -224,6 +226,9 @@ describe('LiveVisualize', () => {
     expect(within(scene).getByText('fs_file_match')).toBeInTheDocument();
     expect(within(scene).getByText('toy-primary-1m')).toBeInTheDocument();
     expect(within(scene).getByText('tool-select-file-read')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'L1 Doctrine: 1 allowed, 0 denied' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'L2 Tribunal: 1 allowed, 0 denied' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'L4 Warden: 1 allowed, 0 denied' })).toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Platform totals from the feed' })).toHaveTextContent('Tool calls1');
     // The event text stream is off by default.
     expect(screen.queryByRole('list', { name: 'Latest feed events' })).not.toBeInTheDocument();
@@ -288,7 +293,7 @@ describe('LiveVisualize', () => {
     const initial = [liveEvent(), ...governedToolCall('fs_file_match', 'allowed')];
     const view = render(<MemoryRouter><LiveVisualize events={initial} showTextDefault /></MemoryRouter>);
     await user.click(screen.getByRole('button', { name: 'Replay buffered events' }));
-    expect(screen.getByRole('status')).toHaveTextContent(/Replaying recorded feed events 1\/7/);
+    expect(screen.getByRole('status')).toHaveTextContent(/Replaying recorded feed events 1\/8/);
     // Even if new events arrive during replay, stopping replay syncs back to the latest live feed.
     const arrived = vote('tribunal-axiom', 'approve');
     view.rerender(<MemoryRouter><LiveVisualize events={[...initial, arrived]} showTextDefault /></MemoryRouter>);

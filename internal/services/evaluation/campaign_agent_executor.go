@@ -2205,12 +2205,7 @@ func (r *agentRun) recordDispatch(ctx context.Context, record *AgentToolCall, di
 			return true, err
 		}
 		*record = completed
-		code := rejection.GetReceipt().GetRejectionCode()
-		codeStr := ""
-		if code != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
-			codeStr = code.String()
-		}
-		r.emitToolPolicyDecision(ctx, *record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, classifyRejectionPolicyLayer(code), codeStr, envelope)
+		r.emitRejectionPolicyDecisions(ctx, *record, rejection.GetReceipt(), envelope)
 		return true, nil
 	case evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_REFUSAL:
 		refusal := dispatched.Outcome.Observation.GetRefusal()
@@ -2232,11 +2227,7 @@ func (r *agentRun) recordDispatch(ctx context.Context, record *AgentToolCall, di
 		return true, nil
 	case evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_RECEIPT:
 		record.PolicyDecision = agentPolicyDecisionAllow
-		layer := evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE
-		if len(envelope.GetGovernance().GetL2().GetVotes()) > 0 {
-			layer = evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL
-		}
-		r.emitToolPolicyDecision(ctx, *record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, layer, "", envelope)
+		r.emitReceiptPolicyDecisions(ctx, *record, answerReceipt(dispatched.Outcome), envelope)
 	}
 	return false, nil
 }

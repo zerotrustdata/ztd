@@ -533,18 +533,19 @@ func (d *DispatchService) Dispatch(ctx context.Context, req DispatchRequest) (re
 		}
 		wire = deliberated.Envelope
 		consensusInferences = deliberated.Inferences
-	}
-
-	if governance.L3Required(actionType, d.posture) {
-		// L2 deliberation may have attached proofs to wire; suspend those
-		// exact admission facts rather than the earlier pre-deliberation value.
+		// Keep env aligned with the deliberated wire bytes so L3 suspension and
+		// DispatchResult.RequestEnvelope retain the exact L2 votes delivered to L4.
 		if err := protojson.Unmarshal(wire, env); err != nil {
 			return nil, fmt.Errorf("dispatch: decode deliberated envelope: %w", err)
 		}
+	}
+
+	if governance.L3Required(actionType, d.posture) {
 		resumed, pending, err := d.approvals.await(ctx, env)
 		if err != nil {
 			return nil, err
 		}
+		env = resumed
 		wire, err = protojson.Marshal(resumed)
 		if err != nil {
 			d.approvals.finish(env.Id, pending, nil, err)

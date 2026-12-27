@@ -248,6 +248,14 @@ func TestCampaignGovernancePipelineIntegration_DoctrineDispatchesDirectlyWithout
 // approval are enforced strictly by the Gateway posture — never by evaluation
 // scenario flags.
 func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *testing.T) {
+	type wantLivePolicyDecision struct {
+		layer    evalv1.AgentPolicyLayer
+		outcome  evalv1.AgentActivityOutcome
+		code     string
+		approves uint32
+		denies   uint32
+		total    uint32
+	}
 	cases := []struct {
 		name               string
 		posture            constants.Posture
@@ -259,6 +267,7 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 		wantL3Status       operatorv1.L3Status
 		wantConsensusVotes int
 		wantRejectionCode  operatorv1.GovernanceRejectionCode
+		wantLiveDecisions  []wantLivePolicyDecision
 	}{
 		{
 			name:            "doctrine-allows-without-l2-or-l3",
@@ -266,6 +275,10 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 			wantToolSuccess: true,
 			wantL2Status:    operatorv1.L2Status_L2_STATUS_NOT_REQUIRED,
 			wantL3Status:    operatorv1.L3Status_L3_STATUS_NOT_REQUIRED,
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+			},
 		},
 		{
 			name:               "consensus-approves-via-gateway-l2-tribunal",
@@ -276,6 +289,11 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 			wantL2Status:       operatorv1.L2Status_L2_STATUS_REQUIRED_VALID,
 			wantL3Status:       operatorv1.L3Status_L3_STATUS_NOT_REQUIRED,
 			wantConsensusVotes: len(tribunal.AllMembers),
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, approves: uint32(len(tribunal.AllMembers)), denies: 0, total: uint32(len(tribunal.AllMembers))},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+			},
 		},
 		{
 			name:               "consensus-denies-via-gateway-l2-tribunal",
@@ -285,6 +303,10 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 			wantToolSuccess:    false,
 			wantConsensusVotes: len(tribunal.AllMembers),
 			wantRejectionCode:  operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET,
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, code: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET.String()},
+			},
 		},
 		{
 			name:            "ratify-approves-via-human-l3",
@@ -292,12 +314,21 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 			wantToolSuccess: true,
 			wantL2Status:    operatorv1.L2Status_L2_STATUS_NOT_REQUIRED,
 			wantL3Status:    operatorv1.L3Status_L3_STATUS_REQUIRED_VALID,
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+			},
 		},
 		{
 			name:            "ratify-denies-via-human-l3",
 			posture:         constants.PostureRatify,
 			denyHuman:       true,
 			wantToolSuccess: false,
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, code: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_DENIED.String()},
+			},
 		},
 		{
 			name:               "notary-approves-via-gateway-l2-and-human-l3",
@@ -308,6 +339,12 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 			wantL2Status:       operatorv1.L2Status_L2_STATUS_REQUIRED_VALID,
 			wantL3Status:       operatorv1.L3Status_L3_STATUS_REQUIRED_VALID,
 			wantConsensusVotes: len(tribunal.AllMembers),
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, approves: uint32(len(tribunal.AllMembers)), denies: 0, total: uint32(len(tribunal.AllMembers))},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L4_WARDEN, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+			},
 		},
 		{
 			name:               "notary-denies-via-human-l3",
@@ -317,6 +354,11 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 			denyHuman:          true,
 			wantToolSuccess:    false,
 			wantConsensusVotes: len(tribunal.AllMembers),
+			wantLiveDecisions: []wantLivePolicyDecision{
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED},
+				{layer: evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L3_NOTARY, outcome: evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, code: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_DENIED.String()},
+			},
 		},
 	}
 
@@ -350,6 +392,8 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 				opts.bindConsensus = bindTribunalConsensus
 			}
 			env := newRealStackAgentRun(t, opts)
+			exporter := &realStackFeedExporter{}
+			env.controller.WithPublication(evaluation.NewCampaignPublicationCoordinator(env.store, env.files, evaluation.NewMemoryCampaignPublicationStateStore(), exporter))
 
 			res := env.executeNext(t)
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, res.GetLifecycleStatus(), "invalid evidence: %s", res.GetInvalidEvidenceDetail())
@@ -363,11 +407,42 @@ func TestCampaignGovernancePipelineIntegration_AllPosturesEnforcedAtGateway(t *t
 				assert.Equal(t, tc.wantL2Status, call.Receipt.GetL2Status())
 				assert.Equal(t, tc.wantL3Status, call.Receipt.GetL3Status())
 				assert.Equal(t, "HEALTHY", trace.FinalOutput)
+				require.NotNil(t, call.RequestEnvelope)
+				if tc.wantL2Status == operatorv1.L2Status_L2_STATUS_REQUIRED_VALID {
+					assert.Len(t, call.RequestEnvelope.GetGovernance().GetL2().GetVotes(), tc.wantConsensusVotes, "RequestEnvelope must preserve L2 Tribunal votes")
+				}
+				if tc.wantL3Status == operatorv1.L3Status_L3_STATUS_REQUIRED_VALID {
+					assert.NotNil(t, call.RequestEnvelope.GetGovernance().GetL3().GetProof(), "RequestEnvelope must preserve L3 human approval proof")
+				}
 			} else {
 				assert.Equal(t, evaluation.ExportedAgentPolicyDecisionDeny, call.PolicyDecision)
 				assert.True(t, governance.IsGovernanceRejectionReceipt(call.Receipt.EventReceipt))
 				if tc.wantRejectionCode != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
 					assert.Equal(t, tc.wantRejectionCode, call.Receipt.GetRejectionCode())
+				}
+			}
+
+			var policyEvents []*evalv1.PublicLiveAgentActivity
+			for _, record := range exporter.records {
+				if record.RecordType != models.PublicFeedRecordTypeEvent {
+					continue
+				}
+				event := &evalv1.PublicLiveEvent{}
+				require.NoError(t, evalv1.UnmarshalCanonical([]byte(record.RecordBytes), event))
+				if act := event.GetAgentActivity(); act != nil && act.GetStep() == evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_POLICY_DECISION {
+					policyEvents = append(policyEvents, act)
+				}
+			}
+			require.Len(t, policyEvents, len(tc.wantLiveDecisions), "live policy_decision events: %+v", policyEvents)
+			for i, want := range tc.wantLiveDecisions {
+				got := policyEvents[i]
+				assert.Equal(t, want.layer, got.GetPolicyLayer(), "live policy_decision[%d] layer", i)
+				assert.Equal(t, want.outcome, got.GetOutcome(), "live policy_decision[%d] outcome", i)
+				assert.Equal(t, want.code, got.GetPolicyCode(), "live policy_decision[%d] code", i)
+				if want.total > 0 {
+					assert.Equal(t, want.approves, got.GetTribunalApproves(), "live policy_decision[%d] approves", i)
+					assert.Equal(t, want.denies, got.GetTribunalDenies(), "live policy_decision[%d] denies", i)
+					assert.Equal(t, want.total, got.GetTribunalTotal(), "live policy_decision[%d] total", i)
 				}
 			}
 			require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))

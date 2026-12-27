@@ -593,3 +593,88 @@ func TestRecordDispatchSignedReceipt_FsListAndReadLogsPathDoNotFalseTaint(t *tes
 	assert.False(t, insp.InvestigationUntrusted, "workspace-local FsList/FsRead/FsGrep on logs paths must not mark investigation untrusted")
 	assert.True(t, insp.InvestigationWorkspaceLocal, "workspace-local FsList/FsRead/FsGrep must record workspace_local provenance")
 }
+
+// votingL2Deliberator attaches signed L2 votes to the envelope wire bytes,
+// modeling TribunalConsensusDeliberator under consensus posture.
+type votingL2Deliberator struct {
+	consensusSetID string
+	votes          []*commonv1.L2Vote
+}
+
+func (v *votingL2Deliberator) Deliberate(_ context.Context, envelopeBytes []byte) (*governance.ConsensusDeliberation, error) {
+	env := &commonv1.GovernanceEnvelope{}
+	if err := protojson.Unmarshal(envelopeBytes, env); err != nil {
+		return nil, err
+	}
+	if env.Governance == nil {
+		env.Governance = &commonv1.GovernanceMetadata{}
+	}
+	env.Governance.L2 = &commonv1.L2Metadata{
+		ConsensusSetId: v.consensusSetID,
+		Votes:          v.votes,
+	}
+	deliberated, err := protojson.Marshal(env)
+	if err != nil {
+		return nil, err
+	}
+	return &governance.ConsensusDeliberation{Envelope: deliberated}, nil
+}
+
+// TestDispatchService_PreservesDeliberatedL2VotesInRequestEnvelope proves that
+// under consensus posture, DispatchResult.RequestEnvelope carries the L2
+// consensus metadata attached during deliberation, matching the wire envelope
+// delivered to L4Warden.
+func TestDispatchService_PreservesDeliberatedL2VotesInRequestEnvelope(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	op := &operatorv1.OperatorDocument{Id: "op-001", OperatorSessionId: "sess-001"}
+	broker := NewGatewayWebSocketHandler(logger)
+	actuatorPub, actuatorPriv, actuatorKeyID := dispatchTestActuator()
+	deliberator := &votingL2Deliberator{
+		consensusSetID: "tribunal-binding",
+		votes: []*commonv1.L2Vote{
+			{SignerKeyId: "tribunal-axiom", Decision: true, ConsensusSignature: "sig-1"},
+			{SignerKeyId: "tribunal-concord", Decision: true, ConsensusSignature: "sig-2"},
+			{SignerKeyId: "tribunal-pragma", Decision: true, ConsensusSignature: "sig-3"},
+		},
+	}
+	svc := NewDispatchService(
+		logger, broker,
+		&stubStateRootProvider{root: "root-abc"},
+		&stubOperatorSessionValidator{op: op},
+		constants.PostureConsensus,
+		testDoctrine(),
+		deliberator,
+		&stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}},
+		nil,
+		nil,
+	)
+
+	cmdChannel := pubsub.CmdChannel(op.Id, op.OperatorSessionId)
+	resultsChannel := pubsub.ResultsChannel(op.Id, op.OperatorSessionId)
+	unreg := broker.RegisterHandler(cmdChannel, func(_ string, data []byte) {
+		cmdEnv := &commonv1.GovernanceEnvelope{}
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, cmdEnv); err != nil {
+			return
+		}
+		resultWire, err := protojson.Marshal(dispatchTestResultEnvelope(cmdEnv, nil))
+		if err != nil {
+			return
+		}
+		broker.Publish(resultsChannel, resultWire)
+		publishDispatchTestReceipt(t, broker, op, cmdEnv, actuatorPriv, actuatorKeyID)
+	})
+	defer unreg()
+
+	res, err := svc.Dispatch(context.Background(), DispatchRequest{
+		TargetOperatorSessionID: op.OperatorSessionId,
+		EventType:               string(constants.Event.Operator.Command.Requested),
+		Payload:                 commandPayload(t),
+		RequestorUserID:         "user-001",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res.RequestEnvelope)
+	l2 := res.RequestEnvelope.GetGovernance().GetL2()
+	require.NotNil(t, l2, "RequestEnvelope must preserve L2 deliberation proofs under consensus posture")
+	assert.Equal(t, "tribunal-binding", l2.GetConsensusSetId())
+	require.Len(t, l2.GetVotes(), 3)
+}
