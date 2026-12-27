@@ -1011,6 +1011,23 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 	}, nil
 }
 
+func appendCoalescedTextMessage(messages []*operatorv1.InferenceMessage, role operatorv1.InferenceMessageRole, text string) []*operatorv1.InferenceMessage {
+	if (role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER ||
+		role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT) && len(messages) > 0 {
+		last := messages[len(messages)-1]
+		if last.GetRole() == role && len(last.GetParts()) == 1 {
+			if prev, ok := last.GetParts()[0].GetPart().(*operatorv1.InferenceMessagePart_Text); ok {
+				prev.Text += "\n\n" + text
+				return messages
+			}
+		}
+	}
+	return append(messages, &operatorv1.InferenceMessage{
+		Role:  role,
+		Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: text}}},
+	})
+}
+
 func (p *GovernedAgentProxy) runFormationTriage(
 	ctx context.Context,
 	govCfg *GovernedInferenceConfig,
@@ -1030,8 +1047,15 @@ func (p *GovernedAgentProxy) runFormationTriage(
 	}
 	var triageMsgs []*operatorv1.InferenceMessage
 	for _, cm := range conversation {
-		if cm.GetRole() == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
-			triageMsgs = append(triageMsgs, cm)
+		if cm.GetRole() != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
+			continue
+		}
+		var sb strings.Builder
+		for _, part := range cm.GetParts() {
+			sb.WriteString(part.GetText())
+		}
+		if sb.Len() > 0 {
+			triageMsgs = appendCoalescedTextMessage(triageMsgs, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, sb.String())
 		}
 	}
 	if len(triageMsgs) == 0 {
@@ -1139,16 +1163,14 @@ func (p *GovernedAgentProxy) runInterrogator(
 			sb.WriteString(part.GetText())
 		}
 		if sb.Len() > 0 {
-			msgs = append(msgs, &operatorv1.InferenceMessage{
-				Role:  m.GetRole(),
-				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: sb.String()}}},
-			})
+			msgs = appendCoalescedTextMessage(msgs, m.GetRole(), sb.String())
 		}
 	}
-	msgs = append(msgs, &operatorv1.InferenceMessage{
-		Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
-		Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Missing context named by the reasoning agent: " + missing}}},
-	})
+	msgs = appendCoalescedTextMessage(
+		msgs,
+		operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+		"Missing context named by the reasoning agent: "+missing,
+	)
 	req := &operatorv1.InferenceDispatchRequest{
 		Role:                    operatorv1.ModelRole_MODEL_ROLE_LITE,
 		Model:                   govCfg.Lite.Model,

@@ -66,6 +66,49 @@ func TestRunShellCommandRequestFromProtoNil(t *testing.T) {
 	assert.Equal(t, RunShellCommandRequest{}, RunShellCommandRequestFromProto(nil))
 }
 
+func TestRunShellCommandRequestExecutionDeadline(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		req  RunShellCommandRequest
+		want time.Duration
+	}{
+		{
+			name: "zero timeout uses DefaultShellCommandTimeout for one host",
+			req:  RunShellCommandRequest{Command: "pwd"},
+			want: time.Duration(constants.DefaultShellCommandTimeout) * time.Second,
+		},
+		{
+			name: "negative timeout uses DefaultShellCommandTimeout for one host",
+			req:  RunShellCommandRequest{Command: "pwd", Timeout: -5},
+			want: time.Duration(constants.DefaultShellCommandTimeout) * time.Second,
+		},
+		{
+			name: "explicit timeout applies for single host",
+			req:  RunShellCommandRequest{Command: "du", Timeout: 120},
+			want: 120 * time.Second,
+		},
+		{
+			name: "multiple hosts scale sequentially",
+			req:  RunShellCommandRequest{Command: "du", Timeout: 120, Hostnames: []string{"host-a", "host-b", "host-c"}},
+			want: 360 * time.Second,
+		},
+		{
+			name: "timeout above MaxShellCommandTimeout is clamped",
+			req:  RunShellCommandRequest{Command: "sleep", Timeout: constants.MaxShellCommandTimeout + 999},
+			want: time.Duration(constants.MaxShellCommandTimeout) * time.Second,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.req.ExecutionDeadline())
+		})
+	}
+}
+
 func TestPayloadFromDomainResult_PopulatesRequiredFields(t *testing.T) {
 	t.Parallel()
 

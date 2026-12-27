@@ -325,9 +325,10 @@ func TestEmitApprovalCompletedSSE(t *testing.T) {
 	t.Run("appends event and publishes", func(t *testing.T) {
 		db := newTestDB(t)
 		logger := testutil.NewTestLogger()
+		userSvc := NewUserService(db.GetDocStore(), logger)
 		webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 		resp := response.NewWriter(logger)
-		svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+		svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 		require.NoError(t, err)
 		sseStore := db.GetSSEStore()
 		pubsub := NewGatewayWebSocketHandler(logger)
@@ -376,9 +377,10 @@ func TestEmitApprovalCompletedSSE(t *testing.T) {
 	t.Run("no-ops when SSE dependencies not set", func(t *testing.T) {
 		db := newTestDB(t)
 		logger := testutil.NewTestLogger()
+		userSvc := NewUserService(db.GetDocStore(), logger)
 		webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 		resp := response.NewWriter(logger)
-		svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+		svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 		require.NoError(t, err)
 		handler := NewPasskeyHandler(PasskeyHandlerDeps{
 			Service:       svc,
@@ -404,9 +406,10 @@ func TestEmitApprovalCompletedSSE(t *testing.T) {
 	t.Run("no-ops when userID is empty", func(t *testing.T) {
 		db := newTestDB(t)
 		logger := testutil.NewTestLogger()
+		userSvc := NewUserService(db.GetDocStore(), logger)
 		webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 		resp := response.NewWriter(logger)
-		svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+		svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 		require.NoError(t, err)
 		sseStore := db.GetSSEStore()
 		pubsub := NewGatewayWebSocketHandler(logger)
@@ -432,9 +435,10 @@ func TestEmitApprovalCompletedSSE(t *testing.T) {
 func TestHandleApprovalVerify_SSE_EmittedToApproverWhenSuspendedTxUserIDEmpty(t *testing.T) {
 	db := newTestDB(t)
 	logger := testutil.NewTestLogger()
+	userSvc := NewUserService(db.GetDocStore(), logger)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	resp := response.NewWriter(logger)
-	svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 	sseStore := db.GetSSEStore()
 	pubsub := NewGatewayWebSocketHandler(logger)
@@ -515,9 +519,10 @@ func TestHandleApprovalVerify_SSE_EmittedToApproverWhenSuspendedTxUserIDEmpty(t 
 func TestHandleApprovalVerify_FailsClosedWhenResumedReceiptIsForAnotherTransaction(t *testing.T) {
 	db := newTestDB(t)
 	logger := testutil.NewTestLogger()
+	userSvc := NewUserService(db.GetDocStore(), logger)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	resp := response.NewWriter(logger)
-	svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 	sseStore := db.GetSSEStore()
 	pubsub := NewGatewayWebSocketHandler(logger)

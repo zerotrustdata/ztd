@@ -202,14 +202,28 @@ test('Live panels fit above the footer and scroll independently through resizing
     expect(runBox.y + runBox.height).toBeLessThanOrEqual(footerBox.y);
     await expect(livePanel.getByRole('button', { name: 'Next page' })).toBeInViewport();
 
-    const runsOverflow = await runList.evaluate((element) => element.scrollHeight > element.clientHeight);
+    const target = await runList.evaluate((element) => Math.min(300, element.scrollHeight - element.clientHeight));
+    const runsOverflow = target > 0;
     await runList.hover();
     await page.mouse.wheel(0, 300);
-    // WebKit applies wheel input over multiple frames; compare the other panel
-    // only after this wheel has reached its clamped destination.
+    // WebKit applies wheel input over multiple frames, and Chromium's
+    // compositor wheel clamp can differ by 1px from integer scrollHeight - clientHeight
+    // when the container has a fractional CSS height.
     if (runsOverflow) {
-      const target = await runList.evaluate((element) => Math.min(300, element.scrollHeight - element.clientHeight));
-      await expect.poll(() => runList.evaluate((element) => element.scrollTop)).toBe(target);
+      let previous = -1;
+      let stationarySamples = 0;
+      await expect.poll(async () => {
+        const current = await runList.evaluate((element) => element.scrollTop);
+        if (target === 300 && current === 300) return true;
+        if (current > 0 && Math.abs(current - target) <= 1) {
+          stationarySamples = current === previous ? stationarySamples + 1 : 0;
+          previous = current;
+          return stationarySamples >= 2;
+        }
+        stationarySamples = 0;
+        previous = current;
+        return false;
+      }, { intervals: [50] }).toBe(true);
     }
     expect(await eventList.evaluate((element) => element.scrollTop)).toBe(0);
     const runScroll = await runList.evaluate((element) => element.scrollTop);

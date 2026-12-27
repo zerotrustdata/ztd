@@ -248,4 +248,72 @@ describe('RunsPanel run figures from summaries', () => {
     expect(cardsAfter[1]).toBe(secondCard);
     expect(within(cardsAfter[1]!).getByText('87%')).toBeInTheDocument();
   });
+
+  it('renders clean release tags without provenance suffixes, keeps posture badge separated, and omits boilerplate verification text', () => {
+    const runningConsensus: EvaluationSummary = {
+      ...settledFormation,
+      schema_version: '1.19.0',
+      dataset_id: 'ds-consensus-live',
+      run_id: 'v1181-phs3-lr-e2b-base-1798310847',
+      campaign_id: 'v1181-phs3-lr-e2b-base',
+      suite_id: 'primary-high-signal',
+      evaluation_unit: 'model',
+      lifecycle_state: 'running',
+      run_status: 'running',
+      verifier_state: 'not_run',
+      governance_posture: 'consensus',
+      release: 'v1.18.0',
+      release_basis: 'recorded',
+      started_at: '2026-12-26T18:47:00Z',
+      ended_at: undefined,
+      observed_at: '2026-12-26T18:49:00Z',
+      model_role_mapping: { primary: 'gemma-4-E2B-it-Q4_K_M' },
+    };
+    const unknownReleaseSettled: EvaluationSummary = {
+      ...settledFormation,
+      dataset_id: 'ds-unknown-release',
+      run_id: 'run-unknown-release',
+      suite_id: 'default-suite',
+      evaluation_unit: 'model',
+      lifecycle_state: 'completed',
+      run_status: 'completed',
+      verifier_state: 'not_applicable',
+      release: undefined,
+      release_basis: undefined,
+      started_at: '2026-12-26T17:00:00Z',
+      model_role_mapping: { primary: 'qwen-4b' },
+    };
+    const failedVerification: EvaluationSummary = {
+      ...unknownReleaseSettled,
+      dataset_id: 'ds-verify-failed',
+      run_id: 'run-verify-failed',
+      verifier_state: 'failed',
+      started_at: '2026-12-26T16:00:00Z',
+    };
+
+    evalStore.loadFixtures([runningConsensus, unknownReleaseSettled, failedVerification] as SnapshotRecord[], []);
+    renderRunsPanel();
+
+    const list = screen.getByRole('list', { name: 'Recent runs' });
+    const [consensusCard, unknownCard, verifyFailedCard] = Array.from(list.querySelectorAll(':scope > li')) as HTMLElement[];
+
+    // Release shows clean version tag with provenance in tooltip only.
+    const releaseEl = within(consensusCard!).getByText('v1.18.0');
+    expect(releaseEl).toHaveAttribute('title', 'v1.18.0 (recorded)');
+    expect(consensusCard!.textContent).not.toContain('(recorded)');
+    expect(consensusCard!.textContent).not.toContain('(asserted)');
+
+    // Posture badge renders cleanly inside submeta without separator dot text.
+    const postureBadge = within(consensusCard!).getByText('Consensus');
+    expect(postureBadge).toHaveClass('posture-badge', 'is-consensus');
+    expect(postureBadge.closest('.campaign-evidence-submeta')).not.toBeNull();
+
+    // Unknown release and boilerplate verification labels are omitted.
+    expect(unknownCard!.textContent).not.toContain('Unknown release');
+    expect(unknownCard!.textContent).not.toContain('Verification not applicable');
+    expect(unknownCard!.textContent).not.toContain('Verification not run');
+
+    // Genuine verification failures remain surfaced when run status doesn't already say verify_failed.
+    expect(within(verifyFailedCard!).getByText('Verify failed')).toHaveClass('campaign-verification-failed');
+  });
 });

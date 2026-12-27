@@ -34,6 +34,8 @@ export const Paths = {
   cliRecoveryApprove: '/api/v1/auth/cli/recovery/approve',
   platformEnrollmentsPending: '/api/v1/auth/platform-enrollments/pending',
   platformEnrollmentDecision: '/api/v1/auth/platform-enrollments/decision',
+  platformEnrollmentsEnrolled: '/api/v1/auth/platform-enrollments/enrolled',
+  platformEnrollmentReceipts: (requestId: string) => `/api/v1/auth/platform-enrollments/receipts?request_id=${enc(requestId)}`,
 
   operators: '/api/v1/operators',
   operator: (operatorId: string) => `/api/v1/operators/${enc(operatorId)}`,

@@ -1,0 +1,34 @@
+# Stage 1: Thinking-Mode Multi-Turn DevOps + ZTD-Primary SFT on Gemma 4 12B.
+# Sized for local $0 WSL2 16 GB VRAM (RTX 4070 Ti SUPER): 4-bit NF4 QLoRA,
+# Law 2 (mlp-only r=16/a=32), paged AdamW, gradient checkpointing, B=1.
+stage: sft
+model: gemma-4-12b
+output_dir: runs/ztd-sft-gemma4-12b-primary-v1
+seed: 42
+
+data:
+  train: data/sft/devops-thinking-mix-v2.jsonl
+  max_length: 6144
+  max_dropped_fraction: 0.10
+  default_enable_thinking: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw_paged
+backend: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.85
+report_to: none
+
+train:
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_train_epochs: 2
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 1
+  save_steps: 25
+  save_total_limit: 2

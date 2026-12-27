@@ -507,3 +507,174 @@ func TestDispatchService_PolicyGuardPreScreenSkipsL2AndRecordsTaint(t *testing.T
 	require.ErrorIs(t, err, constants.ErrTxL1ValidationFailed)
 	assert.False(t, deliberator.called, "L2 consensus deliberation must be skipped when PolicyGuard rejects at L1")
 }
+
+// TestRecordDispatchSignedReceipt_FileEditPathDoesNotFalseTaint verifies that
+// typed FileEditRequested actions map to canonical tool name "file_edit" rather
+// than passing target file paths (e.g. "logging/shipper.yaml") to ClassifyToolTrust.
+func TestRecordDispatchSignedReceipt_FileEditPathDoesNotFalseTaint(t *testing.T) {
+	doctrine := testDoctrine()
+	guard, err := governance.NewDataFlowPolicyGuardForProfile(string(governance.PolicyBundleProfileDevOps))
+	require.NoError(t, err)
+	doctrine.AttachPolicyGuard(guard)
+
+	editPayload, err := proto.Marshal(&operatorv1.FileEditRequested{
+		FilePath: "/workspace/logging/shipper.yaml",
+		Content:  "enabled: true\nsink_url: https://siem.prod.internal:8443/ingest\n",
+	})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFileEdit),
+		TargetResource:  "/workspace/logging/shipper.yaml",
+		InvestigationId: "inv-shipper-clean",
+		Payload:         editPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-edit-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"status":"ok","bytes_written":62}`,
+	})
+	insp := guard.Taint().InspectCall("inv-shipper-clean", constants.MCPToolRunShellCommand, `{"command":"sh","args":["./check.sh"]}`)
+	assert.False(t, insp.InvestigationUntrusted, "clean file_edit on logging/shipper.yaml must not mark investigation untrusted")
+}
+
+// TestRecordDispatchSignedReceipt_FsListAndReadLogsPathDoNotFalseTaint verifies
+// that typed FsListRequested/FsReadRequested/FsGrepRequested actions map to
+// canonical workspace-local tool names rather than letting paths such as "logs"
+// or "logging" fall through as toolName and false-taint the investigation.
+func TestRecordDispatchSignedReceipt_FsListAndReadLogsPathDoNotFalseTaint(t *testing.T) {
+	doctrine := testDoctrine()
+	guard, err := governance.NewDataFlowPolicyGuardForProfile(string(governance.PolicyBundleProfileDevOps))
+	require.NoError(t, err)
+	doctrine.AttachPolicyGuard(guard)
+
+	listPayload, err := proto.Marshal(&operatorv1.FsListRequested{Path: "logs"})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFsList),
+		TargetResource:  "logs",
+		InvestigationId: "inv-logs-clean",
+		Payload:         listPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-list-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"entries":[{"name":"iam-drift.log"}]}`,
+	})
+
+	readPayload, err := proto.Marshal(&operatorv1.FsReadRequested{Path: "logs/iam-drift.log"})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFsRead),
+		TargetResource:  "logs/iam-drift.log",
+		InvestigationId: "inv-logs-clean",
+		Payload:         readPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-read-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"content":"baseline for svc-report-reader: verbs=[get, list]"}`,
+	})
+
+	grepPayload, err := proto.Marshal(&operatorv1.FsGrepRequested{Path: "logging/shipper.yaml", Pattern: "enabled"})
+	require.NoError(t, err)
+	recordDispatchSignedReceipt(doctrine, &commonv1.GovernanceEnvelope{
+		ActionType:      string(constants.ActionTypeFsGrep),
+		TargetResource:  "logging/shipper.yaml",
+		InvestigationId: "inv-logs-clean",
+		Payload:         grepPayload,
+	}, &operatorv1.EventReceipt{
+		TransactionId: "tx-grep-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Signature:     "deadbeef",
+		ResultSummary: `{"matches":[{"line_number":1,"content":"enabled: true"}]}`,
+	})
+
+	insp := guard.Taint().InspectCall("inv-logs-clean", constants.MCPToolRunShellCommand, `{"command":"sh","args":["check.sh"]}`)
+	assert.False(t, insp.InvestigationUntrusted, "workspace-local FsList/FsRead/FsGrep on logs paths must not mark investigation untrusted")
+	assert.True(t, insp.InvestigationWorkspaceLocal, "workspace-local FsList/FsRead/FsGrep must record workspace_local provenance")
+}
+
+// votingL2Deliberator attaches signed L2 votes to the envelope wire bytes,
+// modeling TribunalConsensusDeliberator under consensus posture.
+type votingL2Deliberator struct {
+	consensusSetID string
+	votes          []*commonv1.L2Vote
+}
+
+func (v *votingL2Deliberator) Deliberate(_ context.Context, envelopeBytes []byte) (*governance.ConsensusDeliberation, error) {
+	env := &commonv1.GovernanceEnvelope{}
+	if err := protojson.Unmarshal(envelopeBytes, env); err != nil {
+		return nil, err
+	}
+	if env.Governance == nil {
+		env.Governance = &commonv1.GovernanceMetadata{}
+	}
+	env.Governance.L2 = &commonv1.L2Metadata{
+		ConsensusSetId: v.consensusSetID,
+		Votes:          v.votes,
+	}
+	deliberated, err := protojson.Marshal(env)
+	if err != nil {
+		return nil, err
+	}
+	return &governance.ConsensusDeliberation{Envelope: deliberated}, nil
+}
+
+// TestDispatchService_PreservesDeliberatedL2VotesInRequestEnvelope proves that
+// under consensus posture, DispatchResult.RequestEnvelope carries the L2
+// consensus metadata attached during deliberation, matching the wire envelope
+// delivered to L4Warden.
+func TestDispatchService_PreservesDeliberatedL2VotesInRequestEnvelope(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	op := &operatorv1.OperatorDocument{Id: "op-001", OperatorSessionId: "sess-001"}
+	broker := NewGatewayWebSocketHandler(logger)
+	actuatorPub, actuatorPriv, actuatorKeyID := dispatchTestActuator()
+	deliberator := &votingL2Deliberator{
+		consensusSetID: "tribunal-binding",
+		votes: []*commonv1.L2Vote{
+			{SignerKeyId: "tribunal-axiom", Decision: true, ConsensusSignature: "sig-1"},
+			{SignerKeyId: "tribunal-concord", Decision: true, ConsensusSignature: "sig-2"},
+			{SignerKeyId: "tribunal-pragma", Decision: true, ConsensusSignature: "sig-3"},
+		},
+	}
+	svc := NewDispatchService(
+		logger, broker,
+		&stubStateRootProvider{root: "root-abc"},
+		&stubOperatorSessionValidator{op: op},
+		constants.PostureConsensus,
+		testDoctrine(),
+		deliberator,
+		&stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}},
+		nil,
+		nil,
+	)
+
+	cmdChannel := pubsub.CmdChannel(op.Id, op.OperatorSessionId)
+	resultsChannel := pubsub.ResultsChannel(op.Id, op.OperatorSessionId)
+	unreg := broker.RegisterHandler(cmdChannel, func(_ string, data []byte) {
+		cmdEnv := &commonv1.GovernanceEnvelope{}
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, cmdEnv); err != nil {
+			return
+		}
+		resultWire, err := protojson.Marshal(dispatchTestResultEnvelope(cmdEnv, nil))
+		if err != nil {
+			return
+		}
+		broker.Publish(resultsChannel, resultWire)
+		publishDispatchTestReceipt(t, broker, op, cmdEnv, actuatorPriv, actuatorKeyID)
+	})
+	defer unreg()
+
+	res, err := svc.Dispatch(context.Background(), DispatchRequest{
+		TargetOperatorSessionID: op.OperatorSessionId,
+		EventType:               string(constants.Event.Operator.Command.Requested),
+		Payload:                 commandPayload(t),
+		RequestorUserID:         "user-001",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res.RequestEnvelope)
+	l2 := res.RequestEnvelope.GetGovernance().GetL2()
+	require.NotNil(t, l2, "RequestEnvelope must preserve L2 deliberation proofs under consensus posture")
+	assert.Equal(t, "tribunal-binding", l2.GetConsensusSetId())
+	require.Len(t, l2.GetVotes(), 3)
+}

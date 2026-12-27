@@ -1062,7 +1062,7 @@ func (g *GatewayService) processGatewayTransaction(ctx context.Context, opts pro
 	}
 	env := &commonv1.GovernanceEnvelope{
 		Timestamp:       timestamppb.New(now),
-		ExpiresAt:       timestamppb.New(now.Add(5 * time.Minute)),
+		ExpiresAt:       timestamppb.New(now.Add(constants.DefaultEnvelopeExpiry)),
 		SourceComponent: commonv1.Component_COMPONENT_CLIENT,
 		OperatorId:      string(constants.DocIDEmbeddedOperator),
 		EventType:       string(opts.eventType),

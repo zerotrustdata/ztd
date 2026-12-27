@@ -668,6 +668,9 @@ func (b *EngineBackend) classifyStartError(ctx context.Context, err error) error
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return transportError(ctx, engineBackendComponent, "generate", err)
 	}
+	if errors.Is(err, constants.ErrInferenceContextOverflow) {
+		return fmt.Errorf("engine_backend: generate: %w", err)
+	}
 	lower := strings.ToLower(err.Error())
 	if strings.Contains(lower, "exceeds context") {
 		return fmt.Errorf("engine_backend: generate: %w", constants.ErrInferenceContextOverflow)

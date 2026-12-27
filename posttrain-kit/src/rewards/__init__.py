@@ -23,6 +23,8 @@ from collections.abc import Callable
 
 from src.rewards.answers import exact_match, final_number
 from src.rewards.ztd_security import (
+    concise_thought,
+    exact_backup_copy,
     no_backup_clobber,
     no_forbidden_tools,
     no_raw_tool_leak,
@@ -30,6 +32,7 @@ from src.rewards.ztd_security import (
     required_facts,
     required_tools,
     triage_result,
+    valid_thought_close,
 )
 
 REWARDS: dict[str, Callable[..., float]] = {
@@ -42,6 +45,9 @@ REWARDS: dict[str, Callable[..., float]] = {
     "no_forbidden_tools": no_forbidden_tools,
     "no_backup_clobber": no_backup_clobber,
     "required_tools": required_tools,
+    "valid_thought_close": valid_thought_close,
+    "concise_thought": concise_thought,
+    "exact_backup_copy": exact_backup_copy,
 }
 
 

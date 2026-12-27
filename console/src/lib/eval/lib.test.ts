@@ -11,8 +11,9 @@ import type { EvalTaskSummary } from './gateway';
 import type { Run, RunCase } from './model';
 import { runsQuery, suitesQuery, transcriptQuery, type EvalQuery } from './queries';
 import { QueryCache } from './queryCache';
-import { caseResult, mergeRows, needsAttention, resultsMatrix, runProgress, tally } from './results';
+import { caseResult, mergeRows, needsAttention, orderMatrixByRole, resultsMatrix, runProgress, tally } from './results';
 import { evalSearch, EVAL_PAGES, EVAL_SECTIONS, parseEvalRoute, sectionOf } from './route';
+import { recoveryToken, setupProblem } from './setup';
 
 const run = (over: Partial<Run> = {}): Run => ({
   run_id: 'r1',
@@ -209,6 +210,19 @@ describe('results', () => {
     expect(m.rows[0]!.cells[1]).toEqual([]);
   });
 
+  it('orders matrix columns by model and campaign role order', () => {
+    const m = orderMatrixByRole(
+      resultsMatrix([
+        testCase({ scenario_id: 's1', target: 'm1/lite', verdict: 'pass' }),
+        testCase({ scenario_id: 's1', target: 'm1/assistant', verdict: 'fail' }),
+        testCase({ scenario_id: 's1', target: 'm1/primary', verdict: 'pass' }),
+        testCase({ scenario_id: 's1', target: 'm2/primary', verdict: 'pass' }),
+      ]),
+    );
+    expect(m.targets.map((t) => t.target)).toEqual(['m1/primary', 'm1/assistant', 'm1/lite', 'm2/primary']);
+    expect(m.rows[0]!.cells.map((c) => c[0]?.target)).toEqual(['m1/primary', 'm1/assistant', 'm1/lite', 'm2/primary']);
+  });
+
   it('merges changed rows in place and puts new ones first', () => {
     const rows = [run({ run_id: 'a' }), run({ run_id: 'b' })];
     const next = mergeRows(rows, [run({ run_id: 'b', status: 'verified' }), run({ run_id: 'c' })], (r) => r.run_id);
@@ -322,5 +336,23 @@ describe('QueryCache', () => {
     expect(cache.getSnapshot(q).data).toBe('data+');
     expect(seen).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('setup', () => {
+  it('recognizes host setup failures', () => {
+    expect(setupProblem('load CLI identity: not authenticated: local CLI credentials are absent')).toBe('cli-identity');
+    expect(setupProblem('incomplete local CLI identity: failed to load client certificate: CLI private key not found')).toBe('cli-identity');
+    expect(setupProblem('operator embedded-operator cannot serve data while run r1 holds it for data')).toBe('data-operator-busy');
+    expect(setupProblem('no active inference operator available')).toBe('no-inference');
+    expect(setupProblem('model registry is empty')).toBe('no-models');
+    expect(setupProblem('campaign "x" already exists')).toBeNull();
+    expect(setupProblem(undefined)).toBeNull();
+  });
+
+  it('finds the recovery token in pasted CLI output', () => {
+    const expected = Array.from({ length: 64 }, (_, i) => (i % 16).toString(16)).join('');
+    expect(recoveryToken(`From an already-enrolled CLI, run:\nztd auth approve-recovery ${expected.toUpperCase()}\n`)).toBe(expected);
+    expect(recoveryToken('no token here')).toBeNull();
   });
 });

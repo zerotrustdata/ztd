@@ -20,14 +20,14 @@ import (
 // as a missing one.
 const (
 	DevOpsFleetSuiteID      = "devops-fleet"
-	DevOpsFleetSuiteVersion = "1.9.0"
+	DevOpsFleetSuiteVersion = "1.10.0"
 	devOpsFleetScenarioVer  = "1.0.0"
 	// devOpsFleetDeployScenarioVer is fleet-deploy-then-use's version: its
 	// operator_deploy declaration states the single-target rule and the
 	// hostnames item type, its budget fits one host's deploy, and its pending
 	// inventory targets localhost so the suite runs on one host without a second
 	// SSH machine.
-	devOpsFleetDeployScenarioVer = "1.2.0"
+	devOpsFleetDeployScenarioVer = "1.3.0"
 	// devOpsFleetSize is the roster every fleet scenario needs.
 	devOpsFleetSize = 3
 )

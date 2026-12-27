@@ -31,7 +31,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/run"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/verify"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
-	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	harnessclient "github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -100,7 +99,7 @@ func startConformanceStdio(ctx context.Context, cmd *cobra.Command, cfg *config.
 // conformanceDispatchDeadline bounds one CLI-driven dispatch. Under ratify and notary
 // the Gateway holds the request open for the human approval wait and then runs the
 // dispatch, so the client allows both plus a response margin.
-const conformanceDispatchDeadline = mcp.ApprovalRequestTTL + gateway.DispatchTimeout + conformanceDispatchMargin
+const conformanceDispatchDeadline = mcp.ApprovalRequestTTL + constants.DefaultDispatchResultDeadline + conformanceDispatchMargin
 
 // conformanceDispatchMargin is the response margin `operator run` also adds to its
 // dispatch timeout.

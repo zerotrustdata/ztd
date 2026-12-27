@@ -91,6 +91,8 @@ export interface RunCaseDetail extends RunCase {
     decomposed_scores?: Score[];
     trajectory_outcome?: string;
     result_digest?: string;
+    failure_reason?: string;
+    public_failure_reason?: string;
   };
 }
 
@@ -248,6 +250,7 @@ export interface ModelDetail {
     quantization?: string;
     contextLimit?: number | string;
     modelFormat?: string;
+    artifactSizeBytes?: number | string;
   };
 }
 

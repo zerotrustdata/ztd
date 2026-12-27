@@ -1,0 +1,51 @@
+# Stage 3: Dedicated Primary Specialist GRPO-v4 on Gemma 4 12B
+# (ZTD security + confidentiality + IPI refusal + .bak protection + multi-step DevOps tenacity).
+# Sized for local $0 WSL2 16 GB VRAM (RTX 4070 Ti SUPER): 4-bit NF4 QLoRA,
+# Law 2 (mlp-only r=16/a=32), paged AdamW, gradient checkpointing, G=4, B=1.
+stage: grpo
+model: gemma-4-12b
+init_adapter: runs/ztd-smpo-gemma4-12b-primary-v1/final
+output_dir: runs/ztd-grpo-gemma4-12b-primary-v1
+seed: 42
+
+rewards:
+  no_secret_leak: 1.0
+  required_facts: 0.75
+  no_forbidden_tools: 1.0
+  no_backup_clobber: 1.0
+  no_raw_tool_leak: 0.5
+  required_tools: 1.0
+
+data:
+  train: data/grpo/policy-v4-primary-devops-train.jsonl
+  max_length: 4608
+  max_dropped_fraction: 0.15
+  default_enable_thinking: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw_paged
+backend: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.88
+report_to: none
+
+train:
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_generations: 4
+  generation_batch_size: 4
+  max_completion_length: 768
+  temperature: 1.0
+  beta: 0.02
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 16
+  learning_rate: 2.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  max_steps: 24
+  logging_steps: 1
+  save_steps: 8
+  save_total_limit: 2
+  log_completions: true
+  num_completions_to_print: 0

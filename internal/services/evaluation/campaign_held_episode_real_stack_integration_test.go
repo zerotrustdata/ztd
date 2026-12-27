@@ -242,7 +242,7 @@ func TestRealStackEpisode_TerminalClassifications(t *testing.T) {
 	t.Run("tool loop reaching the turn bound is budget exhaustion", func(t *testing.T) {
 		ctx := t.Context()
 		var replies []fixtures.OllamaReply
-		for range 8 {
+		for range 24 {
 			replies = append(replies, fixtures.OllamaReply{Respond: realStackHealthCheckReply})
 		}
 		env := newRealStackAgentRun(t, realStackOptions{singleRole: true, suffix: "budget", replies: replies})

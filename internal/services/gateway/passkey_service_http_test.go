@@ -29,11 +29,12 @@ func newPasskeyServiceHTTPForTest(t *testing.T) (*PasskeyHandler, *WebSessionSer
 	t.Helper()
 	db := newTestDB(t)
 	logger := testutil.NewTestLogger()
-	user, err := NewUserService(db.GetDocStore(), logger).CreateUser(t.Context())
+	userSvc := NewUserService(db.GetDocStore(), logger)
+	user, err := userSvc.CreateUser(t.Context())
 	require.NoError(t, err)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	resp := response.NewWriter(logger)
-	svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 	enrollmentTokenSvc := NewEnrollmentTokenService(db.GetDocStore(), logger)
 	handler := NewPasskeyHandler(PasskeyHandlerDeps{
@@ -518,9 +519,10 @@ func TestPasskeyRegisterVerify_SSEEmission(t *testing.T) {
 	t.Run("emitPasskeyRegisteredSSE appends event and publishes", func(t *testing.T) {
 		db := newTestDB(t)
 		logger := testutil.NewTestLogger()
+		userSvc := NewUserService(db.GetDocStore(), logger)
 		webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 		resp := response.NewWriter(logger)
-		svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+		svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 		require.NoError(t, err)
 		sseStore := db.GetSSEStore()
 		pubsub := NewGatewayWebSocketHandler(logger)
@@ -552,9 +554,10 @@ func TestPasskeyRegisterVerify_SSEEmission(t *testing.T) {
 	t.Run("no SSE emission when dependencies not set", func(t *testing.T) {
 		db := newTestDB(t)
 		logger := testutil.NewTestLogger()
+		userSvc := NewUserService(db.GetDocStore(), logger)
 		webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 		resp := response.NewWriter(logger)
-		svc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+		svc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 		require.NoError(t, err)
 		handler := NewPasskeyHandler(PasskeyHandlerDeps{
 			Service:       svc,
@@ -683,7 +686,7 @@ func TestPasskeyHandler_RegisterChallenge_EnrollmentToken(t *testing.T) {
 		require.NoError(t, err)
 		webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 		resp := response.NewWriter(logger)
-		psvc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+		psvc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 		require.NoError(t, err)
 		enrollmentTokenSvc := NewEnrollmentTokenService(db.GetDocStore(), logger)
 		handler := NewPasskeyHandler(PasskeyHandlerDeps{
@@ -777,7 +780,7 @@ func TestPasskeyHandler_RegisterVerify_EnrollmentToken_Valid(t *testing.T) {
 	require.NoError(t, err)
 	webSessionSvc := NewWebSessionService(db.GetDocStore(), logger)
 	resp := response.NewWriter(logger)
-	psvc, err := NewPasskeyService(db.GetDocStore(), logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
+	psvc, err := NewPasskeyService(db.GetDocStore(), userSvc, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
 	require.NoError(t, err)
 	enrollmentTokenSvc := NewEnrollmentTokenService(db.GetDocStore(), logger)
 	sseStore := db.GetSSEStore()

@@ -40,7 +40,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
-	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
@@ -142,9 +141,10 @@ Cert and key must be supplied as a pair per tier; supplying only one half fails 
 // ─── stdio: governed proxy, full mTLS + CLI session to gateway ────────────────
 
 // gatewayCallTimeout bounds one proxied request. A tools/call answers only after
-// the Gateway's own dispatch wait, so the bridge must outlast it or it reports a
-// transport error for a call the Operator went on to sign.
-const gatewayCallTimeout = gateway.DispatchTimeout + 10*time.Second
+// L2 deliberation (bounded by DefaultEnvelopeExpiry) and the Gateway's own
+// dispatch wait (DefaultDispatchResultDeadline), so the bridge must outlast both
+// or it reports a transport error for a call the Operator went on to sign.
+const gatewayCallTimeout = constants.DefaultEnvelopeExpiry + constants.DefaultDispatchResultDeadline + constants.MCPStdioCallMargin
 
 // gatewayConn is the mTLS connection to the gateway established at startup.
 // For platform-enrolled application credentials, identity is cryptographically

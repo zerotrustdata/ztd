@@ -6,8 +6,9 @@ import { AccountView } from './features/account/AccountView';
 import { ApiView } from './features/api/ApiView';
 import { ApprovalsView } from './features/approvals/ApprovalsView';
 import { AuthScreen } from './features/auth/AuthScreen';
-import { EvalView } from './features/eval/EvalView';
+import { EvalsView } from './features/evals/EvalsView';
 import { OperatorsView } from './features/operators/OperatorsView';
+import { EVAL_ROUTE_PARAMS } from './lib/eval/route';
 import type { FragmentIntent } from './lib/fragment';
 import { ApprovalsProvider, useApprovals } from './state/approvals';
 import { EvalProvider, useEval } from './state/eval';
@@ -30,6 +31,8 @@ function writeView(view: View): void {
   if (view === DEFAULT_VIEW) p.delete('view');
   else p.set('view', view);
   p.delete('role');
+  // The Evaluations screen keeps its place in the URL; other views drop it.
+  if (view !== 'eval') EVAL_ROUTE_PARAMS.forEach((name) => p.delete(name));
   const qs = p.toString();
   history.replaceState(history.state, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
 }
@@ -136,7 +139,7 @@ function Shell({ intent }: { intent: FragmentIntent }) {
             recoveryToken={intent.recoveryToken}
           />
         )}
-        {view === 'eval' && <EvalView />}
+        {view === 'eval' && <EvalsView />}
         {view === 'api' && <ApiView />}
         {view === 'account' && <AccountView />}
       </main>

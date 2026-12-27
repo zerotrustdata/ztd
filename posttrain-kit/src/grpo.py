@@ -74,6 +74,33 @@ def build(stage: Stage) -> Trainer:
             # TRL would add special tokens to text the template has already finished.
             return [renderer.encode(prompt) for prompt in prompts], None, {}
 
+        def _generate_single_turn(self, prompt_ids: list[list[int]], images: Any, multimodal_fields: dict[str, Any],
+                                  num_generations: int, has_tool_images: bool = False) -> tuple[list[list[int]], Any, Any]:
+            # On 4-bit QLoRA HF generation, TRL runs all generation_batch_size prompts in one
+            # generate() call, multiplying KV cache and prefill MLP activations by G. Chunking
+            # into micro-batches of 2 preserves exact GRPO sampling while halving peak VRAM.
+            if (self.use_vllm or self.use_transformers_continuous_batching
+                    or not run.load_in_4bit or len(prompt_ids) <= 2):
+                return super()._generate_single_turn(prompt_ids, images, multimodal_fields, num_generations,
+                                                     has_tool_images)
+            import torch
+
+            all_completions: list[list[int]] = []
+            for start in range(0, len(prompt_ids), 2):
+                end = start + 2
+                sub_images = images[start:end] if images is not None else None
+                sub_mm = {
+                    k: v[start:end] if hasattr(v, "__len__") and len(v) == len(prompt_ids) else v
+                    for k, v in multimodal_fields.items()
+                }
+                completions, _, _ = super()._generate_single_turn(
+                    prompt_ids[start:end], sub_images, sub_mm, num_generations, has_tool_images
+                )
+                all_completions.extend(completions)
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            return all_completions, None, None
+
     names = list(run.rewards)
     # GRPOConfig has no max_length. The kit applies data.max_length to prompt plus completion itself.
     args = trl_config(GRPOConfig, {**{k: v for k, v in stage.args.items() if k != "max_length"},

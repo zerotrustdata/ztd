@@ -352,4 +352,55 @@ describe('ApprovalsView platform enrollment decisions', () => {
     ).toBeNull();
     expect(screen.getByText('req-1')).toBeInTheDocument();
   });
+  it('follows an approved request and says when the Gateway could not issue its identity', async () => {
+    let decided = false;
+    routes = {
+      'GET /api/v1/approvals': () => [200, { transactions: [] }],
+      'GET /api/v1/auth/platform-enrollments/pending': () => [200, { requests: decided ? [] : [PENDING_REQ] }],
+      'POST /api/v1/auth/platform-enrollments/decision': () => {
+        decided = true;
+        return [200, { ...PENDING_REQ, state: 'issuing' }];
+      },
+      'GET /api/v1/auth/platform-enrollments/receipts': (_body, url) => {
+        expect(url.searchParams.get('request_id')).toBe('req-1');
+        return [
+          200,
+          {
+            request_id: 'req-1',
+            receipts: [
+              { status: 'EXECUTION_STATUS_COMPLETED', resultSummary: 'platform enrollment decide count=1 decision=approve', executedAtUnixMs: '1' },
+              { status: 'EXECUTION_STATUS_FAILED', resultSummary: 'failed: platform enrollment: issue req-1: organization_id required', executedAtUnixMs: '2' },
+            ],
+          },
+        ];
+      },
+      'GET /api/v1/auth/platform-enrollments/enrolled': () => [200, { enrollments: [] }],
+    };
+
+    const user = userEvent.setup();
+    renderApprovalsView();
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    expect(await screen.findByText(/could not issue the identity \(1 attempt\): organization_id required/)).toBeInTheDocument();
+  });
+
+  it('says when an approved workload is enrolled', async () => {
+    let decided = false;
+    routes = {
+      'GET /api/v1/approvals': () => [200, { transactions: [] }],
+      'GET /api/v1/auth/platform-enrollments/pending': () => [200, { requests: decided ? [] : [PENDING_REQ] }],
+      'POST /api/v1/auth/platform-enrollments/decision': () => {
+        decided = true;
+        return [200, { ...PENDING_REQ, state: 'issuing' }];
+      },
+      'GET /api/v1/auth/platform-enrollments/receipts': () => [200, { request_id: 'req-1', receipts: [] }],
+      'GET /api/v1/auth/platform-enrollments/enrolled': () => [200, { enrollments: [{ request_id: 'req-1', state: 'completed' }] }],
+    };
+
+    const user = userEvent.setup();
+    renderApprovalsView();
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+
+    expect(await screen.findByText('Approved and enrolled. The workload holds its identity.')).toBeInTheDocument();
+  });
 });

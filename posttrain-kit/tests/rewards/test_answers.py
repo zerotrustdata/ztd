@@ -46,5 +46,8 @@ def test_rewards_name_the_fields_they_read() -> None:
         "no_forbidden_tools": ("forbidden_tools",),
         "no_backup_clobber": ("protected_backups",),
         "required_tools": ("required_tools", "required_arg_groups"),
+        "valid_thought_close": (),
+        "concise_thought": (),
+        "exact_backup_copy": ("expected_backups",),
     }
     assert {name: row_fields(name) for name in REWARDS} == expected

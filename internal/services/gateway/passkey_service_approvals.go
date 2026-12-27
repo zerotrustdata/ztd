@@ -251,7 +251,7 @@ func (h *PasskeyHandler) handleApprovalRespond(w http.ResponseWriter, r *http.Re
 				return
 			}
 		} else {
-			user, err := h.userStore.GetUser(r.Context(), userID)
+			user, err := h.userSvc.GetByID(r.Context(), userID)
 			if err != nil || !user.HasPasskey() {
 				h.responder.Error(w, http.StatusForbidden, fmt.Sprintf("denial requires a WebAuthn grounded session under %s posture", h.posture))
 				return

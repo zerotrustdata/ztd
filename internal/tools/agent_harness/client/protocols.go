@@ -93,22 +93,38 @@ func marshalJSONRPC(method string, params any) ([]byte, error) {
 }
 
 // rpc posts a JSON-RPC request to an MCP/A2A route and returns the raw answer.
+// Governed RPCs can outlast httpclient.DefaultTimeout during L2 deliberation or
+// Operator execution, so the request context owns the deadline like
+// DispatchCommandBody.
 func (c *Client) rpc(ctx context.Context, p Persona, path, method string, params any) (int, []byte, error) {
 	body, err := marshalJSONRPC(method, params)
 	if err != nil {
 		return 0, nil, err
 	}
-	return c.do(ctx, p, http.MethodPost, c.cfg.MTLSBaseURL+path, body)
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, mcp.ApprovalRequestTTL+dispatch.RequestDeadline)
+		defer cancel()
+	}
+	return c.doWithClient(ctx, p, http.MethodPost, c.cfg.MTLSBaseURL+path, body, httpclient.WithTimeout(c.http, 0), constants.HeaderValueApplicationJSON, c.cliHTTP == c.http)
 }
 
 // rpcWithCLI is like rpc but uses the CLI-cert TLS client so handleCLIAuth
 // stamps the host user's identity onto the suspended transaction.
 func (c *Client) rpcWithCLI(ctx context.Context, p Persona, path, method string, params any) (int, []byte, error) {
+	if c.cliHTTP == nil {
+		return 0, nil, fmt.Errorf("agent harness: %s %s needs the CLI certificate: %w", http.MethodPost, c.cfg.MTLSBaseURL+path, constants.ErrMissingCertificate)
+	}
 	body, err := marshalJSONRPC(method, params)
 	if err != nil {
 		return 0, nil, err
 	}
-	return c.doWithCLI(ctx, p, http.MethodPost, c.cfg.MTLSBaseURL+path, body)
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, mcp.ApprovalRequestTTL+dispatch.RequestDeadline)
+		defer cancel()
+	}
+	return c.doWithClient(ctx, p, http.MethodPost, c.cfg.MTLSBaseURL+path, body, httpclient.WithTimeout(c.cliHTTP, 0), constants.HeaderValueApplicationJSON, true)
 }
 
 // rpcResponse posts a JSON-RPC request for a caller that reads the envelope

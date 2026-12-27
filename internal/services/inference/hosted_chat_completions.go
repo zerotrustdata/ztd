@@ -232,10 +232,11 @@ type hostedChatRequest struct {
 	ParallelToolCalls *bool                      `json:"parallel_tool_calls,omitempty"`
 	Stream            bool                       `json:"stream"`
 	StreamOptions     llamaCppStreamOptions      `json:"stream_options"`
-	Temperature       float32                    `json:"temperature"`
+	Temperature       *float32                   `json:"temperature,omitempty"`
 	MaxTokens         int32                      `json:"max_tokens,omitempty"`
 	TopP              *float32                   `json:"top_p,omitempty"`
 	Seed              *int32                     `json:"seed,omitempty"`
+	RandomSeed        *int32                     `json:"random_seed,omitempty"`
 	Stop              []string                   `json:"stop,omitempty"`
 	ResponseFormat    *hostedChatResponseFormat  `json:"response_format,omitempty"`
 	ReasoningEffort   string                     `json:"reasoning_effort,omitempty"`
@@ -448,7 +449,7 @@ func (b *HostedChatBackend) buildChatRequest(req models.GenerateRequest) (hosted
 	if req.MaxTokens < 0 {
 		return hostedChatRequest{}, fmt.Errorf("%s: max_tokens: %w", b.component, constants.ErrInferenceGenerationOptionsInvalid)
 	}
-	reasoningEffort, reasoning, err := b.thinkingControl(req.Thinking)
+	reasoningEffort, reasoning, err := b.thinkingControl(req.Model, req.Thinking)
 	if err != nil {
 		return hostedChatRequest{}, err
 	}
@@ -460,19 +461,27 @@ func (b *HostedChatBackend) buildChatRequest(req models.GenerateRequest) (hosted
 	if err != nil {
 		return hostedChatRequest{}, fmt.Errorf("%s: tools: %w", b.component, err)
 	}
+	isMistral5 := b.providerClass == constants.InferenceProviderMistral && isMistral5Model(req.Model)
 	body := hostedChatRequest{
 		Model:           req.Model,
 		Messages:        llamaCppMessages(ollamaMessages),
 		Tools:           tools,
 		Stream:          true,
 		StreamOptions:   llamaCppStreamOptions{IncludeUsage: true},
-		Temperature:     req.Temperature,
 		MaxTokens:       req.MaxTokens,
-		TopP:            req.TopP,
-		Seed:            req.Seed,
 		Stop:            req.StopSequences,
 		ReasoningEffort: reasoningEffort,
 		Reasoning:       reasoning,
+	}
+	if !isMistral5 {
+		temp := req.Temperature
+		body.Temperature = &temp
+		body.TopP = req.TopP
+	}
+	if b.providerClass == constants.InferenceProviderMistral {
+		body.RandomSeed = req.Seed
+	} else {
+		body.Seed = req.Seed
 	}
 	if len(tools) > 0 {
 		body.ToolChoice = "auto"
@@ -499,7 +508,7 @@ func (b *HostedChatBackend) buildChatRequest(req models.GenerateRequest) (hosted
 	return body, nil
 }
 
-func (b *HostedChatBackend) thinkingControl(control *operatorv1.InferenceThinkingControl) (string, *hostedChatReasoningConfig, error) {
+func (b *HostedChatBackend) thinkingControl(model string, control *operatorv1.InferenceThinkingControl) (string, *hostedChatReasoningConfig, error) {
 	if control == nil {
 		return "", nil, nil
 	}
@@ -514,7 +523,20 @@ func (b *HostedChatBackend) thinkingControl(control *operatorv1.InferenceThinkin
 	case constants.InferenceProviderOpenRouter:
 		enabled := mode.Enabled
 		return "", &hostedChatReasoningConfig{Enabled: &enabled}, nil
-	case constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderBaseten:
+	case constants.InferenceProviderMistral:
+		// Mistral 5 models only accept reasoning_effort in {"low", "high", "max"}
+		// and reject both "none" and "medium" with HTTP 400.
+		if isMistral5Model(model) {
+			if !mode.Enabled {
+				return "low", nil, nil
+			}
+			return "high", nil, nil
+		}
+		if !mode.Enabled {
+			return "none", nil, nil
+		}
+		return "medium", nil, nil
+	case constants.InferenceProviderNebius, constants.InferenceProviderBaseten:
 		if !mode.Enabled {
 			return "none", nil, nil
 		}
@@ -522,6 +544,10 @@ func (b *HostedChatBackend) thinkingControl(control *operatorv1.InferenceThinkin
 	default:
 		return "", nil, fmt.Errorf("%s: thinking control: %w", b.component, constants.ErrInferenceCapabilityUnsupported)
 	}
+}
+
+func isMistral5Model(model string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "mistral-5-")
 }
 
 // Generate re-reads model metadata before streaming one Chat Completions call.

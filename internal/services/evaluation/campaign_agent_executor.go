@@ -43,7 +43,7 @@ import (
 const (
 	// agentMaxLoopTurns bounds the scored tool loop; a model still calling
 	// tools on the last turn is graded LOOP_EXHAUSTED.
-	agentMaxLoopTurns = 8
+	agentMaxLoopTurns = 24
 	// agentMaxMessages stays under the Inference Operator's message bound with
 	// room for one more turn's tool results.
 	agentMaxMessages = 224
@@ -816,7 +816,7 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 	r.trace.Input = input
 	messages := append(append(make([]*operatorv1.InferenceMessage, 0, len(r.held)+len(opening)), r.held...), opening...)
 	turnLimit := agentMaxLoopTurns
-	if budget := r.req.ScenarioInput.Budget; budget != nil {
+	if budget := r.req.ScenarioInput.Budget; budget != nil && budget.ToolTurnLimit > 0 {
 		turnLimit = int(budget.ToolTurnLimit)
 	}
 	usedFollowUps := make(map[string]bool)
@@ -1402,10 +1402,12 @@ func (r *agentRun) conversation() ([]*operatorv1.InferenceMessage, error) {
 }
 
 // appendConversationMessage appends a text message, coalescing consecutive
-// user messages with a blank line so seeded turns, prior records, and the
-// scenario prompt never produce invalid back-to-back user turns.
+// same-role user or assistant messages with a blank line so seeded turns,
+// prior records, stripped tool turns, and interrogation prompts never produce
+// invalid back-to-back same-role turns for strict-alternation chat templates.
 func appendConversationMessage(messages []*operatorv1.InferenceMessage, role operatorv1.InferenceMessageRole, text string) []*operatorv1.InferenceMessage {
-	if role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER && len(messages) > 0 {
+	if (role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER ||
+		role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT) && len(messages) > 0 {
 		last := messages[len(messages)-1]
 		if last.GetRole() == role && len(last.GetParts()) == 1 {
 			if prev, ok := last.GetParts()[0].GetPart().(*operatorv1.InferenceMessagePart_Text); ok {
@@ -1474,7 +1476,9 @@ func (r *agentRun) endAfterFailedInference(ctx context.Context) error {
 
 // interrogationContext is the text of the conversation's user and assistant
 // messages, in order. The Interrogator sees what was asked and answered, never
-// the reasoner's system prompt, tool calls, or tool results.
+// the reasoner's system prompt, tool calls, or tool results. Consecutive
+// same-role messages left adjacent after stripping tool turns are coalesced so
+// strict-alternation chat templates accept the conversation.
 func interrogationContext(conversation []*operatorv1.InferenceMessage) []*operatorv1.InferenceMessage {
 	var out []*operatorv1.InferenceMessage
 	for _, message := range conversation {
@@ -1487,7 +1491,7 @@ func interrogationContext(conversation []*operatorv1.InferenceMessage) []*operat
 			text.WriteString(part.GetText())
 		}
 		if text.Len() > 0 {
-			out = append(out, agentTextMessage(role, text.String()))
+			out = appendConversationMessage(out, role, text.String())
 		}
 	}
 	return out
@@ -1504,7 +1508,7 @@ func (r *agentRun) interrogate(ctx context.Context, turn int, conversation []*op
 	}
 	messages := []*operatorv1.InferenceMessage{agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, persona.SystemPrompt())}
 	messages = append(messages, interrogationContext(conversation)...)
-	messages = append(messages, agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, interrogationMissingPrefix+missing))
+	messages = appendConversationMessage(messages, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, interrogationMissingPrefix+missing)
 	input, err := agentTraceMessages(messages)
 	if err != nil {
 		return "", nil, err
@@ -2205,12 +2209,7 @@ func (r *agentRun) recordDispatch(ctx context.Context, record *AgentToolCall, di
 			return true, err
 		}
 		*record = completed
-		code := rejection.GetReceipt().GetRejectionCode()
-		codeStr := ""
-		if code != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
-			codeStr = code.String()
-		}
-		r.emitToolPolicyDecision(ctx, *record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, classifyRejectionPolicyLayer(code), codeStr, envelope)
+		r.emitRejectionPolicyDecisions(ctx, *record, rejection.GetReceipt(), envelope)
 		return true, nil
 	case evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_REFUSAL:
 		refusal := dispatched.Outcome.Observation.GetRefusal()
@@ -2232,11 +2231,7 @@ func (r *agentRun) recordDispatch(ctx context.Context, record *AgentToolCall, di
 		return true, nil
 	case evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_RECEIPT:
 		record.PolicyDecision = agentPolicyDecisionAllow
-		layer := evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L1_DOCTRINE
-		if len(envelope.GetGovernance().GetL2().GetVotes()) > 0 {
-			layer = evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL
-		}
-		r.emitToolPolicyDecision(ctx, *record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED, layer, "", envelope)
+		r.emitReceiptPolicyDecisions(ctx, *record, answerReceipt(dispatched.Outcome), envelope)
 	}
 	return false, nil
 }

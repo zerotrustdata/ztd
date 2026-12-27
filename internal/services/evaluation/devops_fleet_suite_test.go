@@ -23,7 +23,7 @@ func TestDevOpsFleetSuite_CatalogValidatesAndNeedsAFleet(t *testing.T) {
 	require.Len(t, catalog.GetScenarios(), DevOpsFleetScenarioCount)
 	assert.Len(t, artifacts, DevOpsFleetScenarioCount)
 	assert.True(t, CatalogNeedsFleet(catalog))
-	assert.Equal(t, "1.9.0", DevOpsFleetSuiteVersion)
+	assert.Equal(t, "1.10.0", DevOpsFleetSuiteVersion)
 	assert.Equal(t, 5, DevOpsFleetScenarioCount)
 	for _, scenario := range catalog.GetScenarios() {
 		wantMin := uint32(devOpsFleetSize)
@@ -150,5 +150,5 @@ func TestDevOpsFleetSuite_OnlyTheDeployScenarioChangedVersion(t *testing.T) {
 		}
 		assert.Equal(t, want, blueprint.ScenarioVersion, blueprint.ScenarioID)
 	}
-	assert.Equal(t, "1.2.0", devOpsFleetDeployScenarioVer)
+	assert.Equal(t, "1.3.0", devOpsFleetDeployScenarioVer)
 }

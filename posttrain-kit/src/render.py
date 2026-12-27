@@ -181,11 +181,15 @@ class Renderer:
         prompt = self._template(history, tools, kwargs, True)
         full = self._template([*history, reply], tools, kwargs, False)
         marks = self.spec.reasoning
+        empty_thought = marks.open + marks.close if marks else ""
         if full.startswith(prompt):
             text = full[len(prompt):]
         elif (marks and not reply.get("reasoning") and prompt.endswith(marks.open)
               and full.startswith(prompt.removesuffix(marks.open))):
             text = marks.close + full[len(prompt) - len(marks.open):]
+        elif (marks and not reply.get("reasoning") and prompt.endswith(empty_thought)
+              and full.startswith(prompt.removesuffix(empty_thought))):
+            text = full[len(prompt) - len(empty_thought):]
         else:
             raise RenderError(f"{where}: the template rewrites the prompt once the reply is added, so "
                               "there is no faithful way to train this turn")

@@ -85,13 +85,22 @@ int32_t      ztde_model_supports_decision(ztde_model * m);
 int32_t      ztde_model_decide(ztde_model * m, const char * model_name, const char * request_json,
                                char ** response_json, char ** err);
 
+// Typed error categories returned by ztde_gen_prepare and ztde_gen_begin so
+// Go callers classify failures without matching rendered error strings.
+#define ZTDE_ERR_OK               0
+#define ZTDE_ERR_OTHER            1
+#define ZTDE_ERR_CHAT_TEMPLATE    2
+#define ZTDE_ERR_GRAMMAR          3
+#define ZTDE_ERR_CONTEXT_OVERFLOW 4
+
 // Generation. One generation per model at a time; the caller serializes.
 // prepare renders the template and builds the tool-call grammar; begin
 // initializes the sampler (optionally with a narrowed grammar, which must
 // admit a subset of the prepared one), tokenizes the prompt (append-only
 // when requested), and with segments != 0 locates system and tools boundaries.
-ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** err);
-int32_t    ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump_forward, int32_t segments, char ** err);
+ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t * err_code, char ** err);
+int32_t    ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump_forward, int32_t segments,
+                          int32_t * err_code, char ** err);
 
 // Prompt tokens after begin (owned by g).
 int32_t ztde_gen_prompt_tokens(ztde_gen * g, const int32_t ** out);
@@ -143,6 +152,28 @@ size_t  ztde_seq_snapshot(ztde_model * m, int32_t seq, int32_t start, int32_t en
 // tokens[0..n_total). When start > 0, seq must already hold tokens[0..start).
 int32_t ztde_seq_restore(ztde_model * m, int32_t seq, const void * data, size_t size, int32_t start,
                          const int32_t * tokens, int32_t n_total, char ** err);
+
+// Vocab token capability bits for ztde_chat_template_resolve.
+#define ZTDE_VOCAB_CAP_IM_START      (1u << 0)
+#define ZTDE_VOCAB_CAP_IM_END        (1u << 1)
+#define ZTDE_VOCAB_CAP_THINK         (1u << 2)
+#define ZTDE_VOCAB_CAP_THINK_END     (1u << 3)
+#define ZTDE_VOCAB_CAP_TOOL_CALL     (1u << 4)
+#define ZTDE_VOCAB_CAP_TOOL_CALL_END (1u << 5)
+#define ZTDE_VOCAB_CAP_TOOL_RESP     (1u << 6)
+#define ZTDE_VOCAB_CAP_TOOL_RESP_END (1u << 7)
+
+// Resolves a chat template override from GGUF metadata and vocabulary token
+// capabilities. Returns "" when the model's embedded template is used verbatim.
+char * ztde_chat_template_resolve(const char * arch, const char * default_tmpl,
+                                  const char * tool_use_tmpl, uint32_t vocab_caps_mask);
+
+// Renders a prompt/grammar with tmpl_src and parses assistant_raw through
+// the engine's chat session, returning JSON {prompt, grammar, chat_format, message}.
+char * ztde_chat_template_parse_sample(const char * tmpl_src, const char * messages_json,
+                                       const char * tools_json, const char * assistant_raw,
+                                       int32_t normalize_messages, int32_t parallel_tool_calls,
+                                       const char * tool_choice_json, char ** err);
 
 void ztde_str_free(char * s);
 

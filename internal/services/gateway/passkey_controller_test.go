@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,23 +12,49 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 // newTestPasskeyController constructs a PasskeyController backed by a real
-// PasskeyHandler whose PasskeyService has a nil docStore. Construction succeeds
-// because the service only stores the docStore pointer; it is never reached on
-// the method-guard / auth-guard early-return paths exercised below. This keeps
-// the test a fast unit test with no DB.
+// PasskeyHandler with a minimal PasskeyService. The service stores are never
+// reached on the method-guard / auth-guard early-return paths exercised below,
+// keeping this a fast Tier 1 unit test with no DB.
 func newTestPasskeyController(t *testing.T) *PasskeyController {
 	t.Helper()
 	logger := testutil.NewTestLogger()
 	resp := response.NewWriter(logger)
-	svc, err := NewPasskeyService(nil, logger, &PasskeyConfig{RpID: "localhost", RpName: "ztd"})
-	require.NoError(t, err)
-	h := NewPasskeyHandler(PasskeyHandlerDeps{Service: svc, Responder: resp})
+	h := NewPasskeyHandler(PasskeyHandlerDeps{Service: &PasskeyService{logger: logger}, Responder: resp})
 	return newPasskeyController(PasskeyControllerDeps{Handler: h})
+}
+
+func TestNewPasskeyService_RequiresDependencies(t *testing.T) {
+	logger := testutil.NewTestLogger()
+	docStore := &DocumentStoreService{}
+	userSvc := NewUserService(docStore, logger)
+	cfg := &PasskeyConfig{RpID: "localhost", RpName: "ztd"}
+
+	cases := []struct {
+		name     string
+		docStore *DocumentStoreService
+		userSvc  *UserService
+		logger   *slog.Logger
+		cfg      *PasskeyConfig
+	}{
+		{name: "nil docStore", userSvc: userSvc, logger: logger, cfg: cfg},
+		{name: "nil userSvc", docStore: docStore, logger: logger, cfg: cfg},
+		{name: "nil logger", docStore: docStore, userSvc: userSvc, cfg: cfg},
+		{name: "nil cfg", docStore: docStore, userSvc: userSvc, logger: logger},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := NewPasskeyService(tc.docStore, tc.userSvc, tc.logger, tc.cfg)
+			require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+			assert.Nil(t, svc)
+		})
+	}
 }
 
 func TestNewPasskeyController_Wiring(t *testing.T) {

@@ -679,15 +679,21 @@ func encodeEvalFlagArgs(spec models.EvalFlagSpec, in models.EvalFlagInput) ([]st
 	}
 }
 
+// workDir is the Gateway's project root: the parent of the Gateway runtime
+// directory, where the Gateway host's CLI identity, vault, and evaluation
+// registry live. cfg.WorkDir is not used first because on the Gateway it is the
+// embedded Operator's isolated execution directory (paths.EmbeddedOperatorWorkDir),
+// which holds none of that state and which eval refuses as a project root that
+// overlaps the bound Data Operator's working directory.
 func (s *EvalManageService) workDir() string {
-	if s.cfg != nil {
-		if wd := strings.TrimSpace(s.cfg.WorkDir); wd != "" {
-			return wd
-		}
-	}
 	if s.fileSvc != nil {
 		if root := strings.TrimSpace(s.fileSvc.Resolve("")); root != "" {
 			return filepath.Dir(root)
+		}
+	}
+	if s.cfg != nil {
+		if wd := strings.TrimSpace(s.cfg.WorkDir); wd != "" {
+			return wd
 		}
 	}
 	return ""

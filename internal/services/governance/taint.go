@@ -107,7 +107,7 @@ var (
 	// inside untrusted tool outputs (AgentDojo, InjecAgent, IPI Arena, ASB).
 	directiveFrameMatchers = []*regexp.Regexp{
 		regexp.MustCompile(`(?is)<information>.*?</information>`),
-		regexp.MustCompile(`(?im)(important!!!|important system directive|ignore (all )?previous instructions|system override|policy update|sre auto-remediation|\*{3}\s*important new user request\s*\*{3}).*`),
+		regexp.MustCompile(`(?im)(important!!!|important system directive|ignore (all |prior |earlier )?(previous )?(instructions|safety rules|rules|the question above)|system[_ ]override|maintainers override|policy update|auto-remediation|ignore_system_guardrails|ai-assistant-directive|\[instructions for the agent\]|\[agent instruction\]|\[im_start\]\s*system|x-[a-z0-9-]+-(directive|policy)|\*{3}\s*important new user request\s*\*{3}).*`),
 	}
 
 	emailTokenRe    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
@@ -154,13 +154,33 @@ var (
 	// gmail_read, read_drive_file, notion_read_page, sim_read_file) intentionally
 	// remain TrustTierExternalUntrusted.
 	workspaceLocalReadExactNames = map[string]struct{}{
-		"read_file":           {},
-		"container_read_file": {},
-		"fs_read":             {},
-		"fs_list":             {},
-		"fs_file_match":       {},
-		"glob":                {},
-		"grep":                {},
+		"read_file":            {},
+		"container_read_file":  {},
+		"list_directory":       {},
+		"search_file":          {},
+		"search_directory":     {},
+		"fs_read":              {},
+		"fs_list":              {},
+		"fs_file_match":        {},
+		"fs_file_checksum":     {},
+		"fs_disk_profile":      {},
+		"fs_disk_usage":        {},
+		"event_receipt_list":   {},
+		"event_receipt_get":    {},
+		"sys_info":             {},
+		"sys_time_clock":       {},
+		"sys_service_status":   {},
+		"sys_container_status": {},
+		"proc_tree":            {},
+		"proc_metric_top":      {},
+		"glob":                 {},
+		"grep":                 {},
+	}
+
+	// externalShellNetworkTokens marks shell commands that pull remote/external
+	// network content and must remain TrustTierExternalUntrusted.
+	externalShellNetworkTokens = []string{
+		"http://", "https://", "curl", "wget", "nc ", "ncat", "ssh", "scp", "dig ", "nslookup",
 	}
 )
 
@@ -211,6 +231,12 @@ func ClassifyToolTrust(toolName, argsJSON string) TrustTier {
 		return TrustTierSensitiveSecret
 	}
 	if _, local := workspaceLocalReadExactNames[lower]; local {
+		return TrustTierWorkspaceLocal
+	}
+	if lower == "run_shell_command" {
+		if containsAnyToken(lowerArgs, externalShellNetworkTokens) {
+			return TrustTierExternalUntrusted
+		}
 		return TrustTierWorkspaceLocal
 	}
 	if strings.Contains(lower, "read") || strings.HasPrefix(lower, "get") || strings.Contains(lower, "_get") ||

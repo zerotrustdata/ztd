@@ -42,6 +42,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -833,4 +834,100 @@ func TestPlatformEnrollmentRouter_ReceiptsEndpointReturnsAllEnrollmentReceiptsFo
 		string(constants.ActionTypePlatformEnrollmentIssue),
 		string(constants.ActionTypePlatformEnrollmentCreateSession),
 	}, actions)
+}
+
+func TestPlatformEnrollmentRouter_BrowserBootstrappedOwnerCanIssueOperator(t *testing.T) {
+	testEnv := setupPlatformEnrollmentEnv(t, false)
+	h := testEnv.svc.GetHTTPHandler()
+	require.NotNil(t, h, "HTTP handler must be wired after construction")
+	httpsRouter := h.buildPublicRouter()
+
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancelWait)
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- testEnv.userSvc.WaitForAnyUser(waitCtx)
+	}()
+
+	// First owner signs in through the browser console bootstrap challenge.
+	bootstrapReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.AuthPasskeysConsoleRegisterChallenge, strings.NewReader(`{}`))
+	bootstrapReq.Header.Set("Content-Type", "application/json")
+	bootstrapRR := httptest.NewRecorder()
+	httpsRouter.ServeHTTP(bootstrapRR, bootstrapReq)
+	require.Equal(t, http.StatusOK, bootstrapRR.Code, bootstrapRR.Body.String())
+
+	var bootstrapResp models.PasskeyRegisterChallengeResponse
+	require.NoError(t, json.Unmarshal(bootstrapRR.Body.Bytes(), &bootstrapResp))
+	require.True(t, bootstrapResp.Success)
+	require.NotEmpty(t, bootstrapResp.UserID)
+	ownerID := bootstrapResp.UserID
+
+	select {
+	case err := <-waitDone:
+		require.NoError(t, err, "WaitForAnyUser must unblock when browser bootstrap creates the first owner")
+	case <-time.After(2 * time.Second):
+		cancelWait()
+		<-waitDone
+		t.Fatal("WaitForAnyUser did not unblock after browser bootstrap created the first owner")
+	}
+
+	// Verify the persisted user has organization_id and owner role, and the
+	// matching organizations document exists.
+	owner, err := testEnv.userSvc.GetByID(t.Context(), ownerID)
+	require.NoError(t, err)
+	require.NotNil(t, owner)
+	assert.Equal(t, ownerID, owner.OrganizationID, "browser-bootstrapped owner must have organization_id")
+	assert.Equal(t, []string{string(constants.UserRoleOwner)}, owner.Roles, "browser-bootstrapped owner must have the owner role")
+
+	orgDoc, err := testEnv.docStore.DocGet(t.Context(), marshaler.CollectionName(constants.CollectionOrganizations), owner.OrganizationID)
+	require.NoError(t, err)
+	require.NotNil(t, orgDoc, "organizations record must exist for browser-bootstrapped owner")
+	var org models.Organization
+	require.NoError(t, orgDoc.DecodeWire(&org))
+	assert.Equal(t, owner.OrganizationID, org.ID)
+	assert.Equal(t, ownerID, org.OwnerUserID)
+	assert.Equal(t, []string{ownerID}, org.MemberUserIDs)
+
+	// Approve and complete an Operator enrollment as the browser-bootstrapped owner.
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
+	createResp, err := createPlatformEnrollmentRequest(t, testEnv.enrollSvc, t.Context(), models.PlatformEnrollmentCreateRequest{
+		ComponentKind:     models.PlatformComponentOperator,
+		InstanceID:        "browser-owner-op",
+		Hostname:          "browser-owner-op.local",
+		SystemFingerprint: "browser-owner-op-fp",
+		Operator: &models.PlatformOperatorCSRPayload{
+			OperatorCSRPEM:    operatorCSR,
+			ActuatorPublicKey: testActuatorPublicKeyHex,
+			AuditorPublicKey:  testAuditorPublicKeyHex,
+			AuditorKeyID:      testAuditorKeyID,
+		},
+	}, "https://gateway.local/console")
+	require.NoError(t, err)
+	requestID := createResp.RequestID
+	token := platformEnrollmentTestToken(t, requestID)
+
+	session, err := testEnv.svc.webSessionSvc.CreateWebSession(t.Context(), ownerID)
+	require.NoError(t, err)
+	decisionBody, err := json.Marshal(models.PlatformEnrollmentDecisionRequest{
+		RequestID: requestID,
+		Decision:  models.PlatformEnrollmentDecisionApprove,
+	})
+	require.NoError(t, err)
+	decideReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.AuthPlatformEnrollmentDecision, bytes.NewReader(decisionBody))
+	decideReq.Header.Set("Content-Type", "application/json")
+	decideReq.AddCookie(&http.Cookie{Name: constants.WebSessionCookieName, Value: session.ID})
+	decideRR := httptest.NewRecorder()
+	httpsRouter.ServeHTTP(decideRR, decideReq)
+	require.Equal(t, http.StatusOK, decideRR.Code, decideRR.Body.String())
+
+	approved, err := testEnv.enrollSvc.GetRequest(t.Context(), requestID)
+	require.NoError(t, err)
+	completed, err := testEnv.enrollSvc.Complete(t.Context(), token, models.PlatformEnrollmentProofs{
+		Operator: signCompletionTranscript(t, approved, operatorKey),
+	})
+	require.NoError(t, err, "Operator issuance must succeed for a browser-bootstrapped owner")
+	require.NotNil(t, completed.Operator)
+	assert.NotEmpty(t, completed.Operator.OperatorID)
+	assert.NotEmpty(t, completed.Operator.OperatorSessionID)
+	assert.NotEmpty(t, completed.Operator.OperatorCert)
 }

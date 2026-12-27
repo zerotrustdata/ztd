@@ -1,0 +1,300 @@
+/* Copyright (c) 2026 Lateralus Labs, LLC.
+   SPDX-License-Identifier: Apache-2.0 */
+
+/* Live view, Visualize mode. The scene is a fixed dark stage in both themes so
+   glow and motion read the same; the HUD, controls and ticker follow the theme. */
+
+.viz {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px 0 12px;
+}
+
+.overview .stream-panel > .viz {
+  flex: 1;
+  flex-shrink: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.viz-hud {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 1px;
+  border: 1px solid var(--border);
+  background: var(--border);
+}
+
+.viz-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  background: var(--bg-elev);
+}
+
+.viz-stat span {
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.viz-stat strong {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+
+.viz-stat small {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.viz-stat.tone-deny strong {
+  color: var(--tone-critical);
+}
+
+.viz-stage {
+  /* The stage keeps the scene's aspect ratio but may shrink to the height the
+     panel leaves; the scene fills it and scales to fit, centered, so it never
+     spills over the controls below. */
+  position: relative;
+  flex: 0 1 auto;
+  aspect-ratio: 1280 / 760;
+  width: 100%;
+  min-height: 240px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--viz-stage);
+}
+
+.viz-scene {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  font-family: var(--mono);
+}
+
+.viz-bg { fill: var(--viz-stage); }
+.viz-grid-line { stroke: color-mix(in srgb, var(--viz-info) 7%, transparent); stroke-width: 1; }
+
+.viz-wires line {
+  stroke: color-mix(in srgb, var(--viz-info) 18%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 5;
+}
+.viz-wires line.status-running { stroke: color-mix(in srgb, var(--viz-info) 38%, transparent); animation: viz-dash 1.2s linear infinite; }
+.viz-wires line.status-failed { stroke: color-mix(in srgb, var(--viz-fail) 30%, transparent); }
+
+.viz-section-label {
+  fill: var(--viz-ink-dim);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+
+/* Gateway and governance rings */
+.viz-gateway-aura { opacity: 0.55; animation: viz-breathe 5s ease-in-out infinite; }
+.viz-gateway-core { fill: var(--viz-core); stroke: var(--viz-cyan); stroke-width: 2; }
+.viz-gateway-title { fill: var(--viz-ink); font-size: 14px; font-weight: 600; letter-spacing: 0.18em; }
+.viz-gateway-sub { fill: var(--viz-cyan-soft); font-size: 11px; letter-spacing: 0.08em; }
+.viz-gateway.is-flash .viz-gateway-core { stroke-width: 4; }
+.viz-gateway.is-flash.tone-deny .viz-gateway-core { stroke: var(--viz-deny); }
+.viz-gateway-hit:focus-visible .viz-gateway-core,
+.viz-gateway-hit.is-selected .viz-gateway-core { stroke: var(--viz-cyan); stroke-width: 3.5; }
+
+.viz-layer-ring { fill: none; stroke: color-mix(in srgb, var(--viz-cyan) 22%, transparent); stroke-width: 1.2; }
+.viz-layer-spin {
+  fill: none;
+  stroke: color-mix(in srgb, var(--viz-cyan) 55%, transparent);
+  stroke-width: 2;
+  stroke-dasharray: 3 22 40 22;
+  transform-origin: 0 0;
+  animation: viz-spin linear infinite;
+}
+.viz-layer:nth-child(even) .viz-layer-spin { animation-direction: reverse; }
+.viz-layer-label { fill: var(--viz-cyan-soft); font-size: 11px; letter-spacing: 0.06em; }
+.viz-layer-anchor { fill: var(--viz-cyan); }
+.viz-layer.has-deny .viz-layer-anchor { fill: var(--viz-deny); }
+.viz-layer.has-deny .viz-layer-ring { stroke: color-mix(in srgb, var(--viz-deny) 45%, transparent); }
+.viz-layer.is-flash .viz-layer-ring { stroke-width: 4; }
+.viz-layer.is-flash.tone-ok .viz-layer-ring { stroke: var(--viz-ok); }
+.viz-layer.is-flash.tone-deny .viz-layer-ring { stroke: var(--viz-deny); }
+
+.viz-block-wave { fill: none; stroke: var(--viz-deny); stroke-width: 3; animation: viz-shock 1.4s ease-out forwards; transform-origin: 0 0; }
+.viz-block-label { fill: var(--viz-deny); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; paint-order: stroke; stroke: var(--viz-stage); stroke-width: 4px; }
+
+/* Generic nodes */
+.viz-node { cursor: pointer; outline: none; }
+.viz-node-halo { fill: color-mix(in srgb, var(--viz-info) 8%, transparent); stroke: none; transition: fill 0.4s ease; }
+.viz-node-core { fill: var(--viz-panel-deep); stroke: var(--viz-info); stroke-width: 1.5; }
+.viz-node-label { fill: var(--viz-ink); font-size: 11px; }
+.viz-node-sub { fill: var(--viz-ink-dim); font-size: 11px; }
+.viz-node-count { fill: var(--viz-ink); font-size: 11px; }
+.viz-node:focus-visible .viz-node-halo,
+.viz-node.is-selected .viz-node-halo { fill: color-mix(in srgb, var(--viz-cyan) 28%, transparent); stroke: var(--viz-cyan); stroke-width: 1; }
+.viz-node.has-fail .viz-node-core { stroke: var(--viz-fail); }
+.viz-node.has-deny .viz-node-core { stroke: var(--viz-deny); }
+.viz-node.is-flash .viz-node-halo { animation: viz-ping 1.4s ease-out; }
+.viz-node.is-flash.tone-ok .viz-node-halo { fill: color-mix(in srgb, var(--viz-ok) 40%, transparent); }
+.viz-node.is-flash.tone-deny .viz-node-halo { fill: color-mix(in srgb, var(--viz-deny) 45%, transparent); }
+.viz-node.is-flash.tone-fail .viz-node-halo { fill: color-mix(in srgb, var(--viz-fail) 40%, transparent); }
+.viz-node.is-flash.tone-pending .viz-node-halo,
+.viz-node.is-flash.tone-info .viz-node-halo { fill: color-mix(in srgb, var(--viz-info) 40%, transparent); }
+
+.viz-model .viz-node-core { stroke: var(--viz-violet); }
+.viz-tool .viz-node-core { stroke: var(--viz-amber); }
+.viz-judge .viz-node-core { stroke: var(--viz-pink); }
+
+/* Tribunal */
+.viz-seat-core { fill: var(--viz-seat-fill); stroke: var(--viz-violet); stroke-width: 1.6; }
+.viz-seat-symbol { fill: var(--viz-ink); font-size: 15px; }
+.viz-seat.vote-approve .viz-seat-core { stroke: var(--viz-ok); fill: color-mix(in srgb, var(--viz-ok) 16%, transparent); }
+.viz-seat.vote-deny .viz-seat-core { stroke: var(--viz-deny); fill: color-mix(in srgb, var(--viz-deny) 18%, transparent); }
+.viz-seat.vote-no_vote .viz-seat-core { stroke: var(--viz-ink-dim); stroke-dasharray: 3 3; }
+
+/* Capabilities */
+.viz-capability-shape { fill: var(--viz-panel); stroke: var(--viz-sky); stroke-width: 1.6; }
+.viz-capability.cap-data .viz-capability-shape { stroke: var(--viz-amber); }
+.viz-capability.cap-web .viz-capability-shape { stroke: var(--viz-mint); }
+.viz-capability.is-idle { opacity: 0.5; }
+.viz-capability-title { fill: var(--viz-ink); font-size: 11px; letter-spacing: 0.1em; }
+.viz-capability-count { fill: var(--viz-cyan-soft); font-size: 11px; }
+.viz-capability.is-flash .viz-capability-shape { stroke-width: 3.5; filter: url(#viz-glow); }
+.viz-capability.is-selected .viz-capability-shape,
+.viz-capability:focus-visible .viz-capability-shape { stroke: var(--viz-cyan); stroke-width: 2.5; }
+
+/* Assignments */
+.viz-assignment-card { fill: color-mix(in srgb, var(--viz-panel) 85%, transparent); stroke: color-mix(in srgb, var(--viz-info) 35%, transparent); stroke-width: 1; }
+.viz-assignment-dot { fill: var(--viz-info); }
+.viz-assignment.status-running .viz-assignment-dot { animation: viz-blink 1s ease-in-out infinite; }
+.viz-assignment.status-completed .viz-assignment-dot { fill: var(--viz-ok); }
+.viz-assignment.status-failed .viz-assignment-dot { fill: var(--viz-fail); }
+.viz-assignment.status-queued .viz-assignment-dot,
+.viz-assignment.status-stopped .viz-assignment-dot { fill: var(--viz-ink-dim); }
+.viz-assignment.is-flash .viz-assignment-card,
+.viz-assignment.is-selected .viz-assignment-card,
+.viz-assignment:focus-visible .viz-assignment-card { stroke: var(--viz-cyan); stroke-width: 2; }
+
+/* Governance readout & graders */
+.viz-gov-box { fill: var(--viz-panel); stroke: color-mix(in srgb, var(--viz-cyan) 30%, transparent); stroke-width: 1; }
+.viz-gov-cell.has-deny .viz-gov-box { stroke: color-mix(in srgb, var(--viz-deny) 60%, transparent); }
+.viz-gov-cell.is-flash.tone-ok .viz-gov-box { stroke: var(--viz-ok); stroke-width: 2; }
+.viz-gov-cell.is-flash.tone-deny .viz-gov-box { stroke: var(--viz-deny); stroke-width: 2.5; }
+.viz-gov-cell.is-selected .viz-gov-box,
+.viz-gov-cell:focus-visible .viz-gov-box { stroke: var(--viz-cyan); stroke-width: 2; }
+
+.viz-graders-box { fill: var(--viz-panel); stroke: color-mix(in srgb, var(--viz-ok) 55%, transparent); stroke-width: 1.5; }
+.viz-graders.has-fail .viz-graders-box { stroke: color-mix(in srgb, var(--viz-fail) 65%, transparent); }
+.viz-graders.is-flash .viz-graders-box { stroke-width: 3; }
+.viz-graders.is-flash.tone-ok .viz-graders-box { stroke: var(--viz-ok); }
+.viz-graders.is-flash.tone-fail .viz-graders-box { stroke: var(--viz-fail); }
+.viz-graders.is-selected .viz-graders-box,
+.viz-graders:focus-visible .viz-graders-box { stroke: var(--viz-cyan); stroke-width: 2; }
+
+/* Pulses */
+.viz-pulse circle { fill: var(--viz-info); }
+.viz-pulse-trail {
+  fill: none;
+  stroke: var(--viz-info);
+  stroke-width: 1.6;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0.55;
+  animation: viz-trail linear forwards;
+}
+.viz-pulse.tone-ok circle { fill: var(--viz-ok); }
+.viz-pulse.tone-ok .viz-pulse-trail { stroke: var(--viz-ok); }
+.viz-pulse.tone-deny circle { fill: var(--viz-deny); }
+.viz-pulse.tone-deny .viz-pulse-trail { stroke: var(--viz-deny); }
+.viz-pulse.tone-fail circle { fill: var(--viz-fail); }
+.viz-pulse.tone-fail .viz-pulse-trail { stroke: var(--viz-fail); }
+.viz-pulse.tone-pending circle { fill: var(--viz-pending); }
+.viz-pulse.tone-pending .viz-pulse-trail { stroke: var(--viz-pending); }
+
+.viz-empty { fill: var(--viz-ink-dim); font-size: 12px; }
+
+/* Selected node */
+.viz-detail {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: min(340px, 46%);
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--viz-cyan) 40%, transparent);
+  background: color-mix(in srgb, var(--viz-stage) 94%, transparent);
+  color: var(--viz-ink);
+  font-size: var(--fs-body);
+}
+.viz-detail-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.viz-detail-head strong { font-family: var(--mono); word-break: break-all; }
+.viz-detail-close { border: 0; background: transparent; color: var(--viz-ink); font-size: 18px; cursor: pointer; }
+.viz-detail-close:focus-visible { outline: 2px solid var(--viz-cyan); outline-offset: 2px; }
+.viz-detail-meta { margin: 6px 0; color: var(--viz-ink-dim); }
+.viz-detail-meta a { color: var(--viz-cyan); }
+.viz-detail-empty { color: var(--viz-ink-dim); }
+.viz-detail-list { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.viz-detail-list li { display: flex; justify-content: space-between; gap: 8px; border-left: 2px solid var(--viz-info); padding-left: 7px; }
+.viz-detail-list li[data-tone="ok"] { border-color: var(--viz-ok); }
+.viz-detail-list li[data-tone="deny"] { border-color: var(--viz-deny); }
+.viz-detail-list li[data-tone="fail"] { border-color: var(--viz-fail); }
+.viz-detail-list time { color: var(--viz-ink-dim); font-family: var(--mono); font-size: var(--text-xs); white-space: nowrap; }
+
+/* Footer: replay, ticker, legend */
+.viz-footer { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.viz-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.viz-controls .stream-view-btn { border: 1px solid var(--border-strong); }
+.viz-controls .stream-view-btn:disabled { opacity: 0.5; cursor: default; }
+.viz-replay-note { color: var(--fg-muted); font-size: var(--text-sm); }
+.viz-ticker {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 2px 14px;
+  font-size: var(--text-sm);
+}
+.viz-ticker li { display: flex; gap: 6px; align-items: baseline; min-width: 0; animation: viz-in 0.4s ease-out; }
+.viz-ticker li a, .viz-ticker li > span:not(.viz-ticker-symbol) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.viz-ticker time { color: var(--fg-muted); font-family: var(--mono); font-size: var(--text-xs); }
+.viz-ticker-symbol { width: 1.2em; text-align: center; color: var(--fg-muted); }
+.viz-ticker li[data-tone="ok"] .viz-ticker-symbol { color: var(--tone-ok); }
+.viz-ticker li[data-tone="deny"] .viz-ticker-symbol { color: var(--tone-critical); }
+.viz-ticker li[data-tone="fail"] .viz-ticker-symbol { color: var(--tone-warn); }
+.viz-legend { margin: 0; color: var(--fg-muted); font-size: var(--text-sm); max-width: var(--measure); }
+
+@keyframes viz-spin { to { transform: rotate(360deg); } }
+@keyframes viz-breathe { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.75; } }
+@keyframes viz-dash { to { stroke-dashoffset: -14; } }
+@keyframes viz-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@keyframes viz-ping { 0% { transform: scale(0.7); } 60% { transform: scale(1.45); } 100% { transform: scale(1); } }
+@keyframes viz-shock { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes viz-trail { 0% { stroke-dashoffset: 1; opacity: 0.7; } 70% { opacity: 0.5; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes viz-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .viz *, .viz *::before, .viz *::after { animation: none !important; }
+}
+
+@media (max-width: 768px) {
+  .viz-stage { aspect-ratio: auto; min-height: 0; overflow: visible; }
+  .viz-scene { position: static; height: auto; aspect-ratio: 1280 / 760; }
+  .viz-detail { position: static; width: auto; max-height: none; }
+  .viz-ticker { grid-template-columns: 1fr; }
+}
+
+.viz-core-stop-inner { stop-color: var(--viz-cyan); stop-opacity: 0.95; }
+.viz-core-stop-mid { stop-color: var(--viz-info); stop-opacity: 0.45; }
+.viz-core-stop-outer { stop-color: var(--viz-core); stop-opacity: 0; }

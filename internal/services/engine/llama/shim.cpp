@@ -9,6 +9,7 @@
 // owns which tools and argument shapes reach the template and the grammar.
 
 #include "shim.h"
+#include "chat_templates.h"
 
 #include "chat.h"
 #include "common.h"
@@ -48,6 +49,13 @@ void set_err(char ** err, const std::string & msg) {
     if (err != nullptr) {
         *err = dup_str(msg);
     }
+}
+
+void set_err_code(int32_t * err_code, int32_t code, char ** err, const std::string & msg) {
+    if (err_code != nullptr) {
+        *err_code = code;
+    }
+    set_err(err, msg);
 }
 
 void quiet_log(ggml_log_level, const char *, void *) {}
@@ -258,7 +266,7 @@ struct ztde_model {
 struct ztde_gen {
     ztde_model *                 m = nullptr;
     common_chat_templates_inputs inputs;
-    common_chat_session          session;
+    ztde::chat_session           session;
     common_params_sampling       sparams;
     common_sampler *             smpl = nullptr;
     std::string                  text;
@@ -695,7 +703,7 @@ bool render_tokens(ztde_model * m, common_chat_templates_inputs inputs, std::vec
     inputs.add_generation_prompt = false;
     inputs.tool_choice           = COMMON_CHAT_TOOL_CHOICE_AUTO;
     try {
-        common_chat_session s(m->tmpls.get(), m->vocab, inputs, {});
+        ztde::chat_session s(m->tmpls.get(), m->vocab, inputs, true);
         if (llama_vocab_get_add_bos(m->vocab)) {
             out.push_back(llama_vocab_bos(m->vocab));
         }
@@ -927,7 +935,8 @@ ztde_model * ztde_model_load(const ztde_model_params * p, char ** err) {
         m->decision_tmpl.reset();
     }
     try {
-        m->tmpls = common_chat_templates_init(model, "");
+        const std::string tmpl_override = ztde::resolve_model_chat_template_override(model);
+        m->tmpls = common_chat_templates_init(model, tmpl_override);
     } catch (const std::exception & e) {
         if (m->decision_tmpl == nullptr) {
             ztde_model_free(m);
@@ -1407,25 +1416,31 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
     }
 }
 
-ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** err) {
+ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t * err_code, char ** err) {
+    if (err_code != nullptr) {
+        *err_code = ZTDE_ERR_OK;
+    }
     if (m == nullptr || m->model == nullptr || m->ctx == nullptr || m->vocab == nullptr) {
-        set_err(err, "model is not initialized");
+        set_err_code(err_code, ZTDE_ERR_OTHER, err, "model is not initialized");
         return nullptr;
     }
     if (m->tmpls == nullptr) {
-        set_err(err, "model has no chat template for text generation");
+        set_err_code(err_code, ZTDE_ERR_CHAT_TEMPLATE, err, "model has no chat template for text generation");
         return nullptr;
     }
     if (p == nullptr || p->messages_json == nullptr || p->messages_json[0] == '\0') {
-        set_err(err, "messages_json is required");
+        set_err_code(err_code, ZTDE_ERR_OTHER, err, "messages_json is required");
         return nullptr;
     }
 
     auto * g = new ztde_gen();
     g->m = m;
+    int32_t phase_err = ZTDE_ERR_OTHER;
     try {
         g->inputs  = inputs_from(p, p->messages_json);
-        g->session = common_chat_session(m->tmpls.get(), m->vocab, g->inputs, {});
+        phase_err  = ZTDE_ERR_CHAT_TEMPLATE;
+        g->session = ztde::chat_session(m->tmpls.get(), m->vocab, g->inputs, true);
+        phase_err  = ZTDE_ERR_OTHER;
 
         if (p->stop_json != nullptr && p->stop_json[0] != '\0') {
             auto stops = common_json::parse(p->stop_json);
@@ -1449,7 +1464,7 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** e
             g->append_sentinel = p->append_sentinel;
             try {
                 auto ai = inputs_from(p, p->append_messages_json);
-                common_chat_session as(m->tmpls.get(), m->vocab, ai, {});
+                ztde::chat_session as(m->tmpls.get(), m->vocab, ai, true);
                 g->append_prompt = as.prompt();
             } catch (const std::exception & e) {
                 g->append_requested = false;
@@ -1468,35 +1483,44 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, char ** e
                 sp.logit_bias.push_back({p->logit_bias_tokens[i], p->logit_bias_values[i]});
             }
         }
+        phase_err = ZTDE_ERR_GRAMMAR;
         g->session.apply_sampling(sp);
+        phase_err = ZTDE_ERR_OTHER;
         g->max_tokens = p->max_tokens;
     } catch (const std::exception & e) {
-        set_err(err, e.what());
+        set_err_code(err_code, phase_err, err, e.what());
         ztde_gen_free(g);
         return nullptr;
     }
     return g;
 }
 
-int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump_forward, int32_t segments, char ** err) {
+int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump_forward, int32_t segments,
+                       int32_t * err_code, char ** err) {
+    if (err_code != nullptr) {
+        *err_code = ZTDE_ERR_OK;
+    }
     if (g == nullptr || g->m == nullptr || g->m->model == nullptr || g->m->ctx == nullptr || g->m->vocab == nullptr) {
-        set_err(err, "generation handle is invalid");
+        set_err_code(err_code, ZTDE_ERR_OTHER, err, "generation handle is invalid");
         return -1;
     }
     if (g->smpl != nullptr) {
-        set_err(err, "generation already started");
+        set_err_code(err_code, ZTDE_ERR_OTHER, err, "generation already started");
         return -1;
     }
     ztde_model * m = g->m;
+    int32_t phase_err = ZTDE_ERR_OTHER;
     try {
         auto & sp = g->sparams;
         if (grammar_override != nullptr && grammar_override[0] != '\0' && !common_grammar_value(sp.grammar).empty()) {
             sp.grammar.grammar = grammar_override;
         }
+        phase_err = ZTDE_ERR_GRAMMAR;
         g->smpl = common_sampler_init(m->model, sp);
         if (g->smpl == nullptr) {
             throw std::runtime_error("failed to initialize sampler (invalid grammar?)");
         }
+        phase_err = ZTDE_ERR_OTHER;
         g->jump_forward = jump_forward != 0;
         if (g->jump_forward) {
             g->mirror = mirror_grammar(m->vocab, sp);
@@ -1518,11 +1542,13 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
             }
         }
         if (tokens.empty()) {
+            phase_err = ZTDE_ERR_CHAT_TEMPLATE;
             throw std::runtime_error("rendered prompt produced zero tokens");
         }
         g->n_prompt = static_cast<int32_t>(tokens.size());
         const int32_t n_ctx = static_cast<int32_t>(llama_n_ctx(m->ctx));
         if (g->n_prompt >= n_ctx) {
+            phase_err = ZTDE_ERR_CONTEXT_OVERFLOW;
             throw std::runtime_error("prompt (" + std::to_string(g->n_prompt) + " tokens) exceeds context (" +
                                      std::to_string(n_ctx) + ")");
         }
@@ -1556,7 +1582,7 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
             }
         }
     } catch (const std::exception & e) {
-        set_err(err, e.what());
+        set_err_code(err_code, phase_err, err, e.what());
         return -1;
     }
     return 0;
@@ -2071,6 +2097,66 @@ int32_t ztde_seq_restore(ztde_model * m, int32_t seq, const void * data, size_t 
         return -1;
     }
     return 0;
+}
+
+char * ztde_chat_template_resolve(const char * arch, const char * default_tmpl,
+                                  const char * tool_use_tmpl, uint32_t vocab_caps_mask) {
+    ztde::chat_template_vocab_caps caps;
+    caps.has_im_start      = (vocab_caps_mask & ZTDE_VOCAB_CAP_IM_START) != 0;
+    caps.has_im_end        = (vocab_caps_mask & ZTDE_VOCAB_CAP_IM_END) != 0;
+    caps.has_think         = (vocab_caps_mask & ZTDE_VOCAB_CAP_THINK) != 0;
+    caps.has_think_end     = (vocab_caps_mask & ZTDE_VOCAB_CAP_THINK_END) != 0;
+    caps.has_tool_call     = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_CALL) != 0;
+    caps.has_tool_call_end = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_CALL_END) != 0;
+    caps.has_tool_resp     = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_RESP) != 0;
+    caps.has_tool_resp_end = (vocab_caps_mask & ZTDE_VOCAB_CAP_TOOL_RESP_END) != 0;
+    return dup_str(ztde::resolve_chat_template_override(
+        arch != nullptr ? std::string(arch) : "",
+        default_tmpl != nullptr ? std::string(default_tmpl) : "",
+        tool_use_tmpl != nullptr ? std::string(tool_use_tmpl) : "",
+        caps));
+}
+
+char * ztde_chat_template_parse_sample(const char * tmpl_src, const char * messages_json,
+                                       const char * tools_json, const char * assistant_raw,
+                                       int32_t normalize_messages, int32_t parallel_tool_calls,
+                                       const char * tool_choice_json, char ** err) {
+    if (tmpl_src == nullptr || tmpl_src[0] == '\0' || messages_json == nullptr || messages_json[0] == '\0') {
+        set_err(err, "tmpl_src and messages_json are required");
+        return nullptr;
+    }
+    try {
+        auto tmpls = common_chat_templates_init(nullptr, tmpl_src);
+        common_chat_templates_inputs inputs;
+        inputs.messages = common_chat_msgs_parse_oaicompat(common_json::parse(messages_json));
+        if (tools_json != nullptr && tools_json[0] != '\0') {
+            inputs.tools = common_chat_tools_parse_oaicompat(common_json::parse(tools_json));
+        }
+        const std::string tc = (tool_choice_json != nullptr && tool_choice_json[0] != '\0') ? tool_choice_json : "\"auto\"";
+        inputs.tool_choice         = common_chat_tool_choice_parse_oaicompat(common_json::parse(tc), inputs.tools);
+        inputs.parallel_tool_calls = parallel_tool_calls != 0;
+        inputs.use_jinja           = true;
+        inputs.reasoning_format    = COMMON_REASONING_FORMAT_AUTO;
+
+        ztde::chat_session session(tmpls.get(), nullptr, inputs, normalize_messages != 0);
+        common_chat_input chunk;
+        if (assistant_raw != nullptr && assistant_raw[0] != '\0') {
+            chunk.append(std::string(assistant_raw), LLAMA_TOKEN_NULL);
+        }
+        session.feed(chunk);
+        const common_chat_msg & msg = session.finish();
+
+        auto j = common_json::object();
+        j["prompt"]            = session.prompt().str();
+        j["generation_prompt"] = session.generation_prompt();
+        j["grammar"]           = session.grammar();
+        j["chat_format"]       = std::string(common_chat_format_name(session.format()));
+        j["message"]           = msg.to_json_oaicompat();
+        return dup_str(j.dump());
+    } catch (const std::exception & e) {
+        set_err(err, e.what());
+        return nullptr;
+    }
 }
 
 void ztde_str_free(char * s) {
