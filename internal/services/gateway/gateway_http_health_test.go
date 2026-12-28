@@ -160,6 +160,58 @@ func TestHandleHealth_ConsensusSummaryPopulated(t *testing.T) {
 	assert.Equal(t, want, resp.Consensus)
 }
 
+func TestHandleHealth_PublicMirrorSummaryPopulated(t *testing.T) {
+	h, _, infra := setupTestHTTPHandler(t)
+	settings := models.SettingsDocument{
+		Settings:  &models.PlatformSettings{ActuatorKeyID: "test-key-id"},
+		CreatedAt: time.Now(),
+		UpdatedAt: time.Now(),
+	}
+	settingsBytes, err := json.Marshal(settings)
+	require.NoError(t, err)
+	require.NoError(t, infra.DocStore.DocSet(t.Context(),
+		marshaler.CollectionName(constants.CollectionSettings),
+		marshaler.DocumentID(constants.DocIDPlatformSettings),
+		settingsBytes,
+	))
+
+	tests := []struct {
+		name string
+		want *models.HealthPublicMirror
+	}{
+		{
+			name: "verifying with stage",
+			want: &models.HealthPublicMirror{State: models.PublicMirrorStateVerifying, Stage: "snapshots"},
+		},
+		{
+			name: "ready without stage",
+			want: &models.HealthPublicMirror{State: models.PublicMirrorStateReady},
+		},
+		{
+			name: "failed",
+			want: &models.HealthPublicMirror{State: models.PublicMirrorStateFailed},
+		},
+		{
+			name: "disabled nil",
+			want: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h.healthController.publicMirrorHealth = func() *models.HealthPublicMirror { return tc.want }
+			req := httptest.NewRequest(http.MethodGet, constants.APIPaths.Health, nil)
+			rr := httptest.NewRecorder()
+			h.healthController.handleHealth(rr, req)
+			require.Equal(t, http.StatusOK, rr.Code)
+
+			var resp models.HealthResponse
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+			assert.Equal(t, tc.want, resp.PublicMirror)
+		})
+	}
+}
+
 func TestHandleHealth_VersionAndStateRootPopulated(t *testing.T) {
 	h, cfg, infra := setupTestHTTPHandler(t)
 	cfg.Version = "9.9.9-test"

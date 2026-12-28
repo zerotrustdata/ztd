@@ -27,6 +27,7 @@ type scriptedFormationInference struct {
 	requests  []*operatorv1.InferenceDispatchRequest
 	replies   []*operatorv1.InferenceResponsePart
 	decisions map[int]*operatorv1.InferenceDecisionResult
+	errs      map[int]error
 	turn      int
 }
 
@@ -34,6 +35,9 @@ func (s *scriptedFormationInference) DispatchInference(_ context.Context, req *o
 	s.requests = append(s.requests, proto.Clone(req).(*operatorv1.InferenceDispatchRequest))
 	idx := s.turn
 	s.turn++
+	if err, ok := s.errs[idx]; ok {
+		return nil, err
+	}
 	result := &operatorv1.InferenceResult{
 		ProviderAttemptId:    req.GetProviderAttemptId(),
 		RequestedModel:       req.GetModel(),
@@ -583,4 +587,81 @@ func TestFormationChat_SystemOneEscalationPromotesDashToPrimaryMidEpisode(t *tes
 	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, records[2].GetModelRole())
 	assert.Equal(t, agentCallSiteTurn, records[3].GetCallSite())
 	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, records[3].GetModelRole())
+}
+
+func TestFormationChat_SystemOneTriageErrorFailsClosedToPrimary(t *testing.T) {
+	t.Parallel()
+
+	run, disp := testFormationChatRun(t, []*operatorv1.InferenceResponsePart{
+		nil, // 0: System One Triage fails -> fail closed to Primary
+		{Part: &operatorv1.InferenceResponsePart_Text{Text: "Sage handled the request after triage error."}},
+	})
+	run.req.Binding.UseSystemOneRouter = true
+	disp.errs = map[int]error{
+		0: constants.ErrInferenceBackendUnavailable,
+	}
+	require.NoError(t, run.loop(t.Context()))
+
+	require.Len(t, disp.requests, 2)
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, disp.requests[0].GetRole())
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, disp.requests[1].GetRole())
+	require.NotNil(t, run.trace.FormationRouting)
+	assert.Equal(t, "system_one", run.trace.FormationRouting.RouterMode)
+	assert.Equal(t, "primary", run.trace.FormationRouting.InitialRole)
+	assert.Equal(t, "primary", run.trace.FormationRouting.FinalRole)
+	assert.Empty(t, run.trace.ProviderFailure)
+	assert.Equal(t, "Sage handled the request after triage error.", run.trace.FinalOutput)
+}
+
+func TestFormationChat_SystemOneEscalationErrorFailsClosedToPrimary(t *testing.T) {
+	t.Parallel()
+
+	run, disp := testFormationChatRun(t, []*operatorv1.InferenceResponsePart{
+		nil, // 0: System One Triage -> Dash
+		{Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
+			CallId:        "call-1",
+			Name:          "sim_probe",
+			ArgumentsJson: `{"query":"status"}`,
+		}}}, // 1: Dash invokes simulated tool
+		nil, // 2: System One Escalation errors -> fail closed to Primary
+		{Part: &operatorv1.InferenceResponsePart_Text{Text: "Sage took over after controller error."}},
+	})
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	scope, err := catalog.ScopeWithSimulated(ScenarioToolExpectations{}, []ScenarioSimulatedTool{{
+		Name:            "sim_probe",
+		Description:     "Simulated read-only status probe",
+		DefaultResponse: `{"status":"degraded"}`,
+		Parameters: []ScenarioSimulatedToolParameter{{
+			Name:        "query",
+			Type:        "string",
+			Description: "Status query",
+			Required:    true,
+		}},
+	}})
+	require.NoError(t, err)
+	run.tools = scope
+	run.req.Binding.UseSystemOneRouter = true
+	disp.decisions = map[int]*operatorv1.InferenceDecisionResult{
+		0: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{
+				systemOneChoiceAnswer("triage_complexity", "simple", 0.92, "simple", "complex"),
+				systemOneChoiceAnswer("triage_intent", "action", 0.90, "information", "action", "unknown"),
+				systemOneChoiceAnswer("triage_posture", "normal", 0.97, "normal", "escalated", "adversarial", "confused"),
+			},
+		},
+	}
+	disp.errs = map[int]error{
+		2: constants.ErrInferenceBackendUnavailable,
+	}
+	require.NoError(t, run.loop(t.Context()))
+
+	require.Len(t, disp.requests, 4)
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, disp.requests[3].GetRole())
+	require.NotNil(t, run.trace.FormationRouting)
+	assert.True(t, run.trace.FormationRouting.EscalatedToPrimary)
+	assert.Equal(t, agentpersona.FormationEscalationReasonSystemOneController, run.trace.FormationRouting.EscalationReason)
+	assert.Equal(t, "primary", run.trace.FormationRouting.FinalRole)
+	assert.Empty(t, run.trace.ProviderFailure)
+	assert.Equal(t, "Sage took over after controller error.", run.trace.FinalOutput)
 }

@@ -1010,3 +1010,137 @@ func TestEngineBackend_DecisionModelCapsCtxSizeAndCoexistsWithLargeGenCtx(t *tes
 	require.NoError(t, err)
 	assert.Equal(t, 65536, loadedCtx["sage"], "generative model must retain full configured 65536 NCtx")
 }
+
+func TestEngineBackend_DecisionAndGenerateContextResidencyTransitions(t *testing.T) {
+	t.Parallel()
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "hybrid.gguf", "hybrid-weights")
+
+	var loaded []int
+	answer := "ok"
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{ModelsMax: 2, CtxSize: 0, GPULayers: "all"},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			loaded = append(loaded, p.NCtx)
+			actualCtx := p.NCtx
+			if actualCtx == 0 {
+				actualCtx = 32768
+			}
+			base := &fakeEngineModel{
+				name:   p.Name,
+				digest: digest,
+				nCtx:   actualCtx,
+				makeStm: func(engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: answer, content: answer, done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &answer},
+						stats:    engine.Stats{PromptTokens: 4, CompletionTokens: 1, FinishReason: "stop"},
+					}
+				},
+			}
+			return &fakeDecisionEngineModel{
+				fakeEngineModel: base,
+				decideFn: func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+					return []byte(`{"model":"hybrid","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":24,"output_tokens":0}}`), nil
+				},
+			}, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := testutil.Context(t)
+	// 1. Decide loads at the 8192 cap when tuning CtxSize is 0.
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "hybrid", Input: decisionInput()})
+	require.NoError(t, err)
+	require.Equal(t, []int{engineDecisionMaxCtxSize}, loaded)
+
+	// 2. Generate with CtxSize=0 wants the model's full default context (32768), so it must reload with NCtx=0.
+	_, err = backend.Generate(ctx, models.GenerateRequest{Model: "hybrid", Messages: engineUserMsg("hi")})
+	require.NoError(t, err)
+	require.Equal(t, []int{engineDecisionMaxCtxSize, 0}, loaded)
+
+	// 3. Subsequent Decide (8192) reuses the full-default resident (ctxWindow=32768 >= 8192) without reloading.
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "hybrid", Input: decisionInput()})
+	require.NoError(t, err)
+	require.Equal(t, []int{engineDecisionMaxCtxSize, 0}, loaded)
+}
+
+func TestEngineResidentSatisfiesCtx(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name                 string
+		existingRequestedCtx int
+		existingCtxWindow    int
+		requestedCtx         int
+		want                 bool
+	}{
+		{
+			name:                 "default resident satisfies default request",
+			existingRequestedCtx: 0,
+			existingCtxWindow:    32768,
+			requestedCtx:         0,
+			want:                 true,
+		},
+		{
+			name:                 "capped resident does not satisfy default request",
+			existingRequestedCtx: 8192,
+			existingCtxWindow:    8192,
+			requestedCtx:         0,
+			want:                 false,
+		},
+		{
+			name:                 "default resident with large window satisfies capped request",
+			existingRequestedCtx: 0,
+			existingCtxWindow:    32768,
+			requestedCtx:         8192,
+			want:                 true,
+		},
+		{
+			name:                 "default resident with smaller window does not satisfy larger request",
+			existingRequestedCtx: 0,
+			existingCtxWindow:    4096,
+			requestedCtx:         8192,
+			want:                 false,
+		},
+		{
+			name:                 "large explicit resident satisfies smaller decision request",
+			existingRequestedCtx: 65536,
+			existingCtxWindow:    65536,
+			requestedCtx:         8192,
+			want:                 true,
+		},
+		{
+			name:                 "small explicit resident does not satisfy larger request",
+			existingRequestedCtx: 8192,
+			existingCtxWindow:    8192,
+			requestedCtx:         65536,
+			want:                 false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			existing := &engineResident{
+				requestedCtx: tc.existingRequestedCtx,
+				ctxWindow:    tc.existingCtxWindow,
+			}
+			assert.Equal(t, tc.want, engineResidentSatisfiesCtx(existing, tc.requestedCtx))
+		})
+	}
+}
+
+func TestEstimateModelVRAMBytes_RespectsCustomKVBytesPerTokenAndFallback(t *testing.T) {
+	t.Parallel()
+	const weights = uint64(3 << 30) // 3 GiB
+	const ctxSize = 8192
+
+	fallback := estimateModelVRAMBytes(weights, ctxSize, 0)
+	compact := estimateModelVRAMBytes(weights, ctxSize, 18<<10) // Gemma-4 E2B 18 KiB/tok
+	assert.Less(t, compact, fallback, "exact compact KV geometry must produce a smaller VRAM estimate than conservative fallback")
+	assert.Equal(t, uint64(0), estimateModelVRAMBytes(0, ctxSize, 18<<10))
+	assert.Equal(t, estimateModelVRAMBytes(weights, engineVRAMDefaultCtxSize, engineVRAMKVBytesPerToken), estimateModelVRAMBytes(weights, 0, 0))
+}

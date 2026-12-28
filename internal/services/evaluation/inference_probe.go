@@ -86,8 +86,7 @@ func BuildInferenceProbeDispatchRequest(req InferenceProbeRequest) (*operatorv1.
 		dispatch.Thinking = nil
 		dispatch.Stream = false
 		dispatch.Seed = nil
-	}
-	if req.Seed != nil {
+	} else if req.Seed != nil {
 		dispatch.Seed = req.Seed
 	}
 	hasCampaignAuthority := req.CampaignID != "" || req.ModelRegistryDigest != "" || len(req.ModelRegistry) > 0

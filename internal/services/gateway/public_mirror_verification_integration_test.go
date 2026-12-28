@@ -146,3 +146,65 @@ func TestPublicMirrorStore_ParallelVerificationAndSnapshotDeduplicationFailClose
 	_, err = OpenPublicMirrorStore(ctx, env.fileSvc, testutil.NewTestLogger())
 	require.ErrorIs(t, err, constants.ErrPublicFeedMirrorStoreCorrupt)
 }
+
+func TestPublicMirrorStore_ParallelArtifactAndSegmentTamperingFailClosed(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("tampered proof artifact file fails closed", func(t *testing.T) {
+		env := newMirrorTestEnv(t)
+		prevRoot := constants.PublicFeedZeroHashHex
+		var tamperedID string
+		for segIdx := int64(1); segIdx <= 3; segIdx++ {
+			content := []byte(fmt.Sprintf(`{"segment":%d,"payload":"artifact-body"}`, segIdx))
+			entry := makeTestCatalogEntry(fmt.Sprintf("seg-%d.json", segIdx), content)
+			if segIdx == 2 {
+				tamperedID = entry.ArtifactID
+			}
+			seg := makeTestSegment(env, segIdx, prevRoot, []models.PublicProofCatalogEntry{entry}, nil)
+			prevRoot = seg.ProofRootSHA256
+			require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+				SourceID:  env.sourceID,
+				Segment:   &seg,
+				Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: entry.ArtifactID, Content: content}},
+			}))
+		}
+		// Overwrite artifact 2 with same byte length but altered content so size matches and hash fails.
+		altered := []byte(`{"segment":2,"payload":"artifact-BODY"}`)
+		require.NoError(t, env.fileSvc.WriteFile(ctx, publicMirrorProofArtifactPath(tamperedID), altered, constants.PermFilePrivate))
+
+		_, err := OpenPublicMirrorStore(ctx, env.fileSvc, testutil.NewTestLogger())
+		require.ErrorIs(t, err, constants.ErrPublicFeedMirrorStoreCorrupt)
+	})
+
+	t.Run("tampered proof segment payload fails closed", func(t *testing.T) {
+		env := newMirrorTestEnv(t)
+		prevRoot := constants.PublicFeedZeroHashHex
+		for segIdx := int64(1); segIdx <= 3; segIdx++ {
+			content := []byte(fmt.Sprintf(`{"segment":%d,"payload":"segment-body"}`, segIdx))
+			entry := makeTestCatalogEntry(fmt.Sprintf("seg-%d.json", segIdx), content)
+			seg := makeTestSegment(env, segIdx, prevRoot, []models.PublicProofCatalogEntry{entry}, nil)
+			prevRoot = seg.ProofRootSHA256
+			require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+				SourceID:  env.sourceID,
+				Segment:   &seg,
+				Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: entry.ArtifactID, Content: content}},
+			}))
+		}
+		var rawGzip []byte
+		require.NoError(t, env.store.db.QueryRowWithRetry(ctx, `SELECT segment_gzip FROM proof_manifest_segments WHERE source_id = ? AND segment_index = 2`, env.sourceID).Scan(&rawGzip))
+		decompressed, err := sqliteutil.Decompress(rawGzip)
+		require.NoError(t, err)
+		var seg models.PublicProofManifestSegment
+		require.NoError(t, json.Unmarshal(decompressed, &seg))
+		seg.VerifierInstructions = "tampered instructions"
+		tamperedJSON, err := json.Marshal(seg)
+		require.NoError(t, err)
+		tamperedGzip, err := sqliteutil.Compress(tamperedJSON)
+		require.NoError(t, err)
+		_, err = env.store.db.ExecWithRetry(ctx, `UPDATE proof_manifest_segments SET segment_gzip = ? WHERE source_id = ? AND segment_index = 2`, tamperedGzip, env.sourceID)
+		require.NoError(t, err)
+
+		_, err = OpenPublicMirrorStore(ctx, env.fileSvc, testutil.NewTestLogger())
+		require.ErrorIs(t, err, constants.ErrPublicFeedMirrorStoreCorrupt)
+	})
+}

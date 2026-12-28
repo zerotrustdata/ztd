@@ -284,6 +284,23 @@ func TestPublicSpectatorRuntime_StartAsyncFailsClosedOnCorruptStore(t *testing.T
 	var status models.HealthPublicMirror
 	require.NoError(t, json.Unmarshal(body, &status))
 	require.Equal(t, models.PublicMirrorStateFailed, status.State)
+
+	// Authenticated public-feed controller and campaign discard also fail closed with ErrPublicFeedMirrorFailed.
+	feedCtrl := newPublicFeedController(PublicFeedControllerDeps{
+		Logger:    logger,
+		Responder: response.NewWriter(logger),
+		Spectator: func() *PublicSpectatorRuntime { return runtime },
+	})
+	rec := httptest.NewRecorder()
+	feedCtrl.handlePublicFeedBootstrap(rec, httptest.NewRequest(http.MethodGet, constants.APIPaths.PublicFeedBootstrap, nil))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+
+	db, err := OpenCanonicalDBService(logger, ks, fileSvc)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	pubSvc, err := NewEvalCampaignPublicationService(db.GetDocStore(), func() *PublicSpectatorRuntime { return runtime })
+	require.NoError(t, err)
+	require.ErrorIs(t, pubSvc.Discard(ctx, "run-1"), constants.ErrPublicFeedMirrorFailed)
 }
 
 func TestPublicSpectatorRuntime_StopCancelsInFlightAsyncVerification(t *testing.T) {

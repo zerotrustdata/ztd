@@ -4,7 +4,9 @@
 package sqliteutil
 
 import (
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -222,4 +224,48 @@ func TestCompressFramed_RoundTripAndCompatibility(t *testing.T) {
 	corrupt := append(append([]byte{}, gzipFrameMagic...), []byte("not-gzip")...)
 	_, err = DecompressFramed(corrupt)
 	require.Error(t, err)
+}
+
+func TestDecompress_PooledReaderConcurrentAndCorruptRecovery(t *testing.T) {
+	t.Parallel()
+	small := []byte(`{"id":"small","ok":true}`)
+	medium := []byte(strings.Repeat("public-mirror-record-payload-", 400))
+	smallGz, err := Compress(small)
+	require.NoError(t, err)
+	mediumGz, err := Compress(medium)
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 64)
+	for worker := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 20 {
+				// Interleave corrupt inputs with valid small and medium payloads so
+				// pooled *gzip.Reader instances reset cleanly without cross-talk.
+				if (id+i)%5 == 0 {
+					if _, err := Decompress([]byte("corrupt-gzip-bytes")); err == nil {
+						errCh <- fmt.Errorf("worker %d iter %d: expected corrupt error", id, i)
+						return
+					}
+				}
+				gotSmall, err := Decompress(smallGz)
+				if err != nil || string(gotSmall) != string(small) {
+					errCh <- fmt.Errorf("worker %d iter %d: small mismatch err=%v", id, i, err)
+					return
+				}
+				gotMed, err := Decompress(mediumGz)
+				if err != nil || string(gotMed) != string(medium) {
+					errCh <- fmt.Errorf("worker %d iter %d: medium mismatch err=%v", id, i, err)
+					return
+				}
+			}
+		}(worker)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
 }

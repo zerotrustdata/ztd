@@ -830,7 +830,7 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string, ctxSiz
 		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", constants.ErrInferenceBackendUnavailable)
 	}
 	if existing, ok := b.resident[modelID]; ok {
-		if existing.digest == digest && (ctxSize <= 0 || existing.requestedCtx >= ctxSize) {
+		if existing.digest == digest && engineResidentSatisfiesCtx(existing, ctxSize) {
 			b.touchLRULocked(modelID)
 			existing.active.Add(1)
 			ctxWin := existing.ctxWindow
@@ -957,6 +957,19 @@ func engineDecisionCtxSize(configured int) int {
 		return engineDecisionMaxCtxSize
 	}
 	return configured
+}
+
+// engineResidentSatisfiesCtx reports whether an already-resident model's context
+// window satisfies requestedCtx without reloading (0 means the model's full
+// default context window).
+func engineResidentSatisfiesCtx(existing *engineResident, requestedCtx int) bool {
+	if requestedCtx <= 0 {
+		return existing.requestedCtx <= 0
+	}
+	if existing.requestedCtx >= requestedCtx {
+		return true
+	}
+	return existing.requestedCtx <= 0 && (existing.ctxWindow == 0 || existing.ctxWindow >= requestedCtx)
 }
 
 // estimateModelVRAMBytes returns a conservative GPU VRAM budget (in bytes) for

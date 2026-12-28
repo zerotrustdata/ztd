@@ -317,7 +317,10 @@ func extractSensitiveSecrets(st *investigationTaintState, sourceTool, text strin
 	}
 }
 
-func (t *TaintTracker) getOrInitStateLocked(key string) *investigationTaintState {
+// mutableStateLocked returns the investigation taint state for a write path,
+// initializing an empty entry when none exists yet (write-path only; read
+// lookups must not call this helper).
+func (t *TaintTracker) mutableStateLocked(key string) *investigationTaintState {
 	st := t.states[key]
 	if st == nil {
 		if len(t.states) >= maxTrackedInvestigations {
@@ -350,7 +353,7 @@ func (t *TaintTracker) RecordContextText(investigationID, rawText string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	st := t.getOrInitStateLocked(key)
+	st := t.mutableStateLocked(key)
 	extractSensitiveSecrets(st, "inline_context", rawText, false)
 }
 
@@ -362,7 +365,7 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	st := t.getOrInitStateLocked(key)
+	st := t.mutableStateLocked(key)
 
 	// Unwrap JSON string escaping (e.g. \n, \") inside receipt summaries so
 	// directive and token matchers see the exact model-visible text.
