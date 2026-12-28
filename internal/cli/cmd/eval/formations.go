@@ -290,7 +290,7 @@ func bindFormationRoleFlags(cmd *cobra.Command, prefix, label string) *formation
 	cmd.Flags().StringVar(&f.displayName, prefix+"-display-name", "", label+" display name (defaults to the served tag)")
 	cmd.Flags().StringVar(&f.provider, prefix+"-provider", "", label+" provider, for example Alibaba (defaults to the model family)")
 	cmd.Flags().StringVar(&f.family, prefix+"-family", "", label+" model family, for example \"Qwen 3.5\"")
-	cmd.Flags().StringVar(&f.providerClass, prefix+"-provider-class", constants.InferenceProviderOllama, label+" inference provider class: ollama or llamacpp (local), or gemini, anthropic or openai (hosted); a registry tag supplies its own")
+	cmd.Flags().StringVar(&f.providerClass, prefix+"-provider-class", constants.InferenceProviderOllama, label+" inference provider class: ztd-engine, llamacpp, or ollama (local), or a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta); a registry tag supplies its own")
 	cmd.Flags().StringVar(&f.servedTag, prefix+"-tag", "", label+" served model tag, for example qwen3.5:9b (required)")
 	cmd.Flags().StringVar(&f.trust, prefix+"-trust", "sovereign", label+" trust class: sovereign or delegated (defaults to the provider class's: sovereign for local, delegated for hosted)")
 	cmd.Flags().StringVar(&f.quant, prefix+"-quant", "", label+" quantization format, required for sovereign roles (e.g. Q4_K_M)")
@@ -406,7 +406,7 @@ overrides the resolved value; a tag in neither inventory needs its family,
 quantization, and parameter count passed explicitly.
 
 Any role can be local or hosted. A role's trust follows its provider class:
-sovereign for a local model (ollama, llamacpp), which counts against the VRAM
+sovereign for a local model (ztd-engine, llamacpp, ollama), which counts against the VRAM
 budget, and delegated for a hosted model (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta), which
 does not. A hosted tag resolves from the registry entry that
 'ztd eval models add <tag> --provider <class>' wrote.

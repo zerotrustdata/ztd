@@ -26,7 +26,7 @@ do_not_use_for:
 
 # Unified Stack Guide
 
-Describes how to run the ztd platform on one host as processes of the `ztd` binary: the Gateway, a Data Operator, an Inference Operator, and witness Operators (Observer and Provenance) that enroll from the provider host. The Gateway serves the browser console. Also documents the Gateway and Operator startup workflows for Ollama, llama.cpp (in-process native engine, managed router, and external `llama-server` routers), and hosted providers, along with the evaluation campaign topology used for governed model scoring.
+Describes how to run the ztd platform on one host as processes of the `ztd` binary: the Gateway, a Data Operator, an Inference Operator, and witness Operators (Observer and Provenance) that enroll from the provider host. The Gateway serves the browser console. Also documents the Gateway and Operator startup workflows for built-in **ZTD Engine** (`--inference-engine`), optional external local providers (managed/external `llama-server` routers and Ollama), and optional hosted providers, along with the evaluation campaign topology used for governed model scoring.
 
 Run all commands from the repository root unless noted otherwise.
 
@@ -69,9 +69,9 @@ This guide covers the unified evaluation stack on one host: how to start it, enr
 ### Prerequisites
 
 - A built `./ztd` binary (`make build`). See [Getting Started](getting_started.md).
-- An approved inference backend reachable from the Inference Operator host:
-  - **Ollama**: default `http://127.0.0.1:11434` (verify with `curl -fsS http://127.0.0.1:11434/api/version`; set `ZTD_OLLAMA_ENDPOINT` in `.env` or `--inference-ollama-endpoint` when remote).
-  - **llama.cpp (in-process native engine or `llama-server` router)**: ztd's built-in in-process engine (`--inference-engine` with `--inference-llamacpp-model-root`, requiring a native host `ZTD_ENGINE=1` build and no external binary; see [In-Process Inference Engine Architecture](../architecture/engine.md)), a managed loopback `llama-server` router (`--inference-llamacpp-managed` with `--inference-llamacpp-model-root`, supervising `llama-server` from `PATH` or `--inference-llamacpp-server-bin` on loopback port `11480` by default), or an external `llama-server --models-dir` router (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`).
+- An inference runtime on or reachable from the Inference Operator host:
+  - **ZTD Engine (built-in, recommended)**: ztd's in-process engine (`--inference-engine` with `--inference-llamacpp-model-root`, requiring a native host `ZTD_ENGINE=1` build and no external model daemon or port; see [In-Process Inference Engine Architecture](../architecture/engine.md)).
+  - **Optional external local providers (`llama-server` or Ollama)**: a managed loopback `llama-server` router (`--inference-llamacpp-managed` with `--inference-llamacpp-model-root`, supervising `llama-server` from `PATH` or `--inference-llamacpp-server-bin` on loopback port `11480` by default), an external `llama-server --models-dir` router (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`), or an Ollama server (default `http://127.0.0.1:11434`, verify with `curl -fsS http://127.0.0.1:11434/api/version`; set `ZTD_OLLAMA_ENDPOINT` in `.env` or `--inference-ollama-endpoint` when remote).
   - **Hosted providers (optional, untrusted)**: a hosted class's API key in `.env` or the process environment (full list in `INV-OP-CAP-05`). Hosted calls are governed and receipted, but the vendor is outside the trust boundary and no weight provenance is possible. A hosted-only campaign needs no local provider or Observer Operator. For a local-only stack, use the [Local Models Guide](local_models.md) instead.
 - Host port available: **8443** (HTTPS/mTLS API, console, and Device Link Key enrollment). The public spectator listens on loopback **8081** (private ingest) and **8082** (public read, bound unless `--public-spectator=false`) by default, and the evaluation explorer uses **5173**, which also serves the feed.
 - A browser with WebAuthn support for the owner passkey, or headless enrollment.
@@ -90,39 +90,11 @@ Choose either a **single-process Gateway with embedded Operator** (`./ztd gw sta
 
 #### Option A: Gateway with embedded Operator (`ztd gw start` / `make gw`)
 
-The embedded Operator defaults to `--capabilities data`. Include `inference` to serve models through the Gateway, and select **one** local provider (`ollama`, in-process **ZTD Engine** `ztd-engine` via `--inference-engine`, managed `llamacpp`, or external `llamacpp`). Run `./ztd gw start --help` for the complete flag inventory.
+The embedded Operator defaults to `--capabilities data`. Include `inference` to serve models through the Gateway, and select **one** local engine or provider: built-in **ZTD Engine** (`ztd-engine` via `--inference-engine`), or an optional external local provider (managed `llamacpp`, external `llamacpp`, or `ollama`). Run `./ztd gw start --help` for the complete flag inventory.
 
-- **Ollama (local default `http://127.0.0.1:11434`, or `ZTD_OLLAMA_ENDPOINT` from `.env`)**:
+- **ZTD Engine (built-in in-process local engine, recommended — `--inference-engine`)**:
 
-  ```bash
-  ./ztd gw start --capabilities data,inference
-  ```
-
-  Add `provenance,observer` and `--model-storage-root` when Ollama runs on the Gateway host (equivalent to `make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/.ollama/models`):
-
-  ```bash
-  ./ztd gw start \
-    --capabilities data,inference,provenance,observer \
-    --model-storage-root ~/.ollama/models
-  ```
-
-- **Ollama (remote provider host)**:
-
-  ```bash
-  ./ztd gw start \
-    --capabilities data,inference \
-    --inference-ollama-endpoint http://192.168.1.2:11434
-  ```
-
-  Equivalent `make gw` invocation (add `MODEL_STORAGE_ROOT=...` only when the Ollama store is local to the Gateway host; otherwise enroll Observer and Provenance on the provider host):
-
-  ```bash
-  make gw GW_CAPABILITIES=data,inference GW_ARGS='--inference-ollama-endpoint http://192.168.1.2:11434'
-  ```
-
-- **llama.cpp with built-in in-process engine (`--inference-engine`)**:
-
-  Loads GGUF files from `--inference-llamacpp-model-root` directly inside the `ztd` process with no external `llama-server` binary or loopback port. Supports `eval models pull` (`LLAMACPP_MODEL_STAGE`) with immediate directory visibility and tuning flags (`--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-device`, `--inference-llamacpp-models-max`; see [In-Process Inference Engine Architecture](../architecture/engine.md#in-process-operator-provider---inference-engine)).
+  Loads GGUF files from `--inference-llamacpp-model-root` directly inside the `ztd` process with no external `llama-server` binary or loopback port. Supports `eval models pull` (`LLAMACPP_MODEL_STAGE`) with immediate directory visibility, native System One decision scoring, and tuning flags (`--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-device`, `--inference-llamacpp-models-max`; see [In-Process Inference Engine Architecture](../architecture/engine.md#in-process-operator-provider---inference-engine)).
 
   ```bash
   ./ztd gw start \
@@ -135,7 +107,13 @@ The embedded Operator defaults to `--capabilities data`. Include `inference` to 
     --inference-llamacpp-models-max 1
   ```
 
-- **llama.cpp with managed `llama-server` router (`--inference-llamacpp-managed`)**:
+  Equivalent `make gw` invocation:
+
+  ```bash
+  make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/models GW_ARGS='--inference-engine --inference-llamacpp-model-root ~/models --model-storage-format llamacpp --inference-llamacpp-gpu-layers all --inference-llamacpp-models-max 1'
+  ```
+
+- **Optional external local provider: managed `llama-server` router (`--inference-llamacpp-managed`)**:
 
   Supervises a key-gated loopback `llama-server` router (default `127.0.0.1:11480`) over `--inference-llamacpp-model-root`. Supports `eval models pull` (`LLAMACPP_MODEL_STAGE`) for pinned GGUF models and optional router tuning flags (`--inference-llamacpp-port`, `--inference-llamacpp-server-bin`, `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-parallel`, `--inference-llamacpp-device`, `--inference-llamacpp-models-max`; see [Managed llama.cpp runtime](../architecture/operator.md#managed-llamacpp-runtime)).
 
@@ -148,15 +126,9 @@ The embedded Operator defaults to `--capabilities data`. Include `inference` to 
     --model-storage-format llamacpp
   ```
 
-  Equivalent `make gw` invocation with tuning (for example, single-model residency `--inference-llamacpp-models-max 1` and full GPU offload):
+- **Optional external local provider: external `llama-server` router (`--inference-llamacpp-endpoint`)**:
 
-  ```bash
-  make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/models GW_ARGS='--inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-format llamacpp --inference-llamacpp-gpu-layers all --inference-llamacpp-models-max 1'
-  ```
-
-- **llama.cpp with external `llama-server` router (`--inference-llamacpp-endpoint`)**:
-
-  Connects to an already-running `llama-server --models-dir` router. `--inference-llamacpp-model-root` must name the router's `--models-dir` as seen on the Gateway host so served GGUFs can be hashed (`eval models pull` is disabled because GGUF staging requires `--inference-llamacpp-managed`).
+  Connects to an already-running `llama-server --models-dir` router. `--inference-llamacpp-model-root` must name the router's `--models-dir` as seen on the Gateway host so served GGUFs can be hashed (`eval models pull` is disabled because GGUF staging requires `--inference-engine` or `--inference-llamacpp-managed`).
 
   ```bash
   ./ztd gw start \
@@ -165,10 +137,19 @@ The embedded Operator defaults to `--capabilities data`. Include `inference` to 
     --inference-llamacpp-model-root ~/models
   ```
 
-  With local provenance over the same models directory via `make gw`:
+- **Optional external local provider: Ollama (`--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT`, defaulting to `http://127.0.0.1:11434` when no ZTD Engine or llama.cpp selector is set)**:
 
   ```bash
-  make gw GW_CAPABILITIES=data,inference MODEL_STORAGE_ROOT=~/models GW_ARGS='--inference-llamacpp-endpoint http://192.168.1.2:8080 --inference-llamacpp-model-root ~/models --model-storage-format llamacpp'
+  # Local Ollama with provenance and observer on the Gateway host:
+  ./ztd gw start \
+    --capabilities data,inference,provenance,observer \
+    --inference-ollama-endpoint http://127.0.0.1:11434 \
+    --model-storage-root ~/.ollama/models
+
+  # Remote Ollama provider host (enroll Observer and Provenance on that host instead):
+  ./ztd gw start \
+    --capabilities data,inference \
+    --inference-ollama-endpoint http://192.168.1.2:11434
   ```
 
 **Startup constraints for `ztd gw start` inference flags**:
@@ -194,19 +175,15 @@ Start each Operator in its own terminal because `make operator` runs in the fore
 make operator OPERATOR_ARGS='--endpoint localhost --capabilities data --working-dir ~/.ztd-data'
 ```
 
-Inference Operator terminal (Ollama):
-
-```bash
-make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-ollama-endpoint http://192.168.1.2:11434 --working-dir ~/.ztd-inference'
-```
-
-Every `operator start` enrolls with a one-time Device Link Key. Mint `<key>` on the Gateway host as the owner with `./ztd operator link-key` immediately before starting the Operator; the key expires after 2 minutes by default (`--ttl`, at most 5 minutes) and a reused key fails with `ErrDeviceLinkKeyConsumed`.
-
-To serve llama.cpp on an outbound Inference Operator instead of Ollama, pass `--inference-engine --inference-llamacpp-model-root ~/models` (built-in in-process engine, no external `llama-server`), `--inference-llamacpp-managed --inference-llamacpp-model-root ~/models` (locally supervised `llama-server` router), or `--inference-llamacpp-endpoint ... --inference-llamacpp-model-root ~/models` (external router):
+Inference Operator terminal (**ZTD Engine**, built-in in-process local engine):
 
 ```bash
 make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-engine --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
 ```
+
+Every `operator start` enrolls with a one-time Device Link Key. Mint `<key>` on the Gateway host as the owner with `./ztd operator link-key` immediately before starting the Operator; the key expires after 2 minutes by default (`--ttl`, at most 5 minutes) and a reused key fails with `ErrDeviceLinkKeyConsumed`.
+
+To use an optional external local provider instead of `--inference-engine`, pass `--inference-llamacpp-managed --inference-llamacpp-model-root ~/models` (locally supervised `llama-server` router), `--inference-llamacpp-endpoint ... --inference-llamacpp-model-root ~/models` (external router), or `--inference-ollama-endpoint ...` (Ollama):
 
 ```bash
 make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
@@ -214,6 +191,10 @@ make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilitie
 
 ```bash
 make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-llamacpp-endpoint http://192.168.1.2:8080 --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
+```
+
+```bash
+make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-ollama-endpoint http://192.168.1.2:11434 --working-dir ~/.ztd-inference'
 ```
 
 A shared runtime (such as the embedded Operator serving both Data and Inference) is allowed under generative Tribunal consensus. Under `consensus` or `notary` with a **decision-vote** Tribunal binding (`--vote-kind decision`), preflight requires provider isolation: if the campaign selects the same Inference Operator ID or provider endpoint as the consensus binding's `--inference-operator` (or shares the Operator with `--allow-hosted`), `runs start` refuses before creating a run. Enroll and select a dedicated Inference Operator on a separate endpoint, or keep separate Data and Inference Operators.
@@ -263,7 +244,7 @@ Use the completed platform enrollment request ID for permanent identity revocati
 
 ### Provider-boundary Observer Operator (provider host; Windows example)
 
-Deploy this on the machine that runs Ollama (e.g. `192.168.1.2`), not on the campaign host.
+Deploy this on the GPU host that runs local inference (for example `192.168.1.2`), not on the campaign host. When the GPU host runs ZTD Engine (`--inference-engine`) via an outbound Operator, you can fold `observer` and `provenance` directly into that Operator (`--capabilities inference,provenance,observer`, `INV-STACK-04`) instead of running separate witness processes.
 
 #### Prerequisites on the provider host
 
@@ -298,16 +279,16 @@ After approval, confirm the observer appears in `./ztd operator list` with `obse
 
 ### Storage-side Provenance Operator
 
-Deploy this at the model storage site — the directory that holds Ollama manifests and blobs. On a typical Ollama host this is the same machine as the Observer; use a second enrolled operator session, or fold both witness roles into the host's Inference Operator (`INV-STACK-04`). With more than one inference host enrolled, a dedicated witness is ambiguous, so give each host its own witness capabilities.
+Deploy this at the model storage site — the GGUF models directory (for ZTD Engine or `llama-server`, `--model-storage-format llamacpp`) or the Ollama manifests/blobs directory (when using the Ollama provider, `--model-storage-format ollama`). On a typical GPU host this is the same machine as the Observer; use a second enrolled operator session, or fold both witness roles into the host's Inference Operator (`INV-STACK-04`). With more than one inference host enrolled, a dedicated witness is ambiguous, so give each host its own witness capabilities.
 
 #### Prerequisites
 
 - Same network and enrollment prerequisites as the Observer Operator (outbound TCP to Gateway **8443**, `ztd.local` hosts mapping).
-- Read access to the Ollama models directory (e.g. `C:\Users\<you>\.ollama\models` on Windows or `~/.ollama/models` on Linux).
+- Read access to the model weights directory (for example `D:\AI\models` or `~/models` for GGUF files, or `~/.ollama/models` when using Ollama).
 
 #### Start and enroll the Provenance Operator
 
-In a second dedicated working directory on the provider host:
+In a second dedicated working directory on the provider host (pass `--model-storage-format llamacpp` for a GGUF directory, or omit it for an Ollama store):
 
 ```powershell
 .\ztd.exe operator start `
@@ -315,7 +296,8 @@ In a second dedicated working directory on the provider host:
   --link-key <key> `
   --capabilities provenance `
   --provenance-operator-id ztd-model-provenance-operator `
-  --model-storage-root "$env:USERPROFILE\.ollama\models"
+  --model-storage-root "D:\AI\models" `
+  --model-storage-format llamacpp
 ```
 
 From the campaign host owner CLI, list the pending request and approve the provenance request by its request ID, instance ID, or hostname:

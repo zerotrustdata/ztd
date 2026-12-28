@@ -49,7 +49,7 @@ const campaignRemoteOperators = ZTD_CAMPAIGN_OPERATORS.slice(1);
 function operatorDiagramDetail(role: string): string {
   switch (role) {
     case 'Data Operator': return 'host tools · files · processes';
-    case 'Inference Operator': return 'llama.cpp · Ollama · hosted';
+    case 'Inference Operator': return 'ZTD Engine · local · hosted';
     case 'Observer Operator': return 'GPU + RAM witness';
     case 'Provenance Operator': return 'model-weight attestation';
     default: return 'outbound-only ztdo session';
@@ -109,7 +109,7 @@ function ArchitectureDiagram() {
         <g transform="translate(40, 170)">
           <rect width="150" height="78" fill="var(--bg-elev2)" stroke="var(--border)" />
           <text x="75" y="30" textAnchor="middle" fill="var(--fg)" fontSize="15" fontWeight="500">Inference</text>
-          <text x="75" y="50" textAnchor="middle" fill="var(--fg-dim)" fontSize="11">llama.cpp · Ollama · hosted</text>
+          <text x="75" y="50" textAnchor="middle" fill="var(--fg-dim)" fontSize="11">ZTD Engine · local · hosted</text>
         </g>
 
         <g transform="translate(210, 170)">
@@ -330,7 +330,7 @@ export function MethodologyView() {
 
         <DocsSection id="campaigns" title="Model campaign execution">
           <DocsCard title="Bind the real provider and the exact Operators">
-            <p>Each campaign assignment runs the campaign&apos;s single model as an agent in a bounded turn loop. Each turn is a governed inference dispatch to the bound Inference Operator, and each tool call the model returns is a governed transaction on the Data Operator, inside an isolated workspace. The Inference Operator&apos;s enrolled runtime configuration determines local (<code>llama.cpp</code>, Ollama) or hosted provider access. Campaigns freeze <code>served_model_tag</code> and <code>model_digest</code> pairs; live provider runs should run <code>ztd eval models freeze</code> before scoring so placeholder digests do not stand in for provenance.</p>
+            <p>Each campaign assignment runs the campaign&apos;s single model as an agent in a bounded turn loop. Each turn is a governed inference dispatch to the bound Inference Operator, and each tool call the model returns is a governed transaction on the Data Operator, inside an isolated workspace. The Inference Operator&apos;s enrolled runtime configuration determines local (<strong>ZTD Engine</strong>, <code>llama.cpp</code>, or Ollama) or hosted provider access. Campaigns freeze <code>served_model_tag</code> and <code>model_digest</code> pairs; live provider runs should run <code>ztd eval models freeze</code> before scoring so placeholder digests do not stand in for provenance.</p>
             <p>Remote Operators connect strictly outbound over post-quantum TLS 1.3 (<code>X25519MLKEM768</code>) with ML-DSA-65 certificates pinned through one-time Device Link Keys, so evaluation hosts and GPU workstations expose no inbound management ports. The Provenance Operator attests model weights at the storage boundary, and each inference is bracketed by provider-boundary observation bound to its provider attempt. Neither the campaign CLI nor the Gateway contacts inference providers directly.</p>
           </DocsCard>
           <div className="docs-split">
@@ -371,7 +371,7 @@ export function MethodologyView() {
             ))}
           </div>
           <DocsCard>
-            <p>The Observer enrolls on the provider host where the local inference runtime (<code>llama.cpp</code> or Ollama) and GPU run; it samples GPU VRAM, utilization, temperature, power, clocks, and system RAM between BEGIN and FINALIZE. The Provenance Operator enrolls where model weights live; it hashes the manifest and referenced blobs (or GGUF files) and checks the frozen model digest. Both are separate governed sessions from inference, without generic command authority or the <code>inference</code> capability.</p>
+            <p>The Observer enrolls on the provider host where the local inference runtime (<strong>ZTD Engine</strong>, <code>llama.cpp</code>, or Ollama) and GPU run; it samples GPU VRAM, utilization, temperature, power, clocks, and system RAM between BEGIN and FINALIZE. The Provenance Operator enrolls where model weights live; it hashes GGUF files (or Ollama manifests and referenced blobs) and checks the frozen model digest. Both are separate governed sessions from inference, without generic command authority or the <code>inference</code> capability.</p>
             <p>The Gateway fans out witness commands alongside inference. Witness coverage is independent of whether inference completes. Enroll witnesses before a run: terminal assignments cannot acquire observation or attestation windows retroactively. <code>ztd eval runs start</code> makes witness requirements opt-in; rollout uses strict witness verification by default.</p>
           </DocsCard>
         </DocsSection>

@@ -205,34 +205,35 @@ Capability and runtime rules enforced by the Gateway:
 # Data Operator (default: general command and tool execution)
 ./ztd operator start --endpoint gateway.example --capabilities data
 
-# Inference Operator (Ollama model serving backend)
+# Inference Operator (built-in ZTD Engine; in-process, no external daemon)
+./ztd operator start --endpoint gateway.example --capabilities inference,provenance,observer \
+  --inference-engine \
+  --inference-llamacpp-model-root /srv/models \
+  --model-storage-root /srv/models \
+  --model-storage-format llamacpp \
+  --inference-keep-alive -1
+
+# Inference Operator (optional managed llama-server router; see --help for its flags)
+./ztd operator start --endpoint gateway.example --capabilities inference \
+  --inference-llamacpp-managed \
+  --inference-llamacpp-model-root /srv/models \
+  --inference-keep-alive 0
+
+# Inference Operator (optional external llama-server backend)
+./ztd operator start --endpoint gateway.example --capabilities inference \
+  --inference-llamacpp-endpoint http://127.0.0.1:8080 \
+  --inference-llamacpp-model-root /srv/models \
+  --inference-keep-alive 0
+
+# Inference Operator (optional external Ollama local provider)
 ./ztd operator start --endpoint gateway.example --capabilities inference \
   --inference-ollama-endpoint http://127.0.0.1:11434 \
   --inference-keep-alive -1
 
-# Inference Operator (llama.cpp llama-server backend)
-./ztd operator start --endpoint gateway.example --capabilities inference \
-  --inference-llamacpp-endpoint http://127.0.0.1:8080 \
-  --inference-llamacpp-model-root /srv/llamacpp/models \
-  --inference-keep-alive 0
-
-# Inference Operator (built-in in-process llama.cpp engine; no external llama-server)
-./ztd operator start --endpoint gateway.example --capabilities inference,provenance,observer \
-  --inference-engine \
-  --inference-llamacpp-model-root /srv/llamacpp/models \
-  --model-storage-root /srv/llamacpp/models \
-  --model-storage-format llamacpp \
-  --inference-keep-alive -1
-
-# Inference Operator (managed llama.cpp runtime; see --help for its flags)
-./ztd operator start --endpoint gateway.example --capabilities inference \
-  --inference-llamacpp-managed \
-  --inference-llamacpp-model-root /srv/llamacpp/models \
-  --inference-keep-alive 0
-
-# Provenance Operator (storage-side model weight attestation witness)
+# Provenance Operator (storage-side model weight attestation witness; GGUF directory)
 ./ztd operator start --endpoint gateway.example --capabilities provenance \
-  --model-storage-root /srv/ollama/models \
+  --model-storage-root /srv/models \
+  --model-storage-format llamacpp \
   --provenance-operator-id prov-witness-01
 
 # Observer Operator (host hardware telemetry sampling witness)
@@ -245,10 +246,13 @@ Capability and runtime rules enforced by the Gateway:
 ./ztd operator start --endpoint gateway.example --link-key "$LINK_KEY" \
   --working-dir ~/.ztd-web --capabilities data,web --web-budget 20
 
-# Multi-capability Operator (combined execution and witness)
-./ztd operator start --endpoint gateway.example --capabilities data,inference,provenance \
-  --model-storage-root /srv/ollama/models \
-  --inference-keep-alive 5m \
+# Multi-capability Operator (combined execution, ZTD Engine inference, and witness)
+./ztd operator start --endpoint gateway.example --capabilities data,inference,provenance,observer \
+  --inference-engine \
+  --inference-llamacpp-model-root /srv/models \
+  --model-storage-root /srv/models \
+  --model-storage-format llamacpp \
+  --inference-keep-alive -1 \
   --provenance-operator-id prov-witness-01
 ```
 

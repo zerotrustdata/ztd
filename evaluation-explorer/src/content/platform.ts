@@ -120,7 +120,7 @@ export const ABOUT_PRINCIPLES = [
   {
     label: 'Model-agnostic & sovereign by default',
     detail:
-      'Run 100% air-gapped with local open-weights models (ztd-engine or Ollama) and SHA-256 weight provenance, or govern hosted APIs and external coding harnesses strictly as untrusted proposers without surrendering local data custody.',
+      'Run 100% air-gapped with built-in in-process ZTD Engine (or optional external local providers such as llama-server or Ollama) and SHA-256 weight provenance, or govern hosted APIs and external coding harnesses strictly as untrusted proposers without surrendering local data custody.',
   },
 ] as const;
 

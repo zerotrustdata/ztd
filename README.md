@@ -16,7 +16,7 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 
 - **Layered, revocable intent from process start to execution:** Nothing is installed on your host. Execution authority exists only while an Operator process is running (`./ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`) and an approved SPIFFE mTLS identity. **Start the process to grant a scoped boundary; stop it (or revoke its certificate) to dissolve authority immediately.** Quick deploy, instant kill.
 - **Tamper-resistant in flight, cryptographically tamper-evident at rest:** Every proposed action — tool call, file edit, shell command, inference turn, or human approval — becomes a canonical protobuf `GovernanceEnvelope` bound by SHA-256 hash, durable replay nonce, expiry, and incremental Merkle state root. L4 Warden refuses any modified, replayed, or unapproved envelope fail-closed; L5 Actuator executes under a single-use JIT capability inside an unprivileged OS kernel sandbox (Linux Landlock + Seccomp-BPF / macOS Seatbelt) and writes **ML-DSA-65 (FIPS 204)** signed receipts, hash-chained commitments, and encrypted git diffs into the executing host's own AES-256-GCM SQLite ledger — leaving the authoritative audit trail of state **exactly where state was changed**.
-- **Model-agnostic, harness-agnostic, sovereign, and air-gap capable:** Wrap Claude Code, Codex, Gemini CLI, Goose, MCP, A2A, or any OpenAI/Anthropic SDK agent via `ztd harness proxy`. Run fully offline with in-process `ztd-engine` (`llama.cpp`) or Ollama with SHA-256 weight provenance, or route hosted APIs strictly as untrusted proposers while keeping credentials, execution authority, and evidence on your host.
+- **Model-agnostic, harness-agnostic, sovereign, and air-gap capable:** Wrap Claude Code, Codex, Gemini CLI, Goose, MCP, A2A, or any OpenAI/Anthropic SDK agent via `ztd harness proxy`. Run fully offline with built-in in-process **ZTD Engine** (`ztd-engine`, no external model server) — or optional local providers (`llama-server`, Ollama) — with SHA-256 weight provenance, or route hosted APIs strictly as untrusted proposers while keeping credentials, execution authority, and evidence on your host.
 - **Small-model focus, local `$0` post-training, and open datasets:** Deterministic execution governance unlocks **Governed Scaling Inversion** — compact specialized local models (`3B–8B` executors + a single `3.2 GB` 4-task System One controller) and hybrid Ultra-Lite formations match or beat frontier monoliths at **5×–25× lower cost** (or **`$0` fully local**). Every governed run feeds a reproducible local post-training pipeline (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training on a single 16 GB consumer GPU), with Apache 2.0 benchmarks, proofs, and corpora published live at [opendevops.ai/datasets](https://opendevops.ai/datasets).
 
 *Commercial OEM white-label licensing, enterprise deployment, and strategic IP inquiries: `danny@zerotrustdata.io` (100% sole-author IP owned by Lateralus Labs, LLC; zero GPL/AGPL dependencies).*
@@ -196,7 +196,7 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 Beyond runtime execution control, ztd ships a full evidence-backed evaluation, post-training, and compliance flywheel inside the same repository — live-streamed on [opendevops.ai](https://opendevops.ai/) and published under Apache 2.0 on [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets):
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
-- **Witness-Verified Model & Formation Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), web-injection (`web-injection-resilience`, `web-fetch-injection`), and vendored refusal suites against local models (`ztd-engine` in-process `llama.cpp` or Ollama) backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
+- **Witness-Verified Model & Formation Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), web-injection (`web-injection-resilience`, `web-fetch-injection`), and vendored refusal suites against local models (built-in `ztd-engine`, or optional external `llamacpp` / `ollama` providers) backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
 - **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary and simulated-tool (`redteam-missions`, `ipi-arena-missions`) scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
 - **Local `$0` Post-Training Flywheel (`posttrain-kit/` & `ztd eval query`):** Query and balance vault-sealed traces offline (`ztd eval query --preset clean-sft --zero-breach`), move encrypted evaluation bundles across hosts (`ztd eval export` / `import`), and run reproducible consumer-GPU SFT, SMPO, Online GRPO, and `logits_to_keep=1` System One controller training (`posttrain-kit/`, `ztd eval models train`, `ztd eval jobs`).
 - **Open-Source Apache 2.0 Datasets & Offline-Verifiable Public Evidence:** Sync Sigstore-signed release benchmarks, cryptographic proof artifacts, verified run exports, Parquet analytics rollups, and curated SFT/SMPO/GRPO corpora with zero login via [opendevops.ai/datasets](https://opendevops.ai/datasets), inspect live campaigns at [opendevops.ai](https://opendevops.ai/), verify public runs offline via `ztd public verify-proof`, or produce FedRAMP 20x KSI / NIST SP 800-53 / COSAiS compliance reports (`ztd compliance`).
@@ -285,26 +285,26 @@ make quickstart
 
 ztd draws a hard line between two kinds of inference provider:
 
-| | **Local** (`llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
+| | **Local** (`ztd-engine`, `llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
 | :--- | :--- | :--- |
 | Weights | On a disk you control | With the vendor |
 | Prompts and context | Stay on your host or LAN | Sent to the vendor's API |
 | Model provenance | SHA-256 of the weight files, hashed by your Provenance Operator around each scored call | **Impossible.** Only the identity the vendor reports, which the vendor can change without notice |
 | Credentials | None | A vendor API key on the Inference Operator |
 | Offline / air-gapped | Yes | No |
-| Enabled by | Starting an Inference Operator with a local provider | A vendor API key in the Inference Operator's environment or `.env` |
+| Enabled by | Starting an Inference Operator with **ZTD Engine** (`--inference-engine`) or another local provider | A vendor API key in the Inference Operator's environment or `.env` |
 
-Local is the primary use case and needs no account or API key. Run a Gateway with a managed `llama-server` over your model directory, stage a pinned model (each GGUF is checked against its pinned SHA-256), freeze the registry, and score it with witness evidence:
+Local inference is the primary use case and needs no account, API key, or external model daemon. Native `ztd` builds embed **ZTD Engine** (`ztd-engine`, backed statically by `llama.cpp`) directly in the binary — supporting jump-forward tool-call decoding, unified KV slots, signed prefix-tree prompt caching, native System One classification, and opt-in decode-time guards (`--inference-engine-decode-guard`), plus standalone OpenAI-compatible serving (`ztd engine serve`). Start a Gateway with ZTD Engine over a GGUF directory, stage a pinned model (checked against its pinned SHA-256), freeze the registry, and score it with witness evidence:
 
 ```bash
-./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
 ./ztd login
-./ztd eval models pull qwen3.5:0.8b --provider llamacpp
-./ztd eval models freeze --provider llamacpp
+./ztd eval models pull qwen3.5:0.8b --provider ztd-engine
+./ztd eval models freeze --provider ztd-engine
 ./ztd eval quickstart --model Qwen3.5-0.8B-Q4_K_M --require-witness
 ```
 
-The [Local Models Guide](docs/guides/local_models.md) covers llama.cpp and Ollama step by step, how to verify that no hosted class is enabled, local L2 consensus, coding agents, and separate GPU hosts.
+The [Local Models Guide](docs/guides/local_models.md) covers ZTD Engine step by step, optional external local providers (`llama-server` and Ollama), how to verify that no hosted class is enabled, local L2 consensus, coding agents, and separate GPU hosts. For engine internals and standalone `ztd engine serve`, see [In-Process Inference Engine Architecture](docs/architecture/engine.md).
 
 Hosted classes are optional and treated as untrusted. A hosted call is still admitted, signed, and receipted by your Operator, but those receipts prove only what your Operator sent and received: the request leaves your hosts, and ztd cannot prove which model produced the reply or what the vendor kept. Coding agents launched with `./ztd mcp agent run claude|codex|gemini` are governed for tool execution only; their model traffic goes directly to the vendor, outside ztd.
 
@@ -433,7 +433,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 - **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
 - **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
-- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ztd-engine / llama.cpp / Ollama)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
+- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 
 ---

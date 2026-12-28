@@ -204,7 +204,7 @@ func runQuickstart(cmd *cobra.Command, deps nativeEvalDeps, opts quickstartOptio
 		InferenceSession:   opts.InferenceSession,
 	})
 	if errors.Is(runErr, constants.ErrInferenceOperatorNotFound) {
-		return fmt.Errorf("%w\nNo Operator serves models yet. Restart the Gateway with embedded inference, for example:\nztd gw start --capabilities data,inference --inference-ollama-endpoint http://127.0.0.1:11434", runErr)
+		return fmt.Errorf("%w\nNo Operator serves models yet. Restart the Gateway with embedded inference, for example:\nztd gw start --capabilities data,inference --inference-engine --inference-llamacpp-model-root ~/models", runErr)
 	}
 	if result == nil || result.RunID == "" {
 		return runErr

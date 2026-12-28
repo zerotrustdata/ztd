@@ -336,14 +336,15 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().IntVar(&heartbeatInterval, "heartbeat-interval", 30, "Heartbeat send interval in seconds (0-300; 0 selects 30; declared to the Gateway at session start, which marks the Operator stale after twice this interval, minimum 60 seconds)")
 	cmd.Flags().IntVar(&gatewayHTTPSPort, "gateway-https-port", 0, "Gateway HTTPS/mTLS port to dial (default: platform default)")
 
-	// Inference (ztdllama) flags. Enable when the operator runs as an
-	// Inference Node calling the configured Ollama or llama.cpp provider.
+	// Inference flags. Enable when the operator runs as an Inference Node using
+	// built-in ZTD Engine (--inference-engine) or an external local provider
+	// (llama-server or Ollama).
 	cmd.Flags().Var(&capabilities, "capabilities", "Comma-separated operator capabilities: data,inference,provenance,observer,web (repeatable; default: data)")
-	cmd.Flags().StringVar(&inferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Remote Ollama provider endpoint (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
-	cmd.Flags().StringVar(&inferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "llama.cpp llama-server router endpoint; selects the llama.cpp provider instead of Ollama")
-	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama.cpp model directory as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint, --inference-llamacpp-managed, or --inference-engine)")
-	cmd.Flags().BoolVar(&inferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root; selects the llama.cpp provider")
-	cmd.Flags().BoolVar(&inferenceEngine, "inference-engine", false, "Run ZTD Engine (built-in in-process inference engine) over --inference-llamacpp-model-root; selects the ztd-engine provider with no external llama-server")
+	cmd.Flags().StringVar(&inferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Optional external Ollama local provider endpoint (default when no ZTD Engine or llama.cpp flag is set: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
+	cmd.Flags().StringVar(&inferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "Optional external llama-server router endpoint; selects the llamacpp local provider")
+	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "GGUF model directory as seen by this Operator; served GGUF files are hashed from it (required with --inference-engine, --inference-llamacpp-managed, or --inference-llamacpp-endpoint)")
+	cmd.Flags().BoolVar(&inferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root; selects the llamacpp local provider")
+	cmd.Flags().BoolVar(&inferenceEngine, "inference-engine", false, "Run ZTD Engine (built-in in-process inference engine) over --inference-llamacpp-model-root; selects the ztd-engine provider with no external daemon")
 	cmd.Flags().BoolVar(&inferenceEngineDecodeGuard, "inference-engine-decode-guard", false, "Enable opt-in taint-aware tool narrowing and decode-time secret-literal suppression inside ZTD Engine (requires --inference-engine)")
 	cmd.Flags().StringVar(&inferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&inferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
@@ -354,7 +355,7 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().StringVar(&inferenceKeepAlive, "inference-keep-alive", "", fmt.Sprintf("Provider keep-alive duration (default: %s for infinite; llama.cpp accepts -1 or 0)", constants.InferenceDefaultKeepAlive))
 	cmd.Flags().StringVar(&providerBoundaryObserverID, "provider-boundary-observer-id", "", "Stable observer identity pseudonym")
 	cmd.Flags().StringVar(&provenanceOperatorID, "provenance-operator-id", "", "Stable provenance operator identity pseudonym")
-	cmd.Flags().StringVar(&provenanceOperatorModelStorageRoot, "model-storage-root", "", "Root directory of the model weight store (for example ~/.ollama/models or a llama-server --models-dir)")
+	cmd.Flags().StringVar(&provenanceOperatorModelStorageRoot, "model-storage-root", "", "Root directory of the model weight store (for example ~/models for ZTD Engine / llama.cpp, or ~/.ollama/models for Ollama)")
 	cmd.Flags().StringVar(&provenanceOperatorModelStorageFormat, "model-storage-format", "", "Model store layout under --model-storage-root: ollama (default) or llamacpp")
 	cmd.Flags().IntVar(&webEgressBudget, "web-budget", constants.DefaultWebEgressBudget, "Maximum governed web_search/web_fetch calls per run/investigation on a web-capable Operator")
 	cmd.Flags().StringVar(&webEgressReplayFile, "web-replay-file", "", "Path to a frozen web-replay.v1 JSON fixture for deterministic web_search/web_fetch evaluation without live network calls")

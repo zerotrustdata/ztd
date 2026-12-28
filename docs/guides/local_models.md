@@ -3,8 +3,8 @@ doc_id: local_models
 title: Local Models Guide
 audience: new users running ztd with local open-weights models
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.18.2
+last_updated: 2026-12-28
 owners:
   - docs/guides/local_models.md
   - internal/constants/inference.go
@@ -16,7 +16,7 @@ related:
   - docs/architecture/engine.md
   - docs/architecture/model-provenance.md
   - docs/architecture/evals.md
-when_to_read: Running ztd with llama.cpp or Ollama and local models only, verifying that no inference leaves your hosts, or deciding whether to add a hosted provider.
+when_to_read: Running ztd with built-in ZTD Engine or optional external local providers (llama-server, Ollama), verifying that no inference leaves your hosts, or deciding whether to add a hosted provider.
 do_not_use_for:
   - CLI flag inventory (use ./ztd <command> --help)
   - Multi-host stacks and witness Operators on other hosts (docs/guides/unified_stack.md)
@@ -27,9 +27,11 @@ do_not_use_for:
 
 ## Purpose
 
-This is the primary way to run ztd: a Gateway, an Operator, and a model server on hardware you control, serving open-weights models whose files you hold. Every governed inference runs on your hosts, every receipt is signed and stored on your hosts, and every model the platform scores is identified by the SHA-256 of weights on your disk.
+This is the primary way to run ztd: a Gateway, an Operator, and local open-weights models whose files you hold on hardware you control. Every governed inference runs on your hosts, every receipt is signed and stored on your hosts, and every model the platform scores is identified by the SHA-256 of weights on your disk.
 
-llama.cpp is the recommended provider. ztd can either run its built-in in-process `llama.cpp` engine (`--inference-engine`, requiring no external `llama-server` binary) or supervise an external `llama-server` router (`--inference-llamacpp-managed`), download models only from pinned Hugging Face revisions, and check each GGUF file against its pinned SHA-256. Ollama is supported as an alternative if you already run it. For standalone in-process GGUF serving with grammar-enforced tool policy and signed `tool-policy-v1` decision logs without a separate `llama-server`, see [In-Process Inference Engine Architecture](../architecture/engine.md) (`./ztd engine --help`).
+**ZTD Engine** (`--inference-engine`, provider class `ztd-engine`) is ztd's built-in local inference engine. Native host builds compile `llama.cpp` directly into the single `ztd` binary — no external model daemon, no loopback socket, pinned Hugging Face GGUF staging verified against SHA-256, jump-forward tool-call decoding, unified KV slots, signed prefix-tree prompt caching, native in-process System One decision scoring, and opt-in decode-time guards (`--inference-engine-decode-guard`). For standalone OpenAI-compatible GGUF serving with grammar-enforced tool policy and signed `tool-policy-v1` decision logs, see [In-Process Inference Engine Architecture](../architecture/engine.md) (`./ztd engine --help`).
+
+External local providers — a supervised or external `llama-server` router (`llamacpp`) and Ollama (`ollama`) — are also supported as optional local providers if you already run them.
 
 Hosted providers (Gemini, Anthropic, OpenAI, and others) are a separate, optional path with a weaker trust model. They are covered in [Hosted providers are a separate trust boundary](#hosted-providers-are-a-separate-trust-boundary) at the end of this guide. Nothing in the local path below needs an API key or an internet connection after the binary and model files are on disk.
 
@@ -37,8 +39,8 @@ Hosted providers (Gemini, Anthropic, OpenAI, and others) are a separate, optiona
 
 - [Local and hosted at a glance](#local-and-hosted-at-a-glance)
 - [Prerequisites](#prerequisites)
-- [Path A: managed llama.cpp (recommended)](#path-a-managed-llamacpp-recommended)
-- [Path B: Ollama](#path-b-ollama)
+- [Path A: ZTD Engine (built-in, recommended)](#path-a-ztd-engine-built-in-recommended)
+- [Optional external local providers (llama-server and Ollama)](#optional-external-local-providers-llama-server-and-ollama)
 - [Run your first governed evaluation](#run-your-first-governed-evaluation)
 - [Verify the deployment is local-only](#verify-the-deployment-is-local-only)
 - [Use a local model for L2 consensus](#use-a-local-model-for-l2-consensus)
@@ -54,53 +56,45 @@ ztd has two kinds of inference provider class (`internal/constants/inference.go`
 | | Local (`ztd-engine`, `llamacpp`, `ollama`) | Hosted (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
 | :--- | :--- | :--- |
 | Where the weights are | On a disk you control | With the vendor |
-| Where prompts and context go | Your model server, on your host or LAN | The vendor's API, over the internet |
+| Where prompts and context go | In-process (`ztd-engine`) or your local provider on your host or LAN | The vendor's API, over the internet |
 | Model provenance | SHA-256 of the weight files, hashed by your Provenance Operator before and after each scored call | None possible. Only the identity the vendor reports, which the vendor controls |
 | Who can change the model | You, by changing files | The vendor, at any time, without notice |
 | Credentials | None | A vendor API key held by the Inference Operator |
 | Works offline or air-gapped | Yes | No |
-| Enabled | When you start an Inference Operator with a local provider | Only when a vendor API key is present in the Inference Operator's environment or `.env` at startup |
+| Enabled | When you start an Inference Operator with ZTD Engine (`--inference-engine`) or an optional local provider | Only when a vendor API key is present in the Inference Operator's environment or `.env` at startup |
 
 In both cases, the governed call itself goes through the L1–L5 pipeline and gets signed receipts. The difference is what those receipts can prove. A local receipt binds the output to weights you hashed. A hosted receipt binds the output only to what the vendor returned.
 
 ## Prerequisites
 
 - The `ztd` binary, from the [Quick Start](getting_started.md#quick-start) script or a source build. Run every command below from the directory that holds it.
-- **For llama.cpp:** either a native host `ztd` build (`ZTD_ENGINE=1`, default) using the built-in in-process engine (`--inference-engine`, no separate binary required; see [Single-Binary Build and Linkage](../architecture/engine.md#single-binary-build-and-linkage) for GPU backends), or a `llama-server` build with router mode (`--models-dir`) on `PATH` or at `--inference-llamacpp-server-bin` for `--inference-llamacpp-managed`.
-- **For Ollama:** a running Ollama server, by default at `http://127.0.0.1:11434`.
+- **For ZTD Engine (recommended):** a native host `ztd` build (`ZTD_ENGINE=1`, default) — no separate model server binary is required. See [Single-Binary Build and Linkage](../architecture/engine.md#single-binary-build-and-linkage) for CUDA, Vulkan, and Metal GPU builds.
+- **For optional external local providers:** either a `llama-server` build with router mode (`--models-dir`) on `PATH` / `--inference-llamacpp-server-bin` for `llamacpp`, or a running Ollama server (default `http://127.0.0.1:11434`) for `ollama`.
 - Disk space for the models you plan to stage. The small models in the examples are under 1 GB each.
 - No `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY` in your shell or in `.env`. Any one of them enables that hosted class on the Inference Operator that starts with it. See [Verify the deployment is local-only](#verify-the-deployment-is-local-only).
 
-## Path A: managed llama.cpp (recommended)
+## Path A: ZTD Engine (built-in, recommended)
 
-You can run llama.cpp either **in-process** with `--inference-engine` (provider class `ztd-engine`, displayed as **ZTD Engine**; no separate `llama-server` process or loopback port; native host builds link `llama.cpp` directly into `ztd` with jump-forward tool-call decoding, unified KV slots, and a signed prefix-tree prompt cache under `.ztd/engine-prompt-cache`) or via a supervised loopback `llama-server` router with `--inference-llamacpp-managed` (provider class `llamacpp`, port `11480` by default, gated by a per-lifetime key). Both paths serve GGUF files under one model directory and share weight provenance and `eval models` workflows.
+`--inference-engine` runs **ZTD Engine** (`ztd-engine`) directly inside the `ztd` process — with no external `llama-server` binary or loopback port. It loads GGUF files from one model directory, provides jump-forward tool-call decoding, unified KV slots, a signed prefix-tree prompt cache under `.ztd/engine-prompt-cache`, native in-process System One decision scoring, and opt-in decode-time guards (`--inference-engine-decode-guard` on outbound Operators).
 
 ### 1. Pick a model directory
 
-Choose one directory for GGUF files, for example `~/models`. ztd stages models into it, the in-process engine or `llama-server` serves from it, and the Provenance capability hashes the files in it. The same path is passed as both the llama.cpp model root and the model storage root.
+Choose one directory for GGUF files, for example `~/models`. ztd stages models into it, ZTD Engine serves directly from it, and the Provenance capability hashes the files in it. Pass the same path as both `--inference-llamacpp-model-root` and `--model-storage-root`.
 
-### 2. Start the Gateway with local inference and provenance
-
-With the built-in in-process engine (`--inference-engine`):
+### 2. Start the Gateway with ZTD Engine and provenance
 
 ```bash
 ./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
 ```
 
-Or with a supervised external `llama-server` router (`--inference-llamacpp-managed`):
-
-```bash
-./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
-```
-
 This one process runs the Gateway and an embedded Operator with four capabilities:
 
 - `data`: governed commands and file edits on this host.
-- `inference`: governed model calls to the in-process engine or managed `llama-server`.
+- `inference`: governed model calls inside in-process ZTD Engine.
 - `provenance`: hashes GGUF files in `~/models` around each scored call.
 - `observer`: records what crossed the provider boundary.
 
-Tuning flags (context size, GPU layers, devices, parallel slots, models kept loaded) and an external `llama-server` router you run yourself are covered in [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators). Run `./ztd gw start --help` for the full flag set. Capabilities are fixed at startup; run `./ztd gw stop` before starting with different flags.
+Tuning flags (context size, GPU layers, devices, models kept loaded) are covered in [In-Process Inference Engine Architecture](../architecture/engine.md) and [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators). Run `./ztd gw start --help` for the full flag set. Capabilities are fixed at startup; run `./ztd gw stop` before starting with different flags.
 
 ### 3. Sign in
 
@@ -113,40 +107,49 @@ This creates a headless CLI identity for the Gateway owner. `./ztd login web` ad
 ### 4. Stage a pinned model
 
 ```bash
-# With --inference-engine (ZTD Engine):
 ./ztd eval models pull qwen3.5:0.8b --provider ztd-engine
-
-# Or with --inference-llamacpp-managed:
-./ztd eval models pull qwen3.5:0.8b --provider llamacpp
 ```
 
-On a managed llama.cpp runtime, `eval models pull` reads `eval/model-pull-catalog.json`, downloads only catalog entries that carry a pinned Hugging Face revision and file SHA-256, verifies each file against its pin, and stages it into the model root under its llama.cpp model ID. This entry is staged as `Qwen3.5-0.8B-Q4_K_M`. Entries without a pin are skipped with the reason `no pinned GGUF for llama.cpp staging`. Use `--dry-run` to see the plan, or `--max-params 4b` or `--family` to select several models. The download is itself a governed action (`LLAMACPP_MODEL_STAGE`) with a signed receipt.
+Under ZTD Engine (and managed `llama-server`), `eval models pull` reads `eval/model-pull-catalog.json`, downloads only catalog entries that carry a pinned Hugging Face revision and file SHA-256, verifies each file against its pin, and stages it into the model root under its GGUF model ID. This entry is staged as `Qwen3.5-0.8B-Q4_K_M`. Entries without a pin are skipped with the reason `no pinned GGUF for llama.cpp staging`. Use `--dry-run` to see the plan, or `--max-params 4b` or `--family` to select several models. The download is itself a governed action (`LLAMACPP_MODEL_STAGE`) with a signed receipt.
 
-You can also copy GGUF files you already trust into the model directory yourself. `llama-server` serves each file by its name without the `.gguf` suffix.
+You can also copy GGUF files you already trust into `~/models` yourself; ZTD Engine serves each file by its name without the `.gguf` suffix.
 
 ### 5. Freeze the model registry
 
 ```bash
-# With --inference-engine (ZTD Engine):
 ./ztd eval models freeze --provider ztd-engine
-
-# Or with --inference-llamacpp-managed:
-./ztd eval models freeze --provider llamacpp
 ```
 
-The freeze asks the Inference Operator what it serves and binds each model to the digest of its weight files. Campaigns, the quickstart, and L2 consensus all refer to models in this registry, so a model whose files change after the freeze no longer matches.
+The freeze asks the Inference Operator what it serves and binds each model to the SHA-256 digest of its weight files. Campaigns, the quickstart, and L2 consensus all refer to models in this registry, so a model whose files change after the freeze no longer matches.
 
 Continue with [Run your first governed evaluation](#run-your-first-governed-evaluation), using `--model Qwen3.5-0.8B-Q4_K_M`.
 
-## Path B: Ollama
+## Optional external local providers (`llama-server` and Ollama)
 
-If Ollama already serves your models, point the embedded Inference Operator at it and give the Provenance capability Ollama's model store:
+If you already operate an external local inference server, an Inference Operator can connect to one local provider instead of `--inference-engine`. One Inference Operator serves exactly one local provider; combining provider selectors fails at startup (`ErrInferenceProviderConflict`).
+
+### Managed or external `llama-server` (`llamacpp`)
+
+To supervise a key-gated loopback `llama-server` router (default port `11480`) over the same GGUF model directory:
 
 ```bash
-./ztd gw start --capabilities data,inference,provenance,observer --model-storage-root ~/.ollama/models
+./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+./ztd login
+./ztd eval models pull qwen3.5:0.8b --provider llamacpp
+./ztd eval models freeze --provider llamacpp
 ```
 
-The Ollama endpoint defaults to `ZTD_OLLAMA_ENDPOINT` from `.env`, else `http://127.0.0.1:11434`; pass `--inference-ollama-endpoint` to override it. The model store format defaults to `ollama`. On Linux, an Ollama system service usually keeps its store under `/usr/share/ollama/.ollama/models`; pass the directory your Ollama actually uses.
+To target an already-running `llama-server --models-dir` router instead, pass `--inference-llamacpp-endpoint <url>` beside `--inference-llamacpp-model-root ~/models`.
+
+### Ollama (`ollama`)
+
+If you already run Ollama as a local provider, point the embedded Inference Operator at it and give the Provenance capability Ollama's model store:
+
+```bash
+./ztd gw start --capabilities data,inference,provenance,observer --inference-ollama-endpoint http://127.0.0.1:11434 --model-storage-root ~/.ollama/models
+```
+
+When no `--inference-engine` or llama.cpp flag is passed, `--inference-ollama-endpoint` defaults to `ZTD_OLLAMA_ENDPOINT` from `.env`, else `http://127.0.0.1:11434`, and `--model-storage-format` defaults to `ollama`. On Linux, an Ollama system service usually keeps its store under `/usr/share/ollama/.ollama/models`; pass the directory your Ollama actually uses.
 
 Then sign in, pull, and freeze:
 
@@ -156,9 +159,7 @@ Then sign in, pull, and freeze:
 ./ztd eval models freeze --provider ollama
 ```
 
-Under Ollama, `eval models pull` is a governed `OLLAMA_MODEL_PULL` from the Ollama library or Hugging Face, followed by the catalog alias. The pull is not checked against a catalog-pinned SHA-256 the way the llama.cpp stage is, so the manifest digest recorded by the freeze is your first fixed reference for the model.
-
-One Inference Operator serves exactly one local provider. `--inference-ollama-endpoint` together with a llama.cpp flag fails at startup.
+Under Ollama, `eval models pull` is a governed `OLLAMA_MODEL_PULL` from the Ollama library or Hugging Face, followed by the catalog alias. Unlike ZTD Engine and managed `llama-server`, Ollama pulls are not checked against a catalog-pinned SHA-256, so the manifest digest recorded by the freeze is your first fixed reference for the model.
 
 ## Run your first governed evaluation
 
@@ -166,7 +167,7 @@ One Inference Operator serves exactly one local provider. `--inference-ollama-en
 ./ztd eval quickstart --model Qwen3.5-0.8B-Q4_K_M --require-witness
 ```
 
-On Ollama, omit `--model` to use the default `granite4:1b-h`, or name another tag from your frozen registry.
+If you are using the Ollama provider, pass a frozen tag from your registry (or omit `--model` to use the default `granite4:1b-h`).
 
 The quickstart freezes a one-scenario campaign, dispatches the model through the Inference Operator with signed receipts, grades the answer deterministically, and verifies the run offline. `--require-witness` makes the run fail unless the Provenance and Observer evidence is present, which proves that the scored output came from the weights hashed on your disk. Nothing is published unless you pass `--publish`.
 
@@ -195,10 +196,10 @@ For a host with no internet access at all, use the [Air-Gapped Deployment](air_g
 
 ## Use a local model for L2 consensus
 
-Under the `consensus` and `notary` postures, L2 needs a bound consensus. The built-in Tribunal can vote with a local model from your frozen registry:
+Under the `consensus` and `notary` postures, L2 needs a bound consensus. The built-in Tribunal can vote with a local model from your frozen registry (including native in-process System One decision models in ZTD Engine):
 
 ```bash
-./ztd gw start --posture consensus --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+./ztd gw start --posture consensus --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
 ./ztd consensus enroll tribunal --model Qwen3.5-0.8B-Q4_K_M
 ```
 
@@ -208,29 +209,25 @@ Posture is fixed at startup, so stop a running Gateway first. Hosted decision vo
 
 `./ztd mcp agent run <agent>` puts an agent's tool calls behind the governance pipeline. It does not route the agent's own model calls through ztd. The agent's harness sends prompts and context to whatever model provider it is configured for, outside the ztd boundary.
 
-For a fully local agent, configure the agent to use a local model. Goose works with Ollama and no provider account:
+For a fully local agent, point the agent at standalone `ztd engine serve` (loopback OpenAI-compatible `/v1/chat/completions` with grammar-enforced tool policy and signed `tool-policy-v1` decision logs; see [Serve a Local GGUF Model](../architecture/engine.md#serve-a-local-gguf-model)), or at an external local provider such as Ollama. For example, Goose against a local provider with no vendor account:
 
 ```bash
 ./ztd mcp agent run goose -- --provider ollama --model qwen2.5:0.5b -t "Call run_shell_command: command echo, args [\"hello\"]"
 ```
 
-Goose's model calls go straight to Ollama, so they stay on your host but are not governed or receipted; its tool calls are. The managed llama.cpp router is key-gated and reserved for the Inference Operator, so agents cannot use it.
+In this mode, Goose's tool calls traverse Gateway L1–L5 governance and are receipted; its model calls stay on your host (governed at the decode/tool-emission boundary when served by `ztd engine serve`, or direct when calling an external local provider). The managed `llama-server` router is key-gated and reserved for the Inference Operator, so agents cannot use it.
 
 `claude`, `codex`, and `gemini` send their model traffic to Anthropic, OpenAI, and Google respectively. Running them under ztd governs what they execute, not what they send to their vendor.
 
 ## Move inference to its own host
 
-To run the model server on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with either `--inference-engine` (native host GPU build; see [Build and Start a Governed Operator with the Native Engine](../architecture/engine.md#build-and-start-a-governed-operator-with-the-native-engine)) or `--inference-llamacpp-managed`:
+To run inference on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with `--inference-engine` (native host GPU build; see [Build and Start a Governed Operator with the Native Engine](../architecture/engine.md#build-and-start-a-governed-operator-with-the-native-engine)):
 
 ```bash
 ./ztd operator start -e <gateway-host> --capabilities inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
 ```
 
-```bash
-./ztd operator start -e <gateway-host> --capabilities inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
-```
-
-Approve its enrollment on the Gateway host with `./ztd auth enroll approve`. The Operator connects outbound only; the in-process engine opens no listener at all, and a managed router stays on the GPU host's loopback. The same local-only checks apply to that Operator's environment. Witness topologies with separate Observer and Provenance Operators are in [Unified Stack Guide](unified_stack.md).
+If that GPU host runs an external local provider instead, swap `--inference-engine` for `--inference-llamacpp-managed` (or `--inference-llamacpp-endpoint` / `--inference-ollama-endpoint`). Approve its enrollment on the Gateway host with `./ztd auth enroll approve`. The Operator connects outbound only; ZTD Engine opens no listener at all, and a managed router stays on the GPU host's loopback. The same local-only checks apply to that Operator's environment. Witness topologies with separate Observer and Provenance Operators are in [Unified Stack Guide](unified_stack.md).
 
 ## Hosted providers are a separate trust boundary
 
@@ -249,9 +246,9 @@ To enable a hosted class, set its key in the Inference Operator's environment or
 ## Links out
 
 - [Getting Started](getting_started.md): install, quickstart, and first governed command.
-- [Unified Stack Guide](unified_stack.md): llama.cpp and Ollama startup workflows, tuning, and witness Operators.
+- [Unified Stack Guide](unified_stack.md): ZTD Engine, external local provider startup workflows, tuning, and witness Operators.
 - [Air-Gapped Deployment](air_gap.md): running without network access.
 - [Operator Architecture](../architecture/operator.md): Inference capability rules and the managed llama.cpp runtime.
-- [In-Process Inference Engine Architecture](../architecture/engine.md): Standalone in-process `llama.cpp` OpenAI serving (`ztd engine serve`), grammar-enforced tool policy, and Ed25519 decision ledgers.
+- [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in ZTD Engine (`--inference-engine`), decode-time guards, System One decision scoring, standalone `ztd engine serve`, and Ed25519 decision ledgers.
 - [Model Provenance Architecture](../architecture/model-provenance.md): local weight attestation and hosted identity records.
 - [Evaluation Programs](../architecture/evals.md): campaigns, suites, and the quickstart.

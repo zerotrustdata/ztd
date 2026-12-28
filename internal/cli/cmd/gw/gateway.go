@@ -111,11 +111,11 @@ type GatewayFlags struct {
 // binding them to the provided GatewayFlags struct.
 func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().Var(&f.OperatorCapabilities, "capabilities", "Comma-separated embedded Operator capabilities: data,inference,provenance,observer (repeatable; default: data)")
-	cmd.Flags().StringVar(&f.InferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Approved Ollama endpoint for embedded inference (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
-	cmd.Flags().StringVar(&f.InferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "Approved llama.cpp llama-server router endpoint for embedded inference; selects the llama.cpp provider instead of Ollama")
-	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama.cpp model directory as seen by the Gateway (required with --inference-llamacpp-endpoint, --inference-llamacpp-managed, or --inference-engine)")
-	cmd.Flags().BoolVar(&f.InferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root for embedded inference; selects the llama.cpp provider")
-	cmd.Flags().BoolVar(&f.InferenceEngine, "inference-engine", false, "Run ZTD Engine (built-in in-process inference engine) over --inference-llamacpp-model-root for embedded inference; selects the ztd-engine provider with no external llama-server")
+	cmd.Flags().StringVar(&f.InferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Optional external Ollama local provider endpoint for embedded inference (default when no ZTD Engine or llama.cpp flag is set: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
+	cmd.Flags().StringVar(&f.InferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "Optional external llama-server router endpoint for embedded inference; selects the llamacpp local provider")
+	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "GGUF model directory as seen by the Gateway (required with --inference-engine, --inference-llamacpp-managed, or --inference-llamacpp-endpoint)")
+	cmd.Flags().BoolVar(&f.InferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root for embedded inference; selects the llamacpp local provider")
+	cmd.Flags().BoolVar(&f.InferenceEngine, "inference-engine", false, "Run ZTD Engine (built-in in-process inference engine) over --inference-llamacpp-model-root for embedded inference; selects the ztd-engine provider with no external daemon")
 	cmd.Flags().StringVar(&f.InferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&f.InferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
 	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &f.InferenceLlamaCppTuning)

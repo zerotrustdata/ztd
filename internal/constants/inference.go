@@ -10,14 +10,16 @@ import "time"
 // `ztd auth enroll app` and never borrows another component's credentials.
 const EvaluationAppName = "ztd-eval"
 
-// InferenceDefaultKeepAlive is the Ollama keep-alive `ztd operator start` uses
-// when --inference-keep-alive is not given. The Inference Operator configures
-// no models: each governed request carries the model the user chose.
+// InferenceDefaultKeepAlive is the default local provider keep-alive that
+// `ztd operator start` uses when --inference-keep-alive is not given. The
+// Inference Operator configures no models: each governed request carries the
+// model the user chose.
 const InferenceDefaultKeepAlive = "-1"
 
 // InferenceUnloadKeepAlive is the provider keep-alive that unloads a model
-// once its request completes. An Ollama request carrying it and no prompt
-// releases the model; a llama.cpp router accepts it as unload-after-request.
+// once its request completes. ZTD Engine and llama.cpp accept it as
+// unload-after-request; an Ollama request carrying it and no prompt releases
+// the model.
 const InferenceUnloadKeepAlive = "0"
 
 // OllamaDoneReasonUnload is the done_reason Ollama returns when it accepts a
@@ -108,12 +110,13 @@ const (
 	ProviderModelStageInvestigationID     = "llamacpp-model-stage"
 )
 
-// Inference provider classes. The class names the provider API an Inference
-// Operator calls; it is recorded on provider inventory entries, formation
-// models, and governed inference requests. Ollama, llama.cpp, and ztd-engine
-// are local providers serving weights the deployment holds. Gemini, Anthropic,
-// and OpenAI are hosted providers: the Operator calls the vendor's API with
-// the vendor's API key, and the weights stay with the vendor.
+// Inference provider classes. The class names the inference runtime or
+// provider API an Inference Operator calls; it is recorded on provider
+// inventory entries, formation models, and governed inference requests.
+// ztd-engine (built-in ZTD Engine), llamacpp, and ollama are local providers
+// serving weights the deployment holds. Gemini, Anthropic, OpenAI, and the
+// other hosted classes call vendor APIs with vendor API keys, and the weights
+// stay with the vendor.
 const (
 	InferenceProviderOllama     = "ollama"
 	InferenceProviderLlamaCpp   = "llamacpp"

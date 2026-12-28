@@ -198,7 +198,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Events Architecture](../architecture/events.md): Event taxonomy, delivery guarantees, and event bus lifecycle.
 - [Evaluation Architecture](../architecture/evals.md): Native evaluation framework, campaign specifications, scoring, and evidence capture.
 - [Encryption Architecture](../architecture/encryption.md): Cryptographic primitives, key derivation, envelope encryption, and key management.
-- [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in `llama.cpp` engine covering the in-process Operator provider (`--inference-engine`), standalone `ztd engine serve` four-point tool-call governance, `tool-policy-v1` Ed25519 decision ledger, and single-binary CPU/GPU build linkage.
+- [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in ZTD Engine (`llama.cpp`) covering the in-process Operator provider (`--inference-engine`), opt-in decode-time guard (`--inference-engine-decode-guard`), native System One decision scoring, standalone `ztd engine serve` four-point tool-call governance, `tool-policy-v1` Ed25519 decision ledger, and single-binary CPU/GPU build linkage.
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.
@@ -212,7 +212,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 #### Operator and deployment guides (`docs/guides/`)
 
 - [Getting Started](../guides/getting_started.md): End-to-end local platform installation, onboarding, and first execution.
-- [Local Models Guide](../guides/local_models.md): Primary local-only deployment with llama.cpp or Ollama, local-only verification, and the hosted provider trust boundary.
+- [Local Models Guide](../guides/local_models.md): Primary local-only deployment with built-in ZTD Engine (`--inference-engine`), optional external local providers (`llama-server`, Ollama), local-only verification, and the hosted provider trust boundary.
 - [Air-Gapped Deployment](../guides/air_gap.md): Air-gapped and disconnected deployment guide and local caching procedures.
 - [Unified Stack Guide](../guides/unified_stack.md): Host-native single-host stack run as `ztd` processes (Gateway, Operators, witness Operators), evaluation campaign topology, and lifecycle management.
 - [Build Gateway](../guides/build_gateway.md): Compiling and packaging the Gateway binary from source.

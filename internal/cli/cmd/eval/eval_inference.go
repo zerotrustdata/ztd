@@ -224,7 +224,7 @@ func validateProbeProviderClass(providerClass string) error {
 // validateProviderClass admits a local or hosted provider class.
 func validateProviderClass(providerClass string) error {
 	if !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
-		return fmt.Errorf("--provider %q must be ollama, llamacpp, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta: %w", providerClass, constants.ErrInferenceProviderInvalid)
+		return fmt.Errorf("--provider %q must be ztd-engine, llamacpp, ollama, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta: %w", providerClass, constants.ErrInferenceProviderInvalid)
 	}
 	return nil
 }

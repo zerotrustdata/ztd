@@ -780,7 +780,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       <ul>
         <li><span><b>One static Go binary, zero install.</b> The same <code>ztd</code> binary runs as Gateway, outbound Operator, TUI, and in-process <code>ztd-engine</code>.</span></li>
         <li><span><b>Sovereign local audit.</b> Each runtime owns its AES-256-GCM SQLite events ledger, commitment chain, git file ledger, and Merkle state root.</span></li>
-        <li><span><b>Small-model native &amp; air-gap capable.</b> Run local open-weights models in-process via <code>ztd-engine</code> (<code>llama.cpp</code>) or Ollama with SHA-256 weight provenance, or drop <code>ztd harness proxy</code> in front of hosted APIs as untrusted proposers.</span></li>
+        <li><span><b>Small-model native &amp; air-gap capable.</b> Run local open-weights models in-process with built-in <code>ztd-engine</code> (no external model daemon, SHA-256 weight provenance) — or connect optional local providers (<code>llama-server</code>, Ollama) or hosted APIs via <code>ztd harness proxy</code> as untrusted proposers.</span></li>
         <li><span><b>Local $0 post-training &amp; open datasets.</b> Turn verified local traces into compact specialist models with <code>posttrain-kit</code> (SFT, SMPO, GRPO, System One) or pull Sigstore-signed Apache 2.0 datasets from <a href="https://opendevops.ai/datasets" rel="noopener">opendevops.ai/datasets</a>.</span></li>
       </ul>
     </div>
@@ -868,12 +868,13 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <button class="btn sm ghost copy" type="button" data-copy="./ztd login web&#10;./ztd auth enroll pending&#10;./ztd auth enroll approve &quot;$REQUEST_ID&quot; --yes">Copy</button>
       </div>
       <div class="code" role="tabpanel" id="tp-3" aria-labelledby="tb-3" hidden>
-<pre><span class="c"># Gateway + embedded Operator with data, inference, and observer capabilities</span>
-<span class="c"># set OLLAMA_HOST to your Ollama host name or address</span>
-<span class="p">$ </span>make gw GW_ARGS="--inference-ollama-endpoint http://${OLLAMA_HOST}:11434"
-<span class="p">$ </span>make status
+<pre><span class="c"># Gateway + embedded Operator with built-in ZTD Engine (in-process, no external daemon)</span>
+<span class="p">$ </span>./ztd gw start --capabilities data,inference,provenance,observer \
+    --inference-engine --inference-llamacpp-model-root ~/models \
+    --model-storage-root ~/models --model-storage-format llamacpp
+<span class="p">$ </span>./ztd gw status
 <span class="c"># then sign in at https://localhost:8443/console/</span></pre>
-        <button class="btn sm ghost copy" type="button" data-copy="make gw GW_ARGS=&quot;--inference-ollama-endpoint http://${OLLAMA_HOST}:11434&quot;&#10;make status">Copy</button>
+        <button class="btn sm ghost copy" type="button" data-copy="./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp&#10;./ztd gw status">Copy</button>
       </div>
     </div>
   </div>
@@ -1257,6 +1258,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
           <li><a href="https://opendevops.ai/" rel="noopener">OpenDevOps.ai Live Evals ↗</a></li>
           <li><a href="https://opendevops.ai/datasets" rel="noopener">Apache 2.0 Open Datasets ↗</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/overview.md" rel="noopener">Architecture</a></li>
+          <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/engine.md" rel="noopener">ZTD Engine</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/guides/getting_started.md" rel="noopener">Getting started</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/guides/air_gap.md" rel="noopener">Air-gapped deployment</a></li>
           <li><a href="/releases/">Releases</a></li>

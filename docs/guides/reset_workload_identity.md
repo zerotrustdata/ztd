@@ -35,7 +35,7 @@ do_not_use_for:
 To reset an affected Operator working directory explicitly:
 
 ```bash
-./ztd operator reset-identity --working-dir ~/.ollama/ztd/inference --yes
+./ztd operator reset-identity --working-dir ~/.ztd-inference --yes
 ```
 
 Omit `--yes` to review the actions interactively before confirmation.
@@ -60,7 +60,7 @@ Bare `login` creates a CLI-only identity that cannot authenticate to the Console
 Restart the Operator with its required capabilities and working directory. Its enrollment request appears once it starts:
 
 ```bash
-./ztd operator start --endpoint localhost --capabilities inference --working-dir ~/.ollama/ztd/inference
+./ztd operator start --endpoint localhost --capabilities inference --working-dir ~/.ztd-inference
 ```
 
 From another terminal, list the pending request and approve it by request ID with `./ztd auth enroll approve <request-id> --yes`:
