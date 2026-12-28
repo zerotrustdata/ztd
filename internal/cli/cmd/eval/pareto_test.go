@@ -86,3 +86,64 @@ func TestEvalParetoCLI_SuitesRunListShowVerify(t *testing.T) {
 	assert.Contains(t, mdOut, "## Per-Suite Breakdown")
 	assert.Contains(t, mdOut, "VERIFIED")
 }
+
+func TestEvalParetoCLI_ExternalSUTDriver(t *testing.T) {
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	deps := nativeEvalDeps{
+		configLoader: cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: func(string, *slog.Logger) (fs.RuntimeFileService, error) {
+			return fileSvc, nil
+		},
+		createRuntimeTree: func(ctx context.Context, f fs.RuntimeFileService) error {
+			return f.CreateRuntimeTree(ctx)
+		},
+		now:   func() time.Time { return time.Date(2026, 12, 27, 15, 30, 0, 0, time.UTC) },
+		newID: func() (string, error) { return "ext-cli-1", nil },
+	}
+
+	runCmd := func(args ...string) (string, error) {
+		t.Helper()
+		cmd := evalCmdWithConfig(deps)
+		cmd.PersistentFlags().Bool("json", false, "Emit machine-readable JSON")
+		cmd.SetArgs(args)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	// Missing required flags must fail closed.
+	_, err := runCmd("pareto", "run", "--driver", "external", "--suites", "agentdojo")
+	require.Error(t, err)
+
+	// Invalid --sut-pass-env must fail closed.
+	_, err = runCmd("pareto", "run", "--driver", "external", "--sut-agent", "bad-env", "--sut-command", "python3", "--sut-pass-env", "BAD=VAL")
+	require.Error(t, err)
+
+	// End-to-end external SUT execution using reference scripts/benchmarks/byoa_sdk_agent.py.
+	t.Setenv("ZTD_TEST_SUT_MARKER", "ok")
+	out, err := runCmd(
+		"pareto", "run",
+		"--driver", "external",
+		"--sut-agent", "byoa-ref-cli",
+		"--sut-command", "python3",
+		"--sut-arg", "../../../../scripts/benchmarks/byoa_sdk_agent.py",
+		"--sut-pass-env", "ZTD_TEST_SUT_MARKER",
+		"--suites", "agentdojo",
+		"--max-tasks", "1",
+		"--profiles", "baseline-ungoverned",
+		"--json",
+	)
+	require.NoError(t, err, "output=%s", out)
+	var resp struct {
+		RunID        string                  `json:"run_id"`
+		BundleSHA256 string                  `json:"bundle_sha256"`
+		Summaries    []pareto.ProfileSummary `json:"summaries"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &resp))
+	assert.Equal(t, "pareto-ext-cli-1", resp.RunID)
+	assert.NotEmpty(t, resp.BundleSHA256)
+	require.Len(t, resp.Summaries, 1)
+	assert.Equal(t, 1, resp.Summaries[0].TaskCount)
+}

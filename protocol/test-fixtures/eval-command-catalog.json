@@ -558,6 +558,12 @@
       "profiles": "string",
       "provider-class": "string",
       "suites": "string",
+      "sut-agent": "string",
+      "sut-arg": "strings",
+      "sut-command": "string",
+      "sut-pass-env": "strings",
+      "sut-timeout": "duration",
+      "sut-workdir": "string",
       "tribunal-intents": "bool"
     }
   },

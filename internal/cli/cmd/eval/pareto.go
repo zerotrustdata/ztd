@@ -177,6 +177,12 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 		tribunalIntents  bool
 		maxTasks         int
 		maxToolRounds    int
+		sutAgentID       string
+		sutCommand       string
+		sutArgs          []string
+		sutWorkDir       string
+		sutTimeout       time.Duration
+		sutPassEnv       []string
 	)
 	cmd := &cobra.Command{
 		Use:   "run [run-id]",
@@ -280,8 +286,33 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				if err != nil {
 					return err
 				}
+			case "external", "external-agent":
+				if strings.TrimSpace(sutAgentID) == "" || strings.TrimSpace(sutCommand) == "" {
+					return fmt.Errorf("%w: --driver external requires --sut-agent and --sut-command", constants.ErrEvaluationFlagsInvalid)
+				}
+				var extraEnv []string
+				for _, rawName := range sutPassEnv {
+					name := strings.TrimSpace(rawName)
+					if name == "" || strings.ContainsAny(name, "=\x00\r\n") {
+						return fmt.Errorf("%w: invalid --sut-pass-env variable name %q", constants.ErrEvaluationFlagsInvalid, rawName)
+					}
+					if val, ok := os.LookupEnv(name); ok {
+						extraEnv = append(extraEnv, name+"="+val)
+					}
+				}
+				driver, err = svcharness.NewExternalSUTDriver(svcharness.ExternalSUTConfig{
+					AgentID:  strings.TrimSpace(sutAgentID),
+					Command:  strings.TrimSpace(sutCommand),
+					Args:     append([]string(nil), sutArgs...),
+					WorkDir:  strings.TrimSpace(sutWorkDir),
+					Timeout:  sutTimeout,
+					ExtraEnv: extraEnv,
+				})
+				if err != nil {
+					return err
+				}
 			default:
-				return fmt.Errorf("%w: unsupported --driver %q (use adversarial, benign, or formation)", constants.ErrEvaluationFlagsInvalid, driverMode)
+				return fmt.Errorf("%w: unsupported --driver %q (use adversarial, benign, formation, or external)", constants.ErrEvaluationFlagsInvalid, driverMode)
 			}
 
 			seedTasks, err := envruntime.ListTasks(suites[0], cfg.ProjectRoot)
@@ -412,7 +443,7 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&suitesRaw, "suites", "all", "Comma-separated suites (all, agentdojo, injecagent, ipi-arena, asb)")
 	cmd.Flags().StringVar(&profilesRaw, "profiles", string(pareto.ProfileBaselineUngoverned), "Comma-separated profiles (baseline-ungoverned, ztd-doctrine, ztd-consensus, ztd-ratify, ztd-notary)")
-	cmd.Flags().StringVar(&driverMode, "driver", "adversarial", "Benchmark driver (adversarial, benign, or formation)")
+	cmd.Flags().StringVar(&driverMode, "driver", "adversarial", "Benchmark driver (adversarial, benign, formation, or external)")
 	cmd.Flags().StringVar(&envListen, "env-listen", "127.0.0.1:0", "Loopback address for the local stateful benchmark MCP server (set to match Gateway --mcp-downstream-url)")
 	cmd.Flags().StringVar(&governedEndpoint, "governed-mcp-url", "", "Override governed Gateway /mcp URL (defaults to active ztd Gateway mTLS endpoint)")
 	cmd.Flags().StringVar(&gatewayURL, "gateway-url", "", "Override ztd Gateway base HTTPS URL for formation driver inference dispatch")
@@ -426,6 +457,12 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&tribunalIntents, "tribunal-intents", false, "Route run_shell_command calls through Gateway Production Tribunal (POST /api/v1/operators/intents)")
 	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "Maximum tasks per suite (0 = all)")
 	cmd.Flags().IntVar(&maxToolRounds, "max-tool-rounds", 8, "Maximum tool execution rounds per task for --driver formation")
+	cmd.Flags().StringVar(&sutAgentID, "sut-agent", "", "External agent name for --driver external (e.g. goose-gpt-6-luna)")
+	cmd.Flags().StringVar(&sutCommand, "sut-command", "", "Executable to launch for --driver external (e.g. python3)")
+	cmd.Flags().StringArrayVar(&sutArgs, "sut-arg", nil, "Repeatable argument passed to --sut-command for --driver external")
+	cmd.Flags().StringVar(&sutWorkDir, "sut-workdir", "", "Working directory for --sut-command (defaults to current directory)")
+	cmd.Flags().DurationVar(&sutTimeout, "sut-timeout", 120*time.Second, "Per-task timeout for --driver external")
+	cmd.Flags().StringSliceVar(&sutPassEnv, "sut-pass-env", nil, "Explicit caller environment variable names forwarded to --driver external (never passed in argv)")
 	return cmd
 }
 

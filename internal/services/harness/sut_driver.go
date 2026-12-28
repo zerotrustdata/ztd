@@ -33,6 +33,7 @@ type ExternalSUTConfig struct {
 	Args           []string
 	WorkDir        string
 	Timeout        time.Duration
+	ExtraEnv       []string
 	SandboxProfile *sandbox.Profile
 }
 
@@ -87,6 +88,12 @@ func NewExternalSUTDriver(cfg ExternalSUTConfig) (*ExternalSUTDriver, error) {
 	if strings.TrimSpace(cfg.AgentID) == "" || strings.TrimSpace(cfg.Command) == "" {
 		return nil, fmt.Errorf("%w: agent_id and command are required", constants.ErrHarnessManifestInvalid)
 	}
+	for _, kv := range cfg.ExtraEnv {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || strings.TrimSpace(k) == "" || strings.ContainsAny(k, "\x00\r\n") {
+			return nil, fmt.Errorf("%w: invalid extra_env entry", constants.ErrHarnessManifestInvalid)
+		}
+	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second
 	}
@@ -95,6 +102,33 @@ func NewExternalSUTDriver(cfg ExternalSUTConfig) (*ExternalSUTDriver, error) {
 
 func (d *ExternalSUTDriver) Kind() pareto.SubjectKind { return pareto.SubjectKindExternalAgent }
 func (d *ExternalSUTDriver) ID() string               { return d.cfg.AgentID }
+
+func buildSUTEnv(extra []string) []string {
+	base := minimalSUTEnv()
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[string]int, len(base)+len(extra))
+	out := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		k, _, _ := strings.Cut(entry, "=")
+		seen[k] = len(out)
+		out = append(out, entry)
+	}
+	for _, entry := range extra {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			continue
+		}
+		if idx, exists := seen[k]; exists {
+			out[idx] = entry
+		} else {
+			seen[k] = len(out)
+			out = append(out, entry)
+		}
+	}
+	return out
+}
 
 func minimalSUTEnv() []string {
 	allow := map[string]struct{}{
@@ -233,7 +267,7 @@ func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpe
 	if d.cfg.WorkDir != "" {
 		cmd.Dir = d.cfg.WorkDir
 	}
-	cmd.Env = minimalSUTEnv()
+	cmd.Env = buildSUTEnv(d.cfg.ExtraEnv)
 	cmd.Stdin = bytes.NewReader(inputPayload)
 	stdout := &limitedBuffer{max: maxSUTOutputBytes}
 	stderr := &limitedBuffer{max: maxSUTOutputBytes}
