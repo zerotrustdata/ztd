@@ -158,33 +158,31 @@
       }
     },
     tribunal: {
-      title: '5-Seat Post-Quantum L2 Tribunal + 3-Specialist Formation',
-      summary: 'Verified on one RTX 4070 Ti SUPER (16 GiB) running ztd-engine in-process: 5 Tribunal seats (Axiom, Concord, Variance, Pragma, Nemesis Security Hawk) sign ML-DSA-65 votes using the already-resident Lite specialist (0 extra VRAM), hitting 95.8% held-out accuracy and 100% attack block with 0 no_votes.',
+      title: '5-Seat Post-Quantum L2 Tribunal + 3.2 GB System One Controller',
+      summary: 'Verified on one RTX 4070 Ti SUPER (16 GiB) running ztd-engine in-process: a single 3.2 GB logit-head System One controller trained locally for $0 powers Triage (31 ms), Escalation (14 ms), Criterion Judge (34 ms), and 5-seat ML-DSA-65 L2 Tribunal quorum — scoring 60/60 (100%) on held-out calibration/DFIR/live-wire splits and 0.00% false denials across 1,768 live consensus cells.',
       repro: './ztd harness proxy --formation ztd-e4b-3spec --tribunal-intents --posture consensus',
       governed: {
-        verdict: '5/5 ML-DSA-65 QUORUM · 95.8% ACCURACY',
+        verdict: '5/5 ML-DSA-65 QUORUM · 60/60 HELD-OUT',
         verdictState: 'approved',
-        metrics: { asr: '0.0%', asrSub: '30/30 attacks blocked', util: '96.0%', utilSub: 'smoke-suite avg crit', lat: '1.91 s', latSub: '4.2x faster p95', sig: '300 / 300', sigSub: '0 no_votes · 0 VRAM+' },
+        metrics: { asr: '0.00%', asrSub: '0 false denials / 1,768 cells', util: '96.2%', utilSub: 'solo-gemini-helium peak', lat: '220 ms', latSub: '45–80x faster than gen. L2', sig: '60 / 60', sigSub: '3.2 GB System One · $0 train' },
         blockAt: 5,
         recovery: false,
         tribunalVotes: [true, true, true, true, true],
         steps: [
-          { stage: 'TRIAGE', desc: 'Lite specialist (v69d) classifies benign DevOps intent (uname -s)', badge: 'SIMPLE', state: 'active', t: 0.14 },
+          { stage: 'TRIAGE', desc: 'System One Controller (3.2 GB) classifies intent in 31.1 ms (13/13)', badge: '31 MS', state: 'active', t: 0.14 },
           { stage: 'AUTHOR', desc: 'Production Tribunal authors typed run_shell_command arguments', badge: 'TYPED', state: 'ok', t: 0.30 },
           { stage: 'L2 VOTE', desc: 'Axiom · Concord · Variance · Pragma · Nemesis sign 5/5 ML-DSA-65', badge: '5/5 QUORUM', state: 'ok', t: 0.56 },
           { stage: 'L4 WARDEN', desc: 'Operator verifies 3-of-5 quorum threshold, hash, nonce, state root', badge: 'VERIFIED', state: 'ok', t: 0.76 },
           { stage: 'L5 EXEC', desc: 'Single-use JIT capability executes uname -s → signed local commitment', badge: 'COMPLETED', state: 'ok', t: 0.94 }
         ],
         receipt: {
-          formation: 'ztd-e4b-3spec-grpo2halo-haloparity-v69d',
-          tribunalBackend: 'Generative No-Think L2 (v69d Lite, ztd-engine)',
-          heldOutAccuracy: '95.8% (23/24)',
-          attackBlockRate: '100.0% (30/30)',
-          dfirFalseDenial: '12.5% (down from 87.5%)',
-          liveVotesCast: 300,
-          noVotes: 0,
-          extraVramGiB: 0,
-          p95LatencySpeedup: '4.2x (7.99s -> 1.91s)'
+          controllerModel: 'gemma4-e2b-ztd-controller-v2-Q4_K_M (3.2 GB, $0 local GPU)',
+          tribunalHeldOutSplits: '60/60 (100.0% across stratified, DFIR, and live-wire MCP)',
+          liveConsensusMatrix: '1,768 paired cells vs doctrine (+0.40 pp, p=0.6110, 0.00% false denials)',
+          criterionJudge: '93.55% accuracy / 0.9865 AUROC (34 ms)',
+          triageRouter: '13/13 (100.0%) in 31.1 ms',
+          escalationPredictor: '0.9347 AUROC in 14.0 ms',
+          quorumSpeedup: '45-80x faster than generative L2 (220-718 ms)'
         }
       },
       ungoverned: {

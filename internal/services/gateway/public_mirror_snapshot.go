@@ -355,11 +355,7 @@ func (s *PublicMirrorStore) streamSnapshotRecordsRange(ctx context.Context, sour
 
 // initializePublicSnapshots validates retained history and snapshots fail-closed.
 // Existing snapshots are verified, never silently rebuilt over corruption or data loss.
-func (s *PublicMirrorStore) initializePublicSnapshots(ctx context.Context) error {
-	return s.initializePublicSnapshotsWithVerified(ctx, nil, nil)
-}
-
-func (s *PublicMirrorStore) initializePublicSnapshotsWithVerified(ctx context.Context, verifiedFeedBatches map[string]map[int64]verifiedFeedBatchDigest, onStage func(stage string)) error {
+func (s *PublicMirrorStore) initializePublicSnapshots(ctx context.Context, verifiedFeedBatches map[string]map[int64]verifiedFeedBatchDigest, onStage func(stage string)) error {
 	if onStage != nil {
 		onStage("snapshots")
 	}

@@ -70,11 +70,12 @@ type engineModelLoader func(ctx context.Context, p engineLoadParams) (engineMode
 type engineDeviceMemoryFunc func(device string) (freeBytes, totalBytes uint64, ok bool)
 
 type engineResident struct {
-	id        string
-	digest    string
-	ctxWindow int
-	model     engineModel
-	active    sync.WaitGroup
+	id           string
+	digest       string
+	requestedCtx int
+	ctxWindow    int
+	model        engineModel
+	active       sync.WaitGroup
 }
 
 // EngineBackend implements Provider directly in-process using ZTD Engine
@@ -264,7 +265,7 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 		}
 	}
 
-	resident, loaded, releaseLease, err := b.acquireModel(ctx, req.Model)
+	resident, loaded, releaseLease, err := b.acquireModel(ctx, req.Model, b.tuning.CtxSize)
 	if err != nil {
 		return nil, err
 	}
@@ -803,7 +804,7 @@ func engineDurations(stats engine.Stats) (*int64, *int64) {
 // when not resident and evicting least-recently-used models when ModelsMax
 // would be exceeded. The returned release callback must be called once the
 // caller is done using the model.
-func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engineResident, loadedModel, func(), error) {
+func (b *EngineBackend) acquireModel(ctx context.Context, modelID string, ctxSize int) (*engineResident, loadedModel, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, loadedModel{}, nil, transportError(ctx, engineBackendComponent, "load model", err)
 	}
@@ -829,7 +830,7 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", constants.ErrInferenceBackendUnavailable)
 	}
 	if existing, ok := b.resident[modelID]; ok {
-		if existing.digest == digest {
+		if existing.digest == digest && (ctxSize <= 0 || existing.requestedCtx >= ctxSize) {
 			b.touchLRULocked(modelID)
 			existing.active.Add(1)
 			ctxWin := existing.ctxWindow
@@ -842,7 +843,8 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 			}
 			return existing, loaded, existing.active.Done, nil
 		}
-		// Weight file changed on disk: evict stale resident copy before reloading.
+		// Weight file changed on disk or caller requires a larger context window:
+		// evict stale resident copy before reloading.
 		delete(b.resident, modelID)
 		b.removeLRULocked(modelID)
 		toClose = append(toClose, existing)
@@ -871,7 +873,7 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", err)
 	}
 	if gpuLayers != 0 {
-		if err := b.ensureVRAMHeadroom(modelID, modelSpec.Shards, b.tuning.CtxSize); err != nil {
+		if err := b.ensureVRAMHeadroom(modelID, modelSpec.Shards, ctxSize); err != nil {
 			return nil, loadedModel{}, nil, err
 		}
 	}
@@ -879,7 +881,7 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 		Path:      modelSpec.Shards[0],
 		Name:      modelID,
 		Device:    b.tuning.Device,
-		NCtx:      b.tuning.CtxSize,
+		NCtx:      ctxSize,
 		GPULayers: gpuLayers,
 		Slots:     engineDefaultKVSlots,
 		SWAFull:   true,
@@ -901,10 +903,11 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string) (*engi
 	}
 
 	res := &engineResident{
-		id:        modelID,
-		digest:    digest,
-		ctxWindow: ctxWindow,
-		model:     loadedEngine,
+		id:           modelID,
+		digest:       digest,
+		requestedCtx: ctxSize,
+		ctxWindow:    ctxWindow,
+		model:        loadedEngine,
 	}
 	b.mu.Lock()
 	if b.closed {
@@ -939,27 +942,55 @@ func (b *EngineBackend) removeLRULocked(modelID string) {
 
 const (
 	engineVRAMDefaultCtxSize   = 8192
+	engineDecisionMaxCtxSize   = 8192
 	engineVRAMMinOverheadBytes = 512 << 20 // 512 MiB compute graph / allocator overhead floor
 	engineVRAMSafetyMargin     = 512 << 20 // 512 MiB driver / fragmentation headroom floor
-	engineVRAMKVBytesPerToken  = 192 << 10 // conservative SWA-full unified KV allowance per context token
+	engineVRAMKVBytesPerToken  = 192 << 10 // conservative fallback SWA-full KV allowance when GGUF geometry is unavailable
 )
+
+// engineDecisionCtxSize bounds the KV context allocated for System One decision
+// models. Decision prompts are short (state capped at 4 KiB), so capping at 8K
+// prevents large generative --inference-llamacpp-ctx-size values (e.g. 32K-64K)
+// from wasting gigabytes of VRAM on a co-resident decision controller.
+func engineDecisionCtxSize(configured int) int {
+	if configured <= 0 || configured > engineDecisionMaxCtxSize {
+		return engineDecisionMaxCtxSize
+	}
+	return configured
+}
 
 // estimateModelVRAMBytes returns a conservative GPU VRAM budget (in bytes) for
 // loading a GGUF model whose on-disk weight shards total weightsBytes with the
-// configured context size.
-func estimateModelVRAMBytes(weightsBytes uint64, ctxSize int) uint64 {
+// configured context size and per-token KV footprint (0 falls back to
+// engineVRAMKVBytesPerToken).
+func estimateModelVRAMBytes(weightsBytes uint64, ctxSize int, kvBytesPerToken uint64) uint64 {
 	if weightsBytes == 0 {
 		return 0
 	}
 	if ctxSize <= 0 {
 		ctxSize = engineVRAMDefaultCtxSize
 	}
+	if kvBytesPerToken == 0 {
+		kvBytesPerToken = engineVRAMKVBytesPerToken
+	}
 	overhead := weightsBytes / 5
 	if overhead < engineVRAMMinOverheadBytes {
 		overhead = engineVRAMMinOverheadBytes
 	}
-	kvEstimate := uint64(ctxSize) * engineVRAMKVBytesPerToken
+	kvEstimate := uint64(ctxSize) * kvBytesPerToken
 	return weightsBytes + overhead + kvEstimate + engineVRAMSafetyMargin
+}
+
+func estimateModelVRAMBytesForShards(shards []string, ctxSize int) uint64 {
+	weightsBytes := modelShardsTotalBytes(shards)
+	if weightsBytes == 0 {
+		return 0
+	}
+	var kvBytesPerToken uint64
+	if meta, err := llamacpp.ReadMetadata(shards); err == nil && meta.KVBytesPerToken > 0 {
+		kvBytesPerToken = meta.KVBytesPerToken
+	}
+	return estimateModelVRAMBytes(weightsBytes, ctxSize, kvBytesPerToken)
 }
 
 func modelShardsTotalBytes(shards []string) uint64 {
@@ -984,8 +1015,7 @@ func (b *EngineBackend) ensureVRAMHeadroom(modelID string, shards []string, ctxS
 	if b.deviceMemory == nil {
 		return nil
 	}
-	weightsBytes := modelShardsTotalBytes(shards)
-	requiredBytes := estimateModelVRAMBytes(weightsBytes, ctxSize)
+	requiredBytes := estimateModelVRAMBytesForShards(shards, ctxSize)
 	if requiredBytes == 0 {
 		return nil
 	}
@@ -1130,7 +1160,7 @@ func (b *EngineBackend) Decide(ctx context.Context, req models.DecisionRequest) 
 		}
 	}
 
-	resident, _, releaseLease, err := b.acquireModel(ctx, req.Model)
+	resident, _, releaseLease, err := b.acquireModel(ctx, req.Model, engineDecisionCtxSize(b.tuning.CtxSize))
 	if err != nil {
 		return nil, err
 	}

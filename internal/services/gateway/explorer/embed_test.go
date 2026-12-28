@@ -21,7 +21,7 @@ func TestStaticFS_RootsTheFilesystemAtTheStaticDirectory(t *testing.T) {
 	static, err := StaticFS()
 	require.NoError(t, err)
 
-	for _, name := range []string{"index.html", "runtime.json"} {
+	for _, name := range []string{"index.html", "runtime.json", "robots.txt"} {
 		info, err := fs.Stat(static, name)
 		require.NoError(t, err, name)
 		assert.False(t, info.IsDir(), name)

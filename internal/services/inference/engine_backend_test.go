@@ -948,3 +948,65 @@ func TestEngineBackend_DecodeGuardNarrowsTaintedToolsAndSuppressesSecrets(t *tes
 	require.Len(t, captured, 6)
 	assert.Contains(t, captured[5].DenyLiterals, "DEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291")
 }
+
+func TestEngineBackend_DecisionModelCapsCtxSizeAndCoexistsWithLargeGenCtx(t *testing.T) {
+	t.Parallel()
+	root := testutil.TempDir(t)
+	decDigest := writeEngineTestGGUF(t, root, "controller.gguf", "dec-weights")
+	genDigest := writeEngineTestGGUF(t, root, "sage.gguf", "gen-weights")
+
+	assert.Equal(t, engineDecisionMaxCtxSize, engineDecisionCtxSize(0))
+	assert.Equal(t, engineDecisionMaxCtxSize, engineDecisionCtxSize(65536))
+	assert.Equal(t, 4096, engineDecisionCtxSize(4096))
+
+	loadedCtx := map[string]int{}
+	answer := "ok"
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{ModelsMax: 2, CtxSize: 65536, GPULayers: "all"},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			loadedCtx[p.Name] = p.NCtx
+			digest := map[string]string{"controller": decDigest, "sage": genDigest}[p.Name]
+			base := &fakeEngineModel{
+				name:   p.Name,
+				digest: digest,
+				nCtx:   p.NCtx,
+				makeStm: func(engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: answer, content: answer, done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &answer},
+						stats:    engine.Stats{PromptTokens: 4, CompletionTokens: 1, FinishReason: "stop"},
+					}
+				},
+			}
+			if p.Name == "controller" {
+				return &fakeDecisionEngineModel{
+					fakeEngineModel: base,
+					decideFn: func(_ context.Context, _ string, _ []byte) ([]byte, error) {
+						return []byte(`{"model":"controller","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":24,"output_tokens":0}}`), nil
+					},
+				}, nil
+			}
+			return base, nil
+		},
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := testutil.Context(t)
+	_, err = backend.Decide(ctx, models.DecisionRequest{
+		Model: "controller",
+		Input: decisionInput(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, engineDecisionMaxCtxSize, loadedCtx["controller"], "decision model must cap NCtx at 8192 even when tuning CtxSize is 65536")
+
+	_, err = backend.Generate(ctx, models.GenerateRequest{
+		Model:    "sage",
+		Messages: engineUserMsg("hi"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 65536, loadedCtx["sage"], "generative model must retain full configured 65536 NCtx")
+}

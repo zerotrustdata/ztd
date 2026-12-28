@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import { EvidenceChain, PanelSection } from '../components/evidence';
 import { scrollToAnchorOnClick } from '../utils/scroll';
-import { ZTD_ARCHITECTURE_DOCS, ZTD_CAMPAIGN_OPERATORS, WORKSTATION_SPECS } from '../content/platform';
+import { ZTD_ARCHITECTURE_DOCS, ZTD_CAMPAIGN_OPERATORS, ZTD_SITE_URL, ZTD_VISUALIZER_URL, WORKSTATION_SPECS } from '../content/platform';
 import { SCENARIO_CATALOG_ID } from '../content/scenario-task';
 
 const DOC_NAV = [
@@ -234,17 +234,20 @@ export function MethodologyView() {
         <DocsSection id="purpose" title="Evaluation programs">
           <div className="docs-overview-callout">
             <p className="docs-eyebrow">Architecture guide</p>
-            <h3>Governed execution, real inference, verifiable evidence.</h3>
+            <h3>Layered revocable intent, real inference, cryptographic evidence.</h3>
             <p>
-              ztd has two evaluation programs: the governance conformance suite and model campaigns.
-              They exercise the Gateway and Operator trust boundary, then persist canonical,
-              content-addressed evidence that can be verified without running scored work again.
+              ztd is a post-quantum cryptographic events protocol and PDP/PEP execution boundary
+              (<a href={ZTD_SITE_URL} target="_blank" rel="noopener noreferrer">zerotrustdata.io</a>).
+              Its two evaluation programs — governance conformance and model/formation campaigns —
+              exercise that live Gateway and Operator trust boundary, then persist canonical,
+              content-addressed ML-DSA-65 evidence that can be verified offline without re-running scored work.
             </p>
           </div>
           <p className="docs-section-intro">
             This page follows the maintained <a href={ZTD_ARCHITECTURE_DOCS.evals} target="_blank" rel="noopener noreferrer">Evaluation Programs architecture document</a>.
-            It explains how evaluations execute and what their evidence proves. The diagram above shows the
-            deployment that publishes a public-safe view to this Explorer.
+            It explains how evaluations execute, how in-process <code>ztd-engine</code>, System One L2 Tribunal consensus, and opt-in decode-time guards are recorded separately in provenance, and what each receipt proves.
+            You can also inspect interactive execution traces in the{' '}
+            <a href={ZTD_VISUALIZER_URL} target="_blank" rel="noopener noreferrer">3D Attack Visualizer ↗</a>.
           </p>
         </DocsSection>
 

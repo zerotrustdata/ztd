@@ -201,9 +201,9 @@ export function LeaderboardView() {
     <div className="leaderboard-view">
       <div className="models-header">
         <SectionHeading
-          kicker="EVALUATION LEADERBOARD"
+          kicker="EVALUATION LEADERBOARD · POWERED BY ZTD"
           title="How formations & models compare"
-          description="Every score comes from verified, judged evaluation runs. Overall ranks single models across all roles; Formations compares blended and single-model stacks side by side."
+          description="Every score comes from live governed runs through ztd’s post-quantum PDP/PEP events protocol — comparing compact local specialists, hybrid teams, and frontier models side by side on accuracy, security, and cost."
         />
       </div>
 

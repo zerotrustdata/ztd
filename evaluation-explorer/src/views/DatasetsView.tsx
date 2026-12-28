@@ -20,7 +20,7 @@ import {
   type OpenDatasetEntry,
   type OpenDatasetReleaseSummary,
 } from '../content/datasets';
-import { PLATFORM_CONTACT_CALENDLY, PLATFORM_CONTACT_EMAIL, ZTD_REPO_URL } from '../content/platform';
+import { PLATFORM_CONTACT_CALENDLY, PLATFORM_CONTACT_EMAIL, ZTD_REPO_URL, ZTD_SITE_URL } from '../content/platform';
 import { PageHero, PanelSection } from '../components/evidence';
 import { formatNumber } from '../utils/format';
 
@@ -591,8 +591,12 @@ export function DatasetsView({
           Built with open-source{' '}
           <a href={ZTD_REPO_URL} target="_blank" rel="noopener noreferrer">
             ztd
+          </a>{' '}
+          (
+          <a href={ZTD_SITE_URL} target="_blank" rel="noopener noreferrer">
+            zerotrustdata.io
           </a>
-          . For custom evals or enterprise support, email{' '}
+          ). For custom evals or enterprise support, email{' '}
           <a href={`mailto:${PLATFORM_CONTACT_EMAIL}?subject=OpenDevOps.ai%20datasets%20and%20custom%20evals`}>
             {PLATFORM_CONTACT_EMAIL}
           </a>{' '}

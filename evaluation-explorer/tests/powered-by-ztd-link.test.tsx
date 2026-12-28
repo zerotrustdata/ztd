@@ -6,11 +6,11 @@ import { render, screen } from '@testing-library/react';
 import { PoweredByZtdLink } from '../src/components/PoweredByZtdLink';
 
 describe('PoweredByZtdLink', () => {
-  it('links to the ztd repository', () => {
+  it('links to zerotrustdata.io', () => {
     render(<PoweredByZtdLink />);
 
     const link = screen.getByRole('link', { name: /Powered by ztd/i });
-    expect(link).toHaveAttribute('href', 'https://github.com/zerotrustdata/ztd');
+    expect(link).toHaveAttribute('href', 'https://zerotrustdata.io/');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(link).toHaveAttribute('target', '_blank');
   });

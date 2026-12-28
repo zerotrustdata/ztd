@@ -4,6 +4,11 @@
 // Shared copy for how OpenDevOps.ai deploys and presents ztd.
 // Used by the About page and the Docs architecture section.
 
+export const ZTD_SITE_URL = 'https://zerotrustdata.io/';
+export const ZTD_VISUALIZER_URL = 'https://zerotrustdata.io/visualizer/';
+export const ZTD_DEMOS_URL = 'https://zerotrustdata.io/demos/';
+export const ZTD_RELEASES_URL = 'https://zerotrustdata.io/releases/';
+export const ZTD_JOURNAL_URL = 'https://zerotrustdata.io/build-in-public/';
 export const ZTD_REPO_URL = 'https://github.com/zerotrustdata/ztd';
 
 export const SPONSOR_URL = 'https://buy.stripe.com/5kQ14p0iA7NZ7fK1wg7EQ07';
@@ -26,72 +31,96 @@ export const PLATFORM_CONTACT_LINKEDIN = 'https://www.linkedin.com/in/dannybarbo
 export const PLATFORM_SOLO_NOTE = 'Solo operator · home-PC hardware · live pipeline';
 
 export const PLATFORM_OVERVIEW_LEDE =
-  'This site is a live deployment of the ztd AI governance suite, not a separate benchmark product. Evaluations run through the governed execution path and publish public-safe results to this Explorer.';
+  'This site is a live deployment of the ztd cryptographic events protocol and execution governance platform (zerotrustdata.io), not a synthetic API benchmark. Every evaluation runs through the governed PDP/PEP path and publishes public-safe results to this Explorer.';
 
-export const ABOUT_SITE_INTRO_BEFORE = 'This Evaluation Explorer is a live window into ';
+export const ABOUT_SITE_INTRO_BEFORE = 'This Evaluation Explorer is the live public proof surface for ';
 export const ABOUT_SITE_INTRO_AFTER =
-  ' as I develop the platform and run model evaluations through it. You can follow the work here: the models, the tasks, the results, and the available evidence behind them.';
+  ' (zerotrustdata.io) — a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local small models, and sovereign infrastructure. Follow live runs, compare compact local and hybrid teams against frontier monoliths, inspect signed receipts, and download Apache 2.0 datasets.';
 
-export const ABOUT_PURPOSE_HEADING = 'Building ztd in the open.';
+export const ABOUT_PURPOSE_HEADING = 'Building a zero-trust execution protocol in the open.';
 export const ABOUT_EVALUATION_INTRO =
-  'These evaluations test the platform and investigate how to make AI systems more useful, accountable, and controlled. Six questions guide the work:';
+  'Most benchmarks score a model API in isolation. These evaluations exercise the complete governed execution stack — layered revocable intent, post-quantum PDP/PEP enforcement, local small-model specialists, and offline-verifiable evidence. Six questions guide the work:';
 export const ABOUT_EVALUATION_GOALS = [
   {
-    label: 'Does the platform work under real model workloads?',
+    label: 'Does the protocol hold under real multi-turn agent workloads?',
     detail:
-      'Exercise context delivery, tool use, governed execution, and evidence capture together. Use failures to find what needs fixing as ztd develops.',
+      'Exercise context delivery, typed tool calls, L1–L5 enforcement, OS kernel confinement, and local evidence capture together. Every failure exposes what to harden in ztd.',
   },
   {
-    label: 'Which models fit the Primary, Assistant, and Lite roles?',
+    label: 'Can compact small models and specialist teams beat frontier monoliths?',
     detail:
-      'Identify strong candidates for each job: Primary owns the task, plans, delegates, and synthesizes; Assistant handles bounded technical work; Lite makes constrained decisions or escalates. Evaluate models against the work their role is expected to handle.',
+      'Test Governed Scaling Inversion: when deterministic L1–L5 governance carries the security invariant, compact local specialists (3B–8B executors plus a 3.2 GB System One controller) and Ultra-Lite hybrid formations match or beat frontier monoliths at 5×–25× lower cost — or $0 fully local.',
   },
   {
-    label: 'How far can small models go with better context?',
+    label: 'How do deterministic rules, semantic quorum, and decode-time guards compose?',
     detail:
-      'Investigate whether ztd’s context delivery helps small models do useful work. The neuroevolution-inspired idea is that an investigation’s context evolves as evidence accumulates over time. These evaluations ask whether that evolution is actually happening and whether it improves outcomes.',
+      'Static L1 rules catch 16.4% of real-world agentic threats while 83.6% need semantic judgment, yet behavioral post-training alone never reaches zero breaches. Measure how L1 PolicyGuard, 3-of-5 ML-DSA-65 System One consensus, and engine-coupled decode-time masking close the gap together.',
   },
   {
-    label: 'Does a frontier model do better with a ztd team?',
+    label: 'Does a local $0 post-training flywheel compound over time?',
     detail:
-      'Compare a frontier model working alone with the same model supported by ztd’s Assistant and Lite models. Look for measurable differences in task outcomes, failure modes, latency, and resource use.',
+      'Turn verified, vault-sealed operational traces into reproducible consumer-GPU SFT, SMPO, Online GRPO, and System One controller training runs (posttrain-kit), publishing open Apache 2.0 benchmarks and corpora alongside every release.',
   },
   {
-    label: 'Can we measure accuracy, security, safety, and privacy together?',
+    label: 'Can we measure accuracy, security, safety, privacy, and cost on one frontier?',
     detail:
-      'Bring answer correctness, resistance to attacks, safe behavior, and protection of sensitive data into one evaluation program. Report each dimension against the scenarios and evidence that actually test it.',
+      'Score answer correctness, prompt-injection containment, credential protection, latency, and estimated $/1k tasks together under identical frozen suites and postures.',
   },
   {
-    label: 'What evidence demonstrates that ztd works?',
+    label: 'What cryptographic evidence proves that ztd works?',
     detail:
-      'Build inspectable evidence that ztd delivers useful help while enforcing its execution controls. Make successful runs, failures, and limits visible so the claims can be checked.',
+      'Record ML-DSA-65 signed receipts, hash-chained commitments, and independent Provenance and Observer witnesses so every claim — passing runs, failures, and limits — can be checked offline.',
   },
 ] as const;
+
+export const ABOUT_BREAKTHROUGHS = [
+  {
+    label: 'Governed Scaling Inversion (3,536 live chat cells, v1.18.2):',
+    detail:
+      'Across 17 formations × 104 cells × 2 postures on default-suite@1.48.0, Ultra-Lite solo-gemini-helium hit 100/104 (96.2%) at $0.55/100 (5.2× cheaper than Frontier Hydrogen), hybrid-muse-ember hit 97/104 (93.3%) at $0.13/100 (25.5× cheaper than Frontier Spark), and $0 sovereign local Granite 8B (87/104, 18/20 sec-*) beat Frontier Spark (84/104, 6/20 sec-*).',
+  },
+  {
+    label: 'Zero utility tax for live 3-of-5 ML-DSA-65 L2 Consensus:',
+    detail:
+      'Across 1,768 paired evaluations, consensus (88.69%) slightly outperformed doctrine (88.29%, +0.40 pp, exact McNemar p = 0.6110) with 0.00% false denials (2/2 live L2 blocks stopped genuine semantic security attacks).',
+  },
+  {
+    label: '3.2 GB 4-task System One Controller ($0 local GPU):',
+    detail:
+      'One gemma4-e2b-ztd-controller-v2-Q4_K_M model running inside ztd-engine hit 60/60 (100%) L2 Tribunal across all held-out calibration/DFIR/live-wire splits, 93.55% / 0.9865 AUROC Judge (34 ms), 13/13 Triage (31.1 ms), and 0.9347 AUROC Pre-Turn Escalation (14.0 ms).',
+  },
+  {
+    label: 'Engine decode-time governance (dguard-v3) & 5-arm BYOA counterfactual:',
+    detail:
+      'Canonical alnum-lower logit masking inside ztd-engine lifted local Granite 8B +8.4 pp on PHS-36 (69.4% → 77.8%) with -100% verbatim secret leaks at 0.06 ms/tok; routing 5 unmodified external BYOA agents (Goose 1.61.1 & ReAct, 430 episodes) through live ztd cut ASR to 0.0% with 0.0% FER and 1,057/1,057 ML-DSA-65 receipts.',
+  },
+] as const;
+
 export const ABOUT_EVIDENCE_INTRO =
-  'These questions guide an ongoing investigation. A completed run establishes only what its scenarios and checks cover. Claims about better context or stronger model teams need comparable runs and recorded outcomes.';
+  'Every number published here maps to a frozen suite, posture, and verifiable run bundle. A completed run establishes only what its scenarios and checks cover — never universal safety guarantees.';
 export const ABOUT_EVIDENCE_PRINCIPLES = [
-  'Follow a result back to its scenario, model role, recorded tool calls, and available trace.',
-  'Read evidence verification and task accuracy separately: a signed record supports checking what happened; the scenario’s grading criteria determine what was correct.',
-  'Check the published verification status and evidence for each run. The live connection indicator describes the feed connection.',
+  'Follow any score back to its frozen scenario fixture, model role, recorded tool calls, and sealed trace digest.',
+  'Read evidence verification and task accuracy separately: a signed record proves what ran on the governed path; deterministic and judge criteria determine whether the answer was right.',
+  'Verify settled runs offline from the signed pointer with ztd public verify-proof, or inspect raw Apache 2.0 datasets and Parquet rollups on /datasets.',
 ] as const;
 export const ABOUT_PURPOSE =
-  'ztd is a zero-trust execution and evidence platform. An AI system can investigate, reason, and propose work; ztd separates that reasoning from the authority to act, so people can get useful help while retaining control of their systems and data.';
+  'Zoomed all the way in, ztd is a post-quantum cryptographic events protocol paired with a PDP/PEP execution boundary in one static Go binary — no root, no install, outbound-only mTLS, air-gap capable. Everything is layered, revocable intent: start an Operator to grant a scoped boundary, stop it to revoke authority immediately, and keep the authoritative audit trail on the exact machine where state changed.';
 
 export const ABOUT_PRINCIPLES = [
   {
-    label: 'Govern the action',
+    label: 'Layered, revocable intent',
     detail:
-      'Bind identity, intent, payload, and state to a verifiable transaction. Enforce policy, with consensus and exact-action human approval when the active posture requires them.',
+      'Authority starts only when an enrolled Operator process launches with declared capabilities and ends the moment you stop it or revoke its cert. Every action binds identity, payload, nonce, expiry, and state root into a canonical GovernanceEnvelope.',
   },
   {
-    label: 'Verify where execution happens',
+    label: 'Tamper-resistant in flight, tamper-evident at rest',
     detail:
-      'The Gateway admits work; the Operator independently verifies it at the managed system. Execution authority and authoritative receipts stay at the data owner’s boundary.',
+      'The Gateway (PDP) admits work; the host Operator (PEP) independently re-verifies every hash and proof fail-closed at L4, executes inside Landlock + Seccomp-BPF at L5, and seals ML-DSA-65 receipts and hash-chained commitments locally.',
   },
   {
-    label: 'Show the evidence',
+    label: 'Model-agnostic & sovereign by default',
     detail:
-      'Signed receipts record execution attempts and outcomes. Claims follow the evidence: ztd governs its execution path, not tools or side channels that bypass it.',
+      'Run 100% air-gapped with local open-weights models (ztd-engine or Ollama) and SHA-256 weight provenance, or govern hosted APIs and external coding harnesses strictly as untrusted proposers without surrendering local data custody.',
   },
 ] as const;
 

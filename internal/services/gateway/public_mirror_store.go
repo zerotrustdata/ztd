@@ -236,7 +236,7 @@ func OpenPublicMirrorStoreWithProgress(ctx context.Context, fileSvc fs.RuntimeFi
 		_ = store.Close()
 		return nil, err
 	}
-	if err := store.initializePublicSnapshotsWithVerified(ctx, verifiedBatches, onStage); err != nil {
+	if err := store.initializePublicSnapshots(ctx, verifiedBatches, onStage); err != nil {
 		_ = store.Close()
 		return nil, err
 	}

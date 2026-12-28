@@ -51,6 +51,14 @@ func TestEvalExplorerHandler_ServesEmbeddedAssetsAndRuntime(t *testing.T) {
 	var publicPayload map[string]string
 	require.NoError(t, json.Unmarshal(publicRuntimeRes.Body.Bytes(), &publicPayload))
 	assert.Equal(t, "https://opendevops.ai", publicPayload["mirror_origin"])
+
+	robotsReq := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	robotsRes := httptest.NewRecorder()
+	handler.ServeHTTP(robotsRes, robotsReq)
+	require.Equal(t, http.StatusOK, robotsRes.Code)
+	assert.Contains(t, robotsRes.Header().Get("Content-Type"), "text/plain")
+	assert.NotContains(t, strings.ToLower(robotsRes.Body.String()), "<!doctype html>")
+	assert.Contains(t, robotsRes.Body.String(), "Disallow: /evaluations/*/assignments/")
 }
 
 func TestCombinePublicSpectatorHandler_RoutesMirrorAndExplorer(t *testing.T) {

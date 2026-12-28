@@ -1,0 +1,6 @@
+User-agent: ExaSearchBot
+Disallow: /
+
+User-agent: *
+Allow: /
+Disallow: /evaluations/*/assignments/

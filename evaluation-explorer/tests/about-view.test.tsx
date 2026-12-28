@@ -6,7 +6,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { evalStore } from '../src/state/store';
 import { AboutView } from '../src/views/AboutView';
-import { ZTD_CORE_DOCS, ZTD_REPO_URL, PLATFORM_CONTACT_CALENDLY, PLATFORM_CONTACT_EMAIL, PLATFORM_CONTACT_LINKEDIN, SPONSOR_URL } from '../src/content/platform';
+import { ABOUT_PURPOSE_HEADING, ZTD_CORE_DOCS, ZTD_REPO_URL, ZTD_SITE_URL, ZTD_VISUALIZER_URL, PLATFORM_CONTACT_CALENDLY, PLATFORM_CONTACT_EMAIL, PLATFORM_CONTACT_LINKEDIN, SPONSOR_URL } from '../src/content/platform';
 
 describe('AboutView', () => {
   beforeEach(() => {
@@ -22,14 +22,16 @@ describe('AboutView', () => {
     );
 
     const panel = within(screen.getByRole('region', { name: 'About this deployment' }));
-    expect(panel.getByRole('heading', { level: 1, name: 'Building ztd in the open.' })).toBeInTheDocument();
+    expect(panel.getByRole('heading', { level: 1, name: ABOUT_PURPOSE_HEADING })).toBeInTheDocument();
     expect(panel.getByRole('heading', { name: 'What these evaluations are for' })).toBeInTheDocument();
     expect(panel.getByRole('list', { name: 'Evaluation goals' })).toBeInTheDocument();
+    expect(panel.getByRole('heading', { name: 'Verified v1.18.2 breakthroughs' })).toBeInTheDocument();
+    expect(panel.getByRole('list', { name: 'Verified v1.18.2 breakthroughs' })).toBeInTheDocument();
     expect(panel.getByRole('heading', { name: 'Follow the evidence' })).toBeInTheDocument();
     expect(panel.getByRole('heading', { name: 'The platform behind the evaluations' })).toBeInTheDocument();
     expect(panel.getByTestId('stream-status')).toHaveTextContent('Live');
-    expect(panel.getByText(/live window into/i)).toBeInTheDocument();
-    expect(panel.getByText(/ztd governs its execution path/i)).toBeInTheDocument();
+    expect(panel.getByText(/live public proof surface for/i)).toBeInTheDocument();
+    expect(panel.getByText(/post-quantum cryptographic events protocol paired with a PDP\/PEP execution boundary/i)).toBeInTheDocument();
     expect(panel.getByRole('heading', { name: 'The solo builder' })).toBeInTheDocument();
     expect(panel.getByText(/Danny Barbour/i)).toBeInTheDocument();
     expect(panel.getByText(/thirty years/i)).toBeInTheDocument();
@@ -39,6 +41,8 @@ describe('AboutView', () => {
     expect(panel.getByText(/ztd licensing, consulting, contract engagements, or full-time W-2 roles/i)).toBeInTheDocument();
     expect(panel.getByRole('list', { name: 'Career highlights' })).toBeInTheDocument();
     expect(panel.getByRole('list', { name: 'ztd principles' })).toBeInTheDocument();
+    expect(panel.getByRole('link', { name: 'Visit zerotrustdata.io' })).toHaveAttribute('href', ZTD_SITE_URL);
+    expect(panel.getByRole('link', { name: 'Launch 3D Attack Visualizer' })).toHaveAttribute('href', ZTD_VISUALIZER_URL);
     expect(panel.getByRole('link', { name: 'About ztd' })).toHaveAttribute('href', ZTD_CORE_DOCS.about);
     expect(panel.getByRole('link', { name: 'position paper' })).toHaveAttribute('href', ZTD_CORE_DOCS.position);
     expect(panel.getByRole('link', { name: 'Connect on LinkedIn' })).toHaveAttribute('href', PLATFORM_CONTACT_LINKEDIN);
