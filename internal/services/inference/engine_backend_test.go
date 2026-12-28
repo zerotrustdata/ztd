@@ -283,6 +283,92 @@ func TestEngineBackend_GenerateTextThinkingAndToolCalls(t *testing.T) {
 	assert.Equal(t, int64(0), *resp2.LoadDurationNS)
 }
 
+func TestEngineBackend_SynthesizesDeterministicCallIDForCrossProviderEscalation(t *testing.T) {
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "gemma4.gguf", "gemma4")
+	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), testutil.NewTestLogger())
+	require.NoError(t, err)
+
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{ModelsMax: 1},
+		fileSvc,
+		testutil.NewTestLogger(),
+		func(_ context.Context, p engineLoadParams) (engineModel, error) {
+			return &fakeEngineModel{
+				name:   p.Name,
+				digest: digest,
+				nCtx:   8192,
+				makeStm: func(engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps: []fakeEngineStep{{done: true}},
+						finalMsg: engine.Message{
+							Role: "assistant",
+							ToolCalls: []engine.ToolCall{{
+								ID:   "",
+								Type: "function",
+								Function: engine.FunctionCall{
+									Name:      "slack_list_channels",
+									Arguments: `{}`,
+								},
+							}},
+						},
+						stats: engine.Stats{PromptTokens: 12, CompletionTokens: 4, FinishReason: "tool_calls"},
+					}
+				},
+			}, nil
+		},
+	)
+	require.NoError(t, err)
+
+	req := models.GenerateRequest{
+		ProviderAttemptID: "attempt-hybrid-esc-1",
+		Model:             "gemma4",
+		ModelDigest:       digest,
+		Messages: []*operatorv1.InferenceMessage{{
+			Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "check slack"}}},
+		}},
+		Tools: []*operatorv1.InferenceToolDeclaration{{Name: "slack_list_channels", JsonSchema: `{"type":"object"}`}},
+	}
+	resp, err := backend.Generate(testutil.Context(t), req)
+	require.NoError(t, err)
+	require.Len(t, resp.Parts, 1)
+	tc := resp.Parts[0].GetToolCall()
+	require.NotNil(t, tc)
+	assert.Len(t, tc.GetCallId(), 9, "synthesized call_id must be 9 alphanumeric chars (Mistral/OpenAI/Meta/Anthropic/Gemini compatible)")
+	assert.Equal(t, normalizeToolCallID("", "attempt-hybrid-esc-1", 0), tc.GetCallId())
+
+	// Prove the resulting local-Dash tool turn + result now converts cleanly for OpenAI/Meta Responses, Gemini, and Anthropic.
+	escalated := []*operatorv1.InferenceMessage{
+		req.Messages[0],
+		{
+			Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_ToolCall{ToolCall: tc}}},
+		},
+		{
+			Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_ToolResult{ToolResult: &operatorv1.InferenceToolResult{
+				CallId:     tc.GetCallId(),
+				Name:       tc.GetName(),
+				ResultJson: `{"ok":true}`,
+			}}}},
+		},
+	}
+	_, openaiInput, err := inferenceMessagesToOpenAI(constants.InferenceProviderMeta, escalated)
+	require.NoError(t, err)
+	require.NotEmpty(t, openaiInput)
+
+	_, geminiContents, err := inferenceMessagesToGemini(escalated)
+	require.NoError(t, err)
+	require.Len(t, geminiContents, 3)
+	assert.Equal(t, geminiSkipThoughtSignatureValidator, geminiContents[1].Parts[0].ThoughtSignature)
+
+	_, anthropicMsgs, err := inferenceMessagesToAnthropic(escalated)
+	require.NoError(t, err)
+	require.Len(t, anthropicMsgs, 3)
+}
+
 func TestEngineBackend_ModelsMaxEvictsAndReleaseUnloads(t *testing.T) {
 	root := testutil.TempDir(t)
 	d1 := writeEngineTestGGUF(t, root, "model-a.gguf", "gemma4")

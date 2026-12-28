@@ -461,8 +461,8 @@ type campaignCreateSpec struct {
 	FormationIDs           []string
 	FormationCatalog       *evaluation.ExecutionTopologies
 	FormationExecutionMode evalv1.FormationExecutionMode
-	Repetitions      uint32
-	Investigation    *evalv1.EvaluationInvestigation
+	Repetitions            uint32
+	Investigation          *evalv1.EvaluationInvestigation
 	// HoldContext carries each cell's investigation into its next repetition.
 	HoldContext bool
 	// SuiteID names the suite the campaign freezes; empty means the default suite.
@@ -621,20 +621,20 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 	}
 	controller := evaluation.NewCampaignController(store, nil, deps.now, adaptNewID(deps.newID))
 	campaignSpec, err := controller.CreateCampaign(ctx, evaluation.CampaignCreateRequest{
-		CampaignID:        spec.CampaignID,
-		Catalog:           catalog,
-		Inventory:         freeze,
-		ScenarioArtifacts: artifacts,
-		RepetitionCount:   spec.Repetitions,
-		HoldContext:       spec.HoldContext,
-		Platform:          spec.Platform,
+		CampaignID:             spec.CampaignID,
+		Catalog:                catalog,
+		Inventory:              freeze,
+		ScenarioArtifacts:      artifacts,
+		RepetitionCount:        spec.Repetitions,
+		HoldContext:            spec.HoldContext,
+		Platform:               spec.Platform,
 		Investigation:          spec.Investigation,
 		FormationStackSet:      stackSet,
 		FormationCatalog:       spec.FormationCatalog,
 		FormationExecutionMode: spec.FormationExecutionMode,
 		Judge:                  spec.Judge,
-		JudgePolicy:       spec.JudgePolicy,
-		Mission:           spec.Mission,
+		JudgePolicy:            spec.JudgePolicy,
+		Mission:                spec.Mission,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: campaigns create: %w", err)

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -625,6 +626,19 @@ func normalizeCanonicalJSON(value string, requireObject bool, scrubText func(str
 		return canonical, nil
 	}
 	return canonicalizeJSON(value, requireObject, scrubText)
+}
+
+// normalizeToolCallID returns callID unchanged when non-empty, or synthesizes a
+// deterministic 9-character lowercase hex ID bound to (providerAttemptID, index).
+// A 9-char alphanumeric ID satisfies every hosted provider's wire contract
+// (including OpenAI Responses, Meta, Anthropic, Gemini, and Mistral's 9-char
+// requirement) when a local model template (such as Gemma 4) omits call IDs and
+// a hybrid formation escalates the conversation to a hosted Primary.
+func normalizeToolCallID(callID, providerAttemptID string, index int) string {
+	if trimmed := strings.TrimSpace(callID); trimmed != "" {
+		return trimmed
+	}
+	return models.SHA256Hex([]byte(fmt.Sprintf("ztd-tool-call-id:%s:%d", providerAttemptID, index)))[:9]
 }
 
 func canonicalizeJSON(value string, requireObject bool, scrubText func(string) string) (string, error) {

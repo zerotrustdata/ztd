@@ -607,6 +607,12 @@ func geminiThinking(control *operatorv1.InferenceThinkingControl, modelThinks bo
 	}
 }
 
+// geminiSkipThoughtSignatureValidator is Google's documented sentinel for
+// model turns carrying function calls minted by another provider or local
+// runtime (for example hybrid local-Dash -> cloud-Gemini-Sage escalation),
+// where no Gemini-issued thoughtSignature exists.
+const geminiSkipThoughtSignatureValidator = "skip_thought_signature_validator"
+
 // inferenceMessagesToGemini maps the typed conversation. System text becomes
 // the system instruction; assistant turns are role "model"; consecutive tool
 // results share one user turn, as the API expects for parallel calls.
@@ -638,6 +644,7 @@ func inferenceMessagesToGemini(messages []*operatorv1.InferenceMessage) (*gemini
 			contents = append(contents, geminiContent{Role: "user", Parts: parts})
 			toolTurnOpen = false
 		case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT:
+			attachSkipThoughtSignatureIfUnsigned(parts)
 			contents = append(contents, geminiContent{Role: "model", Parts: parts})
 			toolTurnOpen = false
 		case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL:
@@ -653,6 +660,29 @@ func inferenceMessagesToGemini(messages []*operatorv1.InferenceMessage) (*gemini
 		}
 	}
 	return system, contents, nil
+}
+
+// attachSkipThoughtSignatureIfUnsigned attaches Gemini's documented
+// skip_thought_signature_validator sentinel to the first functionCall part of
+// an assistant turn when that turn contains functionCall parts but none carry
+// a Gemini-issued provider signature (for example cross-model handoffs from a
+// local Assistant/Dash model escalating to Gemini Primary/Sage).
+func attachSkipThoughtSignatureIfUnsigned(parts []geminiPart) {
+	firstCallIdx := -1
+	for i := range parts {
+		if parts[i].FunctionCall == nil {
+			continue
+		}
+		if parts[i].ThoughtSignature != "" {
+			return
+		}
+		if firstCallIdx == -1 {
+			firstCallIdx = i
+		}
+	}
+	if firstCallIdx >= 0 {
+		parts[firstCallIdx].ThoughtSignature = geminiSkipThoughtSignatureValidator
+	}
 }
 
 func inferenceMessagePartToGemini(role operatorv1.InferenceMessageRole, part *operatorv1.InferenceMessagePart) (geminiPart, error) {

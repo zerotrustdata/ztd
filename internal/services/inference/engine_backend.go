@@ -527,7 +527,7 @@ func (b *EngineBackend) runGenerationLoop(
 		}
 		finalParts = append(finalParts, &operatorv1.InferenceResponsePart{
 			Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
-				CallId:        tc.ID,
+				CallId:        normalizeToolCallID(tc.ID, providerAttemptID, i),
 				Name:          tc.Function.Name,
 				ArgumentsJson: arguments,
 			}},

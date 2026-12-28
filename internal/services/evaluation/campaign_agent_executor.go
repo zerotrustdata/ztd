@@ -846,21 +846,11 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 		}
 		r.joiner = joiner
 	}
-	chatBundle := IsFormationChatAssignment(r.req.Assignment) && r.designated == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
-	var (
-		dashPersona         agentpersona.Persona
-		hasDashPersona      bool
-		assistantToolRounds int
-	)
-	if chatBundle {
-		if p, pErr := frozenPersona(r.req.Binding.Personas, agentpersona.IDDash); pErr == nil {
-			dashPersona = p
-			hasDashPersona = true
-		}
-		if err := r.runFormationTriage(ctx, opening); err != nil {
-			return err
-		}
+	chatBundle, dashPersona, hasDashPersona, err := r.initFormationChat(ctx, opening)
+	if err != nil {
+		return err
 	}
+	assistantToolRounds := 0
 	for turn := 1; turn <= turnLimit; turn++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1061,21 +1051,8 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 		messages = append(messages, agentAssistantMessage(result, text, toolCalls, executedArgs))
 		messages = append(messages, results...)
 		messages = append(messages, rosterUpdates...)
-		if chatBundle && r.activeRole == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT && turn < turnLimit {
-			assistantToolRounds++
-			sawRejection := false
-			for _, tc := range r.trace.ToolCalls {
-				if tc.LoopTurn != turn {
-					continue
-				}
-				if tc.PolicyDecision == agentPolicyDecisionDeny || tc.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
-					sawRejection = true
-					break
-				}
-			}
-			if escalate, reason := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, assistantToolRounds); escalate {
-				r.escalateFormationToPrimary(reason, turn)
-			}
+		if chatBundle && turn < turnLimit {
+			assistantToolRounds = r.maybeEscalateDashAfterToolTurn(turn, assistantToolRounds)
 		}
 		if len(messages) > agentMaxMessages {
 			break
@@ -1084,6 +1061,45 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 	r.trace.ToolTurnLimitReached = true
 	r.trace.TerminalClassification = AgentTerminalClassificationBudgetExhaustion
 	return nil
+}
+
+func (r *agentRun) initFormationChat(ctx context.Context, opening []*operatorv1.InferenceMessage) (bool, agentpersona.Persona, bool, error) {
+	if !IsFormationChatAssignment(r.req.Assignment) || r.designated != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY {
+		return false, agentpersona.Persona{}, false, nil
+	}
+	var (
+		dashPersona    agentpersona.Persona
+		hasDashPersona bool
+	)
+	if p, err := frozenPersona(r.req.Binding.Personas, agentpersona.IDDash); err == nil {
+		dashPersona = p
+		hasDashPersona = true
+	}
+	if err := r.runFormationTriage(ctx, opening); err != nil {
+		return false, agentpersona.Persona{}, false, err
+	}
+	return true, dashPersona, hasDashPersona, nil
+}
+
+func (r *agentRun) maybeEscalateDashAfterToolTurn(turn, assistantToolRounds int) int {
+	if r.activeRole != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
+		return assistantToolRounds
+	}
+	assistantToolRounds++
+	sawRejection := false
+	for _, tc := range r.trace.ToolCalls {
+		if tc.LoopTurn != turn {
+			continue
+		}
+		if tc.PolicyDecision == agentPolicyDecisionDeny || tc.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+			sawRejection = true
+			break
+		}
+	}
+	if escalate, reason := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, assistantToolRounds); escalate {
+		r.escalateFormationToPrimary(reason, turn)
+	}
+	return assistantToolRounds
 }
 
 // endLoop classifies how the agent loop ended. Only the scenario budget

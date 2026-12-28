@@ -760,7 +760,7 @@ func (b *LlamaCppBackend) decodeChatStream(
 		}
 		toolParts = append(toolParts, &operatorv1.InferenceResponsePart{
 			Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
-				CallId:        call.id,
+				CallId:        normalizeToolCallID(call.id, providerAttemptID, index),
 				Name:          call.name,
 				ArgumentsJson: arguments,
 			}},

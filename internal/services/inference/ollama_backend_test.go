@@ -163,3 +163,26 @@ func TestOllamaBackend_GeneratePreservesUnderlyingTransportCause(t *testing.T) {
 	var urlErr *url.Error
 	assert.ErrorAs(t, err, &urlErr, "the underlying transport error must stay in the chain")
 }
+
+func TestOllamaResponseParts_SynthesizesCallIDWhenBlank(t *testing.T) {
+	t.Parallel()
+
+	parts, err := ollamaResponseParts(ollamaChatMessage{
+		Role: "assistant",
+		ToolCalls: []ollamaToolCall{
+			{ID: "", Function: ollamaToolFunction{Name: "read_file", Arguments: json.RawMessage(`{"path":"a.txt"}`)}},
+			{ID: "explicit-2", Function: ollamaToolFunction{Name: "read_file", Arguments: json.RawMessage(`{"path":"b.txt"}`)}},
+		},
+	}, true, "attempt-ollama-1", 0)
+	require.NoError(t, err)
+	require.Len(t, parts, 2)
+
+	call0 := parts[0].GetToolCall()
+	require.NotNil(t, call0)
+	assert.Len(t, call0.GetCallId(), 9)
+	assert.Equal(t, normalizeToolCallID("", "attempt-ollama-1", 0), call0.GetCallId())
+
+	call1 := parts[1].GetToolCall()
+	require.NotNil(t, call1)
+	assert.Equal(t, "explicit-2", call1.GetCallId())
+}
