@@ -306,6 +306,14 @@ func makeGenParams(p engine.GenParams) (C.ztde_gen_params, func(), error) {
 		}
 		stopJSON = string(encoded)
 	}
+	var denyLiteralsJSON string
+	if len(p.DenyLiterals) > 0 {
+		encoded, err := json.Marshal(p.DenyLiterals)
+		if err != nil {
+			return C.ztde_gen_params{}, freeAll, fmt.Errorf("llama: marshal deny literals: %w", err)
+		}
+		denyLiteralsJSON = string(encoded)
+	}
 
 	gp := C.ztde_gen_params{
 		messages_json:       cstr(string(p.Messages)),
@@ -313,6 +321,7 @@ func makeGenParams(p engine.GenParams) (C.ztde_gen_params, func(), error) {
 		tool_choice_json:    cstr(string(p.ToolChoice)),
 		stop_json:           cstr(stopJSON),
 		json_schema:         cstr(string(p.JSONSchema)),
+		deny_literals_json:  cstr(denyLiteralsJSON),
 		parallel_tool_calls: boolInt(p.ParallelToolCalls),
 		max_tokens:          C.int32_t(p.MaxTokens),
 		temperature:         -1,

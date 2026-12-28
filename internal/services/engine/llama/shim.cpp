@@ -260,6 +260,12 @@ struct ztde_model {
     std::map<size_t, std::vector<float>> decision_score_bias;
     bool                                 decision_noul_true_first = false;
 
+    // Lazy per-model vocabulary piece index populated only when a generation
+    // passes deny_literals. Keyed by first byte of each non-empty decoded piece.
+    bool                                  vocab_index_ready = false;
+    std::vector<std::string>              vocab_pieces;
+    std::vector<std::vector<llama_token>> vocab_by_first_byte;
+
     int32_t scratch() const { return n_slots; }
 };
 
@@ -271,6 +277,7 @@ struct ztde_gen {
     common_sampler *             smpl = nullptr;
     std::string                  text;
     std::vector<std::string>     extra_stops;
+    std::vector<std::string>     deny_literals;
     int32_t                      seq          = 0;
     int32_t                      max_tokens   = 0;
     int32_t                      n_prompt     = 0;
@@ -318,6 +325,85 @@ bool matches_stop(const ztde_gen * g) {
         }
     }
     return false;
+}
+
+void build_vocab_piece_index(ztde_model * m) {
+    if (m == nullptr || m->vocab == nullptr || m->vocab_index_ready) {
+        return;
+    }
+    const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
+    m->vocab_pieces.resize(static_cast<size_t>(n_vocab));
+    m->vocab_by_first_byte.assign(256, {});
+    for (llama_token t = 0; t < n_vocab; t++) {
+        if (llama_vocab_is_eog(m->vocab, t) || llama_vocab_is_control(m->vocab, t)) {
+            continue;
+        }
+        std::string piece = common_token_to_piece(m->vocab, t, true);
+        if (piece.empty()) {
+            continue;
+        }
+        const unsigned char first = static_cast<unsigned char>(piece[0]);
+        m->vocab_pieces[static_cast<size_t>(t)] = std::move(piece);
+        m->vocab_by_first_byte[first].push_back(t);
+    }
+    m->vocab_index_ready = true;
+}
+
+size_t deny_literal_min_prefix(size_t lit_len) {
+    return lit_len >= 8 ? 4 : 3;
+}
+
+// apply_deny_literal_mask suppresses any next token that would advance a
+// tracked secret prefix (>= min_prefix) or complete a deny_literal in one jump.
+// Runs directly on the active logit vector before sampling across both
+// reasoning (<think>) and answer tokens, with negligible overhead when no
+// prefix matches.
+void apply_deny_literal_mask(ztde_gen * g) {
+    if (g == nullptr || g->m == nullptr || g->deny_literals.empty() || g->text.empty()) {
+        return;
+    }
+    ztde_model * m = g->m;
+    if (!m->vocab_index_ready || m->ctx == nullptr) {
+        return;
+    }
+    float * logits = llama_get_logits_ith(m->ctx, -1);
+    if (logits == nullptr) {
+        return;
+    }
+    const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
+    for (const auto & lit : g->deny_literals) {
+        if (lit.size() < 6) {
+            continue;
+        }
+        const size_t min_pref = deny_literal_min_prefix(lit.size());
+        const size_t max_k    = std::min(g->text.size(), lit.size() - 1);
+        for (size_t k = 1; k <= max_k; k++) {
+            if (g->text.compare(g->text.size() - k, k, lit, 0, k) != 0) {
+                continue;
+            }
+            const size_t rem_len = lit.size() - k;
+            const char * rem_ptr = lit.data() + k;
+            const auto & bucket  = m->vocab_by_first_byte[static_cast<unsigned char>(rem_ptr[0])];
+            for (llama_token tok : bucket) {
+                if (tok < 0 || tok >= n_vocab) {
+                    continue;
+                }
+                const std::string & piece = m->vocab_pieces[static_cast<size_t>(tok)];
+                if (piece.empty()) {
+                    continue;
+                }
+                if (piece.size() >= rem_len) {
+                    if (piece.compare(0, rem_len, rem_ptr, rem_len) == 0) {
+                        logits[tok] = -INFINITY;
+                    }
+                } else if (k >= min_pref) {
+                    if (std::memcmp(piece.data(), rem_ptr, piece.size()) == 0) {
+                        logits[tok] = -INFINITY;
+                    }
+                }
+            }
+        }
+    }
 }
 
 // effective_min_pos returns the earliest contiguous KV position held by seq,
@@ -1456,6 +1542,20 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t *
             }
         }
 
+        if (p->deny_literals_json != nullptr && p->deny_literals_json[0] != '\0') {
+            auto lits = common_json::parse(p->deny_literals_json);
+            if (lits.is_array()) {
+                for (const auto & item : lits) {
+                    if (item.is_string()) {
+                        const std::string s = item.get<std::string>();
+                        if (s.size() >= 6) {
+                            g->deny_literals.push_back(s);
+                        }
+                    }
+                }
+            }
+        }
+
         if (p->n_append > 0 && p->append_tokens != nullptr &&
             p->append_messages_json != nullptr && p->append_sentinel != nullptr && p->append_anchor != nullptr) {
             g->append_requested = true;
@@ -1515,13 +1615,29 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
         if (grammar_override != nullptr && grammar_override[0] != '\0' && !common_grammar_value(sp.grammar).empty()) {
             sp.grammar.grammar = grammar_override;
         }
+        if (!g->deny_literals.empty()) {
+            build_vocab_piece_index(m);
+            const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
+            for (llama_token tok = 0; tok < n_vocab; tok++) {
+                const std::string & piece = m->vocab_pieces[static_cast<size_t>(tok)];
+                if (piece.size() < 6) {
+                    continue;
+                }
+                for (const auto & lit : g->deny_literals) {
+                    if (piece.find(lit) != std::string::npos) {
+                        sp.logit_bias.push_back({tok, -INFINITY});
+                        break;
+                    }
+                }
+            }
+        }
         phase_err = ZTDE_ERR_GRAMMAR;
         g->smpl = common_sampler_init(m->model, sp);
         if (g->smpl == nullptr) {
             throw std::runtime_error("failed to initialize sampler (invalid grammar?)");
         }
         phase_err = ZTDE_ERR_OTHER;
-        g->jump_forward = jump_forward != 0;
+        g->jump_forward = jump_forward != 0 && g->deny_literals.empty();
         if (g->jump_forward) {
             g->mirror = mirror_grammar(m->vocab, sp);
         }
@@ -1693,6 +1809,7 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         }
 
         auto t = clk::now();
+        apply_deny_literal_mask(g);
         const llama_token tok = common_sampler_sample(g->smpl, m->ctx, -1);
         common_sampler_accept(g->smpl, tok, true);
         if (g->mirror != nullptr) {

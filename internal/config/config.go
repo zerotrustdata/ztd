@@ -69,6 +69,7 @@ type LoadOptions struct {
 	InferenceLlamaCppModelRoot   string
 	InferenceLlamaCppManaged     bool
 	InferenceEngine              bool
+	InferenceEngineDecodeGuard   bool
 	InferenceLlamaCppServerBin   string
 	InferenceLlamaCppPort        int
 	InferenceLlamaCppTuning      LlamaCppTuning
@@ -239,6 +240,10 @@ type InferenceConfig struct {
 	// engine (--inference-engine) over LlamaCppModelRoot with no external
 	// llama-server process or loopback port.
 	Engine bool
+	// EngineDecodeGuard enables opt-in taint-aware tool narrowing and
+	// decode-time secret-literal suppression inside the in-process engine
+	// (--inference-engine-decode-guard).
+	EngineDecodeGuard bool
 	// LlamaCppServerBin is the absolute path of the llama-server executable,
 	// resolved once at load. Set only when LlamaCppManaged.
 	LlamaCppServerBin string
@@ -849,6 +854,9 @@ func newInferenceConfig(enabled bool, opts LoadOptions) (InferenceConfig, error)
 	if !opts.InferenceLlamaCppManaged && !opts.InferenceEngine && (serverBin != "" || opts.InferenceLlamaCppPort != 0 || !opts.InferenceLlamaCppTuning.IsZero()) {
 		return InferenceConfig{}, constants.ErrInferenceLlamaCppManagedFlagRequired
 	}
+	if opts.InferenceEngineDecodeGuard && !opts.InferenceEngine {
+		return InferenceConfig{}, constants.ErrInferenceEngineRequiresInference
+	}
 	if opts.InferenceEngine {
 		return newEngineInferenceConfig(cfg, enabled, serverBin, opts)
 	}
@@ -941,6 +949,7 @@ func newEngineInferenceConfig(cfg InferenceConfig, enabled bool, serverBin strin
 	}
 	cfg.Provider = constants.InferenceProviderZTDEngine
 	cfg.Engine = true
+	cfg.EngineDecodeGuard = opts.InferenceEngineDecodeGuard
 	cfg.LlamaCppTuning = opts.InferenceLlamaCppTuning
 	return cfg, nil
 }

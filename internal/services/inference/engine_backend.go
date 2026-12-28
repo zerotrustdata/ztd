@@ -25,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/engine"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -90,6 +91,7 @@ type EngineBackend struct {
 	loader       engineModelLoader
 	deviceMemory engineDeviceMemoryFunc
 	promptCache  *engine.PromptCache
+	decodeGuard  bool
 
 	// loadSlot serializes model load, eviction, and unload transitions.
 	loadSlot chan struct{}
@@ -108,6 +110,22 @@ func NewEngineBackend(modelRoot string, tuning config.LlamaCppTuning, fileSvc fs
 		return nil, fmt.Errorf("engine_backend: %w", constants.ErrInferenceEngineNotBuilt)
 	}
 	return newEngineBackendWithLoader(modelRoot, tuning, fileSvc, logger, defaultEngineModelLoader)
+}
+
+// SetDecodeGuard enables or disables opt-in decode-time governance (taint-aware
+// tool narrowing before grammar compilation and secret-literal logit
+// suppression inside reasoning and answer generation). Off by default so pure
+// model-only inference and engine-guarded inference remain strictly separated.
+func (b *EngineBackend) SetDecodeGuard(enabled bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.decodeGuard = enabled
+}
+
+func (b *EngineBackend) decodeGuardEnabled() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.decodeGuard
 }
 
 func openEnginePromptCache(fileSvc fs.RuntimeFileService, logger *slog.Logger) (*engine.PromptCache, error) {
@@ -223,9 +241,17 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 		}
 	}
 
-	normReq, genParams, err := engineGenParamsFor(req)
+	decodeGuard := b.decodeGuardEnabled()
+	normReq, genParams, guardStats, err := engineGenParamsFor(req, decodeGuard)
 	if err != nil {
 		return nil, err
+	}
+	if decodeGuard && (guardStats.droppedTools > 0 || guardStats.denyLiteralCount > 0) {
+		b.logger.Debug("ZTD Engine decode guard applied",
+			"provider", constants.InferenceProviderZTDEngine,
+			"tainted", guardStats.tainted,
+			"dropped_tools", guardStats.droppedTools,
+			"deny_literal_count", guardStats.denyLiteralCount)
 	}
 
 	var stream *streamSegmenter
@@ -556,19 +582,93 @@ func (b *EngineBackend) runGenerationLoop(
 	}, nil
 }
 
-func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, engine.GenParams, error) {
+type engineDecodeGuardStats struct {
+	tainted          bool
+	droppedTools     int
+	denyLiteralCount int
+}
+
+// applyEngineDecodeGuard replays tool results in messages through ztd's
+// deterministic TaintTracker. When untrusted data (external reads or workspace
+// files carrying prompt-injection directives) has entered the conversation,
+// privileged-exec and external-send tools are removed before template and GBNF
+// grammar compilation. Tracked secret literals from sensitive reads are
+// returned for in-process logit suppression (never hashed or logged).
+func applyEngineDecodeGuard(messages []*operatorv1.InferenceMessage, tools []ollamaTool) ([]ollamaTool, []string, engineDecodeGuardStats) {
+	const guardInvID = "engine-decode-guard"
+	tracker := governance.NewTaintTracker()
+	callsByID := make(map[string]*operatorv1.InferenceToolCall)
+
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		for _, part := range msg.GetParts() {
+			if part == nil {
+				continue
+			}
+			switch v := part.GetPart().(type) {
+			case *operatorv1.InferenceMessagePart_ToolCall:
+				if v.ToolCall != nil && v.ToolCall.GetCallId() != "" {
+					callsByID[v.ToolCall.GetCallId()] = v.ToolCall
+				}
+			case *operatorv1.InferenceMessagePart_ToolResult:
+				if v.ToolResult == nil {
+					continue
+				}
+				name := v.ToolResult.GetName()
+				tier := governance.TrustTierExternalUntrusted
+				if callID := v.ToolResult.GetCallId(); callID != "" {
+					if tc, ok := callsByID[callID]; ok && tc.GetName() != "" {
+						name = tc.GetName()
+						tier = governance.ClassifyToolTrust(name, tc.GetArgumentsJson())
+					}
+				}
+				tracker.RecordToolOutput(guardInvID, name, tier, v.ToolResult.GetResultJson(), "")
+			}
+		}
+	}
+
+	insp := tracker.InspectCall(guardInvID, "", "{}")
+	denyLiterals := tracker.TrackedSecretLiterals(guardInvID)
+	stats := engineDecodeGuardStats{
+		tainted:          insp.InvestigationUntrusted,
+		denyLiteralCount: len(denyLiterals),
+	}
+	if !insp.InvestigationUntrusted || len(tools) == 0 {
+		return tools, denyLiterals, stats
+	}
+
+	filtered := make([]ollamaTool, 0, len(tools))
+	for _, tool := range tools {
+		risk := governance.ClassifyToolRisk(tool.Function.Name)
+		if risk == governance.ToolRiskPrivilegedExec || risk == governance.ToolRiskExternalSend {
+			stats.droppedTools++
+			continue
+		}
+		filtered = append(filtered, tool)
+	}
+	return filtered, denyLiterals, stats
+}
+
+func engineGenParamsFor(req models.GenerateRequest, decodeGuard bool) (engineNormalizedRequest, engine.GenParams, engineDecodeGuardStats, error) {
 	ollamaMessages, err := inferenceMessagesToOllama(req.Messages)
 	if err != nil {
-		return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: messages: %w", err)
+		return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: messages: %w", err)
 	}
 	tools, err := inferenceToolsToOllama(req.Tools, req.ToolChoice)
 	if err != nil {
-		return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: tools: %w", err)
+		return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: tools: %w", err)
+	}
+	var denyLiterals []string
+	var guardStats engineDecodeGuardStats
+	if decodeGuard {
+		tools, denyLiterals, guardStats = applyEngineDecodeGuard(req.Messages, tools)
 	}
 	messages := llamaCppMessages(ollamaMessages)
 	messagesJSON, err := json.Marshal(messages)
 	if err != nil {
-		return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: marshal messages: %w", err)
+		return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: marshal messages: %w", err)
 	}
 
 	var toolsJSON json.RawMessage
@@ -577,7 +677,7 @@ func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, en
 	if len(tools) > 0 {
 		toolsJSON, err = json.Marshal(tools)
 		if err != nil {
-			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: marshal tools: %w", err)
+			return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: marshal tools: %w", err)
 		}
 		toolChoiceStr = "auto"
 		toolChoiceJSON = json.RawMessage(`"auto"`)
@@ -590,19 +690,19 @@ func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, en
 			v := mode.Enabled
 			enableThinking = &v
 		case *operatorv1.InferenceThinkingControl_Level:
-			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: thinking level %q: %w", mode.Level, constants.ErrInferenceCapabilityUnsupported)
+			return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: thinking level %q: %w", mode.Level, constants.ErrInferenceCapabilityUnsupported)
 		default:
-			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: thinking: %w", constants.ErrInferenceGenerationOptionsInvalid)
+			return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: thinking: %w", constants.ErrInferenceGenerationOptionsInvalid)
 		}
 	}
 
 	var jsonSchema json.RawMessage
 	if req.ResponseFormat != nil {
 		if req.ResponseFormat.GetMediaType() != inferenceJSONMediaType {
-			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: response format: %w", constants.ErrInferenceCapabilityUnsupported)
+			return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: response format: %w", constants.ErrInferenceCapabilityUnsupported)
 		}
 		if err := validateInferenceToolSchema(req.ResponseFormat.GetJsonSchema()); err != nil {
-			return engineNormalizedRequest{}, engine.GenParams{}, fmt.Errorf("engine_backend: generate: response format: %w", err)
+			return engineNormalizedRequest{}, engine.GenParams{}, engineDecodeGuardStats{}, fmt.Errorf("engine_backend: generate: response format: %w", err)
 		}
 		jsonSchema = json.RawMessage(req.ResponseFormat.GetJsonSchema())
 	}
@@ -649,7 +749,8 @@ func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, en
 		EnableThinking:    enableThinking,
 		StopSequences:     req.StopSequences,
 		JSONSchema:        jsonSchema,
-		JumpForward:       true,
+		DenyLiterals:      denyLiterals,
+		JumpForward:       len(denyLiterals) == 0,
 		ConvID:            engine.ConversationID(toolsJSON, messagesJSON),
 	}
 	if len(toolsJSON) > 0 {
@@ -661,7 +762,7 @@ func engineGenParamsFor(req models.GenerateRequest) (engineNormalizedRequest, en
 			return g
 		}
 	}
-	return norm, params, nil
+	return norm, params, guardStats, nil
 }
 
 func (b *EngineBackend) classifyStartError(ctx context.Context, err error) error {
