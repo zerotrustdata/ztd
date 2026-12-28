@@ -18,7 +18,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -43,7 +46,63 @@ const (
 	publicMirrorHashBufferBytes   = 32 * 1024
 	// publicMirrorQueryChunk bounds the parameters of one IN (...) lookup.
 	publicMirrorQueryChunk = 500
+	// publicMirrorArtifactMaxWorkers bounds concurrent proof-file hashing
+	// goroutines so startup saturates disk IOPS and CPU without exhausting
+	// file descriptors or blowing the per-artifact buffer budget.
+	publicMirrorArtifactMaxWorkers = 8
 )
+
+var publicMirrorHashBufferPool = sync.Pool{
+	New: func() any {
+		return new([publicMirrorHashBufferBytes]byte)
+	},
+}
+
+func publicMirrorVerifyWorkers(items int) int {
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if items > 0 && items < workers {
+		return items
+	}
+	return workers
+}
+
+func publicMirrorArtifactWorkers(items int) int {
+	if items <= 1 {
+		return 1
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 4 {
+		workers = 4
+	}
+	if workers > publicMirrorArtifactMaxWorkers {
+		workers = publicMirrorArtifactMaxWorkers
+	}
+	if items < workers {
+		return items
+	}
+	return workers
+}
+
+type verifiedFeedBatchDigest struct {
+	contentHash  string
+	signingKeyID string
+	signature    string
+}
+
+type rawPublicMirrorRecord struct {
+	sequence   int64
+	recordType models.PublicFeedRecordType
+	recordHash string
+	compressed []byte
+}
+
+type proofArtifactRow struct {
+	id   string
+	size int64
+}
 
 // PublicMirrorSourceSummary is the bounded per-source state of the accepted
 // signed batch chain. The mirror holds one per source in memory and treats it
@@ -149,6 +208,12 @@ type PublicMirrorStore struct {
 // manifest, and proof artifact before returning. Any inconsistency fails closed
 // with ErrPublicFeedMirrorStoreCorrupt.
 func OpenPublicMirrorStore(ctx context.Context, fileSvc fs.RuntimeFileService, logger *slog.Logger) (*PublicMirrorStore, error) {
+	return OpenPublicMirrorStoreWithProgress(ctx, fileSvc, logger, nil)
+}
+
+// OpenPublicMirrorStoreWithProgress behaves identically to OpenPublicMirrorStore
+// and invokes onStage (when non-nil) as each verification stage begins.
+func OpenPublicMirrorStoreWithProgress(ctx context.Context, fileSvc fs.RuntimeFileService, logger *slog.Logger, onStage func(stage string)) (*PublicMirrorStore, error) {
 	if fileSvc == nil {
 		return nil, fmt.Errorf("public mirror store: %w: runtime file service", constants.ErrMissingRequiredField)
 	}
@@ -166,13 +231,17 @@ func OpenPublicMirrorStore(ctx context.Context, fileSvc fs.RuntimeFileService, l
 	if err != nil {
 		return nil, err
 	}
-	if err := store.verify(ctx); err != nil {
+	verifiedBatches, err := store.verifyWithProgress(ctx, onStage)
+	if err != nil {
 		_ = store.Close()
 		return nil, err
 	}
-	if err := store.initializePublicSnapshots(ctx); err != nil {
+	if err := store.initializePublicSnapshotsWithVerified(ctx, verifiedBatches, onStage); err != nil {
 		_ = store.Close()
 		return nil, err
+	}
+	if onStage != nil {
+		onStage("indexes")
 	}
 	if err := store.indexRecordFilters(ctx); err != nil {
 		_ = store.Close()
@@ -799,6 +868,27 @@ func scanPublicMirrorRecord(rows *sql.Rows) (models.PublicFeedRecord, error) {
 	return record, nil
 }
 
+// rawRecordsAfter returns up to limit retained records with after < sequence <=
+// through, oldest first, without decompressing record_bytes so verification
+// workers can decompress and hash records in parallel.
+func (s *PublicMirrorStore) rawRecordsAfter(ctx context.Context, sourceID string, after, through int64, limit int) ([]rawPublicMirrorRecord, error) {
+	records, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT sequence, record_type, record_hash, record_bytes FROM records
+		WHERE source_id = ? AND sequence > ? AND sequence <= ? ORDER BY sequence LIMIT ?`,
+		[]interface{}{sourceID, after, through, limit}, func(rows *sql.Rows) (rawPublicMirrorRecord, error) {
+			var rec rawPublicMirrorRecord
+			var recordType string
+			if err := rows.Scan(&rec.sequence, &recordType, &rec.recordHash, &rec.compressed); err != nil {
+				return rawPublicMirrorRecord{}, err
+			}
+			rec.recordType = models.PublicFeedRecordType(recordType)
+			return rec, nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("public mirror store: read raw records: %w", err)
+	}
+	return records, nil
+}
+
 // recordsAfter returns up to limit retained records with after < sequence <=
 // through, oldest first.
 func (s *PublicMirrorStore) recordsAfter(ctx context.Context, sourceID string, after, through int64, limit int) ([]models.PublicFeedRecord, error) {
@@ -1382,14 +1472,22 @@ func queryPublicMirrorManifestEntries(ctx context.Context, tx *sql.Tx, sourceID 
 // hashes, record hashes, revocations, summary), every proof artifact file,
 // and every proof manifest.
 func (s *PublicMirrorStore) verify(ctx context.Context) error {
+	_, err := s.verifyWithProgress(ctx, nil)
+	return err
+}
+
+func (s *PublicMirrorStore) verifyWithProgress(ctx context.Context, onStage func(stage string)) (map[string]map[int64]verifiedFeedBatchDigest, error) {
+	if onStage != nil {
+		onStage("feed")
+	}
 	s.logger.Info("Public mirror verification stage", "stage", "feed")
 	state, err := s.loadState(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for registryID, key := range state.keys.Registry {
 		if _, ok := pqcrypto.IsMLDSA65PublicKey(key); registryID == "" || !ok {
-			return publicMirrorCorrupt("invalid key registry entry")
+			return nil, publicMirrorCorrupt("invalid key registry entry")
 		}
 	}
 	if state.activeSourceID != "" {
@@ -1401,179 +1499,380 @@ func (s *PublicMirrorStore) verify(ctx context.Context) error {
 			}
 		}
 		if !activeKeyKnown {
-			return publicMirrorCorrupt("active source key is missing")
+			return nil, publicMirrorCorrupt("active source key is missing")
 		}
 	}
-	for _, summary := range state.sources {
-		if err := s.verifySource(ctx, *summary, state.keys); err != nil {
-			return err
-		}
-	}
-	s.logger.Info("Public mirror verification stage", "stage", "artifacts")
-	sizes, err := s.verifyProofArtifacts(ctx)
+
+	// Load the proof artifact index from SQLite up front so filesystem hashing
+	// overlaps with feed verification without contending on SQLite.
+	artifactRows, err := s.listProofArtifactRows(ctx)
 	if err != nil {
-		return err
+		return nil, err
+	}
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		artifactSizes map[string]int64
+		artifactErr   error
+		artifactWG    sync.WaitGroup
+	)
+	artifactWG.Add(1)
+	go func() {
+		defer artifactWG.Done()
+		s.logger.Info("Public mirror verification stage", "stage", "artifacts")
+		sizes, hashErr := s.verifyProofArtifactRows(workCtx, artifactRows)
+		if hashErr != nil {
+			artifactErr = hashErr
+			cancel()
+			return
+		}
+		artifactSizes = sizes
+	}()
+
+	verifiedFeedBatches := make(map[string]map[int64]verifiedFeedBatchDigest, len(state.sources))
+	var feedErr error
+	for _, summary := range state.sources {
+		verified, err := s.verifySource(workCtx, *summary, state.keys)
+		if err != nil {
+			feedErr = err
+			cancel()
+			break
+		}
+		verifiedFeedBatches[summary.SourceID] = verified
+	}
+	if feedErr == nil && onStage != nil {
+		onStage("artifacts")
+	}
+	artifactWG.Wait()
+	if feedErr != nil {
+		return nil, feedErr
+	}
+	if artifactErr != nil {
+		return nil, artifactErr
+	}
+
+	if onStage != nil {
+		onStage("manifests")
 	}
 	s.logger.Info("Public mirror verification stage", "stage", "manifests")
-	return s.verifyProofManifests(ctx, state.keys, sizes)
+	if err := s.verifyProofManifests(ctx, state.keys, artifactSizes); err != nil {
+		return nil, err
+	}
+	return verifiedFeedBatches, nil
 }
 
-func (s *PublicMirrorStore) verifySource(ctx context.Context, summary PublicMirrorSourceSummary, keys PublicMirrorKeys) error {
+func (s *PublicMirrorStore) verifySource(ctx context.Context, summary PublicMirrorSourceSummary, keys PublicMirrorKeys) (map[int64]verifiedFeedBatchDigest, error) {
 	sourceID := summary.SourceID
 	if sourceID == "" || summary.RetainedFromSequence <= 0 || summary.RetainedPreviousBatchHash == "" || summary.BatchCount < summary.RetainedBatchCount {
-		return publicMirrorCorrupt("invalid source state %s", sourceID)
+		return nil, publicMirrorCorrupt("invalid source state %s", sourceID)
 	}
 	previousHash := summary.RetainedPreviousBatchHash
 	previousSequence := summary.RetainedFromSequence - 1
 	verifiedRecords := 0
-	var verifiedBytes int64
+	var verifiedBytes atomic.Int64
 	after := int64(0)
 	started := time.Now()
 	verifiedBatches := 0
-	for {
-		headers, err := sqliteutil.MaterializeRows(ctx, s.db, `
-			SELECT first_sequence, last_sequence, protocol_version, schema_version, previous_batch_hash,
-			       generated_at, content_hash, signing_key_id, signature
-			FROM batches WHERE source_id = ? AND first_sequence > ? ORDER BY first_sequence LIMIT ?`,
-			[]interface{}{sourceID, after, publicMirrorVerifyPageBatches}, func(rows *sql.Rows) (models.PublicFeedBatch, error) {
-				batch := models.PublicFeedBatch{SourceID: sourceID}
-				var generatedAt string
-				if err := rows.Scan(&batch.FirstSequence, &batch.LastSequence, &batch.ProtocolVersion, &batch.SchemaVersion,
-					&batch.PreviousBatchHash, &generatedAt, &batch.ContentHash, &batch.SigningKeyID, &batch.Signature); err != nil {
-					return models.PublicFeedBatch{}, err
-				}
-				parsed, err := time.Parse(time.RFC3339Nano, generatedAt)
-				if err != nil {
-					return models.PublicFeedBatch{}, publicMirrorCorrupt("parse batch time: %v", err)
-				}
-				batch.GeneratedAt = parsed.UTC()
-				return batch, nil
-			})
-		if err != nil {
-			return fmt.Errorf("public mirror store: read batches: %w", err)
+	verifiedDigests := make(map[int64]verifiedFeedBatchDigest, summary.RetainedBatchCount)
+
+	type feedVerifyJob struct {
+		batch      models.PublicFeedBatch
+		rawRecords []rawPublicMirrorRecord
+	}
+
+	workers := publicMirrorVerifyWorkers(0)
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan feedVerifyJob, workers*2)
+	var (
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
 		}
-		if len(headers) == 0 {
-			break
-		}
-		// Read records across batch boundaries in bounded pages. Only the
-		// current signed batch is assembled for signature verification.
-		var recordPage []models.PublicFeedRecord
-		recordOffset := 0
-		recordAfter := headers[0].FirstSequence - 1
-		through := headers[len(headers)-1].LastSequence
-		for _, batch := range headers {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if batch.FirstSequence != previousSequence+1 || batch.PreviousBatchHash != previousHash || batch.LastSequence < batch.FirstSequence {
-				return publicMirrorCorrupt("invalid source batch chain %s@%d", sourceID, batch.FirstSequence)
-			}
-			var records []models.PublicFeedRecord
-			for {
-				if recordOffset == len(recordPage) {
-					recordPage, err = s.recordsAfter(ctx, sourceID, recordAfter, through, publicMirrorReadPageRecords)
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for job := range jobs {
+				if workCtx.Err() != nil {
+					continue
+				}
+				batch := job.batch
+				batch.Records = make([]models.PublicFeedRecord, len(job.rawRecords))
+				batch.RecordHashes = make([]string, len(job.rawRecords))
+				var localBytes int64
+				batchFailed := false
+				for index, raw := range job.rawRecords {
+					decoded, err := sqliteutil.DecompressFramed(raw.compressed)
 					if err != nil {
-						return err
-					}
-					recordOffset = 0
-					if len(recordPage) == 0 {
+						recordErr(fmt.Errorf("decompress record sequence %d: %w", raw.sequence, err))
+						batchFailed = true
 						break
 					}
-					recordAfter = recordPage[len(recordPage)-1].Sequence
+					hash := sha256.Sum256(decoded)
+					if raw.sequence != batch.FirstSequence+int64(index) || raw.recordHash != hex.EncodeToString(hash[:]) {
+						recordErr(publicMirrorCorrupt("invalid source record %s@%d", sourceID, raw.sequence))
+						batchFailed = true
+						break
+					}
+					batch.Records[index] = models.PublicFeedRecord{
+						Sequence:    raw.sequence,
+						RecordType:  raw.recordType,
+						RecordHash:  raw.recordHash,
+						RecordBytes: string(decoded),
+					}
+					batch.RecordHashes[index] = raw.recordHash
+					localBytes += int64(len(decoded))
 				}
-				if recordPage[recordOffset].Sequence > batch.LastSequence {
-					break
+				if batchFailed {
+					continue
 				}
-				records = append(records, recordPage[recordOffset])
-				recordOffset++
-			}
-			if int64(len(records)) != batch.LastSequence-batch.FirstSequence+1 {
-				return publicMirrorCorrupt("missing source records %s@%d", sourceID, batch.FirstSequence)
-			}
-			batch.Records = records
-			batch.RecordHashes = make([]string, len(records))
-			for index, record := range records {
-				hash := sha256.Sum256([]byte(record.RecordBytes))
-				if record.Sequence != batch.FirstSequence+int64(index) || record.RecordHash != hex.EncodeToString(hash[:]) {
-					return publicMirrorCorrupt("invalid source record %s@%d", sourceID, record.Sequence)
+				key, ok := keys.Registry[publicMirrorKeyRegistryID(sourceID, batch.SigningKeyID)]
+				if !ok || verifyBatchSignature(batch, key) != nil {
+					recordErr(publicMirrorCorrupt("invalid source batch signature %s@%d", sourceID, batch.FirstSequence))
+					continue
 				}
-				batch.RecordHashes[index] = record.RecordHash
-				verifiedBytes += int64(len(record.RecordBytes))
+				revocations, err := validatePublicKeyRevocations(batch, keys)
+				if err != nil {
+					recordErr(publicMirrorCorrupt("invalid key revocation: %v", err))
+					continue
+				}
+				for _, revocation := range revocations {
+					revokedAt, ok := keys.Revoked[publicMirrorKeyRegistryID(revocation.SourceID, revocation.RevokedKeyID)]
+					if !ok || !revokedAt.Equal(revocation.RevokedAt) {
+						recordErr(publicMirrorCorrupt("key revocation state mismatch"))
+						batchFailed = true
+						break
+					}
+				}
+				if batchFailed {
+					continue
+				}
+				verifiedBytes.Add(localBytes)
 			}
-			key, ok := keys.Registry[publicMirrorKeyRegistryID(sourceID, batch.SigningKeyID)]
-			if !ok || verifyBatchSignature(batch, key) != nil {
-				return publicMirrorCorrupt("invalid source batch signature %s@%d", sourceID, batch.FirstSequence)
+		}()
+	}
+
+	readErr := func() error {
+		for {
+			if err := workCtx.Err(); err != nil {
+				return err
 			}
-			revocations, err := validatePublicKeyRevocations(batch, keys)
+			headers, err := sqliteutil.MaterializeRows(workCtx, s.db, `
+				SELECT first_sequence, last_sequence, protocol_version, schema_version, previous_batch_hash,
+				       generated_at, content_hash, signing_key_id, signature
+				FROM batches WHERE source_id = ? AND first_sequence > ? ORDER BY first_sequence LIMIT ?`,
+				[]interface{}{sourceID, after, publicMirrorVerifyPageBatches}, func(rows *sql.Rows) (models.PublicFeedBatch, error) {
+					batch := models.PublicFeedBatch{SourceID: sourceID}
+					var generatedAt string
+					if err := rows.Scan(&batch.FirstSequence, &batch.LastSequence, &batch.ProtocolVersion, &batch.SchemaVersion,
+						&batch.PreviousBatchHash, &generatedAt, &batch.ContentHash, &batch.SigningKeyID, &batch.Signature); err != nil {
+						return models.PublicFeedBatch{}, err
+					}
+					parsed, err := time.Parse(time.RFC3339Nano, generatedAt)
+					if err != nil {
+						return models.PublicFeedBatch{}, publicMirrorCorrupt("parse batch time: %v", err)
+					}
+					batch.GeneratedAt = parsed.UTC()
+					return batch, nil
+				})
 			if err != nil {
-				return publicMirrorCorrupt("invalid key revocation: %v", err)
+				return fmt.Errorf("public mirror store: read batches: %w", err)
 			}
-			for _, revocation := range revocations {
-				revokedAt, ok := keys.Revoked[publicMirrorKeyRegistryID(revocation.SourceID, revocation.RevokedKeyID)]
-				if !ok || !revokedAt.Equal(revocation.RevokedAt) {
-					return publicMirrorCorrupt("key revocation state mismatch")
+			if len(headers) == 0 {
+				break
+			}
+			// Read raw records across batch boundaries in bounded pages. Workers
+			// decompress, hash, and verify signatures in parallel.
+			var recordPage []rawPublicMirrorRecord
+			recordOffset := 0
+			recordAfter := headers[0].FirstSequence - 1
+			through := headers[len(headers)-1].LastSequence
+			for _, batch := range headers {
+				if err := workCtx.Err(); err != nil {
+					return err
+				}
+				if batch.FirstSequence != previousSequence+1 || batch.PreviousBatchHash != previousHash || batch.LastSequence < batch.FirstSequence {
+					return publicMirrorCorrupt("invalid source batch chain %s@%d", sourceID, batch.FirstSequence)
+				}
+				expectedCount := int(batch.LastSequence - batch.FirstSequence + 1)
+				records := make([]rawPublicMirrorRecord, 0, expectedCount)
+				for {
+					if recordOffset == len(recordPage) {
+						recordPage, err = s.rawRecordsAfter(workCtx, sourceID, recordAfter, through, publicMirrorReadPageRecords)
+						if err != nil {
+							return err
+						}
+						recordOffset = 0
+						if len(recordPage) == 0 {
+							break
+						}
+						recordAfter = recordPage[len(recordPage)-1].sequence
+					}
+					if recordPage[recordOffset].sequence > batch.LastSequence {
+						break
+					}
+					records = append(records, recordPage[recordOffset])
+					recordOffset++
+				}
+				if int64(len(records)) != batch.LastSequence-batch.FirstSequence+1 {
+					return publicMirrorCorrupt("missing source records %s@%d", sourceID, batch.FirstSequence)
+				}
+				verifiedDigests[batch.FirstSequence] = verifiedFeedBatchDigest{
+					contentHash:  batch.ContentHash,
+					signingKeyID: batch.SigningKeyID,
+					signature:    batch.Signature,
+				}
+				previousHash = batch.ContentHash
+				previousSequence = batch.LastSequence
+				verifiedRecords += len(records)
+
+				select {
+				case jobs <- feedVerifyJob{batch: batch, rawRecords: records}:
+				case <-workCtx.Done():
+					return workCtx.Err()
 				}
 			}
-			previousHash = batch.ContentHash
-			previousSequence = batch.LastSequence
-			verifiedRecords += len(records)
+			after = headers[len(headers)-1].FirstSequence
+			verifiedBatches += len(headers)
+			s.logger.Info("Public mirror verification progress", "stage", "feed", "batches", verifiedBatches, "records", verifiedRecords, "elapsed", time.Since(started))
 		}
-		after = headers[len(headers)-1].FirstSequence
-		verifiedBatches += len(headers)
-		s.logger.Info("Public mirror verification progress", "stage", "feed", "batches", verifiedBatches, "records", verifiedRecords, "elapsed", time.Since(started))
+		return nil
+	}()
+
+	close(jobs)
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if readErr != nil {
+		return nil, readErr
 	}
 	if summary.RetainedBatchCount > 0 {
-		if summary.HighWaterSequence != previousSequence || summary.FeedChainHash != previousHash || summary.RetainedRecordCount != verifiedRecords || summary.RetainedRecordBytes != verifiedBytes || summary.LastAcceptedAt.IsZero() {
-			return publicMirrorCorrupt("source summary mismatch %s", sourceID)
+		if summary.HighWaterSequence != previousSequence || summary.FeedChainHash != previousHash || summary.RetainedRecordCount != verifiedRecords || summary.RetainedRecordBytes != verifiedBytes.Load() || summary.LastAcceptedAt.IsZero() {
+			return nil, publicMirrorCorrupt("source summary mismatch %s", sourceID)
 		}
 	} else if summary.HighWaterSequence != 0 || summary.BatchCount != 0 || summary.RetainedRecordCount != 0 || summary.RetainedRecordBytes != 0 {
-		return publicMirrorCorrupt("empty source summary mismatch %s", sourceID)
+		return nil, publicMirrorCorrupt("empty source summary mismatch %s", sourceID)
 	}
-	return nil
+	return verifiedDigests, nil
 }
 
-// verifyProofArtifacts rehashes every stored artifact file and returns the
-// verified size of each.
-func (s *PublicMirrorStore) verifyProofArtifacts(ctx context.Context) (map[string]int64, error) {
-	type artifactRow struct {
-		id   string
-		size int64
-	}
-	rows, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT artifact_id, byte_size FROM proof_artifacts`, nil, func(rows *sql.Rows) (artifactRow, error) {
-		var row artifactRow
+func (s *PublicMirrorStore) listProofArtifactRows(ctx context.Context) ([]proofArtifactRow, error) {
+	rows, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT artifact_id, byte_size FROM proof_artifacts`, nil, func(rows *sql.Rows) (proofArtifactRow, error) {
+		var row proofArtifactRow
 		return row, rows.Scan(&row.id, &row.size)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("public mirror store: read proof artifacts: %w", err)
 	}
-	sizes := make(map[string]int64, len(rows))
-	buffer := make([]byte, publicMirrorHashBufferBytes)
-	started := time.Now()
 	for _, row := range rows {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		if !validPublicProofArtifactID(row.id) || row.size < 0 || row.size > constants.PublicFeedMaxArtifactBytes {
 			return nil, publicMirrorCorrupt("invalid proof artifact %s", row.id)
 		}
-		info, err := s.fileSvc.Lstat(ctx, publicMirrorProofArtifactPath(row.id))
-		if err != nil {
-			return nil, publicMirrorCorrupt("stat proof artifact %s: %v", row.id, err)
+	}
+	return rows, nil
+}
+
+// verifyProofArtifacts rehashes every stored artifact file and returns the
+// verified size of each.
+func (s *PublicMirrorStore) verifyProofArtifacts(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.listProofArtifactRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.verifyProofArtifactRows(ctx, rows)
+}
+
+func (s *PublicMirrorStore) verifyProofArtifactRows(ctx context.Context, rows []proofArtifactRow) (map[string]int64, error) {
+	sizes := make(map[string]int64, len(rows))
+	if len(rows) == 0 {
+		return sizes, nil
+	}
+	started := time.Now()
+	total := int64(len(rows))
+	workers := publicMirrorArtifactWorkers(len(rows))
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		cursor   atomic.Int64
+		verified atomic.Int64
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
 		}
-		if !info.Mode().IsRegular() || info.Size() != row.size {
-			return nil, publicMirrorCorrupt("proof artifact %s file mismatch", row.id)
-		}
-		digest, err := s.hashProofArtifact(ctx, row.id, buffer)
-		if err != nil {
-			return nil, err
-		}
-		if digest != row.id {
-			return nil, publicMirrorCorrupt("proof artifact %s hash mismatch", row.id)
-		}
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bufPtr := publicMirrorHashBufferPool.Get().(*[publicMirrorHashBufferBytes]byte)
+			defer publicMirrorHashBufferPool.Put(bufPtr)
+			buffer := bufPtr[:]
+			for {
+				if err := workCtx.Err(); err != nil {
+					recordErr(err)
+					return
+				}
+				idx := cursor.Add(1) - 1
+				if idx >= total {
+					return
+				}
+				row := rows[idx]
+				info, err := s.fileSvc.Lstat(workCtx, publicMirrorProofArtifactPath(row.id))
+				if err != nil {
+					recordErr(publicMirrorCorrupt("stat proof artifact %s: %v", row.id, err))
+					return
+				}
+				if !info.Mode().IsRegular() || info.Size() != row.size {
+					recordErr(publicMirrorCorrupt("proof artifact %s file mismatch", row.id))
+					return
+				}
+				digest, err := s.hashProofArtifact(workCtx, row.id, buffer)
+				if err != nil {
+					recordErr(err)
+					return
+				}
+				if digest != row.id {
+					recordErr(publicMirrorCorrupt("proof artifact %s hash mismatch", row.id))
+					return
+				}
+				done := verified.Add(1)
+				if done%publicMirrorQueryChunk == 0 || done == total {
+					s.logger.Info("Public mirror verification progress", "stage", "artifacts", "verified", done, "total", total, "elapsed", time.Since(started))
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	for _, row := range rows {
 		sizes[row.id] = row.size
-		if len(sizes)%publicMirrorQueryChunk == 0 || len(sizes) == len(rows) {
-			s.logger.Info("Public mirror verification progress", "stage", "artifacts", "verified", len(sizes), "total", len(rows), "elapsed", time.Since(started))
-		}
 	}
 	return sizes, nil
 }
@@ -1607,6 +1906,104 @@ func (s *PublicMirrorStore) hashProofArtifact(ctx context.Context, artifactID st
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+func (s *PublicMirrorStore) verifyProofSegmentsParallel(ctx context.Context, sourceID string, keys PublicMirrorKeys) ([]models.PublicProofManifestSegment, error) {
+	type rawSegmentRow struct {
+		index        int64
+		previousRoot string
+		root         string
+		keyID        string
+		generatedAt  string
+		compressed   []byte
+	}
+	rawRows, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT segment_index, previous_root, proof_root_sha256, signing_key_id, generated_at, segment_gzip
+		FROM proof_manifest_segments WHERE source_id = ? ORDER BY segment_index`,
+		[]interface{}{sourceID}, func(rows *sql.Rows) (rawSegmentRow, error) {
+			var r rawSegmentRow
+			return r, rows.Scan(&r.index, &r.previousRoot, &r.root, &r.keyID, &r.generatedAt, &r.compressed)
+		})
+	if err != nil {
+		return nil, fmt.Errorf("public mirror store: read proof segments: %w", err)
+	}
+	if len(rawRows) == 0 {
+		return nil, nil
+	}
+	expectedPrevRoot := constants.PublicFeedZeroHashHex
+	for i, row := range rawRows {
+		if row.index != int64(i+1) {
+			return nil, publicMirrorCorrupt("proof segment sequence out of order for %s: index %d expected %d", sourceID, row.index, i+1)
+		}
+		if row.previousRoot != expectedPrevRoot {
+			return nil, publicMirrorCorrupt("proof segment link broken for %s: got %s expected %s", sourceID, row.previousRoot, expectedPrevRoot)
+		}
+		expectedPrevRoot = row.root
+	}
+
+	segments := make([]models.PublicProofManifestSegment, len(rawRows))
+	workers := publicMirrorVerifyWorkers(len(rawRows))
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		cursor   atomic.Int64
+		total    = int64(len(rawRows))
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				if err := workCtx.Err(); err != nil {
+					recordErr(err)
+					return
+				}
+				idx := cursor.Add(1) - 1
+				if idx >= total {
+					return
+				}
+				row := rawRows[idx]
+				raw, err := sqliteutil.Decompress(row.compressed)
+				if err != nil {
+					recordErr(publicMirrorCorrupt("decompress proof segment %s #%d: %v", sourceID, row.index, err))
+					return
+				}
+				var seg models.PublicProofManifestSegment
+				if err := decodePublicMirrorJSON(string(raw), &seg); err != nil {
+					recordErr(publicMirrorCorrupt("decode proof segment %s #%d: %v", sourceID, row.index, err))
+					return
+				}
+				if seg.SourceID != sourceID || seg.SegmentIndex != row.index || seg.PreviousRoot != row.previousRoot ||
+					seg.ProofRootSHA256 != row.root || seg.SigningKeyID != row.keyID || formatPublicMirrorTime(seg.GeneratedAt) != row.generatedAt {
+					recordErr(publicMirrorCorrupt("proof segment columns differ from signed data for %s #%d", sourceID, row.index))
+					return
+				}
+				if err := validatePublicProofSegment(sourceID, seg, keys, false); err != nil {
+					recordErr(publicMirrorCorrupt("proof segment invalid for %s #%d: %v", sourceID, seg.SegmentIndex, err))
+					return
+				}
+				segments[idx] = seg
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return segments, nil
+}
+
 func (s *PublicMirrorStore) verifyProofManifests(ctx context.Context, keys PublicMirrorKeys, sizes map[string]int64) error {
 	sourceIDs, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT source_id FROM proof_manifests UNION SELECT source_id FROM proof_manifest_segments ORDER BY source_id`, nil, func(rows *sql.Rows) (string, error) {
 		var sourceID string
@@ -1616,28 +2013,24 @@ func (s *PublicMirrorStore) verifyProofManifests(ctx context.Context, keys Publi
 		return fmt.Errorf("public mirror store: read proof manifests: %w", err)
 	}
 	for _, sourceID := range sourceIDs {
-		segments, err := s.ProofSegments(ctx, sourceID)
+		segments, err := s.verifyProofSegmentsParallel(ctx, sourceID, keys)
 		if err != nil {
 			return err
 		}
 		if len(segments) > 0 {
-			expectedPrevRoot := constants.PublicFeedZeroHashHex
-			for i, seg := range segments {
-				if seg.SegmentIndex != int64(i+1) {
-					return publicMirrorCorrupt("proof segment sequence out of order for %s: index %d expected %d", sourceID, seg.SegmentIndex, i+1)
-				}
-				if seg.PreviousRoot != expectedPrevRoot {
-					return publicMirrorCorrupt("proof segment link broken for %s: got %s expected %s", sourceID, seg.PreviousRoot, expectedPrevRoot)
-				}
-				if err := validatePublicProofSegment(sourceID, seg, keys, false); err != nil {
-					return publicMirrorCorrupt("proof segment invalid for %s #%d: %v", sourceID, seg.SegmentIndex, err)
-				}
+			for _, seg := range segments {
 				for _, entry := range seg.Entries {
 					if size, ok := sizes[entry.ArtifactID]; !ok || size != entry.ByteSize {
 						return publicMirrorCorrupt("proof segment entry missing stored artifact %s for %s", entry.ArtifactID, sourceID)
 					}
 				}
-				expectedPrevRoot = seg.ProofRootSHA256
+			}
+			manifestHeader, found, err := s.proofManifestHeader(ctx, sourceID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return publicMirrorCorrupt("proof manifest missing for %s", sourceID)
 			}
 			summary, _, err := s.proofSummary(ctx, sourceID)
 			if err != nil {
@@ -1647,6 +2040,25 @@ func (s *PublicMirrorStore) verifyProofManifests(ctx context.Context, keys Publi
 			if summary.ProofRootSHA256 != lastSeg.ProofRootSHA256 {
 				return publicMirrorCorrupt("proof summary root mismatch for %s: got %s expected %s", sourceID, summary.ProofRootSHA256, lastSeg.ProofRootSHA256)
 			}
+			activeEntries, err := s.verifyProofSegmentProjection(ctx, sourceID, segments, manifestHeader)
+			if err != nil {
+				return err
+			}
+			if manifestHeader.ArtifactCount != len(activeEntries) {
+				return publicMirrorCorrupt("proof manifest %s summary mismatch", sourceID)
+			}
+			if err := validatePublicProofEntryList(activeEntries, nil, sizes); err != nil {
+				return publicMirrorCorrupt("proof metadata for %s: %v", sourceID, err)
+			}
+			var total int64
+			for _, entry := range activeEntries {
+				total += entry.ByteSize
+			}
+			if summary.ProofRootSHA256 != manifestHeader.ProofRootSHA256 || summary.ArtifactCount != manifestHeader.ArtifactCount ||
+				summary.TotalByteSize != total || !summary.GeneratedAt.Equal(manifestHeader.GeneratedAt) {
+				return publicMirrorCorrupt("proof summary mismatch for %s", sourceID)
+			}
+			continue
 		}
 
 		manifest, found, err := s.ProofManifest(ctx, sourceID)
@@ -1656,15 +2068,8 @@ func (s *PublicMirrorStore) verifyProofManifests(ctx context.Context, keys Publi
 		if !found {
 			return publicMirrorCorrupt("proof manifest missing for %s", sourceID)
 		}
-		if len(segments) > 0 {
-			if err := s.verifyProofSegmentProjection(ctx, sourceID, segments, manifest); err != nil {
-				return err
-			}
-		}
-		if len(segments) == 0 {
-			if err := validatePublicProofManifest(sourceID, manifest, keys, false); err != nil {
-				return publicMirrorCorrupt("proof metadata for %s: %v", sourceID, err)
-			}
+		if err := validatePublicProofManifest(sourceID, manifest, keys, false); err != nil {
+			return publicMirrorCorrupt("proof metadata for %s: %v", sourceID, err)
 		}
 		if err := validatePublicProofEntryList(manifest.Artifacts, nil, sizes); err != nil {
 			return publicMirrorCorrupt("proof metadata for %s: %v", sourceID, err)
@@ -1686,9 +2091,10 @@ func (s *PublicMirrorStore) verifyProofManifests(ctx context.Context, keys Publi
 }
 
 // verifyProofSegmentProjection compares every persisted projection row (including
-// withdrawn entries) with the signed log. Content hashes alone cannot detect
-// tampered filenames, membership, or withdrawal state.
-func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, sourceID string, segments []models.PublicProofManifestSegment, manifest models.PublicProofManifest) error {
+// withdrawn entries) with the signed log in a single pass and returns the
+// active catalog entries in segment/ordinal order. Content hashes alone cannot
+// detect tampered filenames, membership, or withdrawal state.
+func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, sourceID string, segments []models.PublicProofManifestSegment, manifest models.PublicProofManifest) ([]models.PublicProofCatalogEntry, error) {
 	type position struct {
 		segment int64
 		ordinal int
@@ -1699,7 +2105,7 @@ func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, so
 	for _, seg := range segments {
 		for ordinal, entry := range seg.Entries {
 			if listed[entry.ArtifactID] {
-				return publicMirrorCorrupt("repeated segment artifact %s for %s", entry.ArtifactID, sourceID)
+				return nil, publicMirrorCorrupt("repeated segment artifact %s for %s", entry.ArtifactID, sourceID)
 			}
 			listed[entry.ArtifactID] = true
 			entry.GeneratedAt = entry.GeneratedAt.UTC()
@@ -1707,9 +2113,17 @@ func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, so
 		}
 		for _, id := range seg.WithdrawnArtifactIDs {
 			if !listed[id] || withdrawn[id] != 0 {
-				return publicMirrorCorrupt("invalid withdrawal %s for %s", id, sourceID)
+				return nil, publicMirrorCorrupt("invalid withdrawal %s for %s", id, sourceID)
 			}
 			withdrawn[id] = seg.SegmentIndex
+		}
+	}
+	activeEntries := make([]models.PublicProofCatalogEntry, 0, len(listed)-len(withdrawn))
+	for _, seg := range segments {
+		for _, entry := range seg.Entries {
+			if withdrawn[entry.ArtifactID] == 0 {
+				activeEntries = append(activeEntries, entry)
+			}
 		}
 	}
 	_, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT segment_index, ordinal, artifact_id, entry_json FROM proof_manifest_entries WHERE source_id = ?`, []interface{}{sourceID}, func(rows *sql.Rows) (bool, error) {
@@ -1731,10 +2145,10 @@ func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, so
 		return true, nil
 	})
 	if err != nil {
-		return fmt.Errorf("verify proof entries: %w", err)
+		return nil, fmt.Errorf("verify proof entries: %w", err)
 	}
 	if len(expected) != 0 {
-		return publicMirrorCorrupt("proof projection entries missing for %s", sourceID)
+		return nil, publicMirrorCorrupt("proof projection entries missing for %s", sourceID)
 	}
 	_, err = sqliteutil.MaterializeRows(ctx, s.db, `SELECT artifact_id, segment_index FROM proof_withdrawn_artifacts WHERE source_id = ?`, []interface{}{sourceID}, func(rows *sql.Rows) (bool, error) {
 		var id string
@@ -1749,10 +2163,10 @@ func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, so
 		return true, nil
 	})
 	if err != nil {
-		return fmt.Errorf("verify proof withdrawals: %w", err)
+		return nil, fmt.Errorf("verify proof withdrawals: %w", err)
 	}
 	if len(withdrawn) != 0 {
-		return publicMirrorCorrupt("proof withdrawal entries missing for %s", sourceID)
+		return nil, publicMirrorCorrupt("proof withdrawal entries missing for %s", sourceID)
 	}
 	last := segments[len(segments)-1]
 	if manifest.SchemaVersion != constants.PublicProofManifestSchemaVersion || manifest.SegmentIndex != last.SegmentIndex || manifest.ProofRootSHA256 != last.ProofRootSHA256 ||
@@ -1760,7 +2174,7 @@ func (s *PublicMirrorStore) verifyProofSegmentProjection(ctx context.Context, so
 		manifest.VerifiedIndexGenerationHash != last.VerifiedIndexGenerationHash || manifest.VerificationOK != last.VerificationOK ||
 		manifest.SigningKeyID != last.SigningKeyID || manifest.Signature != last.Signature ||
 		manifest.VerifierInstructions != last.VerifierInstructions || !manifest.GeneratedAt.Equal(last.GeneratedAt) {
-		return publicMirrorCorrupt("proof header differs from last segment for %s", sourceID)
+		return nil, publicMirrorCorrupt("proof header differs from last segment for %s", sourceID)
 	}
-	return nil
+	return activeEntries, nil
 }

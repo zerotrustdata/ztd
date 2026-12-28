@@ -1368,6 +1368,8 @@ var (
 	ErrPublicFeedMirrorUnreachable            = errors.New("public-feed: mirror is unreachable")
 	ErrPublicFeedMirrorStoreCorrupt           = errors.New("public-feed: mirror store is corrupt")
 	ErrPublicFeedMirrorStoreWrite             = errors.New("public-feed: mirror store write failed")
+	ErrPublicFeedMirrorVerifying              = errors.New("public-feed: mirror store verification in progress")
+	ErrPublicFeedMirrorFailed                 = errors.New("public-feed: mirror store verification failed")
 	ErrPublicFeedRateLimited                  = errors.New("public-feed: anonymous read rate limit exceeded")
 	ErrPublicFeedRateLimitConfig              = errors.New("public-feed: anonymous read rate limit configuration is invalid")
 	ErrPublicFeedTrustedProxyConfig           = errors.New("public-feed: trusted proxy configuration is invalid")

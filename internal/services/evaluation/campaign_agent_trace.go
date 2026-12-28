@@ -58,6 +58,11 @@ const agentModelCallPurposeTurn = "agent_turn"
 // Assistant (Dash) or Primary (Sage).
 const agentModelCallPurposeTriage = "triage"
 
+// agentModelCallPurposeEscalation is the calibrated System One pre-turn
+// escalation check dispatched after an Assistant (Dash) tool turn in
+// formation chat mode to decide whether to escalate to Primary (Sage).
+const agentModelCallPurposeEscalation = "escalation"
+
 // agentModelCallPurposeInterrogation is the Interrogator call a reasoner's
 // clarification signal dispatches. It is not a turn; its questions stand in
 // the conversation for the signalling turn.
@@ -121,6 +126,7 @@ type AgentModelCall struct {
 	// Interrogator call carries Persona and its exact Input (v11).
 	ToolCallID              string              `json:"tool_call_id,omitempty"`
 	Persona                 string              `json:"persona,omitempty"`
+	SystemOne               bool                `json:"system_one,omitempty"`
 	Input                   []AgentTraceMessage `json:"input,omitempty"`
 	ToolsDeclared           []string            `json:"tools_declared"`
 	ResultDigest            string              `json:"result_digest"`
@@ -290,17 +296,19 @@ type AgentClarificationTurn struct {
 // decisions (Lite Triage -> Assistant Dash / Primary Sage -> Dash-to-Sage
 // escalation) taken inside one FORMATION_EXECUTION_MODE_CHAT assignment.
 type AgentFormationRouting struct {
-	TriageModel        string `json:"triage_model,omitempty"`
-	TriageParseValid   bool   `json:"triage_parse_valid"`
-	TriageComplexity   string `json:"triage_complexity,omitempty"`
-	TriageIntent       string `json:"triage_intent,omitempty"`
-	TriagePosture      string `json:"triage_posture,omitempty"`
-	TriageSummary      string `json:"triage_summary,omitempty"`
-	InitialRole        string `json:"initial_role,omitempty"`
-	FinalRole          string `json:"final_role,omitempty"`
-	EscalatedToPrimary bool   `json:"escalated_to_primary,omitempty"`
-	EscalationReason   string `json:"escalation_reason,omitempty"`
-	EscalatedAtTurn    int    `json:"escalated_at_turn,omitempty"`
+	RouterMode            string   `json:"router_mode,omitempty"`
+	TriageModel           string   `json:"triage_model,omitempty"`
+	TriageParseValid      bool     `json:"triage_parse_valid"`
+	TriageComplexity      string   `json:"triage_complexity,omitempty"`
+	TriageIntent          string   `json:"triage_intent,omitempty"`
+	TriagePosture         string   `json:"triage_posture,omitempty"`
+	TriageSummary         string   `json:"triage_summary,omitempty"`
+	InitialRole           string   `json:"initial_role,omitempty"`
+	FinalRole             string   `json:"final_role,omitempty"`
+	EscalatedToPrimary    bool     `json:"escalated_to_primary,omitempty"`
+	EscalationReason      string   `json:"escalation_reason,omitempty"`
+	EscalationProbability *float64 `json:"escalation_probability,omitempty"`
+	EscalatedAtTurn       int      `json:"escalated_at_turn,omitempty"`
 }
 
 // AgentTrace is the canonical persisted evidence for one homogeneous
@@ -1348,7 +1356,7 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 		return fmt.Errorf("evaluation: validate agent trace: %w", err)
 	}
 	for _, call := range trace.ModelCalls {
-		expectsInput := call.Purpose == agentModelCallPurposeInterrogation || call.Purpose == agentModelCallPurposeTriage
+		expectsInput := call.Purpose == agentModelCallPurposeInterrogation || (call.Purpose == agentModelCallPurposeTriage && !call.SystemOne)
 		if expectsInput != (len(call.Input) > 0) {
 			return fmt.Errorf("evaluation: validate agent trace: model call %q input: %w", call.ProviderAttemptID, constants.ErrEvidenceArtifactMalformed)
 		}

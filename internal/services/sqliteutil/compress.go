@@ -8,11 +8,17 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
-const maxDecompressedBytes = 128 * 1024 * 1024
+const (
+	maxDecompressedBytes      = 128 * 1024 * 1024
+	decompressInitialMaxAlloc = 1 * 1024 * 1024
+)
+
+var gzipReaderPool sync.Pool
 
 func Compress(data []byte) ([]byte, error) {
 	if len(data) == 0 {
@@ -33,20 +39,41 @@ func Decompress(data []byte) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	reader, err := gzip.NewReader(bytes.NewReader(data))
+	src := bytes.NewReader(data)
+	var (
+		reader *gzip.Reader
+		err    error
+	)
+	if pooled := gzipReaderPool.Get(); pooled != nil {
+		reader = pooled.(*gzip.Reader)
+		err = reader.Reset(src)
+	} else {
+		reader, err = gzip.NewReader(src)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("decompress: gzip reader init: %w", err)
 	}
-	defer reader.Close()
+	defer func() {
+		_ = reader.Close()
+		gzipReaderPool.Put(reader)
+	}()
 
-	decompressed, err := io.ReadAll(io.LimitReader(reader, maxDecompressedBytes+1))
-	if err != nil {
+	var out bytes.Buffer
+	initialCap := len(data) * 4
+	if initialCap < 512 {
+		initialCap = 512
+	} else if initialCap > decompressInitialMaxAlloc {
+		initialCap = decompressInitialMaxAlloc
+	}
+	out.Grow(initialCap)
+
+	if _, err := io.Copy(&out, io.LimitReader(reader, maxDecompressedBytes+1)); err != nil {
 		return nil, fmt.Errorf("decompress: gzip read: %w", err)
 	}
-	if len(decompressed) > maxDecompressedBytes {
+	if out.Len() > maxDecompressedBytes {
 		return nil, fmt.Errorf("decompress: payload exceeds %d byte limit: %w", maxDecompressedBytes, constants.ErrValidationFailed)
 	}
-	return decompressed, nil
+	return out.Bytes(), nil
 }
 
 // gzipFrameMagic prefixes gzip-compressed payloads inside stores that hold

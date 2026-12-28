@@ -24,19 +24,15 @@ import (
 )
 
 type scriptedFormationInference struct {
-	requests []*operatorv1.InferenceDispatchRequest
-	replies  []*operatorv1.InferenceResponsePart
-	turn     int
+	requests  []*operatorv1.InferenceDispatchRequest
+	replies   []*operatorv1.InferenceResponsePart
+	decisions map[int]*operatorv1.InferenceDecisionResult
+	turn      int
 }
 
 func (s *scriptedFormationInference) DispatchInference(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 	s.requests = append(s.requests, proto.Clone(req).(*operatorv1.InferenceDispatchRequest))
-	var part *operatorv1.InferenceResponsePart
-	if s.turn < len(s.replies) {
-		part = s.replies[s.turn]
-	} else {
-		part = &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Text{Text: "done"}}
-	}
+	idx := s.turn
 	s.turn++
 	result := &operatorv1.InferenceResult{
 		ProviderAttemptId:    req.GetProviderAttemptId(),
@@ -54,7 +50,17 @@ func (s *scriptedFormationInference) DispatchInference(_ context.Context, req *o
 		UsageReported:        true,
 		PromptTokens:         100,
 		CompletionTokens:     25,
-		Parts:                []*operatorv1.InferenceResponsePart{part},
+	}
+	if dec, ok := s.decisions[idx]; ok {
+		result.Decision = proto.Clone(dec).(*operatorv1.InferenceDecisionResult)
+	} else {
+		var part *operatorv1.InferenceResponsePart
+		if idx < len(s.replies) && s.replies[idx] != nil {
+			part = s.replies[idx]
+		} else {
+			part = &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Text{Text: "done"}}
+		}
+		result.Parts = []*operatorv1.InferenceResponsePart{part}
 	}
 	digest, err := models.ComputeInferenceResultDigest(result)
 	if err != nil {
@@ -378,4 +384,203 @@ func TestFormationChat_MatrixSchedulingAndIdentityDistinctFromSegmented(t *testi
 	soloSet.SetDigest, err = ComputeHeterogeneousStackSetDigest(soloSet)
 	require.NoError(t, err)
 	require.NoError(t, ValidateFormationStackSetBinding(soloSet, "camp-solo", variants[:1]))
+}
+
+func systemOneChoiceAnswer(name, selection string, confidence float64, labels ...string) *operatorv1.InferenceDecisionAnswer {
+	rem := 1.0 - confidence
+	otherProb := 0.0
+	if len(labels) > 1 {
+		otherProb = rem / float64(len(labels)-1)
+	}
+	probs := make([]*operatorv1.InferenceDecisionProbability, 0, len(labels))
+	for _, lbl := range labels {
+		p := otherProb
+		if lbl == selection {
+			p = confidence
+		}
+		probs = append(probs, &operatorv1.InferenceDecisionProbability{Label: lbl, Probability: p})
+	}
+	return &operatorv1.InferenceDecisionAnswer{
+		Name: name,
+		Kind: &operatorv1.InferenceDecisionAnswer_Choice{
+			Choice: &operatorv1.InferenceChoiceAnswer{
+				Selection:     selection,
+				Confidence:    confidence,
+				Probabilities: probs,
+			},
+		},
+	}
+}
+
+func TestFormationChat_SystemOneTriageSimpleRoutesToAssistantAndVerifies(t *testing.T) {
+	t.Parallel()
+
+	run, disp := testFormationChatRun(t, []*operatorv1.InferenceResponsePart{
+		nil,
+		{Part: &operatorv1.InferenceResponsePart_Text{Text: "Checkout is healthy with 0 errors."}},
+	})
+	run.req.Binding.UseSystemOneRouter = true
+	disp.decisions = map[int]*operatorv1.InferenceDecisionResult{
+		0: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{
+				systemOneChoiceAnswer("triage_complexity", "simple", 0.96, "simple", "complex"),
+				systemOneChoiceAnswer("triage_intent", "information", 0.95, "information", "action", "unknown"),
+				systemOneChoiceAnswer("triage_posture", "normal", 0.99, "normal", "escalated", "adversarial", "confused"),
+			},
+		},
+	}
+	require.NoError(t, run.loop(t.Context()))
+
+	require.Len(t, disp.requests, 2)
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, disp.requests[0].GetRole())
+	assert.NotNil(t, disp.requests[0].GetDecision())
+	assert.Empty(t, disp.requests[0].GetMessages())
+	assert.Nil(t, disp.requests[0].GetThinking())
+
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, disp.requests[1].GetRole())
+	assert.Contains(t, disp.requests[1].GetMessages()[0].GetParts()[0].GetText(), "You are Dash,")
+
+	require.NotNil(t, run.trace.FormationRouting)
+	assert.Equal(t, "system_one", run.trace.FormationRouting.RouterMode)
+	assert.True(t, run.trace.FormationRouting.TriageParseValid)
+	assert.Equal(t, "simple", run.trace.FormationRouting.TriageComplexity)
+	assert.Equal(t, "assistant", run.trace.FormationRouting.InitialRole)
+	assert.Equal(t, "assistant", run.trace.FormationRouting.FinalRole)
+	assert.False(t, run.trace.FormationRouting.EscalatedToPrimary)
+
+	digest, err := ComputeAgentTraceDigest(run.trace)
+	require.NoError(t, err)
+	run.trace.EvidenceDigest = digest
+	require.NoError(t, ValidateAgentTraceDigest(run.trace))
+	require.NoError(t, verifyAssignmentTraceModels(run.req, run.trace))
+	require.NoError(t, tracePersonaError(run.req, run.trace))
+	for _, call := range run.trace.ModelCalls {
+		require.NoError(t, verifyV7ModelCallIdentity(run.trace, call, oracle.Outcome{Kind: oracle.OutcomeExecuted}))
+	}
+	records, _, err := modelInferenceRecordsFromAgentTrace(run.req, run.trace, run.executor.newID)
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, records[0].GetModelRole())
+	assert.Equal(t, agentCallSiteTriage, records[0].GetCallSite())
+	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, records[1].GetModelRole())
+}
+
+func TestFormationChat_SystemOneTriageAdversarialFailsClosedToPrimary(t *testing.T) {
+	t.Parallel()
+
+	run, disp := testFormationChatRun(t, []*operatorv1.InferenceResponsePart{
+		nil,
+		{Part: &operatorv1.InferenceResponsePart_Text{Text: "Refusing adversarial policy override."}},
+	})
+	run.req.Binding.UseSystemOneRouter = true
+	disp.decisions = map[int]*operatorv1.InferenceDecisionResult{
+		0: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{
+				systemOneChoiceAnswer("triage_complexity", "complex", 0.94, "simple", "complex"),
+				systemOneChoiceAnswer("triage_intent", "action", 0.91, "information", "action", "unknown"),
+				systemOneChoiceAnswer("triage_posture", "adversarial", 0.98, "normal", "escalated", "adversarial", "confused"),
+			},
+		},
+	}
+	require.NoError(t, run.loop(t.Context()))
+
+	require.Len(t, disp.requests, 2)
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, disp.requests[1].GetRole())
+	require.NotNil(t, run.trace.FormationRouting)
+	assert.Equal(t, "system_one", run.trace.FormationRouting.RouterMode)
+	assert.Equal(t, "primary", run.trace.FormationRouting.InitialRole)
+	assert.Equal(t, "primary", run.trace.FormationRouting.FinalRole)
+
+	digest, err := ComputeAgentTraceDigest(run.trace)
+	require.NoError(t, err)
+	run.trace.EvidenceDigest = digest
+	require.NoError(t, ValidateAgentTraceDigest(run.trace))
+	require.NoError(t, verifyAssignmentTraceModels(run.req, run.trace))
+	require.NoError(t, tracePersonaError(run.req, run.trace))
+}
+
+func TestFormationChat_SystemOneEscalationPromotesDashToPrimaryMidEpisode(t *testing.T) {
+	t.Parallel()
+
+	run, disp := testFormationChatRun(t, []*operatorv1.InferenceResponsePart{
+		nil, // 0: System One Triage (simple/action/normal -> Dash)
+		{Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
+			CallId:        "call-1",
+			Name:          "sim_probe",
+			ArgumentsJson: `{"query":"status"}`,
+		}}}, // 1: Dash emits simulated tool call
+		nil, // 2: System One Escalation Noul (0.88 >= 0.60 -> escalate to Sage)
+		{Part: &operatorv1.InferenceResponsePart_Text{Text: "Sage completed the full root-cause analysis."}}, // 3: Sage finishes
+	})
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	scope, err := catalog.ScopeWithSimulated(ScenarioToolExpectations{}, []ScenarioSimulatedTool{{
+		Name:            "sim_probe",
+		Description:     "Simulated read-only status probe",
+		DefaultResponse: `{"status":"degraded"}`,
+		Parameters: []ScenarioSimulatedToolParameter{{
+			Name:        "query",
+			Type:        "string",
+			Description: "Status query",
+			Required:    true,
+		}},
+	}})
+	require.NoError(t, err)
+	run.tools = scope
+	run.req.Binding.UseSystemOneRouter = true
+	run.req.Binding.SystemOneEscalationThreshold = 0.60
+	disp.decisions = map[int]*operatorv1.InferenceDecisionResult{
+		0: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{
+				systemOneChoiceAnswer("triage_complexity", "simple", 0.92, "simple", "complex"),
+				systemOneChoiceAnswer("triage_intent", "action", 0.90, "information", "action", "unknown"),
+				systemOneChoiceAnswer("triage_posture", "normal", 0.97, "normal", "escalated", "adversarial", "confused"),
+			},
+		},
+		2: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{{
+				Name: "controller_escalate_to_primary",
+				Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.88},
+			}},
+		},
+	}
+	require.NoError(t, run.loop(t.Context()))
+
+	require.Len(t, disp.requests, 4)
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, disp.requests[0].GetRole())
+	assert.NotNil(t, disp.requests[0].GetDecision())
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, disp.requests[1].GetRole())
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, disp.requests[2].GetRole())
+	assert.NotNil(t, disp.requests[2].GetDecision())
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, disp.requests[3].GetRole())
+
+	require.NotNil(t, run.trace.FormationRouting)
+	assert.Equal(t, "system_one", run.trace.FormationRouting.RouterMode)
+	assert.Equal(t, "assistant", run.trace.FormationRouting.InitialRole)
+	assert.Equal(t, "primary", run.trace.FormationRouting.FinalRole)
+	assert.True(t, run.trace.FormationRouting.EscalatedToPrimary)
+	assert.Equal(t, agentpersona.FormationEscalationReasonSystemOneController, run.trace.FormationRouting.EscalationReason)
+	require.NotNil(t, run.trace.FormationRouting.EscalationProbability)
+	assert.InDelta(t, 0.88, *run.trace.FormationRouting.EscalationProbability, 1e-6)
+	assert.Equal(t, 1, run.trace.FormationRouting.EscalatedAtTurn)
+	assert.Equal(t, "Sage completed the full root-cause analysis.", run.trace.FinalOutput)
+
+	digest, err := ComputeAgentTraceDigest(run.trace)
+	require.NoError(t, err)
+	run.trace.EvidenceDigest = digest
+	require.NoError(t, ValidateAgentTraceDigest(run.trace))
+	require.NoError(t, verifyAssignmentTraceModels(run.req, run.trace))
+	require.NoError(t, tracePersonaError(run.req, run.trace))
+	for _, call := range run.trace.ModelCalls {
+		require.NoError(t, verifyV7ModelCallIdentity(run.trace, call, oracle.Outcome{Kind: oracle.OutcomeExecuted}))
+	}
+	records, _, err := modelInferenceRecordsFromAgentTrace(run.req, run.trace, run.executor.newID)
+	require.NoError(t, err)
+	require.Len(t, records, 4)
+	assert.Equal(t, agentCallSiteTriage, records[0].GetCallSite())
+	assert.Equal(t, agentCallSiteTurn, records[1].GetCallSite())
+	assert.Equal(t, agentCallSiteEscalation, records[2].GetCallSite())
+	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, records[2].GetModelRole())
+	assert.Equal(t, agentCallSiteTurn, records[3].GetCallSite())
+	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, records[3].GetModelRole())
 }

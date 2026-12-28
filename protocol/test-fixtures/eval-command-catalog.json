@@ -888,6 +888,8 @@
       "limit": "uint",
       "no-auto-bind": "bool",
       "publish": "bool",
+      "system-one-escalation-threshold": "float",
+      "system-one-router": "bool",
       "verify": "bool"
     }
   },
@@ -922,6 +924,8 @@
       "require-observation": "bool",
       "require-provenance": "bool",
       "require-witness": "bool",
+      "system-one-escalation-threshold": "float",
+      "system-one-router": "bool",
       "verify": "bool"
     }
   },

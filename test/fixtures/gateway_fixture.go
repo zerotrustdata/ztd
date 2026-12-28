@@ -386,6 +386,12 @@ func NewGatewayFixture(t *testing.T, opts GatewayFixtureOptions) *GatewayFixture
 		t.Fatal("gateway service did not become ready")
 	}
 
+	if opts.EnablePublicSpectator {
+		waitCtx, waitCancel := context.WithTimeout(ctx, 10*time.Second)
+		require.NoError(t, ls.WaitPublicSpectatorReady(waitCtx), "public spectator verification failed")
+		waitCancel()
+	}
+
 	mirrorOrigin, mirrorBootstrapURL := publicMirrorOrigin(cfg), ""
 	if mirrorOrigin != "" {
 		mirrorBootstrapURL = mirrorOrigin + "/bootstrap"

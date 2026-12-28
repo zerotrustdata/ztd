@@ -42,6 +42,14 @@ func (s *EvalCampaignPublicationService) Discard(ctx context.Context, runID stri
 		return fmt.Errorf("eval campaign publication: %w", constants.ErrMissingRequiredField)
 	}
 	runtime := s.spectator()
+	if runtime != nil && !runtime.Running() {
+		switch runtime.State() {
+		case models.PublicMirrorStateVerifying:
+			return fmt.Errorf("eval campaign publication: %w", constants.ErrPublicFeedMirrorVerifying)
+		case models.PublicMirrorStateFailed:
+			return fmt.Errorf("eval campaign publication: %w", constants.ErrPublicFeedMirrorFailed)
+		}
+	}
 	if mirror := runtime.Mirror(); mirror != nil {
 		if err := mirror.WithdrawCampaignDataset(ctx, runID); err != nil {
 			return fmt.Errorf("eval campaign publication: withdraw dataset: %w", err)

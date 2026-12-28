@@ -66,6 +66,13 @@ type CampaignExecutionBinding struct {
 	// JudgeEscalateDisableThinking sets InferenceThinkingControl(enabled=false)
 	// on generative escalation judge dispatches.
 	JudgeEscalateDisableThinking bool
+	// UseSystemOneRouter replaces generative Lite Triage and heuristic-only
+	// Dash->Sage escalation in FORMATION_EXECUTION_MODE_CHAT runs with batched
+	// System One Choice/Noul routing over the formation's Lite variant.
+	UseSystemOneRouter bool
+	// SystemOneEscalationThreshold overrides agentpersona.DefaultSystemOneEscalationThreshold
+	// when UseSystemOneRouter is active.
+	SystemOneEscalationThreshold float64
 }
 
 // CurrentRoleThinkingPolicy is the role thinking rule every new campaign

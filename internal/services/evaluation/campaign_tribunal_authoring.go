@@ -50,7 +50,7 @@ const formationInterrogatorRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_L
 // Tribunal stage. It is UNSPECIFIED for any other purpose.
 func formationSupportCallRole(_ *AgentTrace, purpose string) evalv1.ModelCampaignRole {
 	switch {
-	case purpose == agentModelCallPurposeTriage:
+	case purpose == agentModelCallPurposeTriage || purpose == agentModelCallPurposeEscalation:
 		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
 	case purpose == agentModelCallPurposeInterrogation:
 		return formationInterrogatorRole

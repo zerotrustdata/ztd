@@ -159,6 +159,12 @@ func tracePersonaError(req AssignmentExecutionRequest, trace *AgentTrace) error 
 				return fmt.Errorf("evaluation: interrogation call %q does not carry the frozen Interrogator persona: %w", call.ProviderAttemptID, constants.ErrPersonaDigestMismatch)
 			}
 		case agentModelCallPurposeTriage:
+			if call.SystemOne {
+				if frozenTriage == nil || call.Persona != agentpersona.IDTriage {
+					return fmt.Errorf("evaluation: system one triage call %q does not carry the frozen Triage persona ID: %w", call.ProviderAttemptID, constants.ErrPersonaDigestMismatch)
+				}
+				continue
+			}
 			if frozenTriage == nil || call.Persona != agentpersona.IDTriage || len(call.Input) == 0 || call.Input[0].Role != system || models.SHA256Hex([]byte(call.Input[0].Text)) != frozenTriage.GetDigest() {
 				return fmt.Errorf("evaluation: triage call %q does not carry the frozen Triage persona: %w", call.ProviderAttemptID, constants.ErrPersonaDigestMismatch)
 			}

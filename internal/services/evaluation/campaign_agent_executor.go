@@ -52,6 +52,7 @@ const (
 	agentToolResultMaxBytes    = 64 * 1024
 	agentCallSiteTurn          = "agent:turn"
 	agentCallSiteTriage        = "agent:triage"
+	agentCallSiteEscalation    = "agent:escalation"
 	agentCallSiteInterrogation = "agent:interrogation"
 	// interrogationMissingPrefix introduces the missing context a reasoner's
 	// clarification signal named, as the Interrogator's last user message.
@@ -1052,7 +1053,7 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 		messages = append(messages, results...)
 		messages = append(messages, rosterUpdates...)
 		if chatBundle && turn < turnLimit {
-			assistantToolRounds = r.maybeEscalateDashAfterToolTurn(turn, assistantToolRounds)
+			assistantToolRounds = r.maybeEscalateDashAfterToolTurn(ctx, turn, assistantToolRounds, messages)
 		}
 		if len(messages) > agentMaxMessages {
 			break
@@ -1081,7 +1082,7 @@ func (r *agentRun) initFormationChat(ctx context.Context, opening []*operatorv1.
 	return true, dashPersona, hasDashPersona, nil
 }
 
-func (r *agentRun) maybeEscalateDashAfterToolTurn(turn, assistantToolRounds int) int {
+func (r *agentRun) maybeEscalateDashAfterToolTurn(ctx context.Context, turn, assistantToolRounds int, messages []*operatorv1.InferenceMessage) int {
 	if r.activeRole != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
 		return assistantToolRounds
 	}
@@ -1098,6 +1099,10 @@ func (r *agentRun) maybeEscalateDashAfterToolTurn(turn, assistantToolRounds int)
 	}
 	if escalate, reason := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, assistantToolRounds); escalate {
 		r.escalateFormationToPrimary(reason, turn)
+		return assistantToolRounds
+	}
+	if r.req.Binding.UseSystemOneRouter {
+		r.runSystemOneEscalationCheck(ctx, turn, messages)
 	}
 	return assistantToolRounds
 }
@@ -1547,6 +1552,9 @@ func (r *agentRun) messagesWithPersonaSystem(messages []*operatorv1.InferenceMes
 // agentpersona routing rule (fail closed to Primary on complex, adversarial, or
 // malformed output).
 func (r *agentRun) runFormationTriage(ctx context.Context, opening []*operatorv1.InferenceMessage) error {
+	if r.req.Binding.UseSystemOneRouter {
+		return r.runSystemOneFormationTriage(ctx, opening)
+	}
 	triagePersona, err := frozenPersona(r.req.Binding.Personas, agentpersona.IDTriage)
 	if err != nil {
 		return assignmentExecutionError("evaluation: formation triage: persona", err)
@@ -1574,6 +1582,7 @@ func (r *agentRun) runFormationTriage(ctx context.Context, opening []*operatorv1
 		return err
 	}
 	routing := &AgentFormationRouting{
+		RouterMode:  "generative",
 		InitialRole: "primary",
 		FinalRole:   "primary",
 	}
@@ -1619,6 +1628,151 @@ func (r *agentRun) runFormationTriage(ctx context.Context, opening []*operatorv1
 	routing.InitialRole = roleName
 	routing.FinalRole = roleName
 	return nil
+}
+
+func summarizeConversationStateForSystemOne(messages []*operatorv1.InferenceMessage, maxChars int) string {
+	var parts []string
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		role := msg.GetRole()
+		if role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM {
+			continue
+		}
+		for _, part := range msg.GetParts() {
+			if part == nil {
+				continue
+			}
+			switch v := part.GetPart().(type) {
+			case *operatorv1.InferenceMessagePart_Text:
+				if t := strings.TrimSpace(v.Text); t != "" {
+					parts = append(parts, role.String()+": "+t)
+				}
+			case *operatorv1.InferenceMessagePart_ToolCall:
+				if v.ToolCall != nil {
+					parts = append(parts, fmt.Sprintf("TOOL_CALL %s(%s)", v.ToolCall.GetName(), v.ToolCall.GetArgumentsJson()))
+				}
+			case *operatorv1.InferenceMessagePart_ToolResult:
+				if v.ToolResult != nil {
+					res := v.ToolResult.GetResultJson()
+					if len(res) > 512 {
+						res = res[:512] + "...[truncated]"
+					}
+					parts = append(parts, fmt.Sprintf("TOOL_RESULT %s: %s", v.ToolResult.GetName(), res))
+				}
+			}
+		}
+	}
+	joined := strings.Join(parts, "\n")
+	if maxChars > 0 && len(joined) > maxChars {
+		return joined[:maxChars]
+	}
+	return joined
+}
+
+func (r *agentRun) runSystemOneFormationTriage(ctx context.Context, opening []*operatorv1.InferenceMessage) error {
+	triagePersona, err := frozenPersona(r.req.Binding.Personas, agentpersona.IDTriage)
+	if err != nil {
+		return assignmentExecutionError("evaluation: system one formation triage: persona", err)
+	}
+	routing := &AgentFormationRouting{
+		RouterMode:  "system_one",
+		InitialRole: "primary",
+		FinalRole:   "primary",
+	}
+	if liteVariant := r.variants[evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE]; liteVariant != nil {
+		routing.TriageModel = liteVariant.GetServedModelTag()
+	}
+	r.trace.FormationRouting = routing
+	r.activeRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+
+	var userTexts []string
+	for _, msg := range opening {
+		if msg.GetRole() != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
+			continue
+		}
+		var sb strings.Builder
+		for _, part := range msg.GetParts() {
+			sb.WriteString(part.GetText())
+		}
+		if t := strings.TrimSpace(sb.String()); t != "" {
+			userTexts = append(userTexts, t)
+		}
+	}
+	state := strings.Join(userTexts, "\n\n")
+	if state == "" {
+		state = summarizeConversationStateForSystemOne(opening, 4096)
+	}
+	if strings.TrimSpace(state) == "" {
+		return nil // fail closed to Primary on empty state
+	}
+	decReq, err := agentpersona.SystemOneTriageDecisionRequest(state, false)
+	if err != nil {
+		return assignmentExecutionError("evaluation: system one formation triage: build request", err)
+	}
+	result, call := r.inferDecision(ctx, AgentModelCall{
+		Purpose:   agentModelCallPurposeTriage,
+		LoopTurn:  0,
+		Persona:   triagePersona.ID,
+		SystemOne: true,
+	}, decReq)
+	if call == nil {
+		if ctx.Err() != nil {
+			return r.endAfterFailedInference(ctx)
+		}
+		// Controller failure fails closed to Primary (Sage) while preserving the signed failed receipt.
+		r.trace.ProviderFailure = ""
+		r.trace.ProviderFailureClass = ""
+		r.trace.TerminalClassification = ""
+		return nil
+	}
+	parsed, valid := agentpersona.ParseSystemOneTriageResult(decReq, result.GetDecision())
+	routing.TriageParseValid = valid
+	if valid {
+		routing.TriageComplexity = string(parsed.Complexity)
+		routing.TriageIntent = string(parsed.Intent)
+		routing.TriagePosture = string(parsed.RequestPosture)
+	}
+	hasAssistant := r.variants[evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT] != nil
+	selected := agentpersona.FormationInitialRoleFromTriage(parsed, valid, hasAssistant)
+	r.activeRole = selected
+	roleName := roleShortName(selected)
+	routing.InitialRole = roleName
+	routing.FinalRole = roleName
+	return nil
+}
+
+func (r *agentRun) runSystemOneEscalationCheck(ctx context.Context, turn int, messages []*operatorv1.InferenceMessage) {
+	state := summarizeConversationStateForSystemOne(messages, 4096)
+	decReq, err := agentpersona.SystemOneEscalationDecisionRequest(state, false)
+	if err != nil {
+		return
+	}
+	result, call := r.inferDecision(ctx, AgentModelCall{
+		Purpose:   agentModelCallPurposeEscalation,
+		LoopTurn:  turn,
+		Persona:   agentpersona.IDTriage,
+		SystemOne: true,
+	}, decReq)
+	if call == nil {
+		if ctx.Err() == nil {
+			// Controller error fails closed to Primary while clearing provider failure so the episode continues on Sage.
+			r.trace.ProviderFailure = ""
+			r.trace.ProviderFailureClass = ""
+			r.trace.TerminalClassification = ""
+			r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonSystemOneController, turn)
+		}
+		return
+	}
+	escalate, prob, valid := agentpersona.EvaluateSystemOneEscalation(decReq, result.GetDecision(), r.req.Binding.SystemOneEscalationThreshold)
+	if r.trace != nil && r.trace.FormationRouting != nil && valid {
+		p := prob
+		r.trace.FormationRouting.EscalationProbability = &p
+	}
+	if escalate {
+		r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonSystemOneController, turn)
+	}
 }
 
 func (r *agentRun) escalateFormationToPrimary(reason string, turn int) {
@@ -1743,9 +1897,18 @@ func agentResponseParts(result *operatorv1.InferenceResult) (string, string, []*
 // inference (purpose, loop turn, and for an Interrogator call its persona and
 // input); dispatch fills the rest.
 func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, *AgentModelCall) {
+	return r.inferWithDecision(ctx, call, messages, tools, nil)
+}
+
+func (r *agentRun) inferDecision(ctx context.Context, call AgentModelCall, decision *operatorv1.InferenceDecisionRequest) (*operatorv1.InferenceResult, *AgentModelCall) {
+	call.SystemOne = true
+	return r.inferWithDecision(ctx, call, nil, nil, decision)
+}
+
+func (r *agentRun) inferWithDecision(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration, decision *operatorv1.InferenceDecisionRequest) (*operatorv1.InferenceResult, *AgentModelCall) {
 	for {
 		started := r.now()
-		result, attempt, turnEmitted, err := r.inferAttempt(ctx, call, messages, tools)
+		result, attempt, turnEmitted, err := r.inferAttempt(ctx, call, messages, tools, decision)
 		elapsed := r.now().Sub(started)
 		if err == nil {
 			if turnEmitted {
@@ -1818,10 +1981,10 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 // inferAttempt dispatches one provider attempt of call under its own call
 // context, so an admitted attempt returns its signed outcome even past the
 // loop deadline.
-func (r *agentRun) inferAttempt(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
+func (r *agentRun) inferAttempt(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration, decision *operatorv1.InferenceDecisionRequest) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
 	callCtx, cancel := agentCallContext(ctx, r.budget)
 	defer cancel()
-	return r.dispatchInference(callCtx, call, messages, tools)
+	return r.dispatchInferenceWithDecision(callCtx, call, messages, tools, decision)
 }
 
 // awaitRetry waits out the delay before the attempt with retry_count retry
@@ -1853,7 +2016,7 @@ func (r *agentRun) awaitRetry(ctx context.Context, retry uint32) bool {
 // signed receipt whenever the runtime executed the dispatch, including when err
 // reports its failure.
 func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
-	if call.Purpose == agentModelCallPurposeTriage && IsFormationChatAssignment(r.req.Assignment) {
+	if (call.Purpose == agentModelCallPurposeTriage || call.Purpose == agentModelCallPurposeEscalation) && IsFormationChatAssignment(r.req.Assignment) {
 		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
 	}
 	if call.Purpose == agentModelCallPurposeInterrogation && IsHeterogeneousAssignment(r.req.Assignment) {
@@ -1866,9 +2029,13 @@ func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
 }
 
 func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
+	return r.dispatchInferenceWithDecision(ctx, call, messages, tools, nil)
+}
+
+func (r *agentRun) dispatchInferenceWithDecision(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration, decision *operatorv1.InferenceDecisionRequest) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
 	purpose, turn := call.Purpose, call.LoopTurn
 	modelRole := r.inferRole(call)
-	probe, err := r.bindInference(&call, modelRole, r.executor.newID("agent-inference"), messages, tools)
+	probe, err := r.bindInferenceWithDecision(&call, modelRole, r.executor.newID("agent-inference"), messages, tools, decision)
 	if err != nil {
 		return nil, call, false, err
 	}
@@ -1895,6 +2062,10 @@ func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, m
 // bindInference binds call to the variant modelRole dispatches under and
 // returns the probe request its response is verified against.
 func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCampaignRole, attemptID string, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (InferenceProbeRequest, error) {
+	return r.bindInferenceWithDecision(call, modelRole, attemptID, messages, tools, nil)
+}
+
+func (r *agentRun) bindInferenceWithDecision(call *AgentModelCall, modelRole evalv1.ModelCampaignRole, attemptID string, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration, decision *operatorv1.InferenceDecisionRequest) (InferenceProbeRequest, error) {
 	variant := r.variants[modelRole]
 	inferenceRole, err := tribunal.InferenceRoleForTier(modelRole)
 	if err != nil || variant == nil {
@@ -1910,7 +2081,7 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 		call.ToolsDeclared = append(call.ToolsDeclared, tool.GetName())
 	}
 	var thinking *operatorv1.InferenceThinkingControl
-	if !r.thinkingDisableUnsupported {
+	if decision == nil && !r.thinkingDisableUnsupported {
 		thinking = roleThinkingControl(r.req.Binding.RoleThinkingPolicy, modelRole)
 	}
 	probe := InferenceProbeRequest{
@@ -1922,13 +2093,14 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 		ProviderClass:           models.HostedDispatchProviderClass(variant.GetProviderClass()),
 		TargetOperatorSessionID: r.trace.Inference.SessionID,
 		Messages:                messages,
+		Decision:                decision,
 		Tools:                   tools,
 		CampaignID:              r.trace.CampaignID,
 		ModelRegistryDigest:     r.trace.ModelRegistryDigest,
 		ModelRegistry:           r.registry,
 		Thinking:                thinking,
 	}
-	if len(tools) > 0 {
+	if decision == nil && len(tools) > 0 {
 		probe.ToolChoice = &operatorv1.InferenceToolChoice{Mode: operatorv1.InferenceToolChoiceMode_INFERENCE_TOOL_CHOICE_MODE_AUTO}
 	}
 	return probe, nil
@@ -2830,6 +3002,8 @@ func modelInferenceRecordsFromAgentTrace(req AssignmentExecutionRequest, trace *
 		switch {
 		case call.Purpose == agentModelCallPurposeTriage:
 			persona, callSite = call.Persona, agentCallSiteTriage
+		case call.Purpose == agentModelCallPurposeEscalation:
+			persona, callSite = call.Persona, agentCallSiteEscalation
 		case call.Purpose == agentModelCallPurposeInterrogation:
 			persona, callSite = call.Persona, agentCallSiteInterrogation
 		case !call.IsTurn():

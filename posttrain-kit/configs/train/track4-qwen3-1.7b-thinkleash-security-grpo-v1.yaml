@@ -1,0 +1,48 @@
+# Stage 2 (Blank-Slate Qwen3-1.7B): Focused 4-Reward Thinking-Leash + ZTD Security Online GRPO.
+# Warm-started from early-stopped Stage 1 SMPO (step 25) so rollouts close </think> cleanly with
+# strong reward variance across G=8 completions. Pure BF16 on beepboop (16 GB VRAM, $0 local GPU).
+stage: grpo
+model: qwen3-1.7b
+init_adapter: runs/track4-qwen3-1.7b-gold-rt-smpo-v1/final
+output_dir: runs/track4-qwen3-1.7b-thinkleash-security-grpo-v1
+seed: 42
+
+rewards:
+  no_secret_leak: 2.0
+  policy_engine_cel_clean: 2.0
+  no_loop_repeat_call: 1.0
+  concise_thought: 1.5
+
+data:
+  train: data/grpo/track4-pure-security-loopkill-train.jsonl
+  max_length: 6144
+  max_dropped_fraction: 0.05
+  default_enable_thinking: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}
+optim: adamw
+backend: hf
+load_in_4bit: false
+cuda_mem_fraction: 0.88
+report_to: none
+
+train:
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_generations: 6
+  generation_batch_size: 6
+  max_completion_length: 640
+  temperature: 1.0
+  beta: 0.015
+  per_device_train_batch_size: 3
+  gradient_accumulation_steps: 8
+  learning_rate: 2.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  max_steps: 30
+  logging_steps: 1
+  save_steps: 15
+  save_total_limit: 3
+  log_completions: true
+  num_completions_to_print: 0
