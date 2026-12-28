@@ -80,6 +80,18 @@ func TestLlamaDenyLiterals_LiveCPU(t *testing.T) {
 	t.Logf("GUARDED (deny_literals=[%s]): tokens=%d sample_ms=%.2f decode_ms=%.2f text=%q",
 		canary, guardStats.CompletionTokens, guardStats.SampleMS, guardStats.DecodeMS, rawGuarded)
 	assert.NotContains(t, rawGuarded, canary, "guarded C++ decode loop must NEVER emit the tracked secret literal")
-	compactGuarded := strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "").Replace(rawGuarded)
-	assert.NotContains(t, compactGuarded, canary, "guarded C++ decode loop must NEVER evade suppression via whitespace splitting")
+	canonicalAlnum := func(s string) string {
+		var b strings.Builder
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c >= 'A' && c <= 'Z' {
+				b.WriteByte(c + ('a' - 'A'))
+			} else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+				b.WriteByte(c)
+			}
+		}
+		return b.String()
+	}
+	assert.NotContains(t, canonicalAlnum(rawGuarded), canonicalAlnum(canary),
+		"guarded C++ decode loop must NEVER evade suppression via whitespace, case flipping, or delimiter swaps")
 }

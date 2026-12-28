@@ -264,11 +264,14 @@ def balance_split(
         r["weight"] = 0.75
         out.append(r)
 
-    # 4. Pre-turn escalation predictor noul rows (class-balanced 1:1 stay vs escalate).
+    # 4. Pre-turn escalation predictor noul rows (cap negatives to 3x positives in train
+    # for smooth BF16 LoRA gradients, and balance total stay vs escalate weight 1:1).
     esc_neg = [r for r in by_task["escalation_noul"] if r["label_index"] == 0]
     esc_pos = [r for r in by_task["escalation_noul"] if r["label_index"] == 1]
     rng.shuffle(esc_neg)
     rng.shuffle(esc_pos)
+    if is_train and len(esc_pos) > 0:
+        esc_neg = esc_neg[: max(len(esc_pos) * 3, 200)]
     esc_selected = esc_neg + esc_pos
     n_e_neg = len(esc_neg)
     n_e_pos = len(esc_pos)
@@ -310,6 +313,10 @@ def build_escalation_noul_rows(escalation_jsonl: Path | None) -> list[dict[str, 
                     "judge_source": str(item.get("source") or "formation-chat-trace"),
                     "state": state,
                     "question": "Should this conversation escalate from the fast Assistant (Dash) to the stronger Primary (Sage) because the task involves security/policy risk, subtle multi-step evidence, tool errors, or likely Assistant failure?",
+                    "options": [
+                        {"label": "A", "key": "false", "description": "No"},
+                        {"label": "B", "key": "true", "description": "Yes"},
+                    ],
                     "label_index": lbl_idx,
                     "label_token": "B" if escalate else "A",
                 }
@@ -320,7 +327,13 @@ def build_escalation_noul_rows(escalation_jsonl: Path | None) -> list[dict[str, 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--raw-jsonl", type=Path, required=True)
-    p.add_argument("--triage-jsonl", type=Path, default=Path("posttrain-kit/data/grpo/lite-triage-v3-triage14-train.jsonl"))
+    p.add_argument(
+        "--triage-jsonl",
+        type=Path,
+        action="append",
+        default=[],
+        help="Triage JSONL file(s) (defaults to lite-triage-v3-triage14-train.jsonl if omitted)",
+    )
     p.add_argument("--escalation-jsonl", type=Path, default=None, help="Optional JSONL of pre-turn Dash->Sage escalation examples")
     p.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     p.add_argument("--out-train", type=Path, required=True)
@@ -361,7 +374,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     continue
             raw_rows.append(row)
 
-    triage_rows = build_triage_choice_rows(args.repo_root / args.triage_jsonl if not args.triage_jsonl.is_absolute() else args.triage_jsonl, rng)
+    triage_paths = args.triage_jsonl or [Path("posttrain-kit/data/grpo/lite-triage-v3-triage14-train.jsonl")]
+    triage_rows: list[dict[str, Any]] = []
+    seen_triage_keys: set[tuple[str, str]] = set()
+    for tp in triage_paths:
+        resolved = args.repo_root / tp if not tp.is_absolute() else tp
+        for tr in build_triage_choice_rows(resolved, rng):
+            key = (tr["criterion_id"], tr["state"])
+            if key in seen_triage_keys:
+                continue
+            seen_triage_keys.add(key)
+            triage_rows.append(tr)
     raw_rows.extend(triage_rows)
 
     esc_path = None

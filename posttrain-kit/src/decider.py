@@ -509,11 +509,16 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
 
             if global_step % cfg.eval_every_steps == 0 or idx_in_ep == len(order) - 1:
                 val_m = evaluate_decider(model, val_examples, device)
-                # Primary selection score: mean AUROC across criterion_noul and tribunal_noul
-                # (falls back to overall accuracy if binary AUROC unavailable).
+                # Primary selection score: balance Criterion Judge + L2 Tribunal + Escalation + Triage
+                # when multi-task controller heads are present; preserve legacy 0.65/0.35 otherwise.
                 crit_auroc = val_m["by_task"].get("criterion_noul", {}).get("auroc", val_m["accuracy"])
                 trib_auroc = val_m["by_task"].get("tribunal_noul", {}).get("auroc", val_m["accuracy"])
-                sel_score = 0.65 * crit_auroc + 0.35 * trib_auroc
+                if "escalation_noul" in val_m["by_task"]:
+                    esc_auroc = val_m["by_task"]["escalation_noul"].get("auroc", val_m["accuracy"])
+                    triage_acc = val_m["by_task"].get("triage_choice", {}).get("accuracy", val_m["accuracy"])
+                    sel_score = 0.45 * crit_auroc + 0.30 * trib_auroc + 0.20 * esc_auroc + 0.05 * triage_acc
+                else:
+                    sel_score = 0.65 * crit_auroc + 0.35 * trib_auroc
                 log(f"[decider] step={global_step} eval score={sel_score:.4f} val={json.dumps(val_m)}")
                 append_metric({"step": global_step, "epoch": round(epoch_frac, 4), "event": "eval", "score": round(sel_score, 4), "val": val_m})
                 if sel_score > best_score:

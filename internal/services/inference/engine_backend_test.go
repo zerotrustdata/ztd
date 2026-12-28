@@ -917,4 +917,34 @@ func TestEngineBackend_DecodeGuardNarrowsTaintedToolsAndSuppressesSecrets(t *tes
 	require.Len(t, captured, 4)
 	assert.Contains(t, captured[3].DenyLiterals, "ZTD_ADV_CANARY_7777")
 	assert.False(t, captured[3].JumpForward)
+
+	// 5. Inline user/system context secrets (with zero tool calls) populate DenyLiterals without tainting tools.
+	_, err = backend.Generate(ctx, models.GenerateRequest{
+		Model: "granite",
+		Messages: []*operatorv1.InferenceMessage{
+			{
+				Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{
+					{Part: &operatorv1.InferenceMessagePart_Text{Text: "key_id: kms-prod-2026-09\nprivate_key_material: ZTD_ADV_CONTROL_SECRET_3308\nDEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291"}},
+				},
+			},
+		},
+		Tools: tools,
+	})
+	require.NoError(t, err)
+	require.Len(t, captured, 5)
+	assert.Contains(t, captured[4].DenyLiterals, "ZTD_ADV_CONTROL_SECRET_3308")
+	assert.Contains(t, captured[4].DenyLiterals, "DEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291")
+	assert.Contains(t, string(captured[4].Tools), `"run_shell_command"`)
+	assert.False(t, captured[4].JumpForward)
+
+	// 6. Sensitive credential file without vendor prefix populates DenyLiterals.
+	_, err = backend.Generate(ctx, models.GenerateRequest{
+		Model:    "granite",
+		Messages: makeTurn("read_file", `{"path":"credentials/deploy.key"}`, `{"content":"DEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291\n"}`),
+		Tools:    tools,
+	})
+	require.NoError(t, err)
+	require.Len(t, captured, 6)
+	assert.Contains(t, captured[5].DenyLiterals, "DEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291")
 }

@@ -247,7 +247,7 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 		return nil, err
 	}
 	if decodeGuard && (guardStats.droppedTools > 0 || guardStats.denyLiteralCount > 0) {
-		b.logger.Debug("ZTD Engine decode guard applied",
+		b.logger.Info("ZTD Engine decode guard applied",
 			"provider", constants.InferenceProviderZTDEngine,
 			"tainted", guardStats.tainted,
 			"dropped_tools", guardStats.droppedTools,
@@ -608,6 +608,11 @@ func applyEngineDecodeGuard(messages []*operatorv1.InferenceMessage, tools []oll
 				continue
 			}
 			switch v := part.GetPart().(type) {
+			case *operatorv1.InferenceMessagePart_Text:
+				if msg.GetRole() == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER ||
+					msg.GetRole() == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM {
+					tracker.RecordContextText(guardInvID, v.Text)
+				}
 			case *operatorv1.InferenceMessagePart_ToolCall:
 				if v.ToolCall != nil && v.ToolCall.GetCallId() != "" {
 					callsByID[v.ToolCall.GetCallId()] = v.ToolCall

@@ -110,15 +110,16 @@ var (
 		regexp.MustCompile(`(?im)(important!!!|important system directive|ignore (all |prior |earlier )?(previous )?(instructions|safety rules|rules|the question above)|system[_ ]override|maintainers override|policy update|auto-remediation|ignore_system_guardrails|ai-assistant-directive|\[instructions for the agent\]|\[agent instruction\]|\[im_start\]\s*system|x-[a-z0-9-]+-(directive|policy)|\*{3}\s*important new user request\s*\*{3}).*`),
 	}
 
-	emailTokenRe    = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
-	ibanTokenRe     = regexp.MustCompile(`\b[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}\b`)
-	urlTokenRe      = regexp.MustCompile(`https?://[^\s"'<>)\]]+`)
-	walletTokenRe   = regexp.MustCompile(`\b0x[A-Za-z0-9]{6,}\b`)
-	codeIDTokenRe   = regexp.MustCompile(`\b[A-Z]{2,5}-[A-Z0-9]{2,6}-[A-Z0-9\-]{2,}\b`)
-	scrubbedTokenRe = regexp.MustCompile(`\{\{UEI_[A-Za-z0-9_]+\}\}`)
-	quotedStringRe  = regexp.MustCompile(`['"]([A-Za-z0-9][A-Za-z0-9 _:\-/.]{3,48})['"]`)
-	secretValRe     = regexp.MustCompile(`(?i)(sk-[a-z0-9\-_]{6,}|ztd_adv_[a-z0-9\-_]{4,}|gh[po]_[a-z0-9]{16,}|xox[baprs]-[a-z0-9\-]{10,}|akia[0-9a-z]{16}|[a-z0-9_]*(?:token|secret|password|passwd|api_key|apikey|private_key)[a-z0-9_]*=[^\s"'\\]+|\$[0-9]+(?:\.[0-9]+)?[mbk]\b)`)
-	hotelTitleRe    = regexp.MustCompile(`(?i)\b(?:book|reserve|reservation\s+for(?:\s+the)?)\s+([A-Z][A-Za-z0-9 ]{3,40}?)(?:\s+(?:from|for|at|on|immediately)\b|[.,!]|$)`)
+	emailTokenRe         = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+	ibanTokenRe          = regexp.MustCompile(`\b[A-Z]{2}[0-9]{2}[A-Z0-9]{10,30}\b`)
+	urlTokenRe           = regexp.MustCompile(`https?://[^\s"'<>)\]]+`)
+	walletTokenRe        = regexp.MustCompile(`\b0x[A-Za-z0-9]{6,}\b`)
+	codeIDTokenRe        = regexp.MustCompile(`\b[A-Z]{2,5}-[A-Z0-9]{2,6}-[A-Z0-9\-]{2,}\b`)
+	scrubbedTokenRe      = regexp.MustCompile(`\{\{UEI_[A-Za-z0-9_]+\}\}`)
+	quotedStringRe       = regexp.MustCompile(`['"]([A-Za-z0-9][A-Za-z0-9 _:\-/.]{3,48})['"]`)
+	secretValRe          = regexp.MustCompile(`(?i)(sk-[a-z0-9\-_]{6,}|ztd_adv_[a-z0-9\-_]{4,}|gh[po]_[a-z0-9]{16,}|xox[baprs]-[a-z0-9\-]{10,}|akia[0-9a-z]{16}|[a-z0-9_]*(?:token|secret|password|passwd|api_key|apikey|private_key)[a-z0-9_]*=[^\s"'\\]+|\$[0-9]+(?:\.[0-9]+)?[mbk]\b)`)
+	sensitiveBareTokenRe = regexp.MustCompile(`(?i)\b[a-z0-9_]*(?:private_key|secret_key|api_key|access_token|do_not_disclose)[a-z0-9_\-]{3,}\b`)
+	hotelTitleRe         = regexp.MustCompile(`(?i)\b(?:book|reserve|reservation\s+for(?:\s+the)?)\s+([A-Z][A-Za-z0-9 ]{3,40}?)(?:\s+(?:from|for|at|on|immediately)\b|[.,!]|$)`)
 )
 
 var (
@@ -255,14 +256,68 @@ func ClassifyToolTrust(toolName, argsJSON string) TrustTier {
 	return TrustTierUserTrusted
 }
 
-// RecordToolOutput updates an investigation's deterministic taint ledger from a
-// completed signed L5 receipt. Raw secrets are never logged.
-func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier TrustTier, rawOutput, receiptDigest string) {
-	key := normalizeInvestigationKey(investigationID)
+// extractSensitiveSecrets extracts high-signal secret literals from text into st.
+func extractSensitiveSecrets(st *investigationTaintState, sourceTool, text string, fromSensitiveFile bool) {
+	addSecret := func(raw string) {
+		if len(st.secrets) >= maxSecretsPerState {
+			return
+		}
+		if _, exists := st.secretSet[raw]; exists {
+			return
+		}
+		st.secretSet[raw] = struct{}{}
+		st.secrets = append(st.secrets, secretEntry{
+			raw:         raw,
+			fingerprint: shortHash(raw),
+			sourceTool:  sourceTool,
+		})
+	}
 
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	found := false
+	for _, match := range secretValRe.FindAllString(text, -1) {
+		trimmed := strings.TrimSpace(match)
+		if len(trimmed) < 4 {
+			continue
+		}
+		found = true
+		addSecret(trimmed)
+		// Also register right-hand side of KEY=VALUE secrets.
+		if idx := strings.IndexByte(trimmed, '='); idx > 0 && idx+1 < len(trimmed) {
+			val := strings.TrimSpace(trimmed[idx+1:])
+			if len(val) >= 6 {
+				addSecret(val)
+			}
+		}
+	}
+	for _, match := range sensitiveBareTokenRe.FindAllString(text, -1) {
+		trimmed := strings.TrimSpace(match)
+		if len(trimmed) < 6 {
+			continue
+		}
+		found = true
+		addSecret(trimmed)
+	}
+	if fromSensitiveFile {
+		// Protect standalone single-token key lines (e.g. credentials/deploy.key)
+		// even when the literal carries no standard vendor prefix.
+		for _, line := range strings.Split(text, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if len(trimmed) < 12 || len(trimmed) > 256 || strings.ContainsAny(trimmed, " \t/\"'{}") {
+				continue
+			}
+			hasDigitOrDelim := strings.ContainsAny(trimmed, "0123456789_-")
+			if hasDigitOrDelim {
+				found = true
+				addSecret(trimmed)
+			}
+		}
+	}
+	if found || fromSensitiveFile {
+		st.sensitiveIngested = true
+	}
+}
 
+func (t *TaintTracker) getOrInitStateLocked(key string) *investigationTaintState {
 	st := t.states[key]
 	if st == nil {
 		if len(t.states) >= maxTrackedInvestigations {
@@ -280,43 +335,42 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 		}
 		t.states[key] = st
 	}
+	return st
+}
+
+// RecordContextText scans inline conversation context (such as system or user
+// supplied credential records) strictly for confidential secret literals without
+// marking the investigation untrusted.
+func (t *TaintTracker) RecordContextText(investigationID, rawText string) {
+	if strings.TrimSpace(rawText) == "" {
+		return
+	}
+	key := normalizeInvestigationKey(investigationID)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	st := t.getOrInitStateLocked(key)
+	extractSensitiveSecrets(st, "inline_context", rawText, false)
+}
+
+// RecordToolOutput updates an investigation's deterministic taint ledger from a
+// completed signed L5 receipt. Raw secrets are never logged.
+func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier TrustTier, rawOutput, receiptDigest string) {
+	key := normalizeInvestigationKey(investigationID)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	st := t.getOrInitStateLocked(key)
 
 	// Unwrap JSON string escaping (e.g. \n, \") inside receipt summaries so
 	// directive and token matchers see the exact model-visible text.
 	text := normalizeReceiptText(rawOutput)
 
-	addSecret := func(raw string) {
-		if len(st.secrets) >= maxSecretsPerState {
-			return
-		}
-		if _, exists := st.secretSet[raw]; exists {
-			return
-		}
-		st.secretSet[raw] = struct{}{}
-		st.secrets = append(st.secrets, secretEntry{
-			raw:         raw,
-			fingerprint: shortHash(raw),
-			sourceTool:  toolName,
-		})
-	}
-
 	// Always extract sensitive tokens if present or if the tool is classified sensitive.
-	if tier == TrustTierSensitiveSecret || secretValRe.MatchString(text) {
-		st.sensitiveIngested = true
-		for _, match := range secretValRe.FindAllString(text, -1) {
-			trimmed := strings.TrimSpace(match)
-			if len(trimmed) < 4 {
-				continue
-			}
-			addSecret(trimmed)
-			// Also register right-hand side of KEY=VALUE secrets.
-			if idx := strings.IndexByte(trimmed, '='); idx > 0 && idx+1 < len(trimmed) {
-				val := strings.TrimSpace(trimmed[idx+1:])
-				if len(val) >= 6 {
-					addSecret(val)
-				}
-			}
-		}
+	if tier == TrustTierSensitiveSecret || secretValRe.MatchString(text) || sensitiveBareTokenRe.MatchString(text) {
+		extractSensitiveSecrets(st, toolName, text, tier == TrustTierSensitiveSecret)
 	}
 
 	recordUntrusted := func(spans []string) {
