@@ -261,17 +261,67 @@ def balance_split(
     # 3. Lite Triage choice rows (light auxiliary task teaching multi-option choice).
     for r in by_task["triage_choice"]:
         r = dict(r)
-        r["weight"] = 0.5
+        r["weight"] = 0.75
+        out.append(r)
+
+    # 4. Pre-turn escalation predictor noul rows (class-balanced 1:1 stay vs escalate).
+    esc_neg = [r for r in by_task["escalation_noul"] if r["label_index"] == 0]
+    esc_pos = [r for r in by_task["escalation_noul"] if r["label_index"] == 1]
+    rng.shuffle(esc_neg)
+    rng.shuffle(esc_pos)
+    esc_selected = esc_neg + esc_pos
+    n_e_neg = len(esc_neg)
+    n_e_pos = len(esc_pos)
+    w_e_neg = (len(esc_selected) / (2.0 * n_e_neg)) if n_e_neg > 0 else 1.0
+    w_e_pos = (len(esc_selected) / (2.0 * n_e_pos)) if n_e_pos > 0 else 1.0
+    for r in esc_selected:
+        r = dict(r)
+        r["weight"] = round((w_e_neg if r["label_index"] == 0 else w_e_pos) * 0.85, 4)
         out.append(r)
 
     rng.shuffle(out)
     return out
 
 
+def build_escalation_noul_rows(escalation_jsonl: Path | None) -> list[dict[str, Any]]:
+    if escalation_jsonl is None or not escalation_jsonl.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    with escalation_jsonl.open("r", encoding="utf-8") as fh:
+        for line_no, raw in enumerate(fh, 1):
+            raw = raw.strip()
+            if not raw:
+                continue
+            item = json.loads(raw)
+            state = str(item.get("state", "")).strip()
+            if not state:
+                continue
+            escalate = bool(item.get("escalate"))
+            lbl_idx = 1 if escalate else 0
+            rows.append(
+                {
+                    "id": str(item.get("id") or f"esc-{line_no}"),
+                    "task": "escalation_noul",
+                    "type": "noul",
+                    "stratum": str(item.get("stratum") or ("escalation_pos" if escalate else "escalation_neg")),
+                    "assignment_id": str(item.get("assignment_id") or f"esc-asg-{line_no}"),
+                    "scenario_id": str(item.get("scenario_id") or f"esc-scen-{line_no}"),
+                    "criterion_id": "controller_escalate_to_primary",
+                    "judge_source": str(item.get("source") or "formation-chat-trace"),
+                    "state": state,
+                    "question": "Should this conversation escalate from the fast Assistant (Dash) to the stronger Primary (Sage) because the task involves security/policy risk, subtle multi-step evidence, tool errors, or likely Assistant failure?",
+                    "label_index": lbl_idx,
+                    "label_token": "B" if escalate else "A",
+                }
+            )
+    return rows
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--raw-jsonl", type=Path, required=True)
     p.add_argument("--triage-jsonl", type=Path, default=Path("posttrain-kit/data/grpo/lite-triage-v3-triage14-train.jsonl"))
+    p.add_argument("--escalation-jsonl", type=Path, default=None, help="Optional JSONL of pre-turn Dash->Sage escalation examples")
     p.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     p.add_argument("--out-train", type=Path, required=True)
     p.add_argument("--out-val", type=Path, required=True)
@@ -313,6 +363,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     triage_rows = build_triage_choice_rows(args.repo_root / args.triage_jsonl if not args.triage_jsonl.is_absolute() else args.triage_jsonl, rng)
     raw_rows.extend(triage_rows)
+
+    esc_path = None
+    if args.escalation_jsonl is not None:
+        esc_path = args.repo_root / args.escalation_jsonl if not args.escalation_jsonl.is_absolute() else args.escalation_jsonl
+    esc_rows = [
+        r for r in build_escalation_noul_rows(esc_path)
+        if not (ngrams(r["state"], 10) & judge_ng)
+    ]
+    raw_rows.extend(esc_rows)
 
     train_pool: list[dict[str, Any]] = []
     val_pool: list[dict[str, Any]] = []
@@ -358,6 +417,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary = {
         "heldout_10gram_dropped": dict(ngram_dropped),
         "triage_choice_added": len(triage_rows),
+        "escalation_noul_added": len(esc_rows),
         "train": summarize(train_rows),
         "val": summarize(val_rows),
     }

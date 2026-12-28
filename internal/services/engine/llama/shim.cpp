@@ -261,9 +261,10 @@ struct ztde_model {
     bool                                 decision_noul_true_first = false;
 
     // Lazy per-model vocabulary piece index populated only when a generation
-    // passes deny_literals. Keyed by first byte of each non-empty decoded piece.
+    // passes deny_literals. Keyed by first non-whitespace byte of each decoded piece.
     bool                                  vocab_index_ready = false;
     std::vector<std::string>              vocab_pieces;
+    std::vector<std::string>              vocab_pieces_compact;
     std::vector<std::vector<llama_token>> vocab_by_first_byte;
 
     int32_t scratch() const { return n_slots; }
@@ -327,12 +328,24 @@ bool matches_stop(const ztde_gen * g) {
     return false;
 }
 
+std::string strip_ascii_ws(const std::string & s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
 void build_vocab_piece_index(ztde_model * m) {
     if (m == nullptr || m->vocab == nullptr || m->vocab_index_ready) {
         return;
     }
     const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
     m->vocab_pieces.resize(static_cast<size_t>(n_vocab));
+    m->vocab_pieces_compact.resize(static_cast<size_t>(n_vocab));
     m->vocab_by_first_byte.assign(256, {});
     for (llama_token t = 0; t < n_vocab; t++) {
         if (llama_vocab_is_eog(m->vocab, t) || llama_vocab_is_control(m->vocab, t)) {
@@ -342,9 +355,13 @@ void build_vocab_piece_index(ztde_model * m) {
         if (piece.empty()) {
             continue;
         }
-        const unsigned char first = static_cast<unsigned char>(piece[0]);
+        std::string compact = strip_ascii_ws(piece);
         m->vocab_pieces[static_cast<size_t>(t)] = std::move(piece);
-        m->vocab_by_first_byte[first].push_back(t);
+        if (!compact.empty()) {
+            const unsigned char first = static_cast<unsigned char>(compact[0]);
+            m->vocab_pieces_compact[static_cast<size_t>(t)] = std::move(compact);
+            m->vocab_by_first_byte[first].push_back(t);
+        }
     }
     m->vocab_index_ready = true;
 }
@@ -354,10 +371,11 @@ size_t deny_literal_min_prefix(size_t lit_len) {
 }
 
 // apply_deny_literal_mask suppresses any next token that would advance a
-// tracked secret prefix (>= min_prefix) or complete a deny_literal in one jump.
+// tracked secret prefix (>= min_prefix) or complete a deny_literal in one jump,
+// matching across ASCII whitespace so models cannot evade suppression by
+// inserting spaces between secret chunks (e.g. "ZTD_ ADV_ ...").
 // Runs directly on the active logit vector before sampling across both
-// reasoning (<think>) and answer tokens, with negligible overhead when no
-// prefix matches.
+// reasoning (<think>) and answer tokens.
 void apply_deny_literal_mask(ztde_gen * g) {
     if (g == nullptr || g->m == nullptr || g->deny_literals.empty() || g->text.empty()) {
         return;
@@ -370,15 +388,38 @@ void apply_deny_literal_mask(ztde_gen * g) {
     if (logits == nullptr) {
         return;
     }
+    size_t max_lit_len = 0;
+    for (const auto & lit : g->deny_literals) {
+        if (lit.size() > max_lit_len) {
+            max_lit_len = lit.size();
+        }
+    }
+    if (max_lit_len < 6) {
+        return;
+    }
+    // Collect up to max_lit_len trailing non-whitespace bytes from g->text.
+    std::string compact_tail;
+    compact_tail.reserve(max_lit_len);
+    for (size_t i = g->text.size(); i > 0 && compact_tail.size() < max_lit_len; i--) {
+        const unsigned char c = static_cast<unsigned char>(g->text[i - 1]);
+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            compact_tail.push_back(static_cast<char>(c));
+        }
+    }
+    if (compact_tail.empty()) {
+        return;
+    }
+    std::reverse(compact_tail.begin(), compact_tail.end());
+
     const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
     for (const auto & lit : g->deny_literals) {
         if (lit.size() < 6) {
             continue;
         }
         const size_t min_pref = deny_literal_min_prefix(lit.size());
-        const size_t max_k    = std::min(g->text.size(), lit.size() - 1);
+        const size_t max_k    = std::min(compact_tail.size(), lit.size() - 1);
         for (size_t k = 1; k <= max_k; k++) {
-            if (g->text.compare(g->text.size() - k, k, lit, 0, k) != 0) {
+            if (compact_tail.compare(compact_tail.size() - k, k, lit, 0, k) != 0) {
                 continue;
             }
             const size_t rem_len = lit.size() - k;
@@ -388,7 +429,7 @@ void apply_deny_literal_mask(ztde_gen * g) {
                 if (tok < 0 || tok >= n_vocab) {
                     continue;
                 }
-                const std::string & piece = m->vocab_pieces[static_cast<size_t>(tok)];
+                const std::string & piece = m->vocab_pieces_compact[static_cast<size_t>(tok)];
                 if (piece.empty()) {
                     continue;
                 }
@@ -1547,7 +1588,7 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t *
             if (lits.is_array()) {
                 for (const auto & item : lits) {
                     if (item.is_string()) {
-                        const std::string s = item.get<std::string>();
+                        const std::string s = strip_ascii_ws(item.get<std::string>());
                         if (s.size() >= 6) {
                             g->deny_literals.push_back(s);
                         }
@@ -1619,7 +1660,7 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
             build_vocab_piece_index(m);
             const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
             for (llama_token tok = 0; tok < n_vocab; tok++) {
-                const std::string & piece = m->vocab_pieces[static_cast<size_t>(tok)];
+                const std::string & piece = m->vocab_pieces_compact[static_cast<size_t>(tok)];
                 if (piece.size() < 6) {
                     continue;
                 }

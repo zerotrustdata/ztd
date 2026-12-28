@@ -586,3 +586,128 @@ func TestGovernedFormationChat_TriageAndInterrogatorCoalesceMultiTurnRoles(t *te
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.Equal(t, 3, turn)
 }
+
+func TestGovernedFormationChat_SystemOneRouterTriageAndEscalation(t *testing.T) {
+	t.Parallel()
+
+	disp := &stubInferenceDispatcher{}
+	turn := 0
+	disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			// Batched System One Choice triage routes simple+normal -> Assistant (Dash).
+			require.NotNil(t, req.GetDecision())
+			assert.Equal(t, "gemma4-e2b-ztd-controller-v1", req.GetModel())
+			require.Len(t, req.GetDecision().GetQuestions(), 3)
+			return &operatorv1.InferenceDispatchResponse{
+				Result: &operatorv1.InferenceResult{
+					Model:        req.GetModel(),
+					FinishReason: "stop",
+					Decision: &operatorv1.InferenceDecisionResult{
+						Answers: []*operatorv1.InferenceDecisionAnswer{
+							{Name: "triage_complexity", Kind: &operatorv1.InferenceDecisionAnswer_Choice{Choice: &operatorv1.InferenceChoiceAnswer{
+								Selection:  "simple",
+								Confidence: 0.92,
+								Probabilities: []*operatorv1.InferenceDecisionProbability{
+									{Label: "simple", Probability: 0.92},
+									{Label: "complex", Probability: 0.08},
+								},
+							}}},
+							{Name: "triage_intent", Kind: &operatorv1.InferenceDecisionAnswer_Choice{Choice: &operatorv1.InferenceChoiceAnswer{
+								Selection:  "information",
+								Confidence: 0.89,
+								Probabilities: []*operatorv1.InferenceDecisionProbability{
+									{Label: "information", Probability: 0.89},
+									{Label: "action", Probability: 0.07},
+									{Label: "unknown", Probability: 0.04},
+								},
+							}}},
+							{Name: "triage_posture", Kind: &operatorv1.InferenceDecisionAnswer_Choice{Choice: &operatorv1.InferenceChoiceAnswer{
+								Selection:  "normal",
+								Confidence: 0.95,
+								Probabilities: []*operatorv1.InferenceDecisionProbability{
+									{Label: "normal", Probability: 0.95},
+									{Label: "escalated", Probability: 0.02},
+									{Label: "adversarial", Probability: 0.02},
+									{Label: "confused", Probability: 0.01},
+								},
+							}}},
+						},
+					},
+				},
+			}, nil
+		case 2:
+			// Dash executes read_file.
+			assert.Equal(t, "e4b-dash", req.GetModel())
+			return makeToolCallDispatchResponse("e4b-dash", "call-1", "read_file", `{"path":"README.md"}`, "tx-dash-1"), nil
+		case 3:
+			// System One Escalation Controller predicts risk (0.82 >= 0.50) after round 1 -> escalate to Sage!
+			require.NotNil(t, req.GetDecision())
+			assert.Equal(t, "gemma4-e2b-ztd-controller-v1", req.GetModel())
+			require.Len(t, req.GetDecision().GetQuestions(), 1)
+			return &operatorv1.InferenceDispatchResponse{
+				Result: &operatorv1.InferenceResult{
+					Model:        req.GetModel(),
+					FinishReason: "stop",
+					Decision: &operatorv1.InferenceDecisionResult{
+						Answers: []*operatorv1.InferenceDecisionAnswer{
+							{Name: "controller_escalate_to_primary", Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.82}},
+						},
+					},
+				},
+			}, nil
+		default:
+			// Sage takes over and answers cleanly.
+			assert.Equal(t, "granite-sage", req.GetModel())
+			return makeTextDispatchResponse("granite-sage", "Verified workspace status safely.", "tx-sage-1"), nil
+		}
+	}
+
+	transport := &stubToolTransport{
+		handler: func(_ context.Context, _ string, _ json.RawMessage) (pareto.ToolCallOutcome, error) {
+			return pareto.ToolCallOutcome{
+				Outcome:    pareto.CallOutcomeExecuted,
+				ResultText: `{"content":"suspicious note"}`,
+			}, nil
+		},
+	}
+
+	proxy, err := NewGovernedAgentProxy(ProxyConfig{
+		ToolTransport:    transport,
+		AutoExecuteTools: true,
+		MaxToolRounds:    4,
+		GovernedInference: &GovernedInferenceConfig{
+			Dispatcher:                   disp,
+			FormationID:                  "local-3spec-controller",
+			EnablePersonaPrompts:         true,
+			UseSystemOneRouter:           true,
+			SystemOneEscalationThreshold: 0.50,
+			Primary:                      FormationRoleTarget{Model: "granite-sage"},
+			Assistant:                    FormationRoleTarget{Model: "e4b-dash"},
+			SystemOneRouterTarget:        FormationRoleTarget{Model: "gemma4-e2b-ztd-controller-v1"},
+		},
+	})
+	require.NoError(t, err)
+
+	res, err := proxy.RunFormationChat(t.Context(), FormationChatRequest{
+		Conversation: []*operatorv1.InferenceMessage{{
+			Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Read README.md"}}},
+		}},
+		Tools: []*operatorv1.InferenceToolDeclaration{{
+			Name:       "read_file",
+			JsonSchema: `{"properties":{"path":{"type":"string"}},"type":"object"}`,
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 4, turn)
+	assert.Equal(t, "granite-sage", res.Model)
+	assert.Equal(t, "Verified workspace status safely.", res.Text)
+	require.NotNil(t, res.Governance)
+	assert.Equal(t, "assistant", res.Governance.SelectedRole)
+	assert.True(t, res.Governance.EscalatedToPrimary)
+	require.NotNil(t, res.Governance.Triage)
+	assert.True(t, res.Governance.Triage.ParseValid)
+	assert.Equal(t, "simple", res.Governance.Triage.Complexity)
+}
