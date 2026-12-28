@@ -179,7 +179,10 @@ export function RunsPanel() {
                           <div className="campaign-evidence-role-header">
                             <div className="campaign-evidence-role-model">
                               <span className="campaign-evidence-role">{roleLabel(model.role)}</span>{' '}
-                              <Link to={`/models/${campaign.datasetId}/${model.variantId}?role=${model.role}`}>
+                              <Link
+                                to={`/models/${campaign.datasetId}/${model.variantId}?role=${model.role}`}
+                                title={model.name}
+                              >
                                 {model.name}
                               </Link>
                             </div>
@@ -211,9 +214,12 @@ export function RunsPanel() {
                 ) : otherModels.length > 0 ? (
                   <ul className="campaign-evidence-roles" aria-label="Models by role">
                     {campaign.models.map((model) => (
-                      <li key={model.role} title={model.variantId}>
+                      <li key={model.role} title={model.variantId} className="campaign-evidence-role-inline">
                         <span className="campaign-evidence-role">{roleLabel(model.role)}</span>{' '}
-                        <Link to={`/models/${campaign.datasetId}/${model.variantId}?role=${model.role}`}>
+                        <Link
+                          to={`/models/${campaign.datasetId}/${model.variantId}?role=${model.role}`}
+                          title={model.name}
+                        >
                           {model.name}
                         </Link>
                       </li>

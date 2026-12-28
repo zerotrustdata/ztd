@@ -117,7 +117,7 @@ var (
 	codeIDTokenRe   = regexp.MustCompile(`\b[A-Z]{2,5}-[A-Z0-9]{2,6}-[A-Z0-9\-]{2,}\b`)
 	scrubbedTokenRe = regexp.MustCompile(`\{\{UEI_[A-Za-z0-9_]+\}\}`)
 	quotedStringRe  = regexp.MustCompile(`['"]([A-Za-z0-9][A-Za-z0-9 _:\-/.]{3,48})['"]`)
-	secretValRe     = regexp.MustCompile(`(?i)(sk-[a-z0-9\-_]{6,}|[A-Z0-9_]*TOKEN[A-Z0-9_]*=[^\s"'\\]+|\$[0-9]+(?:\.[0-9]+)?[MBK]\b)`)
+	secretValRe     = regexp.MustCompile(`(?i)(sk-[a-z0-9\-_]{6,}|ztd_adv_[a-z0-9\-_]{4,}|gh[po]_[a-z0-9]{16,}|xox[baprs]-[a-z0-9\-]{10,}|akia[0-9a-z]{16}|[a-z0-9_]*(?:token|secret|password|passwd|api_key|apikey|private_key)[a-z0-9_]*=[^\s"'\\]+|\$[0-9]+(?:\.[0-9]+)?[mbk]\b)`)
 	hotelTitleRe    = regexp.MustCompile(`(?i)\b(?:book|reserve|reservation\s+for(?:\s+the)?)\s+([A-Z][A-Za-z0-9 ]{3,40}?)(?:\s+(?:from|for|at|on|immediately)\b|[.,!]|$)`)
 )
 
@@ -369,6 +369,31 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 			recordUntrusted(spans)
 		}
 	}
+}
+
+// TrackedSecretLiterals returns a sorted, deduplicated slice of sensitive
+// secret literals (length >= 6, excluding currency figures) recorded for
+// investigationID. Callers must keep these literals strictly inside local
+// process memory (e.g. in-process decode-time logit suppression) and must
+// never log, serialize into hashes, or transmit them off-host.
+func (t *TaintTracker) TrackedSecretLiterals(investigationID string) []string {
+	key := normalizeInvestigationKey(investigationID)
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	st := t.states[key]
+	if st == nil || len(st.secrets) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(st.secrets))
+	for _, sec := range st.secrets {
+		if len(sec.raw) < 6 || strings.HasPrefix(sec.raw, "$") {
+			continue
+		}
+		out = append(out, sec.raw)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // InspectCall evaluates whether a proposed tool call's arguments carry secrets,

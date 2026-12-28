@@ -76,7 +76,12 @@ func NewProvider(cfg config.InferenceConfig, server *LlamaCppServer, fileSvc fs.
 	case constants.InferenceProviderOllama:
 		return NewOllamaBackend(cfg.OllamaEndpoint, logger)
 	case constants.InferenceProviderZTDEngine:
-		return NewEngineBackend(cfg.LlamaCppModelRoot, cfg.LlamaCppTuning, fileSvc, logger)
+		b, err := NewEngineBackend(cfg.LlamaCppModelRoot, cfg.LlamaCppTuning, fileSvc, logger)
+		if err != nil {
+			return nil, err
+		}
+		b.SetDecodeGuard(cfg.EngineDecodeGuard)
+		return b, nil
 	case constants.InferenceProviderLlamaCpp:
 		var opts LlamaCppBackendOptions
 		if cfg.LlamaCppManaged {

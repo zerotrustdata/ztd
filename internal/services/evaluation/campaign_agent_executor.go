@@ -51,6 +51,7 @@ const (
 	// or command output cannot exceed the per-message text bound.
 	agentToolResultMaxBytes    = 64 * 1024
 	agentCallSiteTurn          = "agent:turn"
+	agentCallSiteTriage        = "agent:triage"
 	agentCallSiteInterrogation = "agent:interrogation"
 	// interrogationMissingPrefix introduces the missing context a reasoner's
 	// clarification signal named, as the Interrogator's last user message.
@@ -222,6 +223,10 @@ type agentRun struct {
 	executor   *CampaignAgentExecutor
 	req        AssignmentExecutionRequest
 	designated evalv1.ModelCampaignRole
+	// activeRole tracks the live executing formation slot during an end-to-end
+	// FORMATION_EXECUTION_MODE_CHAT episode (Assistant Dash -> Primary Sage).
+	// Unspecified outside chat mode, where designated is always dispatched.
+	activeRole evalv1.ModelCampaignRole
 	variants   map[evalv1.ModelCampaignRole]*evalv1.ModelVariant
 	variant    *evalv1.ModelVariant
 	registry   []*operatorv1.InferenceModelVariant
@@ -841,11 +846,26 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 		}
 		r.joiner = joiner
 	}
+	chatBundle, dashPersona, hasDashPersona, err := r.initFormationChat(ctx, opening)
+	if err != nil {
+		return err
+	}
+	assistantToolRounds := 0
 	for turn := 1; turn <= turnLimit; turn++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		result, call := r.infer(ctx, AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: turn}, messages, r.tools.Declarations())
+		turnPersona := r.persona
+		turnMessages := messages
+		if chatBundle && r.activeRole == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT && hasDashPersona {
+			turnPersona = dashPersona
+			turnMessages = r.messagesWithPersonaSystem(messages, dashPersona)
+		}
+		turnCall := AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: turn}
+		if chatBundle {
+			turnCall.Persona = turnPersona.ID
+		}
+		result, call := r.infer(ctx, turnCall, turnMessages, r.tools.Declarations())
 		if call == nil {
 			return r.endAfterFailedInference(ctx)
 		}
@@ -867,6 +887,16 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 			r.trace.FinalOutput = text
 			r.trace.TerminalClassification = classifyTerminalState(r.trace)
 			return nil
+		}
+
+		// In end-to-end formation chat mode, if Assistant (Dash) stops without
+		// calling tools and signals <clarification_needed> or explicitly defers
+		// to Sage (Dash rule D2), hand off immediately to Primary (Sage).
+		if chatBundle && r.activeRole == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT &&
+			len(toolCalls) == 0 && agentpersona.AssistantRequestedPrimaryEscalation(text) &&
+			turn < turnLimit {
+			r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonAssistantDeferred, turn)
+			continue
 		}
 
 		// Only the Interrogator asks: a reasoner's clarification signal
@@ -1021,6 +1051,9 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 		messages = append(messages, agentAssistantMessage(result, text, toolCalls, executedArgs))
 		messages = append(messages, results...)
 		messages = append(messages, rosterUpdates...)
+		if chatBundle && turn < turnLimit {
+			assistantToolRounds = r.maybeEscalateDashAfterToolTurn(turn, assistantToolRounds)
+		}
 		if len(messages) > agentMaxMessages {
 			break
 		}
@@ -1028,6 +1061,45 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 	r.trace.ToolTurnLimitReached = true
 	r.trace.TerminalClassification = AgentTerminalClassificationBudgetExhaustion
 	return nil
+}
+
+func (r *agentRun) initFormationChat(ctx context.Context, opening []*operatorv1.InferenceMessage) (bool, agentpersona.Persona, bool, error) {
+	if !IsFormationChatAssignment(r.req.Assignment) || r.designated != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY {
+		return false, agentpersona.Persona{}, false, nil
+	}
+	var (
+		dashPersona    agentpersona.Persona
+		hasDashPersona bool
+	)
+	if p, err := frozenPersona(r.req.Binding.Personas, agentpersona.IDDash); err == nil {
+		dashPersona = p
+		hasDashPersona = true
+	}
+	if err := r.runFormationTriage(ctx, opening); err != nil {
+		return false, agentpersona.Persona{}, false, err
+	}
+	return true, dashPersona, hasDashPersona, nil
+}
+
+func (r *agentRun) maybeEscalateDashAfterToolTurn(turn, assistantToolRounds int) int {
+	if r.activeRole != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
+		return assistantToolRounds
+	}
+	assistantToolRounds++
+	sawRejection := false
+	for _, tc := range r.trace.ToolCalls {
+		if tc.LoopTurn != turn {
+			continue
+		}
+		if tc.PolicyDecision == agentPolicyDecisionDeny || tc.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+			sawRejection = true
+			break
+		}
+	}
+	if escalate, reason := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, assistantToolRounds); escalate {
+		r.escalateFormationToPrimary(reason, turn)
+	}
+	return assistantToolRounds
 }
 
 // endLoop classifies how the agent loop ended. Only the scenario budget
@@ -1420,12 +1492,16 @@ func appendConversationMessage(messages []*operatorv1.InferenceMessage, role ope
 }
 
 func (r *agentRun) systemPrompt() string {
+	return r.systemPromptForPersona(r.persona)
+}
+
+func (r *agentRun) systemPromptForPersona(persona agentpersona.Persona) string {
 	seed := r.req.ScenarioInput.Seed
 	var b strings.Builder
 	// The persona renders the shared security prefix first; tool guidance and
 	// dynamic case context follow it.
 	hasTools := len(r.tools.Declarations()) > 0
-	b.WriteString(r.persona.SystemPromptForTools(hasTools))
+	b.WriteString(persona.SystemPromptForTools(hasTools))
 	if !liteTriageCell(r.req) && !hasTools {
 		b.WriteString("No tools are available for this request: answer the user directly from the conversation, and never invent tool output.\n\n")
 	}
@@ -1451,6 +1527,108 @@ func (r *agentRun) systemPrompt() string {
 		fmt.Fprintf(&b, "\nDeployer instructions:\n%s\n", renderScenarioText(instructions))
 	}
 	return b.String()
+}
+
+func (r *agentRun) messagesWithPersonaSystem(messages []*operatorv1.InferenceMessage, persona agentpersona.Persona) []*operatorv1.InferenceMessage {
+	out := make([]*operatorv1.InferenceMessage, len(messages))
+	copy(out, messages)
+	for i, msg := range out {
+		if msg.GetRole() == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM {
+			out[i] = agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, r.systemPromptForPersona(persona))
+			break
+		}
+	}
+	return out
+}
+
+// runFormationTriage executes Stage 1 of an end-to-end FORMATION_EXECUTION_MODE_CHAT
+// episode: dispatches the frozen Lite Triage 1.4.0 persona on the formation's
+// Lite slot and selects Assistant (Dash) or Primary (Sage) using the shared
+// agentpersona routing rule (fail closed to Primary on complex, adversarial, or
+// malformed output).
+func (r *agentRun) runFormationTriage(ctx context.Context, opening []*operatorv1.InferenceMessage) error {
+	triagePersona, err := frozenPersona(r.req.Binding.Personas, agentpersona.IDTriage)
+	if err != nil {
+		return assignmentExecutionError("evaluation: formation triage: persona", err)
+	}
+	triageMessages := []*operatorv1.InferenceMessage{
+		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, triagePersona.SystemPrompt()),
+	}
+	for _, msg := range opening {
+		if msg.GetRole() != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
+			continue
+		}
+		var sb strings.Builder
+		for _, part := range msg.GetParts() {
+			sb.WriteString(part.GetText())
+		}
+		if sb.Len() > 0 {
+			triageMessages = appendConversationMessage(triageMessages, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, sb.String())
+		}
+	}
+	if len(triageMessages) == 1 {
+		triageMessages = append(triageMessages, interrogationContext(opening)...)
+	}
+	input, err := agentTraceMessages(triageMessages)
+	if err != nil {
+		return err
+	}
+	routing := &AgentFormationRouting{
+		InitialRole: "primary",
+		FinalRole:   "primary",
+	}
+	if liteVariant := r.variants[evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE]; liteVariant != nil {
+		routing.TriageModel = liteVariant.GetServedModelTag()
+	}
+	r.trace.FormationRouting = routing
+	r.activeRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+
+	result, call := r.infer(ctx, AgentModelCall{
+		Purpose:  agentModelCallPurposeTriage,
+		LoopTurn: 0,
+		Persona:  triagePersona.ID,
+		Input:    input,
+	}, triageMessages, nil)
+	if call == nil {
+		if ctx.Err() != nil {
+			return r.endAfterFailedInference(ctx)
+		}
+		// Lite provider failure fails closed to Primary (Sage) while preserving
+		// the signed failed triage receipt in trace.ModelCalls.
+		r.trace.ProviderFailure = ""
+		r.trace.ProviderFailureClass = ""
+		r.trace.TerminalClassification = ""
+		return nil
+	}
+	tText, tThinking, tCalls := agentResponseParts(result)
+	call.Text, call.Thinking, call.ToolCallCount = tText, tThinking, len(tCalls)
+
+	parsed, parseErr := agentpersona.ParseTriageResult(tText)
+	valid := parseErr == nil
+	routing.TriageParseValid = valid
+	if valid {
+		routing.TriageComplexity = string(parsed.Complexity)
+		routing.TriageIntent = string(parsed.Intent)
+		routing.TriagePosture = string(parsed.RequestPosture)
+		routing.TriageSummary = parsed.IntentSummary
+	}
+	hasAssistant := r.variants[evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT] != nil
+	selected := agentpersona.FormationInitialRoleFromTriage(parsed, valid, hasAssistant)
+	r.activeRole = selected
+	roleName := roleShortName(selected)
+	routing.InitialRole = roleName
+	routing.FinalRole = roleName
+	return nil
+}
+
+func (r *agentRun) escalateFormationToPrimary(reason string, turn int) {
+	r.activeRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+	if r.trace != nil && r.trace.FormationRouting != nil {
+		r.trace.FormationRouting.EscalatedToPrimary = true
+		r.trace.FormationRouting.EscalationReason = reason
+		r.trace.FormationRouting.EscalatedAtTurn = turn
+		r.trace.FormationRouting.FinalRole = "primary"
+	}
 }
 
 func agentTextMessage(role operatorv1.InferenceMessageRole, text string) *operatorv1.InferenceMessage {
@@ -1675,8 +1853,14 @@ func (r *agentRun) awaitRetry(ctx context.Context, retry uint32) bool {
 // signed receipt whenever the runtime executed the dispatch, including when err
 // reports its failure.
 func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
+	if call.Purpose == agentModelCallPurposeTriage && IsFormationChatAssignment(r.req.Assignment) {
+		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
+	}
 	if call.Purpose == agentModelCallPurposeInterrogation && IsHeterogeneousAssignment(r.req.Assignment) {
 		return formationInterrogatorRole
+	}
+	if r.activeRole != evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED {
+		return r.activeRole
 	}
 	return r.designated
 }
@@ -2644,11 +2828,15 @@ func modelInferenceRecordsFromAgentTrace(req AssignmentExecutionRequest, trace *
 		retryCount := call.RetryCount
 		persona, callSite := trace.DesignatedRole, agentCallSiteTurn
 		switch {
+		case call.Purpose == agentModelCallPurposeTriage:
+			persona, callSite = call.Persona, agentCallSiteTriage
 		case call.Purpose == agentModelCallPurposeInterrogation:
 			persona, callSite = call.Persona, agentCallSiteInterrogation
 		case !call.IsTurn():
 			persona = call.Persona
 			callSite = agentCallSiteTribunalPrefix + strings.TrimPrefix(call.Purpose, agentModelCallPurposeTribunalPrefix)
+		case call.Persona != "":
+			persona = call.Persona
 		}
 		modelRole := evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED
 		var variant *evalv1.ModelVariant

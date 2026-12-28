@@ -369,6 +369,31 @@ func TestGeminiBackend_GenerateRequestMapping(t *testing.T) {
 	assert.Equal(t, map[string]any{"includeThoughts": true}, config["thinkingConfig"])
 }
 
+func TestGeminiBackend_CrossModelUnsignedToolCallAddsSkipSignatureValidator(t *testing.T) {
+	t.Parallel()
+	fake := &geminiFake{stream: geminiTextStream("STOP")}
+	req := geminiRequest(geminiTestModel)
+	req.Messages = append(req.Messages,
+		&operatorv1.InferenceMessage{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT, Parts: []*operatorv1.InferenceMessagePart{
+			{Part: &operatorv1.InferenceMessagePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{CallId: "local-1", Name: "get_weather", ArgumentsJson: `{"city":"Paris"}`}}},
+			{Part: &operatorv1.InferenceMessagePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{CallId: "local-2", Name: "get_weather", ArgumentsJson: `{"city":"Lyon"}`}}},
+		}},
+		&operatorv1.InferenceMessage{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL, Parts: []*operatorv1.InferenceMessagePart{
+			{Part: &operatorv1.InferenceMessagePart_ToolResult{ToolResult: &operatorv1.InferenceToolResult{CallId: "local-1", Name: "get_weather", ResultJson: `{"temp":21}`}}},
+			{Part: &operatorv1.InferenceMessagePart_ToolResult{ToolResult: &operatorv1.InferenceToolResult{CallId: "local-2", Name: "get_weather", ResultJson: `{"temp":19}`}}},
+		}},
+	)
+	_, err := newFakeGeminiBackend(t, fake).Generate(testutil.Context(t), req)
+	require.NoError(t, err)
+
+	contents := fake.lastPostBody(t)["contents"].([]any)
+	require.Len(t, contents, 3)
+	calls := contents[1].(map[string]any)["parts"].([]any)
+	require.Len(t, calls, 2)
+	assert.Equal(t, geminiSkipThoughtSignatureValidator, calls[0].(map[string]any)["thoughtSignature"], "first unsigned cross-model tool call must carry skip_thought_signature_validator")
+	assert.NotContains(t, calls[1].(map[string]any), "thoughtSignature", "parallel sibling calls stay unsigned")
+}
+
 func TestGeminiBackend_GenerationControls(t *testing.T) {
 	t.Parallel()
 	t.Run("disabled thinking sends a zero budget", func(t *testing.T) {

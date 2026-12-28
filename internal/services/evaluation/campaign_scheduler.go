@@ -258,11 +258,38 @@ func ModelRoleMatrixSize(catalog *evalv1.EvaluationScenarioCatalog, modelCount u
 	return modelCount * CatalogModelRoleCells(catalog, posture) * uint64(repetitions)
 }
 
-// FormationMatrixSize returns the assignment count of a system-lane run over
-// catalog: formations × (scenario, eligible role) cells, the same cell rule the
-// model-role lane uses. Zero stacks size as zero.
+// FormationMatrixSize returns the assignment count of a segmented system-lane
+// run over catalog: formations × (scenario, eligible role) cells, the same cell
+// rule the model-role lane uses. Zero stacks size as zero.
 func FormationMatrixSize(catalog *evalv1.EvaluationScenarioCatalog, formationCount uint64, posture evalv1.EvaluationGovernancePosture) uint64 {
 	return formationCount * CatalogModelRoleCells(catalog, posture)
+}
+
+// CatalogFormationChatCells returns the number of end-to-end formation chat
+// cells per formation over catalog: one bundle cell per posture-included
+// scenario.
+func CatalogFormationChatCells(catalog *evalv1.EvaluationScenarioCatalog, posture evalv1.EvaluationGovernancePosture) uint64 {
+	if catalog == nil {
+		return 0
+	}
+	var cells uint64
+	for _, scenario := range catalog.GetScenarios() {
+		if !scenarioIncludedForPosture(scenario, posture) {
+			continue
+		}
+		cells++
+	}
+	return cells
+}
+
+// FormationMatrixSizeForMode returns the assignment count of a system-lane run
+// over catalog under execution mode mode: one cell per (formation, scenario) in
+// CHAT mode, or formations × (scenario, eligible role) in segmented mode.
+func FormationMatrixSizeForMode(catalog *evalv1.EvaluationScenarioCatalog, formationCount uint64, posture evalv1.EvaluationGovernancePosture, mode evalv1.FormationExecutionMode) uint64 {
+	if IsFormationChatMode(mode) {
+		return formationCount * CatalogFormationChatCells(catalog, posture)
+	}
+	return FormationMatrixSize(catalog, formationCount, posture)
 }
 
 // scenarioIncludedForPosture is the single eligibility predicate used by

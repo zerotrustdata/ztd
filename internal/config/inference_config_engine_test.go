@@ -127,3 +127,28 @@ func TestLoadGateway_InferenceEngine(t *testing.T) {
 	assert.Equal(t, constants.InferenceProviderZTDEngine, cfg.Inference.Provider)
 	assert.Equal(t, "/models", cfg.Inference.LlamaCppModelRoot)
 }
+
+func TestLoadInferenceEngineDecodeGuard(t *testing.T) {
+	workDir := testutil.TempDir(t)
+	_, err := config.Load(config.LoadOptions{
+		WorkDir:                    workDir,
+		OperatorEndpoint:           "localhost",
+		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityInference},
+		InferenceEngine:            false,
+		InferenceEngineDecodeGuard: true,
+		InferenceLlamaCppModelRoot: "/models",
+	})
+	require.ErrorIs(t, err, constants.ErrInferenceEngineRequiresInference)
+
+	cfg, err := config.Load(config.LoadOptions{
+		WorkDir:                    workDir,
+		OperatorEndpoint:           "localhost",
+		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityInference},
+		InferenceEngine:            true,
+		InferenceEngineDecodeGuard: true,
+		InferenceLlamaCppModelRoot: "/models",
+	})
+	require.NoError(t, err)
+	assert.True(t, cfg.Inference.Engine)
+	assert.True(t, cfg.Inference.EngineDecodeGuard)
+}

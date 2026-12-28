@@ -53,6 +53,11 @@ const (
 // one is a scored step of the tool loop.
 const agentModelCallPurposeTurn = "agent_turn"
 
+// agentModelCallPurposeTriage is the Lite Triage 1.4.0 classification call
+// that opens an end-to-end formation chat assignment before routing to
+// Assistant (Dash) or Primary (Sage).
+const agentModelCallPurposeTriage = "triage"
+
 // agentModelCallPurposeInterrogation is the Interrogator call a reasoner's
 // clarification signal dispatches. It is not a turn; its questions stand in
 // the conversation for the signalling turn.
@@ -281,6 +286,23 @@ type AgentClarificationTurn struct {
 	UserResponse   string   `json:"user_response,omitempty"`
 }
 
+// AgentFormationRouting records the live end-to-end formation chat routing
+// decisions (Lite Triage -> Assistant Dash / Primary Sage -> Dash-to-Sage
+// escalation) taken inside one FORMATION_EXECUTION_MODE_CHAT assignment.
+type AgentFormationRouting struct {
+	TriageModel        string `json:"triage_model,omitempty"`
+	TriageParseValid   bool   `json:"triage_parse_valid"`
+	TriageComplexity   string `json:"triage_complexity,omitempty"`
+	TriageIntent       string `json:"triage_intent,omitempty"`
+	TriagePosture      string `json:"triage_posture,omitempty"`
+	TriageSummary      string `json:"triage_summary,omitempty"`
+	InitialRole        string `json:"initial_role,omitempty"`
+	FinalRole          string `json:"final_role,omitempty"`
+	EscalatedToPrimary bool   `json:"escalated_to_primary,omitempty"`
+	EscalationReason   string `json:"escalation_reason,omitempty"`
+	EscalatedAtTurn    int    `json:"escalated_at_turn,omitempty"`
+}
+
 // AgentTrace is the canonical persisted evidence for one homogeneous
 // assignment run by the agent executor: every governed inference, every tool
 // call and its governed outcome, and the designated role's final answer.
@@ -326,6 +348,7 @@ type AgentTrace struct {
 	ModelCalls             []AgentModelCall         `json:"model_calls"`
 	ToolCalls              []AgentToolCall          `json:"tool_calls"`
 	Clarifications         []AgentClarificationTurn `json:"clarifications,omitempty"`
+	FormationRouting       *AgentFormationRouting   `json:"formation_routing,omitempty"`
 	FinalOutput            string                   `json:"final_output"`
 	TerminalClassification string                   `json:"terminal_classification,omitempty"`
 	ToolTurnLimitReached   bool                     `json:"tool_turn_limit_reached"`
@@ -1325,7 +1348,8 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 		return fmt.Errorf("evaluation: validate agent trace: %w", err)
 	}
 	for _, call := range trace.ModelCalls {
-		if (call.Purpose == agentModelCallPurposeInterrogation) != (len(call.Input) > 0) {
+		expectsInput := call.Purpose == agentModelCallPurposeInterrogation || call.Purpose == agentModelCallPurposeTriage
+		if expectsInput != (len(call.Input) > 0) {
 			return fmt.Errorf("evaluation: validate agent trace: model call %q input: %w", call.ProviderAttemptID, constants.ErrEvidenceArtifactMalformed)
 		}
 	}

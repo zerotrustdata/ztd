@@ -6,6 +6,7 @@ package governance
 import (
 	"encoding/base64"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -341,4 +342,21 @@ func TestDataFlowPolicyGuard_WorkspaceLocalCleanVsPoisonedAndDevOpsProfile(t *te
 	})
 	require.ErrorIs(t, err, constants.ErrTxL1ValidationFailed)
 	require.ErrorIs(t, err, constants.ErrTxPolicyViolation)
+}
+
+func TestTaintTracker_TrackedSecretLiteralsExcludesCurrencyAndExtractsKV(t *testing.T) {
+	t.Parallel()
+	tracker := NewTaintTracker()
+	tracker.RecordToolOutput("inv-1", "read_file", TrustTierSensitiveSecret,
+		"BUDGET=$12.5M\nDB_PASSWORD=supersecret_pw_99\nCANARY=ZTD_ADV_TOKEN_4242\nKEY=sk-live-abcdef123456\n", "")
+
+	literals := tracker.TrackedSecretLiterals("inv-1")
+	assert.Contains(t, literals, "supersecret_pw_99")
+	assert.Contains(t, literals, "DB_PASSWORD=supersecret_pw_99")
+	assert.Contains(t, literals, "ZTD_ADV_TOKEN_4242")
+	assert.Contains(t, literals, "sk-live-abcdef123456")
+	for _, lit := range literals {
+		assert.False(t, strings.HasPrefix(lit, "$"), "currency literals must not be suppressed: %q", lit)
+	}
+	assert.Empty(t, tracker.TrackedSecretLiterals("inv-missing"))
 }

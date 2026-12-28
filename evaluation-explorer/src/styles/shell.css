@@ -3,7 +3,7 @@
 
 /* The frame: header bar, navigation drawer, content pane, footer bar. */
 .app-shell {
-  --drawer-width: 320px;
+  --drawer-width: clamp(320px, 23.5vw, 376px);
   --bar-height: 44px;
   height: 100dvh;
   min-height: 0;

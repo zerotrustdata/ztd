@@ -67,6 +67,7 @@ type ServeOperatorOptions struct {
 	InferenceLlamaCppModelRoot   string
 	InferenceLlamaCppManaged     bool
 	InferenceEngine              bool
+	InferenceEngineDecodeGuard   bool
 	InferenceLlamaCppServerBin   string
 	InferenceLlamaCppPort        int
 	InferenceLlamaCppTuning      config.LlamaCppTuning
@@ -171,6 +172,7 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 		InferenceLlamaCppModelRoot:   opts.InferenceLlamaCppModelRoot,
 		InferenceLlamaCppManaged:     opts.InferenceLlamaCppManaged,
 		InferenceEngine:              opts.InferenceEngine,
+		InferenceEngineDecodeGuard:   opts.InferenceEngineDecodeGuard,
 		InferenceLlamaCppServerBin:   opts.InferenceLlamaCppServerBin,
 		InferenceLlamaCppPort:        opts.InferenceLlamaCppPort,
 		InferenceLlamaCppTuning:      opts.InferenceLlamaCppTuning,

@@ -50,6 +50,7 @@ typedef struct ztde_gen_params {
     const int32_t * logit_bias_tokens;    // OpenAI logit_bias, n_logit_bias entries
     const float *   logit_bias_values;
     int32_t         n_logit_bias;
+    const char *    deny_literals_json;   // JSON string array of secret literals suppressed at decode ("" = none)
     // Append-only history: transcript of the previous request (prompt + reply)
     // and messages_json with append_sentinel at the start of the first new
     // message after the reply; append_anchor is the tail of the reply's raw

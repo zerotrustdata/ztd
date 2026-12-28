@@ -768,7 +768,7 @@ func (b *HostedChatBackend) decodeChatStream(
 	if state.result.finishReason == "" {
 		return invalid("stream ended without finish reason")
 	}
-	toolParts, err := state.finalizeToolCalls(b.component)
+	toolParts, err := state.finalizeToolCalls(b.component, providerAttemptID)
 	if err != nil {
 		return hostedChatStreamResult{}, nil, nil, err
 	}
@@ -886,7 +886,7 @@ func (s *hostedChatStreamState) appendToolCalls(component string, calls []llamaC
 	return nil
 }
 
-func (s *hostedChatStreamState) finalizeToolCalls(component string) ([]*operatorv1.InferenceResponsePart, error) {
+func (s *hostedChatStreamState) finalizeToolCalls(component, providerAttemptID string) ([]*operatorv1.InferenceResponsePart, error) {
 	slices.Sort(s.toolCallOrder)
 	toolParts := make([]*operatorv1.InferenceResponsePart, 0, len(s.toolCallOrder))
 	for _, index := range s.toolCallOrder {
@@ -904,7 +904,7 @@ func (s *hostedChatStreamState) finalizeToolCalls(component string) ([]*operator
 		}
 		toolParts = append(toolParts, &operatorv1.InferenceResponsePart{
 			Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
-				CallId:        call.id,
+				CallId:        normalizeToolCallID(call.id, providerAttemptID, index),
 				Name:          call.name,
 				ArgumentsJson: arguments,
 			}},

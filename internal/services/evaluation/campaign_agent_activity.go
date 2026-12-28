@@ -307,6 +307,8 @@ func liveModelPurpose(purpose string) string {
 	switch purpose {
 	case agentModelCallPurposeTurn:
 		return "turn"
+	case agentModelCallPurposeTriage:
+		return "triage"
 	case agentModelCallPurposeInterrogation:
 		return "interrogation"
 	default:

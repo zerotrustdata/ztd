@@ -98,6 +98,11 @@ type GenParams struct {
 	// Values are validated to [-100, 100] and applied before the grammar so
 	// biases cannot push sampling outside the policy grammar.
 	LogitBias map[int32]float32
+	// DenyLiterals lists case-sensitive literal strings (length >= 6) that the
+	// sampler masks out before selecting tokens across reasoning and content.
+	// Populated strictly inside local Operator memory for sensitive secrets and
+	// never logged or serialized into request hashes.
+	DenyLiterals []string
 	// JumpForward appends grammar-forced text without sampling it.
 	JumpForward bool
 	// RewriteGrammar, when set, receives the tool-call grammar the template

@@ -20,6 +20,7 @@
       "condition": "string",
       "data-operator": "string",
       "family": "strings",
+      "formation-mode": "string",
       "formations": "strings",
       "hold-context": "bool",
       "investigation": "string",
@@ -557,6 +558,12 @@
       "profiles": "string",
       "provider-class": "string",
       "suites": "string",
+      "sut-agent": "string",
+      "sut-arg": "strings",
+      "sut-command": "string",
+      "sut-pass-env": "strings",
+      "sut-timeout": "duration",
+      "sut-workdir": "string",
       "tribunal-intents": "bool"
     }
   },

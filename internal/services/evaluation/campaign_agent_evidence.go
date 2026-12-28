@@ -737,10 +737,15 @@ func verifyV7ModelCallIdentity(trace *AgentTrace, call AgentModelCall, outcome o
 		if call.ServedModelTag != trace.ServedModelTag || call.ModelDigest != trace.ModelDigest {
 			return fail("per-call designated variant identity differs from the trace identity")
 		}
+	} else if trace.FormationRouting != nil && call.IsTurn() && campaignRoleFromInferenceString(call.ModelRole) == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
+		// An end-to-end formation chat assignment may route turns to Assistant
+		// (Dash) before optionally escalating to Primary (Sage). Exact
+		// variant-to-slot binding is verified by verifyAssignmentTraceModels.
 	} else if campaignRoleFromInferenceString(call.ModelRole) != formationSupportCallRole(trace, call.Purpose) {
-		// A heterogeneous system assignment dispatches the Interrogator and each
-		// Tribunal stage to its own formation slot while trace-level identity names
-		// the designated role. Exact variant-to-slot binding is checked by verifier.
+		// A heterogeneous system assignment dispatches Triage, Interrogator, and
+		// historical Tribunal stages to their own formation slots while
+		// trace-level identity names the designated role. Exact variant-to-slot
+		// binding is checked by verifier.
 		return fail(fmt.Sprintf("%s call on model role %s is neither the designated role nor its formation slot", call.Purpose, call.ModelRole))
 	}
 	if result == nil {

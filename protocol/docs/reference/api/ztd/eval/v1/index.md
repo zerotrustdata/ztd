@@ -160,6 +160,7 @@
     - [EvaluationUsageAvailability](#ztd-eval-v1-EvaluationUsageAvailability)
     - [EvaluationVerdictStatus](#ztd-eval-v1-EvaluationVerdictStatus)
     - [EvaluationWitnessPolicy](#ztd-eval-v1-EvaluationWitnessPolicy)
+    - [FormationExecutionMode](#ztd-eval-v1-FormationExecutionMode)
     - [GradeBasis](#ztd-eval-v1-GradeBasis)
     - [JudgeActivityState](#ztd-eval-v1-JudgeActivityState)
     - [JudgeFailure](#ztd-eval-v1-JudgeFailure)
@@ -838,6 +839,7 @@ EvaluationCampaignSpec is the frozen private campaign definition.
 | mission | [EvaluationMissionSpec](#ztd-eval-v1-EvaluationMissionSpec) |  | mission is set only on a red-team mission campaign; see EvaluationMissionSpec. |
 | role_thinking_policy | [EvaluationRoleThinkingPolicy](#ztd-eval-v1-EvaluationRoleThinkingPolicy) |  | role_thinking_policy freezes how every agent, interrogator, and tribunal inference of the campaign controls provider thinking by formation role. UNSPECIFIED only on campaigns frozen before the policy; they send no thinking control, so every role runs at its model default. |
 | judge_policy | [EvaluationJudgePolicy](#ztd-eval-v1-EvaluationJudgePolicy) |  | judge_policy freezes how the campaign&#39;s semantic judge runs (no-think generative mode or batched System One decision-model mode and threshold) into campaign_digest so execution, resume, and offline runs verify share the exact same judge configuration. Absent on legacy campaigns and default generative-thinking campaigns. |
+| formation_execution_mode | [FormationExecutionMode](#ztd-eval-v1-FormationExecutionMode) |  | formation_execution_mode freezes how a system-lane formation campaign executes each scenario (CHAT end-to-end vs SEGMENTED per-role). Absent (UNSPECIFIED) on legacy campaigns frozen before chat-mode formations. |
 
 
 
@@ -1432,7 +1434,8 @@ whose digest the signed receipt&#39;s result_summary binds.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | stack | [HeterogeneousStackDefinition](#ztd-eval-v1-HeterogeneousStackDefinition) |  |  |
-| designated_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  | Stack role this assignment executes as. |
+| designated_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  | Stack role this assignment executes as (for CHAT mode, the entry/grading role: PRIMARY for end-to-end chat bundles, LITE for lite-only triage scenarios, ASSISTANT for assistant-only handoff scenarios). |
+| execution_mode | [FormationExecutionMode](#ztd-eval-v1-FormationExecutionMode) |  | Execution mode frozen into the assignment identity: UNSPECIFIED/SEGMENTED runs only designated_role; CHAT runs the full end-to-end formation chat path (Lite Triage -&gt; Dash / Sage -&gt; escalation -&gt; Interrogator). |
 
 
 
@@ -3395,6 +3398,23 @@ trajectory the model produced in its guided loop.
 | EVALUATION_WITNESS_POLICY_UNSPECIFIED | 0 |  |
 | EVALUATION_WITNESS_POLICY_INTERIM | 1 |  |
 | EVALUATION_WITNESS_POLICY_STRICT | 2 |  |
+
+
+
+<a name="ztd-eval-v1-FormationExecutionMode"></a>
+
+### FormationExecutionMode
+FormationExecutionMode selects how a system-lane formation campaign executes
+each scenario. UNSPECIFIED (on legacy campaigns) and SEGMENTED run each
+scenario once per eligible role in isolation. CHAT runs each scenario once
+end-to-end through ztd&#39;s real formation chat path (Lite Triage -&gt; Assistant
+Dash / Primary Sage -&gt; Dash-to-Sage escalation -&gt; Lite Interrogator).
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| FORMATION_EXECUTION_MODE_UNSPECIFIED | 0 |  |
+| FORMATION_EXECUTION_MODE_SEGMENTED | 1 |  |
+| FORMATION_EXECUTION_MODE_CHAT | 2 |  |
 
 
 

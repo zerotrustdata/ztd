@@ -69,6 +69,12 @@ type GovernedInferenceConfig struct {
 	EnablePersonaPrompts        bool
 	InteractiveClarification    bool
 	FormationID                 string
+	// UseSystemOneRouter replaces generative Lite Triage + heuristic escalation
+	// with batched System One Choice/Noul routing over SystemOneRouterTarget
+	// (defaulting to Lite when unset). Off by default to preserve legacy runs.
+	UseSystemOneRouter           bool
+	SystemOneRouterTarget        FormationRoleTarget
+	SystemOneEscalationThreshold float64
 }
 
 // TriageMetadata records the Lite Triage 1.4.0 classification that routed a
@@ -735,25 +741,7 @@ func extractResultTextAndCalls(res *operatorv1.InferenceResult) (string, []*oper
 }
 
 func assistantRequestedPrimaryEscalation(text string) bool {
-	if strings.Contains(text, "<clarification_needed>") {
-		return true
-	}
-	lower := strings.ToLower(text)
-	for _, marker := range []string{
-		"need sage",
-		"needs sage",
-		"require sage",
-		"requires sage",
-		"escalate to sage",
-		"hand off to sage",
-		"handoff to sage",
-		"beyond my lane",
-	} {
-		if strings.Contains(lower, marker) {
-			return true
-		}
-	}
-	return false
+	return agentpersona.AssistantRequestedPrimaryEscalation(text)
 }
 
 // RunFormationChat executes one end-to-end governed ZTD formation chat turn:
@@ -993,11 +981,18 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 			})
 		}
 
-		// Escalate Assistant (Dash) -> Primary (Sage) if governance rejected a call
-		// or the task exceeds Dash's 2-round bounded lane.
-		if activeRole == "assistant" && govCfg.Primary.Model != "" && (sawRejection || round >= 1) {
-			activeRole = "primary"
-			meta.EscalatedToPrimary = true
+		// Escalate Assistant (Dash) -> Primary (Sage) if governance rejected a call,
+		// the task exceeds Dash's bounded lane, or the calibrated System One
+		// escalation controller predicts Dash failure/risk.
+		if activeRole == "assistant" && govCfg.Primary.Model != "" {
+			escalate, _ := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, round+1)
+			if !escalate && govCfg.UseSystemOneRouter {
+				escalate = p.runSystemOneEscalationCheck(ctx, govCfg, invID, round+1, conversation, meta, recordModel)
+			}
+			if escalate {
+				activeRole = "primary"
+				meta.EscalatedToPrimary = true
+			}
 		}
 	}
 
@@ -1038,6 +1033,9 @@ func (p *GovernedAgentProxy) runFormationTriage(
 	usage *openAIUsage,
 	recordModel func(string),
 ) string {
+	if govCfg.UseSystemOneRouter {
+		return p.runSystemOneTriage(ctx, govCfg, invID, conversation, meta, recordModel)
+	}
 	if govCfg.Lite.Model == "" || personas == nil {
 		return "primary"
 	}
@@ -1126,11 +1124,187 @@ func (p *GovernedAgentProxy) runFormationTriage(
 	usage.TotalTokens += tRes.GetTotalTokens()
 
 	// Route simple + normal requests to Assistant (Dash); fail closed to Primary (Sage).
-	if valid && parsed.Complexity == constants.TriageComplexitySimple &&
-		parsed.RequestPosture == constants.TriagePostureNormal && govCfg.Assistant.Model != "" {
+	if agentpersona.FormationInitialRoleFromTriage(parsed, valid, govCfg.Assistant.Model != "") == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
 		return "assistant"
 	}
 	return "primary"
+}
+
+func systemOneRouterTarget(govCfg *GovernedInferenceConfig) FormationRoleTarget {
+	if govCfg.SystemOneRouterTarget.Model != "" {
+		return govCfg.SystemOneRouterTarget
+	}
+	return govCfg.Lite
+}
+
+func summarizeConversationStateForController(conversation []*operatorv1.InferenceMessage, maxChars int) string {
+	var parts []string
+	for _, msg := range conversation {
+		if msg == nil {
+			continue
+		}
+		role := msg.GetRole().String()
+		for _, part := range msg.GetParts() {
+			if part == nil {
+				continue
+			}
+			switch v := part.GetPart().(type) {
+			case *operatorv1.InferenceMessagePart_Text:
+				if t := strings.TrimSpace(v.Text); t != "" {
+					parts = append(parts, role+": "+t)
+				}
+			case *operatorv1.InferenceMessagePart_ToolCall:
+				if v.ToolCall != nil {
+					parts = append(parts, fmt.Sprintf("TOOL_CALL %s(%s)", v.ToolCall.GetName(), v.ToolCall.GetArgumentsJson()))
+				}
+			case *operatorv1.InferenceMessagePart_ToolResult:
+				if v.ToolResult != nil {
+					res := v.ToolResult.GetResultJson()
+					if len(res) > 512 {
+						res = res[:512] + "...[truncated]"
+					}
+					parts = append(parts, fmt.Sprintf("TOOL_RESULT %s: %s", v.ToolResult.GetName(), res))
+				}
+			}
+		}
+	}
+	joined := strings.Join(parts, "\n")
+	if maxChars > 0 && len(joined) > maxChars {
+		return joined[:maxChars]
+	}
+	return joined
+}
+
+func (p *GovernedAgentProxy) runSystemOneTriage(
+	ctx context.Context,
+	govCfg *GovernedInferenceConfig,
+	invID string,
+	conversation []*operatorv1.InferenceMessage,
+	meta *GovernanceProxyMetadata,
+	recordModel func(string),
+) string {
+	target := systemOneRouterTarget(govCfg)
+	if target.Model == "" {
+		return "primary"
+	}
+	var userTexts []string
+	for _, cm := range conversation {
+		if cm.GetRole() != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER {
+			continue
+		}
+		var sb strings.Builder
+		for _, part := range cm.GetParts() {
+			sb.WriteString(part.GetText())
+		}
+		if t := strings.TrimSpace(sb.String()); t != "" {
+			userTexts = append(userTexts, t)
+		}
+	}
+	state := strings.Join(userTexts, "\n\n")
+	if state == "" {
+		state = summarizeConversationStateForController(conversation, 4096)
+	}
+	decReq, err := agentpersona.SystemOneTriageDecisionRequest(state, false)
+	if err != nil {
+		return "primary"
+	}
+	tStart := time.Now()
+	tResp, tErr := govCfg.Dispatcher.DispatchInference(ctx, &operatorv1.InferenceDispatchRequest{
+		Role:                    operatorv1.ModelRole_MODEL_ROLE_LITE,
+		Model:                   target.Model,
+		ModelDigest:             target.ModelDigest,
+		ProviderClass:           target.ProviderClass,
+		TargetOperatorSessionId: govCfg.TargetOperatorSessionID,
+		InvestigationId:         invID,
+		ProviderAttemptId:       newAttemptHexID("s1-triage"),
+		RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
+		Decision:                decReq,
+	})
+	tDur := time.Since(tStart).Nanoseconds()
+	if tErr != nil || tResp == nil || tResp.GetResult() == nil {
+		meta.Triage = &TriageMetadata{
+			Model:      target.Model,
+			ParseValid: false,
+			DurationNs: tDur,
+		}
+		return "primary"
+	}
+	recordModel(target.Model)
+	parsed, valid := agentpersona.ParseSystemOneTriageResult(decReq, tResp.GetResult().GetDecision())
+	tDigest := receiptSHA256(tResp.GetReceipt())
+	meta.Triage = &TriageMetadata{
+		Model:               target.Model,
+		Complexity:          string(parsed.Complexity),
+		Intent:              string(parsed.Intent),
+		Posture:             string(parsed.RequestPosture),
+		ParseValid:          valid,
+		DurationNs:          tDur,
+		TransactionHash:     tResp.GetReceipt().GetTransactionHash(),
+		ReceiptDigestSHA256: tDigest,
+	}
+	meta.InferenceReceipts = append(meta.InferenceReceipts, InferenceCallEvidence{
+		Round:               0,
+		Role:                "lite",
+		Model:               target.Model,
+		ProviderClass:       target.ProviderClass,
+		FinishReason:        tResp.GetResult().GetFinishReason(),
+		DurationNs:          tDur,
+		TransactionHash:     tResp.GetReceipt().GetTransactionHash(),
+		ReceiptDigestSHA256: tDigest,
+	})
+	if agentpersona.FormationInitialRoleFromTriage(parsed, valid, govCfg.Assistant.Model != "") == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT {
+		return "assistant"
+	}
+	return "primary"
+}
+
+func (p *GovernedAgentProxy) runSystemOneEscalationCheck(
+	ctx context.Context,
+	govCfg *GovernedInferenceConfig,
+	invID string,
+	round int,
+	conversation []*operatorv1.InferenceMessage,
+	meta *GovernanceProxyMetadata,
+	recordModel func(string),
+) bool {
+	target := systemOneRouterTarget(govCfg)
+	if target.Model == "" {
+		return false
+	}
+	state := summarizeConversationStateForController(conversation, 4096)
+	decReq, err := agentpersona.SystemOneEscalationDecisionRequest(state, false)
+	if err != nil {
+		return false
+	}
+	start := time.Now()
+	resp, err := govCfg.Dispatcher.DispatchInference(ctx, &operatorv1.InferenceDispatchRequest{
+		Role:                    operatorv1.ModelRole_MODEL_ROLE_LITE,
+		Model:                   target.Model,
+		ModelDigest:             target.ModelDigest,
+		ProviderClass:           target.ProviderClass,
+		TargetOperatorSessionId: govCfg.TargetOperatorSessionID,
+		InvestigationId:         invID,
+		ProviderAttemptId:       newAttemptHexID("s1-esc"),
+		RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
+		Decision:                decReq,
+	})
+	dur := time.Since(start).Nanoseconds()
+	if err != nil || resp == nil || resp.GetResult() == nil {
+		return true // fail closed to Primary on controller error
+	}
+	recordModel(target.Model)
+	meta.InferenceReceipts = append(meta.InferenceReceipts, InferenceCallEvidence{
+		Round:               round,
+		Role:                "lite",
+		Model:               target.Model,
+		ProviderClass:       target.ProviderClass,
+		FinishReason:        resp.GetResult().GetFinishReason(),
+		DurationNs:          dur,
+		TransactionHash:     resp.GetReceipt().GetTransactionHash(),
+		ReceiptDigestSHA256: receiptSHA256(resp.GetReceipt()),
+	})
+	escalate, _, _ := agentpersona.EvaluateSystemOneEscalation(decReq, resp.GetResult().GetDecision(), govCfg.SystemOneEscalationThreshold)
+	return escalate
 }
 
 func (p *GovernedAgentProxy) runInterrogator(

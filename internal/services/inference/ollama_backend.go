@@ -756,7 +756,7 @@ func inferenceToolsToOllama(tools []*operatorv1.InferenceToolDeclaration, choice
 	return result, nil
 }
 
-func ollamaResponseParts(message ollamaChatMessage, allowParallelToolCalls bool) ([]*operatorv1.InferenceResponsePart, error) {
+func ollamaResponseParts(message ollamaChatMessage, allowParallelToolCalls bool, providerAttemptID string, callIndexOffset int) ([]*operatorv1.InferenceResponsePart, error) {
 	if !allowParallelToolCalls && len(message.ToolCalls) > 1 {
 		return nil, constants.ErrInferenceProviderResponseInvalid
 	}
@@ -777,7 +777,7 @@ func ollamaResponseParts(message ollamaChatMessage, allowParallelToolCalls bool)
 		}
 		parts = append(parts, &operatorv1.InferenceResponsePart{
 			Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
-				CallId:        call.ID,
+				CallId:        normalizeToolCallID(call.ID, providerAttemptID, callIndexOffset+callIndex),
 				Name:          call.Function.Name,
 				ArgumentsJson: arguments,
 			}},
@@ -929,10 +929,10 @@ func ollamaIsRepetitionError(errMsg string) bool {
 	return strings.Contains(strings.ToLower(errMsg), "token repeat limit reached")
 }
 
-func flushOllamaInlineThink(inlineThink *inlineThinkSplitter, allowParallelToolCalls bool) ([]*operatorv1.InferenceResponsePart, error) {
+func flushOllamaInlineThink(inlineThink *inlineThinkSplitter, allowParallelToolCalls bool, providerAttemptID string, callIndexOffset int) ([]*operatorv1.InferenceResponsePart, error) {
 	var held ollamaChatMessage
 	inlineThink.rewrite(&held, true)
-	heldParts, err := ollamaResponseParts(held, allowParallelToolCalls)
+	heldParts, err := ollamaResponseParts(held, allowParallelToolCalls, providerAttemptID, callIndexOffset)
 	if err != nil {
 		return nil, fmt.Errorf("ollama_backend: generate: response parts: %w", err)
 	}
@@ -981,7 +981,7 @@ func (b *OllamaBackend) decodeChatStream(
 					"provider_attempt_id", providerAttemptID,
 					"model", servedModel,
 				)
-				heldParts, err := flushOllamaInlineThink(inlineThink, allowParallelToolCalls)
+				heldParts, err := flushOllamaInlineThink(inlineThink, allowParallelToolCalls, providerAttemptID, toolCallCount)
 				if err != nil {
 					return ollamaChatResponse{}, nil, nil, err
 				}
@@ -998,6 +998,7 @@ func (b *OllamaBackend) decodeChatStream(
 				return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: %w", constants.ErrInferenceProviderStreamError)
 			}
 		} else {
+			callIndexOffset := toolCallCount
 			toolCallCount += len(event.Message.ToolCalls)
 			if !allowParallelToolCalls && toolCallCount > 1 {
 				return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: response parts: %w", constants.ErrInferenceProviderResponseInvalid)
@@ -1005,7 +1006,7 @@ func (b *OllamaBackend) decodeChatStream(
 			// The terminal event also flushes buffered content, so it is emitted with the done event's parts.
 			inlineThink.rewrite(&event.Message, event.Done)
 			var err error
-			eventParts, err = ollamaResponseParts(event.Message, allowParallelToolCalls)
+			eventParts, err = ollamaResponseParts(event.Message, allowParallelToolCalls, providerAttemptID, callIndexOffset)
 			if err != nil {
 				return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: response parts: %w", err)
 			}
@@ -1015,7 +1016,7 @@ func (b *OllamaBackend) decodeChatStream(
 			if !event.Done && repetition.observe(eventParts) {
 				// The output has degenerated into a loop: stop here, releasing what
 				// the inline-think splitter still holds, as a done event would.
-				heldParts, err := flushOllamaInlineThink(inlineThink, allowParallelToolCalls)
+				heldParts, err := flushOllamaInlineThink(inlineThink, allowParallelToolCalls, providerAttemptID, toolCallCount)
 				if err != nil {
 					return ollamaChatResponse{}, nil, nil, err
 				}
