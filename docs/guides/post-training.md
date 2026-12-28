@@ -27,7 +27,7 @@ do_not_use_for:
   - Exhaustive CLI flag inventories (use ./ztd <command> --help)
   - Nemesis red-team mission authoring and attack-surface replay procedures (docs/guides/redteam_flywheel_training.md)
   - Evaluation wire contracts, schemas, and protocol invariants (docs/architecture/evals.md)
-  - Initial Gateway, llama.cpp, or Ollama installation (docs/guides/local_models.md)
+  - Initial Gateway, ZTD Engine, or local provider setup (docs/guides/local_models.md)
 ---
 
 # Post-Training Guide
@@ -89,7 +89,7 @@ Every transition in the primary local path stays inside your host or LAN boundar
 
 | Profile | Where weights and training run | Hosted API keys required | Provenance on scored candidate | Recommended use |
 | :--- | :--- | :--- | :--- | :--- |
-| Fully local (single host or LAN GPU) | Local `llama.cpp` or Ollama host and local CUDA GPU | None | Local SHA-256 weight attestation (`provenance` + `observer`) | Default production workflow, air-gapped or sovereign deployments, zero-egress training |
+| Fully local (single host or LAN GPU) | Built-in **ZTD Engine** (or optional local `llama-server` / Ollama) and local CUDA GPU | None | Local SHA-256 weight attestation (`provenance` + `observer`) | Default production workflow, air-gapped or sovereign deployments, zero-egress training |
 | Local training with optional Nebius or Baseten inference | Local GPU trains and serves candidate GGUF; isolated outbound Operator calls `nebius` or `baseten` | `NEBIUS_API_KEY` or `BASETEN_API_KEY` on a dedicated Operator only | Local SHA-256 weight attestation on candidate; `hosted-provider-reported` on teacher/judge calls | Collecting stronger open-weight teacher traces or scaling independent judge/Tribunal throughput |
 | Optional Nebius AI Cloud GPU burst (`scripts/nebius-gpu-flywheel.sh`) | Pure-BF16 training and merge on an ephemeral Nebius GPU VM; candidate GGUF pulled back to local `llama.cpp` | Nebius CLI/IAM or SSH credentials (plus optional `NEBIUS_CLOUD_ACCESS_KEY` / `NEBIUS_CLOUD_SECRET_KEY` for S3) | Local SHA-256 weight attestation once the returned GGUF freezes into local `llamacpp` | Fast 3–5 minute pure-BF16 SMPO runs and multi-cell CSV sweeps while keeping evals and custody local |
 
@@ -109,7 +109,7 @@ Build `./ztd` once with `make build` and hold the binary, governance posture, ju
 
 ### Step 1: Prepare the local stack and freeze the baseline
 
-Start the Gateway with a managed `llama.cpp` router and all four witness capabilities (`data,inference,provenance,observer`), setting `--inference-llamacpp-models-max 1` and `--inference-keep-alive 0` so idle models unload automatically before PyTorch training allocates VRAM. For full local setup and Ollama alternatives, see [Local Models Guide](local_models.md) and [Unified Stack Guide](unified_stack.md).
+Start the Gateway with built-in **ZTD Engine** (`--inference-engine`; or a managed `llama-server` router with `--inference-llamacpp-managed`) and all four witness capabilities (`data,inference,provenance,observer`), setting `--inference-llamacpp-models-max 1` and `--inference-keep-alive 0` so idle models unload automatically before PyTorch training allocates VRAM. For full local setup and optional external providers, see [Local Models Guide](local_models.md) and [Unified Stack Guide](unified_stack.md).
 
 ```bash
 MODELS_DIR="./models"
@@ -120,7 +120,7 @@ HOLDOUT_SUITE="holdout-suite"
 ./ztd gw start \
   --posture consensus \
   --capabilities data,inference,provenance,observer \
-  --inference-llamacpp-managed \
+  --inference-engine \
   --inference-llamacpp-model-root "$MODELS_DIR" \
   --inference-llamacpp-models-max 1 \
   --inference-keep-alive 0 \
@@ -128,7 +128,7 @@ HOLDOUT_SUITE="holdout-suite"
   --model-storage-format llamacpp
 
 ./ztd login
-./ztd eval models freeze --local-only --provider llamacpp
+./ztd eval models freeze --local-only --provider ztd-engine
 ./ztd consensus enroll tribunal --model "$BASE_MODEL"
 ./ztd consensus status
 ./ztd eval suites create ./suites/holdout-suite.json
@@ -539,7 +539,7 @@ The operational guardrails below were observed across Gemma 4 E4B (`google/gemma
 
 ## Links out
 
-- [Local Models Guide](local_models.md): Managed `llama.cpp` and Ollama setup, local-only verification, and hosted provider trust boundaries.
+- [Local Models Guide](local_models.md): ZTD Engine and optional local provider setup, local-only verification, and hosted provider trust boundaries.
 - [Red-Team Flywheel Data and Training Pipeline](redteam_flywheel_training.md): Nemesis red-team missions, teacher replays, bucketed SMPO curation, and GPU concurrency rules.
 - [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Automated `ztd eval jobs` sweep mechanics, `--base-weights` QLoRA jobs, and `--cross-model` paired statistics.
 - [Evaluation Architecture](../architecture/evals.md): Campaign invariants, hosted provider models, multi-provider Operator topology, and SMPO pairing rules.

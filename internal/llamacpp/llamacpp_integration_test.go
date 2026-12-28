@@ -149,6 +149,21 @@ func (b *ggufBuilder) kvStringArray(key string, values ...string) {
 	b.kvCount++
 }
 
+func (b *ggufBuilder) kvBoolArray(key string, values ...bool) {
+	b.str(&b.kv, key)
+	_ = binary.Write(&b.kv, binary.LittleEndian, ggufTypeArray)
+	_ = binary.Write(&b.kv, binary.LittleEndian, ggufTypeBool)
+	_ = binary.Write(&b.kv, binary.LittleEndian, uint64(len(values)))
+	for _, value := range values {
+		var raw uint8
+		if value {
+			raw = 1
+		}
+		_ = binary.Write(&b.kv, binary.LittleEndian, raw)
+	}
+	b.kvCount++
+}
+
 func (b *ggufBuilder) tensor(name string, dims ...uint64) {
 	b.str(&b.tensors, name)
 	_ = binary.Write(&b.tensors, binary.LittleEndian, uint32(len(dims)))
@@ -199,6 +214,54 @@ func TestReadMetadataAcrossShards(t *testing.T) {
 		ContextLength:  40960,
 		ParameterCount: 22,
 	}, metadata)
+}
+
+func TestReadMetadataComputesKVBytesPerTokenAndDecisionType(t *testing.T) {
+	root := testutil.TempDir(t)
+
+	// Uniform attention (Granite 4.2 8B geometry): 40 layers, 32 heads, 8 KV heads, 4096 emb -> 128 dim -> 160 KiB/tok.
+	var granite ggufBuilder
+	granite.kvString("general.architecture", "granite")
+	granite.kvUint32("granite.block_count", 40)
+	granite.kvUint32("granite.embedding_length", 4096)
+	granite.kvUint32("granite.attention.head_count", 32)
+	granite.kvUint32("granite.attention.head_count_kv", 8)
+	granite.tensor("w", 4)
+	granitePath := filepath.Join(root, "granite.gguf")
+	writeFile(t, granitePath, granite.bytes())
+
+	graniteMeta, err := ReadMetadata([]string{granitePath})
+	require.NoError(t, err)
+	assert.Empty(t, graniteMeta.DecisionType)
+	assert.Equal(t, uint64(160<<10), graniteMeta.KVBytesPerToken)
+
+	// Gemma-4 E2B decision controller geometry: 35 blocks, 20 shared_kv_layers -> 15 unique KV layers
+	// (3 global 512/512 + 12 SWA 256/256), 1 KV head -> 18 KiB/tok.
+	var e2b ggufBuilder
+	e2b.kvString("general.architecture", "gemma4")
+	e2b.kvString("gemma4.decision.type", "pplx-decider")
+	e2b.kvUint32("gemma4.block_count", 35)
+	e2b.kvUint32("gemma4.embedding_length", 1536)
+	e2b.kvUint32("gemma4.attention.head_count", 8)
+	e2b.kvUint32("gemma4.attention.head_count_kv", 1)
+	e2b.kvUint32("gemma4.attention.key_length", 512)
+	e2b.kvUint32("gemma4.attention.value_length", 512)
+	e2b.kvUint32("gemma4.attention.key_length_swa", 256)
+	e2b.kvUint32("gemma4.attention.value_length_swa", 256)
+	e2b.kvUint32("gemma4.attention.shared_kv_layers", 20)
+	pattern := make([]bool, 35)
+	for i := range pattern {
+		pattern[i] = (i+1)%5 != 0 // 4 SWA, 1 global repeating -> first 15 have 3 global, 12 SWA
+	}
+	e2b.kvBoolArray("gemma4.attention.sliding_window_pattern", pattern...)
+	e2b.tensor("w", 4)
+	e2bPath := filepath.Join(root, "e2b.gguf")
+	writeFile(t, e2bPath, e2b.bytes())
+
+	e2bMeta, err := ReadMetadata([]string{e2bPath})
+	require.NoError(t, err)
+	assert.Equal(t, "pplx-decider", e2bMeta.DecisionType)
+	assert.Equal(t, uint64(18<<10), e2bMeta.KVBytesPerToken)
 }
 
 func TestReadMetadataRejectsInvalidHeaders(t *testing.T) {

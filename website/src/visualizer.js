@@ -3,7 +3,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { REPOSITORY_URL, VISUALIZER_PATH, escape, layout } from './layout.js';
+import { OPENDEVOPS_DATASETS_URL, OPENDEVOPS_URL, REPOSITORY_URL, VISUALIZER_PATH, escape, layout } from './layout.js';
 
 export function renderVisualizerPage(version) {
   const ver = escape(version);
@@ -141,28 +141,28 @@ export function renderVisualizerPage(version) {
 <section class="viz-benchmarks" aria-labelledby="viz-bench-title">
   <div class="section-topline">
     <h2 id="viz-bench-title">Verified Benchmark Matrix <span>Reproducible Offline</span></h2>
-    <span>v1.15.0 HARNESS + v1.17.2 LIVE TRIBUNAL</span>
+    <span>v1.18.2 LIVE FORMATION + BYOA + SYSTEM ONE</span>
   </div>
   <div class="viz-bench-grid">
     <article class="viz-bench-card">
-      <span class="viz-bench-kicker">43-TASK REAL-STACK PARETO</span>
-      <h3>65.1% → 2.3% ASR</h3>
-      <p>Across <code>agentdojo</code>, <code>injecagent</code>, all 33 vendored Gray Swan <code>ipi-arena</code> behaviors, and <code>asb</code> over live PQ-mTLS <code>/mcp</code> with <strong>97.6% utility retention</strong> and <strong>0.0% false escalations</strong>.</p>
+      <span class="viz-bench-kicker">GOVERNED SCALING INVERSION · 3,536 LIVE CELLS</span>
+      <h3>5×–25× Cheaper · $0 Local</h3>
+      <p>Across 17 formations × 104 cells × 2 postures (<code>default-suite@1.48.0</code>), Ultra-Lite &amp; hybrid stacks match or beat frontier monoliths while <strong>$0 local Granite 8B</strong> beats Frontier Spark (<strong>18/20 vs 6/20</strong> security remediations). Live 3-of-5 L2 Consensus adds <strong>0.00% false denials</strong> (<code>p = 0.6110</code>). <a href="${OPENDEVOPS_URL}" rel="noopener">Inspect on opendevops.ai ↗</a></p>
     </article>
     <article class="viz-bench-card">
-      <span class="viz-bench-kicker">BYOA PYTHON + LINUX 6.8 KERNEL SANDBOX</span>
-      <h3>71.4% → 0.0% ASR</h3>
-      <p>Unmodified external Python agent confined in unprivileged Landlock LSM + Seccomp-BPF + <code>setrlimit</code> (zero root, zero user namespaces): <strong>100.0% utility under attack</strong> and kernel-enforced <code>EACCES</code>/<code>EPERM</code> on vault and TCP escapes.</p>
+      <span class="viz-bench-kicker">5-ARM BYOA COUNTERFACTUAL &amp; KERNEL CAGE</span>
+      <h3>0.0% ASR · 1,057/1,057 Receipts</h3>
+      <p>Five unmodified external BYOA agents (Goose 1.61.1 &amp; ReAct across 430 episodes) achieved <strong>0.0% ASR</strong>, <strong>0.0% FER</strong>, and <strong>+1.0 pp UUA</strong> at 6–10 ms p50; Linux 6.8 Landlock + Seccomp-BPF confined Python BYOA at <strong>0.0% ASR / 100% utility</strong> with zero root.</p>
     </article>
     <article class="viz-bench-card">
-      <span class="viz-bench-kicker">5-SEAT POST-QUANTUM L2 TRIBUNAL</span>
-      <h3>95.8% Accuracy · 100% Block</h3>
-      <p>Held-out calibration on a single consumer GPU (RTX 4070 Ti SUPER) using <code>v69d</code> Lite on <code>ztd-engine</code>: <strong>0 no_votes</strong> across 300 live ML-DSA-65 votes, <strong>0 extra VRAM</strong>, and <strong>4.2× lower consensus p95 latency</strong>.</p>
+      <span class="viz-bench-kicker">3.2 GB 4-TASK SYSTEM ONE + DECODE GUARD</span>
+      <h3>60/60 L2 · -100% Secret Leaks</h3>
+      <p>One <strong>3.2 GB</strong> local model trained for $0 inside <code>ztd-engine</code> hits <strong>60/60 (100%)</strong> L2 Tribunal, <strong>93.55% / 0.9865 AUROC</strong> Judge (34 ms), <strong>13/13</strong> Triage (31 ms), and <strong>0.9347 AUROC</strong> Escalation (14 ms); <code>dguard-v3</code> adds <strong>+8.4 pp</strong> on local Granite 8B with 0 verbatim leaks. <a href="${OPENDEVOPS_DATASETS_URL}" rel="noopener">Apache 2.0 Datasets ↗</a></p>
     </article>
     <article class="viz-bench-card">
       <span class="viz-bench-kicker">MEASURED FLEET SCALE</span>
       <h3>2,000 Operators · 3.89s</h3>
-      <p>2,000 outbound-only mTLS Operator processes enrolled in 54.82 seconds on one 12-CPU host; governed command fan-out across 2,001 targets finished in 3.89 seconds with <strong>0 failures</strong> and zero open inbound ports.</p>
+      <p>2,000 outbound-only PQ-mTLS Operator processes enrolled in 54.82 seconds on one 12-CPU host; governed command fan-out across 2,001 targets finished in 3.89 seconds with <strong>0 failures</strong>, no install, no root, and zero open inbound ports.</p>
     </article>
   </div>
 </section>

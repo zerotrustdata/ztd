@@ -415,7 +415,9 @@ func (c *PublicFeedController) extendPublishDeadlines(w http.ResponseWriter, han
 
 func publicFeedProofPublishErrorStatus(err error) (int, string) {
 	switch {
-	case errors.Is(err, constants.ErrPublicFeedDisabled):
+	case errors.Is(err, constants.ErrPublicFeedDisabled),
+		errors.Is(err, constants.ErrPublicFeedMirrorVerifying),
+		errors.Is(err, constants.ErrPublicFeedMirrorFailed):
 		return http.StatusServiceUnavailable, err.Error()
 	case errors.Is(err, constants.ErrMissingRequiredField),
 		errors.Is(err, constants.ErrPublicFeedProofNotVerified),
@@ -430,17 +432,31 @@ func publicFeedProofPublishErrorStatus(err error) (int, string) {
 	}
 }
 
+func publicSpectatorUnavailableError(runtime *PublicSpectatorRuntime) error {
+	if runtime == nil {
+		return constants.ErrPublicFeedDisabled
+	}
+	switch runtime.State() {
+	case models.PublicMirrorStateVerifying:
+		return constants.ErrPublicFeedMirrorVerifying
+	case models.PublicMirrorStateFailed:
+		return constants.ErrPublicFeedMirrorFailed
+	default:
+		return constants.ErrPublicFeedDisabled
+	}
+}
+
 func (c *PublicFeedController) publisher() (*PublicPublisherService, error) {
 	if c.spectator == nil {
 		return nil, constants.ErrPublicFeedDisabled
 	}
 	runtime := c.spectator()
 	if runtime == nil || !runtime.Running() {
-		return nil, constants.ErrPublicFeedDisabled
+		return nil, publicSpectatorUnavailableError(runtime)
 	}
 	publisher := runtime.Publisher()
 	if publisher == nil {
-		return nil, constants.ErrPublicFeedDisabled
+		return nil, publicSpectatorUnavailableError(runtime)
 	}
 	return publisher, nil
 }
@@ -451,18 +467,20 @@ func (c *PublicFeedController) mirror() (*PublicMirrorServer, error) {
 	}
 	runtime := c.spectator()
 	if runtime == nil || !runtime.Running() {
-		return nil, constants.ErrPublicFeedDisabled
+		return nil, publicSpectatorUnavailableError(runtime)
 	}
 	mirror := runtime.Mirror()
 	if mirror == nil {
-		return nil, constants.ErrPublicFeedDisabled
+		return nil, publicSpectatorUnavailableError(runtime)
 	}
 	return mirror, nil
 }
 
 func publicFeedExportBatchErrorStatus(err error) (int, string) {
 	switch {
-	case errors.Is(err, constants.ErrPublicFeedDisabled):
+	case errors.Is(err, constants.ErrPublicFeedDisabled),
+		errors.Is(err, constants.ErrPublicFeedMirrorVerifying),
+		errors.Is(err, constants.ErrPublicFeedMirrorFailed):
 		return http.StatusServiceUnavailable, err.Error()
 	case errors.Is(err, constants.ErrPublicFeedBatchEmpty),
 		errors.Is(err, constants.ErrPublicFeedBatchOversized),

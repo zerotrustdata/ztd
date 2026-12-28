@@ -51,7 +51,7 @@ This workflow defines no invariants of its own. It operates under these platform
 
 | Invariant | Effect on this workflow |
 | :--- | :--- |
-| INV-EVAL-EVID-11 | Training reads only `conversations.jsonl` from query bundles, writes only to a new or empty directory outside `.ztd/`, and trains only a registry model of class `ollama` or `llamacpp`. |
+| INV-EVAL-EVID-11 | Training reads only `conversations.jsonl` from query bundles, writes only to a new or empty directory outside `.ztd/`, and trains only a registry model of a local class (`ztd-engine`, `llamacpp`, or `ollama`). |
 | INV-EVAL-PROG-02 | The trained model is scored only through governed Inference Operator dispatch; it must be a registry entry the Inference Operator serves. |
 | INV-EVAL-CAMP-27 | Each campaign binds the platform release that froze it. Build `./ztd` once and run the whole sweep on that build. |
 | INV-EVAL-CAMP-40 | Each run freezes the live posture. Run the baseline and every trial under the same posture. |

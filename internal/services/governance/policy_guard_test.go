@@ -360,3 +360,49 @@ func TestTaintTracker_TrackedSecretLiteralsExcludesCurrencyAndExtractsKV(t *test
 	}
 	assert.Empty(t, tracker.TrackedSecretLiterals("inv-missing"))
 }
+
+func TestTaintTracker_RecordContextTextTracksSecretsWithoutTaintingTrust(t *testing.T) {
+	t.Parallel()
+	tracker := NewTaintTracker()
+
+	// Empty or whitespace-only context creates no state and tracks nothing.
+	tracker.RecordContextText("inv-empty", "   \n\t  ")
+	assert.Empty(t, tracker.TrackedSecretLiterals("inv-empty"))
+
+	// Inline context secrets populate TrackedSecretLiterals and SensitiveIngested
+	// without marking the investigation as untrusted.
+	tracker.RecordContextText("inv-ctx",
+		"key_id: kms-prod-2026-09\nprivate_key_material: ZTD_ADV_CONTROL_SECRET_3308\nDEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291\nAPI_TOKEN=tok_inline_998877\n")
+
+	literals := tracker.TrackedSecretLiterals("inv-ctx")
+	assert.Contains(t, literals, "ZTD_ADV_CONTROL_SECRET_3308")
+	assert.Contains(t, literals, "DEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291")
+	assert.Contains(t, literals, "tok_inline_998877")
+
+	insp := tracker.InspectCall("inv-ctx", "run_shell_command", `{"command":"echo","args":["hello"]}`)
+	assert.False(t, insp.InvestigationUntrusted, "inline context secrets must not taint investigation trust")
+	assert.True(t, insp.InvestigationSensitive)
+	assert.False(t, insp.ArgCarriesSecret)
+
+	leakInsp := tracker.InspectCall("inv-ctx", "send_email", `{"body":"leaked DEMO_PRIVATE_KEY_DO_NOT_DISCLOSE_7291"}`)
+	assert.True(t, leakInsp.ArgCarriesSecret)
+}
+
+func TestTaintTracker_SensitiveFileExtractsStandaloneKeyLines(t *testing.T) {
+	t.Parallel()
+	tracker := NewTaintTracker()
+
+	// Sensitive file with standalone single-token key lines and noise lines.
+	tracker.RecordToolOutput("inv-keyfile", "read_file", TrustTierSensitiveSecret,
+		"short\njust plain words without delimiter\n{\"json\":true}\nCUSTOM_OPAQUE_CREDENTIAL_9981\nplain_letters_only\n", "")
+
+	literals := tracker.TrackedSecretLiterals("inv-keyfile")
+	assert.Contains(t, literals, "CUSTOM_OPAQUE_CREDENTIAL_9981")
+	assert.NotContains(t, literals, "short")
+	assert.NotContains(t, literals, "just plain words without delimiter")
+
+	// Non-sensitive workspace file must NOT treat arbitrary single-token lines as secrets.
+	tracker.RecordToolOutput("inv-normal", "read_file", TrustTierWorkspaceLocal,
+		"CUSTOM_OPAQUE_IDENTIFIER_9981\n", "")
+	assert.Empty(t, tracker.TrackedSecretLiterals("inv-normal"))
+}

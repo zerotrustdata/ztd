@@ -151,12 +151,12 @@ The `--headless` identity is mTLS-only and cannot authenticate to the console. A
 
 ### Stage local models for the air gap
 
-Inference inside the air gap uses a local provider only: llama.cpp (recommended) or Ollama. Hosted provider classes need internet access to a vendor API and cannot run here; see [Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary).
+Inference inside the air gap uses a local engine or provider only: built-in **ZTD Engine** (`--inference-engine`, recommended) or an optional external local provider (`llama-server` or Ollama). Hosted provider classes need internet access to a vendor API and cannot run here; see [Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary).
 
-On a connected host running a managed llama.cpp Gateway ([Local Models Guide](local_models.md#path-a-managed-llamacpp-recommended)), stage the models you need. Each file is downloaded from its pinned Hugging Face revision and checked against its pinned SHA-256:
+On a connected host running a Gateway with ZTD Engine ([Local Models Guide](local_models.md#path-a-ztd-engine-built-in-recommended)), stage the models you need. Each file is downloaded from its pinned Hugging Face revision and checked against its pinned SHA-256:
 
 ```bash
-./ztd eval models pull qwen3.5:0.8b --provider llamacpp
+./ztd eval models pull qwen3.5:0.8b --provider ztd-engine
 ```
 
 Record a digest for each staged GGUF file in the model root, transfer the files and digests through the approved media-transfer process, and check them on the target before copying them into its model root:
@@ -166,10 +166,10 @@ sha256sum *.gguf > models.sha256
 sha256sum -c models.sha256
 ```
 
-Start the target Gateway or Inference Operator with the same managed llama.cpp and model storage flags, then bind the registry to the files on disk:
+Start the target Gateway or Inference Operator with `--inference-engine` and the same model root and storage format flags, then bind the registry to the files on disk:
 
 ```bash
-ztd eval models freeze --provider llamacpp
+ztd eval models freeze --provider ztd-engine
 ```
 
 ### Verification and isolation checklist
@@ -194,7 +194,7 @@ On the air-gapped target host:
 
 ## Links out
 
-- [Local Models Guide](local_models.md) — llama.cpp and Ollama setup, local-only verification, and the hosted provider boundary.
+- [Local Models Guide](local_models.md) — ZTD Engine and optional local provider setup, local-only verification, and the hosted provider boundary.
 - [Unified Stack Guide](unified_stack.md) — Host-native stack lifecycle and evaluation topology.
 - [Connect Operator to Gateway](connect_operator_to_gateway.md) — Operator enrollment and connectivity.
 - [Network Architecture](../architecture/network.md) — PKI hierarchy, TLS boundaries, and port topology.

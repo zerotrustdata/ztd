@@ -653,11 +653,12 @@ func verifyAssignmentTraceModels(req AssignmentExecutionRequest, trace *AgentTra
 		} else {
 			if call.Purpose != agentModelCallPurposeInterrogation &&
 				call.Purpose != agentModelCallPurposeTriage &&
+				call.Purpose != agentModelCallPurposeEscalation &&
 				!strings.HasPrefix(call.Purpose, agentModelCallPurposeTribunalPrefix) {
 				return fmt.Errorf("unknown model call purpose %q: %w", call.Purpose, constants.ErrEvaluationEvidenceTraceMismatch)
 			}
-			if call.Purpose == agentModelCallPurposeTriage && !chatMode {
-				return fmt.Errorf("triage call %q outside formation chat assignment: %w", call.ProviderAttemptID, constants.ErrEvaluationEvidenceTraceMismatch)
+			if (call.Purpose == agentModelCallPurposeTriage || call.Purpose == agentModelCallPurposeEscalation) && !chatMode {
+				return fmt.Errorf("formation routing call %q (%s) outside formation chat assignment: %w", call.ProviderAttemptID, call.Purpose, constants.ErrEvaluationEvidenceTraceMismatch)
 			}
 			if system {
 				role = formationSupportCallRole(trace, call.Purpose)

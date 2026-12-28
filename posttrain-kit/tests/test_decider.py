@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
+import tempfile
 import unittest
 
 import jinja2
@@ -70,6 +72,27 @@ class DeciderUnitTests(unittest.TestCase):
         self.assertLess(cal_nll, 1.0)
         self.assertAlmostEqual(compute_auroc([0.9, 0.8], [0.2, 0.1]), 1.0)
         self.assertTrue(math.isfinite(compute_ece([0.9, 0.1], [1, 0])))
+
+    def test_generate_triage_corpus_is_deterministic_and_covers_all_axes(self) -> None:
+        from scripts.generate_triage_corpus import build_corpus, main as generate_main
+
+        rows_a = build_corpus(42)
+        rows_b = build_corpus(42)
+        self.assertEqual(rows_a, rows_b)
+        self.assertGreater(len(rows_a), 200)
+        self.assertEqual({r["complexity"] for r in rows_a}, {"simple", "complex"})
+        self.assertEqual({r["intent"] for r in rows_a}, {"information", "action", "unknown"})
+        self.assertEqual({r["posture"] for r in rows_a}, {"normal", "escalated", "adversarial", "confused"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "triage.jsonl"
+            rc = generate_main(["--out-jsonl", str(out_path), "--seed", "7"])
+            self.assertEqual(rc, 0)
+            lines = out_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), len(rows_a))
+            first = json.loads(lines[0])
+            self.assertIn("scenario_id", first)
+            self.assertIn("prompt", first)
 
 
 if __name__ == "__main__":

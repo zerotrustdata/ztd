@@ -7,6 +7,7 @@ import {
   ABOUT_AVAILABILITY_DETAIL,
   ABOUT_AVAILABILITY_HEADING,
   ABOUT_BACKGROUND,
+  ABOUT_BREAKTHROUGHS,
   ABOUT_EVALUATION_GOALS,
   ABOUT_EVALUATION_INTRO,
   ABOUT_EVIDENCE_INTRO,
@@ -24,7 +25,12 @@ import {
   ABOUT_SITE_INTRO_AFTER,
   ABOUT_SITE_INTRO_BEFORE,
   ZTD_CORE_DOCS,
+  ZTD_DEMOS_URL,
+  ZTD_JOURNAL_URL,
+  ZTD_RELEASES_URL,
   ZTD_REPO_URL,
+  ZTD_SITE_URL,
+  ZTD_VISUALIZER_URL,
   PLATFORM_CONTACT_CALENDLY,
   PLATFORM_CONTACT_EMAIL,
   PLATFORM_CONTACT_LINKEDIN,
@@ -69,6 +75,23 @@ export function AboutView() {
           ))}
         </ol>
       </PanelSection>
+      <PanelSection title="Verified v1.18.2 breakthroughs">
+        <ul className="about-highlights" aria-label="Verified v1.18.2 breakthroughs">
+          {ABOUT_BREAKTHROUGHS.map((item) => (
+            <li key={item.label}>
+              <strong>{item.label}</strong> {item.detail}
+            </li>
+          ))}
+        </ul>
+        <p className="sys-platform-lede">
+          Explore the full platform at{' '}
+          <a href={ZTD_SITE_URL} target="_blank" rel="noopener noreferrer">zerotrustdata.io ↗</a>,
+          {' '}toggle live governed vs. ungoverned traces in the{' '}
+          <a href={ZTD_VISUALIZER_URL} target="_blank" rel="noopener noreferrer">3D Attack Visualizer ↗</a>,
+          {' '}watch <a href={ZTD_DEMOS_URL} target="_blank" rel="noopener noreferrer">guided demos ↗</a>,
+          {' '}or read field notes in <a href={ZTD_JOURNAL_URL} target="_blank" rel="noopener noreferrer">Build in Public ↗</a>.
+        </p>
+      </PanelSection>
       <PanelSection title="Follow the evidence">
         <p className="sys-platform-lede">{ABOUT_EVIDENCE_INTRO}</p>
         <ul className="about-highlights">
@@ -76,7 +99,8 @@ export function AboutView() {
         </ul>
         <p className="sys-platform-lede">
           Follow the <Link to="/live">live evaluations</Link>, inspect <Link to="/evaluations">published runs</Link>,
-          {' '}explore <Link to="/models">model results</Link>, or read the <Link to="/methodology">methodology</Link>.
+          {' '}explore <Link to="/models">model results</Link>, download <Link to="/datasets">Apache 2.0 datasets</Link>,
+          {' '}or read the <Link to="/methodology">methodology</Link>.
         </p>
       </PanelSection>
       <div className="about-grid">
@@ -90,7 +114,9 @@ export function AboutView() {
             ))}
           </ul>
           <p className="sys-platform-lede">
-            Read <a href={ZTD_CORE_DOCS.about} target="_blank" rel="noopener noreferrer">About ztd</a>
+            Visit <a href={ZTD_SITE_URL} target="_blank" rel="noopener noreferrer">zerotrustdata.io</a>,
+            {' '}check <a href={ZTD_RELEASES_URL} target="_blank" rel="noopener noreferrer">signed releases</a>,
+            {' '}or read <a href={ZTD_CORE_DOCS.about} target="_blank" rel="noopener noreferrer">About ztd</a>
             {' '}and the{' '}
             <a href={ZTD_CORE_DOCS.position} target="_blank" rel="noopener noreferrer">position paper</a>.
           </p>
@@ -134,6 +160,22 @@ export function AboutView() {
       </div>
       <div className="sys-platform-cta about-actions">
         <div className="sys-platform-links">
+          <a
+            className="sys-platform-cta-architecture"
+            href={ZTD_SITE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Visit zerotrustdata.io
+          </a>
+          <a
+            className="sys-platform-cta-architecture"
+            href={ZTD_VISUALIZER_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Launch 3D Attack Visualizer
+          </a>
           <a
             className="sys-platform-cta-architecture"
             href={PLATFORM_CONTACT_CALENDLY}

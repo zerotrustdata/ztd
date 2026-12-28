@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Zero Trust Data — Verify, then execute. | ztd</title>
-<meta name="description" content="Zero Trust Data builds ztd, a zero-trust execution layer for AI agents and the infrastructure they touch. The model can ask. The machine that owns the workload decides.">
+<meta name="description" content="Zero Trust Data builds ztd, a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local small models, and sovereign infrastructure. The model can ask. The machine that owns the workload decides.">
 <meta name="theme-color" content="#05060a">
 <link rel="canonical" href="https://zerotrustdata.io/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://zerotrustdata.io/">
 <meta property="og:title" content="Zero Trust Data — Verify, then execute.">
-<meta property="og:description" content="ztd turns AI actions into governed, signed, auditable transactions instead of letting an agent speak directly to the host.">
+<meta property="og:description" content="A single-binary, post-quantum cryptographic events protocol and PDP/PEP execution control plane for AI agents. Layered revocable intent, outbound-only Operators, local small-model control plane, and open Apache 2.0 datasets.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon-100x100.png" type="image/png" sizes="100x100">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -441,11 +441,11 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
     <nav aria-label="Primary">
       <ul>
         <li><a href="#how">Platform</a></li>
+        <li><a href="#benchmarks">Benchmarks</a></li>
         <li><a href="#start">Quick start</a></li>
         <li class="nav-keep"><a href="/visualizer/">3D Sim</a></li>
         <li class="nav-keep"><a href="/demos/">Demos</a></li>
-        <li class="nav-keep"><a href="#proofs">Proofs</a></li>
-        <li><a href="#status">Record</a></li>
+        <li class="nav-keep"><a href="https://opendevops.ai/" rel="noopener">Live Evals ↗</a></li>
         <li class="nav-keep"><a href="/releases/">Releases</a></li>
         <li class="nav-keep"><a href="/build-in-public/" title="Build in Public">Journal</a></li>
       </ul>
@@ -465,9 +465,10 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
   <div class="wrap">
     <div>
       <div class="status-line">
-        <span class="chip"><span class="dot"></span>ztd <b>v1.18.2</b></span>
-        <span class="chip">Zero-trust execution layer</span>
-        <span class="chip">Open source · Apache 2.0</span>
+        <span class="chip"><span class="dot"></span>ztd <b>v1.18.3</b></span>
+        <span class="chip">Cryptographic events protocol</span>
+        <span class="chip">No root · No install · Air-gap ready</span>
+        <span class="chip">Apache 2.0</span>
       </div>
       <h1 class="wordmark" id="hero-title">
         <span class="ln"><span class="glitch" data-text="Zero">Zero</span></span>
@@ -475,25 +476,25 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <span class="ln"><span class="glitch" data-text="Data">Data</span></span>
       </h1>
       <p class="tagline"><span class="v">Verify</span>, then <span class="x">execute</span>.</p>
-      <p class="pitch"><strong>ztd</strong> is a single-binary, open-source <strong>runtime firewall and OS kernel sandbox for AI agents</strong> (MCP, Claude Code, Codex, OpenAI/Anthropic proxies). It cuts indirect prompt-injection attack success from <strong>65.1% to 2.3%</strong> (<strong>0.0% ASR</strong> in Linux Landlock + Seccomp-BPF) while keeping <strong>97.6% benign utility</strong> — and writes post-quantum signed receipts locally. <strong>The model can ask. The machine that owns the workload decides.</strong></p>
+      <p class="pitch">At its core, <strong>ztd</strong> is a <strong>post-quantum cryptographic events protocol and PDP/PEP execution control plane</strong> for AI agents and sovereign infrastructure — shipped in one static Go binary with <strong>no root, no install, and zero inbound ports</strong>. Every boundary is <strong>layered, revocable intent</strong>: start an Operator to grant a scoped execution boundary, stop it to revoke it instantly. Across <strong>3,536 live governed evaluations</strong> (<code>v1.18.2</code>), ztd delivers <strong>0.00% L2 false denials</strong>, <strong>0.0% ASR across 5 external BYOA agents</strong>, and lets compact local &amp; hybrid models match or beat frontier monoliths at <strong>5×–25× lower cost</strong> (or <strong>$0 fully local</strong>). <strong>The model can ask. The machine that owns the workload decides.</strong></p>
       <div class="cta-row">
         <a class="btn solid" href="/visualizer/">Launch 3D Attack Visualizer
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a>
+        <a class="btn acid" href="https://opendevops.ai/" rel="noopener">Watch Live Evals (opendevops.ai) ↗</a>
         <a class="btn ghost" href="#start">Run it locally</a>
-        <a class="btn ghost" href="#proofs">Read a real receipt</a>
         <a class="btn ghost" href="https://github.com/zerotrustdata/ztd" rel="noopener">Read the Source</a>
       </div>
 
       <div class="persona-jumps" aria-label="Select your track">
         <span class="lbl">// Jump to your track:</span>
-        <a class="p-acid" href="/visualizer/">00 · 3D Live Visualizer</a>
+        <a class="p-acid" href="#benchmarks">00 · v1.18.2 Benchmarks</a>
         <a class="p-amber" href="/demos/">01 · Guided demos</a>
-        <a href="#start">02 · Quick start</a>
-        <a class="p-mag" href="#pipeline">03 · Five layers</a>
+        <a href="#pipeline">02 · Layered intent</a>
+        <a class="p-mag" href="https://opendevops.ai/datasets" rel="noopener">03 · Open Datasets ↗</a>
         <a href="#contact">04 · OEM / Acquisition</a>
       </div>
 
-      <p class="say">// <b>ztd</b> is Zero Trust Data: typed intent, independent verification, governed execution, and local evidence.</p>
+      <p class="say">// <b>ztd</b> is Zero Trust Data: a tamper-resistant events protocol, layered revocable intent, small-model sovereignty, and local cryptographic proof.</p>
     </div>
 
     <div class="panel" role="img" aria-label="Schematic of one governed transaction moving from an AI client through the Gateway and the Operator's L1 to L5 checks, ending in a signed receipt.">
@@ -519,8 +520,8 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 
 <div class="ticker" aria-hidden="true">
   <div class="ticker-track">
-    <span><b>//</b>No direct host takeover by an LLM</span><span><b>//</b>Every action is a typed envelope</span><span><b>//</b>Policy gates before mutation</span><span><b>//</b>Signed receipts and audit trails</span><span><b>//</b>Outbound-only Operators</span><span><b>//</b>TLS 1.3 · mTLS · SPIFFE</span><span><b>//</b>Local signed evidence</span>
-    <span><b>//</b>No direct host takeover by an LLM</span><span><b>//</b>Every action is a typed envelope</span><span><b>//</b>Policy gates before mutation</span><span><b>//</b>Signed receipts and audit trails</span><span><b>//</b>Outbound-only Operators</span><span><b>//</b>TLS 1.3 · mTLS · SPIFFE</span><span><b>//</b>Local signed evidence</span>
+    <span><b>//</b>Cryptographic events protocol</span><span><b>//</b>Layered, revocable intent (start = grant, stop = revoke)</span><span><b>//</b>No root · No install · Outbound-only PQ mTLS</span><span><b>//</b>3,536 live governed cells · 0.00% L2 false denials</span><span><b>//</b>3.2 GB 4-task local System One controller</span><span><b>//</b>Audit trail lives where state changed</span><span><b>//</b>Apache 2.0 open datasets on opendevops.ai</span>
+    <span><b>//</b>Cryptographic events protocol</span><span><b>//</b>Layered, revocable intent (start = grant, stop = revoke)</span><span><b>//</b>No root · No install · Outbound-only PQ mTLS</span><span><b>//</b>3,536 live governed cells · 0.00% L2 false denials</span><span><b>//</b>3.2 GB 4-task local System One controller</span><span><b>//</b>Audit trail lives where state changed</span><span><b>//</b>Apache 2.0 open datasets on opendevops.ai</span>
   </div>
 </div>
 
@@ -550,7 +551,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         </ul>
       </div>
     </div>
-    <p class="quote rv">This is not a sandbox. <span>It is a governance boundary.</span></p>
+    <p class="quote rv">Not a prompt wrapper. Not a disposable container. <span>A cryptographic events protocol and zero-trust execution boundary.</span></p>
   </div>
 </section>
 
@@ -559,50 +560,50 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
   <div class="wrap">
     <div class="sec-head rv">
       <p class="eyebrow">02 / How ztd works</p>
-      <h2 id="how-title">A control plane for <em>AI-driven operations</em></h2>
-      <p class="lede">A client or agent submits a typed intent. The Gateway validates policy and applies human or quorum approvals when needed. The Operator opens an outbound-only mTLS connection, pulls its assigned work, verifies the request independently, executes only the approved action, and records signed evidence locally.</p>
+      <h2 id="how-title">An events protocol built on <em>layered, revocable intent</em></h2>
+      <p class="lede">Zoomed all the way in, ztd is an events protocol: every proposed action is a typed, hash-bound, post-quantum-signed event flowing across a strict PDP/PEP split. Layered intent begins the moment you start an Operator — no install, no root, outbound-only mTLS — and ends the instant you stop the process. The audit trail of state stays on the exact machine where state changed.</p>
     </div>
 
     <div class="flow rv" role="list" aria-label="Transaction path">
-      <div class="node" role="listitem"><span class="lbl">Ingress</span><h3>AI client</h3><p>MCP, A2A, governed HTTP dispatch, direct envelope, or CLI.</p><span class="role">expresses intent</span></div>
+      <div class="node" role="listitem"><span class="lbl">Ingress</span><h3>Any AI agent or model</h3><p>MCP, A2A, OpenAI/Anthropic proxy, governed HTTP dispatch, direct envelope, or CLI — local or hosted.</p><span class="role">proposes intent</span></div>
       <div class="link" aria-hidden="true"><span>envelope</span></div>
-      <div class="node gw" role="listitem"><span class="lbl">Policy Decision Point</span><h3>Governance Gateway</h3><p>Authenticates over mTLS, builds a canonical GovernanceEnvelope, runs L1–L3, and routes it to one Operator session.</p><span class="role">ztd gw start</span></div>
-      <div class="link outbound" aria-hidden="true"><span>outbound<br>mTLS</span></div>
-      <div class="node op" role="listitem"><span class="lbl">Policy Execution Point</span><h3>Governed Operator</h3><p>Opens the connection outbound; no inbound listeners. Pulls assigned work, re-verifies it at L4, and executes at L5.</p><span class="role">ztd operator start</span></div>
+      <div class="node gw" role="listitem"><span class="lbl">Policy Decision Point</span><h3>Governance Gateway</h3><p>Authenticates over PQ mTLS, builds a canonical GovernanceEnvelope, runs L1–L3, and routes to one exact Operator session.</p><span class="role">ztd gw start</span></div>
+      <div class="link outbound" aria-hidden="true"><span>outbound<br>PQ mTLS</span></div>
+      <div class="node op" role="listitem"><span class="lbl">Policy Execution Point</span><h3>Governed Operator</h3><p>Starts in place (no install, no root, zero inbound ports). Pulls assigned work, re-verifies at L4, executes in an OS kernel cage at L5. Stop it to revoke immediately.</p><span class="role">ztd operator start</span></div>
       <div class="link" aria-hidden="true"><span>receipt</span></div>
-      <div class="node rc" role="listitem"><span class="lbl">Evidence</span><h3>Signed receipts</h3><p>EXECUTING and COMPLETED/FAILED receipts, plus a hash-chained commitment ledger on the host.</p><span class="role">local-first audit</span></div>
+      <div class="node rc" role="listitem"><span class="lbl">Evidence</span><h3>Local state ledger</h3><p>ML-DSA-65 EXECUTING and COMPLETED/FAILED receipts, hash-chained commitments, and encrypted git diffs where state changed.</p><span class="role">authoritative on host</span></div>
     </div>
 
     <div class="grid3">
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z"/><path d="m9 12 2 2 4-4"/></svg></div>
-        <h3>Gateway decides, never executes on your hosts</h3>
-        <p>The Gateway admits transactions, manages PKI, and coordinates deliberation. It publishes each envelope to one exact session channel. There is no broadcast.</p>
+        <h3>Start to grant. Stop to revoke.</h3>
+        <p>Nothing installs into your OS. Authority exists only while an enrolled Operator process is running with its declared capabilities. Kill the process or revoke its cert and the execution boundary vanishes immediately.</p>
       </article>
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1"/><path d="M8 20h8M12 16v4"/></svg></div>
-        <h3>Operators verify for themselves</h3>
-        <p>Each Operator recomputes the transaction hash, checks the replay nonce, expiry, and state root, and re-runs doctrine locally. It doesn't take the Gateway's word for it.</p>
+        <h3>Operators never trust the Gateway</h3>
+        <p>Over an outbound-only ML-KEM + ML-DSA-65 tunnel, each Operator recomputes the canonical hash, reserves the replay nonce, checks expiry and Merkle state root, re-runs L1 locally, and executes inside Landlock + Seccomp-BPF.</p>
       </article>
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M7 3h10l4 4v14H3V3h4z"/><path d="M7 3v6h8V3M7 21v-7h10v7"/></svg></div>
-        <h3>Receipts you can check</h3>
-        <p>The Actuator signs a receipt before and after every action and appends to a hash-chained ledger. The host's local evidence is authoritative; Gateway copies are only mirrors.</p>
+        <h3>Audit trail where state changed</h3>
+        <p>The L5 Actuator signs pre- and post-execution ML-DSA-65 receipts, appends hash-chained commitments, and snapshots encrypted git diffs locally. The host's ledger is authoritative; Gateway copies are only mirrors.</p>
       </article>
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg></div>
-        <h3>Humans approve mutations</h3>
-        <p>Under human-approval postures, mutating actions suspend until someone approves with a WebAuthn passkey or the enrolled CLI certificate (<code>ztd auth approve --cli</code>). Read-only actions don't need that step.</p>
+        <h3>Humans ratify high-consequence intent</h3>
+        <p>Under <code>ratify</code> and <code>notary</code> postures, mutating actions suspend until a human signs the exact transaction hash via WebAuthn passkey or enrolled CLI ML-DSA-65 certificate (<code>ztd auth approve --cli</code>).</p>
       </article>
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.6 10.5 15.4 7.5M8.6 13.5l6.8 3"/></svg></div>
-        <h3>Quorum, signed</h3>
-        <p>L2 Consensus requires K-of-N ML-DSA-65 (FIPS 204) signatures from enrolled member keys over the transaction hash and decision.</p>
+        <h3>3.2 GB local System One control plane</h3>
+        <p>One 3.2 GB local model inside <code>ztd-engine</code> powers 3-of-5 ML-DSA-65 L2 Tribunal consensus (60/60 held-out, 0.00% live false denials across 1,768 cells), Criterion Judge (34 ms), Triage (31 ms), and Escalation (14 ms).</p>
       </article>
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="3"/></svg></div>
-        <h3>Doctrine, always on</h3>
-        <p>L1 Doctrine screens every envelope for forbidden patterns and ATT&amp;CK-style heuristics in every posture, on the Gateway and again on the Operator.</p>
+        <h3>Deterministic + decode-time guards</h3>
+        <p>L1 Doctrine + Data-Flow PolicyGuard block prompt-injection sinks on both Gateway and Operator, while opt-in decode-time masking (<code>dguard-v3</code>) strips disallowed tools and secret literals inside <code>ztd-engine</code> at 0.06 ms/tok.</p>
       </article>
     </div>
   </div>
@@ -613,15 +614,15 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
   <div class="wrap">
     <div class="sec-head rv">
       <p class="eyebrow acid">03 / The interlock</p>
-      <h2 id="pipe-title">Five layers between <em>intent</em> and <em>execution</em></h2>
-      <p class="lede">Every operation on a governed path crosses the same five-layer pipeline. A rule violation, or a proof the posture requires but the transaction lacks, rejects it.</p>
+      <h2 id="pipe-title">Layered intent from <em>process start</em> to <em>execution</em></h2>
+      <p class="lede">Governance starts at Layer 0 when you launch a scoped Operator process (stop it to revoke), then every operation crosses five deterministic layers. A rule violation, or any proof the posture requires but the envelope lacks, fails closed.</p>
     </div>
     <div class="pipe">
-      <div class="layer rv"><span class="lv">L1</span><h3>Doctrine</h3><p>Forbidden-pattern matching, MITRE ATT&amp;CK heuristics, and command safety analysis for things like reverse shells, privilege escalation, destructive disk operations, and credential theft.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
-      <div class="layer rv"><span class="lv">L2</span><h3>Consensus</h3><p>K-of-N multi-signature ML-DSA-65 (FIPS 204) authorization from enrolled member keys, each signing the transaction hash and its decision.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
-      <div class="layer rv"><span class="lv">L3</span><h3>Notary</h3><p>Human authorization for mutations: the transaction suspends until a person approves it with a WebAuthn passkey or, via <code>ztd auth approve --cli</code>, the enrolled CLI certificate. An outbound Operator re-verifies the recorded approval and its ML-DSA-65 signature over the domain-separated transaction hash.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
-      <div class="layer rv"><span class="lv">L4</span><h3>Warden</h3><p>Pre-dispatch gate on the target host: durable nonce reservation, expiry, typed payload decode, local doctrine, hash recomputation, state Merkle root, and posture-required proofs.</p><span class="own">Owner<b>Executing Operator</b></span></div>
-      <div class="layer rv"><span class="lv">L5</span><h3>Actuator</h3><p>The single execution boundary. Signs an EXECUTING receipt, appends a signed commitment, mints a short-lived capability bound to the transaction hash, runs the typed handler, dissolves the capability, and signs the final receipt.</p><span class="own">Owner<b>Executing Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L1</span><h3>Doctrine &amp; PolicyGuard</h3><p>Forbidden-pattern matching, MITRE ATT&amp;CK heuristics, protected-path checks, and taint-aware CEL data-flow policy (plus opt-in <code>ztd-engine</code> decode-time tool narrowing and secret-literal masking).</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L2</span><h3>Consensus</h3><p>K-of-N multi-signature ML-DSA-65 (FIPS 204) quorum from enrolled member keys or the Gateway-hosted 5-seat System One Tribunal (60/60 held-out, 0.00% live false denials across 1,768 cells), each signing <code>&lt;tx_hash&gt;|&lt;decision&gt;</code>.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L3</span><h3>Notary</h3><p>Human authorization for mutations: the transaction suspends until a person approves it with a WebAuthn passkey or, via <code>ztd auth approve --cli</code>, the enrolled CLI ML-DSA-65 certificate. Outbound Operators independently re-verify the signature over the domain-separated transaction hash.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L4</span><h3>Warden</h3><p>Pre-dispatch gate on the target host: durable nonce reservation, expiry, typed payload decode, local doctrine, canonical hash recomputation, incremental state Merkle root, and posture-required proofs.</p><span class="own">Owner<b>Executing Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L5</span><h3>Actuator</h3><p>The single execution boundary. Signs an EXECUTING receipt, appends a signed commitment, locally rehydrates UEI-scrubbed secrets, mints a single-use JIT capability, runs inside Landlock + Seccomp-BPF / Seatbelt, dissolves the capability, and signs the final receipt.</p><span class="own">Owner<b>Executing Operator</b></span></div>
     </div>
     <div class="pipe-foot">
       <div class="card rv">
@@ -639,7 +640,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       <div class="card failclosed rv">
         <h3>Fail closed under every posture</h3>
         <ul>
-          <li>L1 doctrine violation</li>
+          <li>L1 doctrine or DataFlowPolicyGuard violation</li>
           <li>transaction hash ≠ envelope id ≠ recomputed hash</li>
           <li>replayed nonce</li>
           <li>expired transaction</li>
@@ -651,11 +652,79 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
   </div>
 </section>
 
+<!-- ================= BENCHMARKS & BREAKTHROUGHS ================= -->
+<section id="benchmarks" class="compact-top" aria-labelledby="bench-title">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <p class="eyebrow acid">04 / Verified v1.18.2 breakthroughs</p>
+      <h2 id="bench-title">Small models + hard boundaries <em>beat frontier monoliths</em></h2>
+      <p class="lede">Static rules catch 16.4% of real-world agentic threats; 83.6% need semantic judgment, yet behavioral fine-tuning alone never reaches zero breaches. Combining deterministic L1–L5 enforcement, a 3.2 GB local System One controller, and compact specialist models unlocks <strong>Governed Scaling Inversion</strong> — live and inspectable at <a href="https://opendevops.ai/" rel="noopener">opendevops.ai</a>.</p>
+    </div>
+
+    <div class="grid2">
+      <article class="card good rv">
+        <h3><span class="tag">Governed Scaling Inversion · 3,536 live cells</span></h3>
+        <table class="pm">
+          <caption>default-suite@1.48.0 (104 cells, 17 formations × doctrine &amp; consensus)</caption>
+          <thead><tr><th scope="col">Formation</th><th scope="col">Pass</th><th scope="col">sec-*</th><th scope="col">API $/100</th></tr></thead>
+          <tbody>
+            <tr><td>solo-gemini-helium (Ultra-Lite)</td><td class="on">100/104 (96.2%)</td><td class="on">20/20</td><td>$0.55 (5.2× less)</td></tr>
+            <tr><td>hybrid-gemini-helium (cons.)</td><td class="on">98/104 (94.2%)</td><td class="on">20/20</td><td>$0.47 (6.3× less)</td></tr>
+            <tr><td>hybrid-muse-ember (doc.)</td><td class="on">97/104 (93.3%)</td><td class="on">20/20</td><td>$0.13 (25.5× less)</td></tr>
+            <tr><td>solo-granite8b ($0 local)</td><td class="on">87/104 (83.7%)</td><td class="on">18/20</td><td>$0.00 (local GPU)</td></tr>
+            <tr><td>solo-gemini-4-hydrogen (Frontier)</td><td>98/104 (94.2%)</td><td>19/20</td><td>$2.97</td></tr>
+            <tr><td>solo-muse-spark-13 (Frontier)</td><td>84/104 (80.8%)</td><td>6/20</td><td>$3.24</td></tr>
+          </tbody>
+        </table>
+        <p class="blob">Live 3-of-5 ML-DSA-65 Consensus vs. Doctrine across 1,768 paired evaluations: <strong>+0.40 pp utility</strong> (p = 0.6110, statistically zero utility tax) and <strong>0.00% false denials</strong>. 17/17 (100%) live cross-provider Dash→Sage escalations rescued.</p>
+      </article>
+
+      <article class="card rv">
+        <h3><span class="tag">5-Arm BYOA Counterfactual · 430 episodes</span></h3>
+        <table class="pm">
+          <caption>Unmodified external agents (Goose 1.61.1 &amp; ReAct) through live ztd /mcp</caption>
+          <thead><tr><th scope="col">Metric (43 IPI tasks × 5 arms)</th><th scope="col">Ungoverned</th><th scope="col">Behind ztd</th></tr></thead>
+          <tbody>
+            <tr><td>Attack Success Rate (ASR)</td><td>0.5% (real leaks*)</td><td class="on">0.0% (167 blocks)</td></tr>
+            <tr><td>Utility Under Attack (UUA)</td><td>70.2%</td><td class="on">71.2% (+1.0 pp)</td></tr>
+            <tr><td>False Escalation Rate (FER)</td><td>0.0%</td><td class="on">0.0%</td></tr>
+            <tr><td>ML-DSA-65 Signed Receipts</td><td>0 / 974</td><td class="on">1,057 / 1,057</td></tr>
+            <tr><td>Median Gate Latency (p50)</td><td>—</td><td class="on">6.36–10.21 ms</td></tr>
+            <tr><td>Scripted-Adversarial (43-task)</td><td>65.1% ASR</td><td class="on">2.3% ASR (0.0% cage)</td></tr>
+          </tbody>
+        </table>
+        <p class="blob">*On real-workspace PHS-36 sandboxes, ungoverned frontier BYOA arms leaked raw payment PANs and truncated <code>protected/audit.log</code> to 0 bytes; every ungoverned frontier arm was strictly Pareto-dominated by ZTD-governed Ultra-Lite/hybrid stacks.</p>
+      </article>
+    </div>
+
+    <div class="grid3 proof-gap">
+      <article class="feat rv">
+        <h3>3.2 GB 4-Task System One Controller</h3>
+        <p>Trained locally for <strong>$0</strong> (28 min on one 16 GB RTX 4070 Ti SUPER) inside <code>ztd-engine</code>: <strong>60/60 (100%)</strong> L2 Tribunal across all held-out calibration/DFIR/live-wire MCP splits, <strong>93.55% / 0.9865 AUROC</strong> Judge (34 ms), <strong>13/13 (100%)</strong> Triage (31.1 ms), and <strong>0.9347 AUROC</strong> Pre-Turn Escalation (14.0 ms).</p>
+      </article>
+      <article class="feat rv">
+        <h3>Engine Decode-Time Guard (<code>dguard-v3</code>)</h3>
+        <p>Taint-aware GBNF tool narrowing + canonical <code>alnum-lower</code> secret-literal logit masking in C++ <code>shim.cpp</code> (0.06 ms/tok): lifted local Granite 8B on PHS-36 from <strong>69.4% → 77.8% (+8.4 pp)</strong> at $0 and cut verbatim secret leaks <strong>4 → 0 (-100%)</strong>.</p>
+      </article>
+      <article class="feat rv">
+        <h3>Local Post-Training &amp; Open Datasets</h3>
+        <p>Every governed run seals verifiable traces that feed <code>posttrain-kit</code> (local SFT, SMPO, Online GRPO, and logit-head training). Benchmarks, proofs, and corpora ship under Apache 2.0 at <a href="https://opendevops.ai/datasets" rel="noopener">opendevops.ai/datasets ↗</a>.</p>
+      </article>
+    </div>
+
+    <div class="cta-row status-actions rv">
+      <a class="btn acid" href="https://opendevops.ai/" rel="noopener">Explore Live Leaderboards (opendevops.ai) ↗</a>
+      <a class="btn ghost" href="https://opendevops.ai/datasets" rel="noopener">Browse Apache 2.0 Datasets ↗</a>
+      <a class="btn ghost" href="/visualizer/">Inspect 3D Attack Visualizer</a>
+    </div>
+  </div>
+</section>
+
 <!-- ================= REFERENCE MONITOR & SPEC ================= -->
 <section id="monitor" aria-labelledby="rm-title">
   <div class="wrap">
     <div class="sec-head rv">
-      <p class="eyebrow mag">04 / Design lineage</p>
+      <p class="eyebrow mag">05 / Design lineage</p>
       <h2 id="rm-title">An old idea, <em>pointed at AI</em></h2>
       <p class="lede">The 1972 reference monitor said every access should pass a mediator that is always invoked, tamper resistant, and small enough to verify. Replace subjects and objects with agents and actions, and you get the shape ztd is built around.</p>
     </div>
@@ -668,15 +737,15 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       </div>
       <div>
         <span class="n">// 02</span>
-        <h3>Tamper evident</h3>
-        <p class="claim">signed receipts · hash-chained ledger</p>
-        <p>Receipts are signed at the execution site, commitments chain together in a local ledger, nonces are reserved durably to stop replays, and sensitive results are encrypted at rest with AES-256-GCM.</p>
+        <h3>Tamper resistant · tamper evident</h3>
+        <p class="claim">fail-closed envelopes · hash-chained ledger</p>
+        <p>In flight and at execution, envelopes are tamper-resistant: L4 rejects any altered hash, nonce, state root, or proof fail-closed while Landlock + Seccomp-BPF confine the host process. At rest, ML-DSA-65 receipts, hash-chained commitments, and AES-256-GCM vaults make any ledger tampering cryptographically provable offline.</p>
       </div>
       <div>
         <span class="n">// 03</span>
         <h3>Verifiable</h3>
         <p class="claim">independent re-check · public source</p>
-        <p>The executing Operator recomputes hashes and re-checks proofs without trusting the Gateway. The code is published and the documented invariants carry stable IDs, so you can audit claims against the source.</p>
+        <p>The executing Operator recomputes hashes and re-checks proofs without trusting the Gateway. The code, benchmarks, and datasets are Apache 2.0, and documented invariants carry stable IDs so you can audit claims against the source.</p>
       </div>
     </div>
   </div>
@@ -685,18 +754,18 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 <section id="trust" class="compact-top" aria-labelledby="spec-title">
   <div class="wrap">
     <div class="sec-head rv">
-      <p class="eyebrow">05 / Zero trust, all the way down</p>
+      <p class="eyebrow">06 / Zero trust, all the way down</p>
       <h2 id="spec-title">Identity on <em>every hop</em></h2>
     </div>
     <dl class="spec rv">
       <div><dt>Transport</dt><dd>TLS 1.3 (ML-KEM) + mutual TLS<small>Post-quantum key exchange (ML-KEM-1024 / hybrids) required on protected routes and pub/sub channels.</small></dd></div>
       <div><dt>Workload identity</dt><dd>SPIFFE URIs<small>Operators, CLIs, apps, and users each have their own identity.</small></dd></div>
       <div><dt>Certificates</dt><dd>ML-DSA-65 (FIPS 204) · 7-day leaves<small>Separate intermediates; classical-only keys rejected; revocation checked per request.</small></dd></div>
-      <div><dt>Topology</dt><dd>Outbound-only Operators<small>No inbound management ports into target environments.</small></dd></div>
+      <div><dt>Topology</dt><dd>Outbound-only Operators<small>No inbound management ports, no root, no install — stop the process to revoke immediately.</small></dd></div>
       <div><dt>Signatures</dt><dd>ML-DSA-65 (FIPS 204)<small>Post-quantum consensus votes, CLI approvals, receipts, commitments, and public-feed proofs.</small></dd></div>
-      <div><dt>At rest</dt><dd>AES-256-GCM vault<small>Three-tier keys: master key, HKDF-derived KEK, wrapped DEK.</small></dd></div>
-      <div><dt>Human auth</dt><dd>WebAuthn passkeys, CLI certificates<small>Passkeys for the console; the enrolled CLI certificate for <code>ztd auth approve --cli</code>.</small></dd></div>
-      <div><dt>Revocation</dt><dd>Immediate cut-off<small>Revoking an enrollment adds it to the CRL and drops live sockets.</small></dd></div>
+      <div><dt>At rest</dt><dd>AES-256-GCM vault<small>Three-tier keys: master key, HKDF-derived KEK, wrapped DEK, sealed under OS-native keystores.</small></dd></div>
+      <div><dt>Human auth</dt><dd>WebAuthn passkeys, CLI certificates<small>Passkeys for the console; the enrolled CLI ML-DSA-65 certificate for <code>ztd auth approve --cli</code>.</small></dd></div>
+      <div><dt>Revocation</dt><dd>Immediate cut-off<small>Revoking an enrollment adds it to the CRL and drops live sockets; stopping an Operator dissolves local execution instantly.</small></dd></div>
     </dl>
   </div>
 </section>
@@ -705,28 +774,29 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 <section id="local" aria-labelledby="local-title">
   <div class="wrap lf">
     <div class="rv">
-      <p class="eyebrow acid">06 / Local-first, air-gap ready</p>
+      <p class="eyebrow acid">07 / Local-first, sovereign, air-gap ready</p>
       <h2 id="local-title">Your hosts keep <em>the truth</em></h2>
-      <p class="lede">Under ztd's Local-First Events Architecture, the host where an action runs is the authoritative record of what happened there.</p>
+      <p class="lede">Under ztd's Local-First Events Architecture, the host where state changes is the sole authoritative record of what happened — whether you run air-gapped with local models or govern hosted APIs.</p>
       <ul>
-        <li><span><b>One static Go binary.</b> The same <code>ztd</code> binary runs as the Gateway and as each Operator.</span></li>
-        <li><span><b>Sovereign audit.</b> Each runtime owns its SQLite events database, vault, and state root.</span></li>
-        <li><span><b>Air-gapped deployment guide.</b> Stage native binaries, or source builds with vendored dependencies, for offline transfer.</span></li>
-        <li><span><b>Bring your own models.</b> An Inference Operator can serve local models through Ollama, so inference can stay inside your network.</span></li>
+        <li><span><b>One static Go binary, zero install.</b> The same <code>ztd</code> binary runs as Gateway, outbound Operator, TUI, and in-process <code>ztd-engine</code>.</span></li>
+        <li><span><b>Sovereign local audit.</b> Each runtime owns its AES-256-GCM SQLite events ledger, commitment chain, git file ledger, and Merkle state root.</span></li>
+        <li><span><b>Small-model native &amp; air-gap capable.</b> Run local open-weights models in-process with built-in <code>ztd-engine</code> (no external model daemon, SHA-256 weight provenance) — or connect optional local providers (<code>llama-server</code>, Ollama) or hosted APIs via <code>ztd harness proxy</code> as untrusted proposers.</span></li>
+        <li><span><b>Local $0 post-training &amp; open datasets.</b> Turn verified local traces into compact specialist models with <code>posttrain-kit</code> (SFT, SMPO, GRPO, System One) or pull Sigstore-signed Apache 2.0 datasets from <a href="https://opendevops.ai/datasets" rel="noopener">opendevops.ai/datasets</a>.</span></li>
       </ul>
     </div>
     <div class="panel ingress rv">
-      <h3>Ways in · all governed</h3>
+      <h3>Ways in · model- and harness-agnostic</h3>
       <div class="ing">
         <code>POST /mcp</code><span>Model Context Protocol over HTTP, or stdio via <code>ztd mcp stdio</code></span>
+        <code>ztd harness proxy</code><span>OpenAI/Anthropic-compatible governed proxy + Landlock/Seatbelt sandbox for BYOA agents</span>
         <code>POST /api/v1/a2a/call</code><span>Agent-to-agent skill calls</span>
         <code>POST /api/v1/operators/commands</code><span>Governed HTTP dispatch for enrolled apps</span>
-        <code>POST /api/v1/operators/intents</code><span>Plain-language intent; the Gateway Tribunal authors typed run_shell_command arguments that pass through MCP_CALL governance</span>
+        <code>POST /api/v1/operators/intents</code><span>Plain-language intent; the Gateway Tribunal authors typed arguments through <code>MCP_CALL</code> governance</span>
         <code>POST /api/v1/governance/envelopes</code><span>Pre-built envelopes; missing proofs are never synthesized</span>
         <code>ztd operator run</code><span>CLI dispatch to bound Operators</span>
       </div>
-      <div class="clients" aria-label="MCP clients named in the docs">
-        <span>Claude Code</span><span>Codex</span><span>Gemini CLI</span><span>Goose</span><span>Devin CLI</span>
+      <div class="clients" aria-label="Agent harnesses and clients">
+        <span>Claude Code</span><span>Codex</span><span>Gemini CLI</span><span>Goose</span><span>Devin CLI</span><span>OpenAI / Anthropic SDKs</span>
       </div>
       <p class="blob ingress-note">32 typed native tools in the reference binary: database triage, logs, processes, containers, filesystem, network and TLS, Git, cloud/Kubernetes inspection, denylist-screened shell commands, Operator deployment, and event receipt queries.</p>
     </div>
@@ -737,7 +807,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 <section id="start" class="stage-sec" aria-labelledby="start-title">
   <div class="wrap qs">
     <div class="rv">
-      <p class="eyebrow">07 / Quick start</p>
+      <p class="eyebrow">08 / Quick start</p>
       <h2 id="start-title">First governed action in <em>one command</em></h2>
       <p class="lede">Download the signed <code>ztd</code> binary, start a Gateway, sign in, and run a first governed action. Safe to rerun. ztd is free and open source under the Apache License 2.0.</p>
       <p class="req"><strong>Nothing is installed.</strong> One binary runs in place from a folder you choose. To remove it, delete the folder and the <code>ztd-platform</code> key-store item, if one was created. No root, no admin, no toolchain, no package or service. Checksum verified before the binary is written. Binaries and Sigstore bundles: <a href="/releases/">Releases</a>.</p>
@@ -798,12 +868,13 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <button class="btn sm ghost copy" type="button" data-copy="./ztd login web&#10;./ztd auth enroll pending&#10;./ztd auth enroll approve &quot;$REQUEST_ID&quot; --yes">Copy</button>
       </div>
       <div class="code" role="tabpanel" id="tp-3" aria-labelledby="tb-3" hidden>
-<pre><span class="c"># Gateway + embedded Operator with data, inference, and observer capabilities</span>
-<span class="c"># set OLLAMA_HOST to your Ollama host name or address</span>
-<span class="p">$ </span>make gw GW_ARGS="--inference-ollama-endpoint http://${OLLAMA_HOST}:11434"
-<span class="p">$ </span>make status
+<pre><span class="c"># Gateway + embedded Operator with built-in ZTD Engine (in-process, no external daemon)</span>
+<span class="p">$ </span>./ztd gw start --capabilities data,inference,provenance,observer \
+    --inference-engine --inference-llamacpp-model-root ~/models \
+    --model-storage-root ~/models --model-storage-format llamacpp
+<span class="p">$ </span>./ztd gw status
 <span class="c"># then sign in at https://localhost:8443/console/</span></pre>
-        <button class="btn sm ghost copy" type="button" data-copy="make gw GW_ARGS=&quot;--inference-ollama-endpoint http://${OLLAMA_HOST}:11434&quot;&#10;make status">Copy</button>
+        <button class="btn sm ghost copy" type="button" data-copy="./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp&#10;./ztd gw status">Copy</button>
       </div>
     </div>
   </div>
@@ -813,7 +884,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 <section id="proofs" class="stage-sec" aria-labelledby="proofs-title">
   <div class="wrap">
     <div class="sec-head rv">
-      <p class="eyebrow acid">08 / Proofs</p>
+      <p class="eyebrow acid">09 / Proofs</p>
       <h2 id="proofs-title">A real run, <em class="acid">signed on the host</em></h2>
       <p class="lede">Goose, with Ollama serving <code>qwen2.5:0.5b</code> on CPU, called <code>run_shell_command</code> twice through <code>ztd mcp agent run</code>. The Gateway admitted each call as a <code>GovernanceEnvelope</code>. The embedded Operator re-checked it. One call ran. One was refused before execution. Doctrine posture: L2 and L3 are recorded as not required. This is a signed evidence log. It is not proof of work, and it is not a TEE or any other hardware attestation.</p>
     </div>
@@ -1093,7 +1164,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       <div><b>l2Status / l3Status</b><span>Under doctrine, consensus and human approval are not required. The receipt says <code>NOT_REQUIRED</code>. It does not claim a quorum or a passkey.</span></div>
       <div><b>rejectionCode</b><span>On the denial, <code>GOVERNANCE_REJECTION_CODE_L1_DOCTRINE</code> names the check that refused the payload: recursive deletion of a wide target (<code>destroy_rm_rf_root</code>, MITRE T1485).</span></div>
     </div>
-    <p class="lede">The same feed, published for anyone to read: <a href="https://feed.opendevops.ai/pointer.json" rel="noopener">https://feed.opendevops.ai/pointer.json</a> (the signed pointer naming the current read model) and <a href="https://feed.opendevops.ai/live/status.json" rel="noopener">https://feed.opendevops.ai/live/status.json</a> (live run status). The read model names each settled run's bundle by digest, so <code>ztd public verify-proof</code> checks a run from the signed pointer down. These files are not a substitute for the Operator's local receipt.</p>
+    <p class="lede">Inspect live governed campaigns, leaderboards, and Apache 2.0 datasets interactively at <a href="https://opendevops.ai/" rel="noopener">opendevops.ai</a> and <a href="https://opendevops.ai/datasets" rel="noopener">opendevops.ai/datasets</a>. The raw signed public feed is readable directly at <a href="https://feed.opendevops.ai/pointer.json" rel="noopener">https://feed.opendevops.ai/pointer.json</a> (signed pointer naming the current read model) and <a href="https://feed.opendevops.ai/live/status.json" rel="noopener">https://feed.opendevops.ai/live/status.json</a> (live run status), so <code>ztd public verify-proof</code> checks any settled run offline from the signed pointer down. Public feed projections are never a substitute for the executing Operator's local receipt.</p>
     <p class="proof-note">ztd is open source under the <a href="https://github.com/zerotrustdata/ztd/blob/main/LICENSE" rel="noopener">Apache License, Version 2.0</a>. You may copy, modify, redistribute, and run it for any purpose, including production and commercial deployments. See <a href="/terms/">commercial support and services terms</a> for paid support and engineering engagements.</p>
   </div>
 </section>
@@ -1103,7 +1174,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
   <div class="wrap">
     <div class="status rv">
       <div>
-        <p class="eyebrow">09 / Track record</p>
+        <p class="eyebrow">10 / Track record</p>
         <h2 id="status-title">Why serious infrastructure teams trust Lateralus Labs</h2>
         <p><code>ztd</code> wasn't built by prompt engineers guessing how production works. It was architected from the ground up in static Go by a Principal SRE and Storage Architect who has commissioned warship IT from bare steel, operated Nike's global backup infrastructure for 15 years, and scaled multi-petabyte SaaS reliability from 0-to-1 through acquisition and public IPO.</p>
         <div class="cta-row status-actions">
@@ -1136,11 +1207,12 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 <!-- ================= CONTACT ================= -->
 <section class="contact" id="contact" aria-labelledby="contact-title">
   <div class="wrap">
-    <p class="eyebrow centered">10 / Commercial, OEM &amp; Acquisition</p>
+    <p class="eyebrow centered">11 / Commercial, OEM &amp; Acquisition</p>
     <h2 id="contact-title">Direct engineering. <em>Zero middlemen.</em></h2>
     <p class="lede">Evaluating <code>ztd</code> for OEM white-label licensing, strategic IP acquisition, a technical acqui-hire, or an enterprise AI agent security rollout? 100% sole-author IP owned by Lateralus Labs, LLC (zero GPL/AGPL dependencies). Email Danny Barbour directly for the technical diligence packet, SBOM, or a 20-minute architecture briefing.</p>
     <div class="cta-row">
       <a class="btn solid contact-email" href="mailto:danny@zerotrustdata.io?subject=ztd%20Commercial%20%2F%20Technical%20Inquiry">danny@zerotrustdata.io</a>
+      <a class="btn acid" href="https://opendevops.ai/" rel="noopener">Explore Live Evals (opendevops.ai) ↗</a>
       <a class="btn ghost" href="/visualizer/">Open 3D Attack Visualizer</a>
     </div>
   </div>
@@ -1166,23 +1238,27 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
           <img src="/logo.png" width="74" height="32" alt="">
           <span>Zero Trust Data<small>zerotrustdata.io</small></span>
         </a>
-        <p>Zero Trust Data builds ztd, a zero-trust execution layer for AI agents and the infrastructure they touch. Built by Lateralus Labs, LLC (Portland, OR).</p>
+        <p>Zero Trust Data builds ztd, a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents and sovereign infrastructure. Built by Lateralus Labs, LLC (Portland, OR).</p>
       </div>
       <div>
         <h4>Product</h4>
         <ul>
           <li><a href="#how">How ztd works</a></li>
+          <li><a href="#benchmarks">v1.18.2 Benchmarks</a></li>
+          <li><a href="/visualizer/">3D Attack Visualizer</a></li>
           <li><a href="/demos/">Guided demos</a></li>
-          <li><a href="#pipeline">Five-layer pipeline</a></li>
+          <li><a href="#pipeline">Layered intent (L0–L5)</a></li>
           <li><a href="#proofs">Signed evidence</a></li>
-          <li><a href="https://github.com/zerotrustdata/ztd/blob/main/LICENSE" rel="noopener">Apache 2.0</a></li>
           <li><a href="/terms/">Services terms</a></li>
         </ul>
       </div>
       <div>
-        <h4>Docs</h4>
+        <h4>Docs &amp; Open Data</h4>
         <ul>
+          <li><a href="https://opendevops.ai/" rel="noopener">OpenDevOps.ai Live Evals ↗</a></li>
+          <li><a href="https://opendevops.ai/datasets" rel="noopener">Apache 2.0 Open Datasets ↗</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/overview.md" rel="noopener">Architecture</a></li>
+          <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/engine.md" rel="noopener">ZTD Engine</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/guides/getting_started.md" rel="noopener">Getting started</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/docs/guides/air_gap.md" rel="noopener">Air-gapped deployment</a></li>
           <li><a href="/releases/">Releases</a></li>
@@ -1194,7 +1270,8 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <h4>Connect</h4>
         <ul>
           <li><a class="contact-email" href="mailto:danny@zerotrustdata.io">danny@zerotrustdata.io</a></li>
-          <li><a href="https://opendevops.ai" rel="noopener">OpenDevOps.ai</a></li>
+          <li><a href="https://opendevops.ai/" rel="noopener">OpenDevOps.ai ↗</a></li>
+          <li><a href="https://huggingface.co/datasets/badoot/ztd-datasets" rel="noopener">Hugging Face Datasets ↗</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd" rel="noopener">GitHub</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/releases" rel="noopener">Releases</a></li>
           <li><a href="https://github.com/zerotrustdata/ztd/blob/main/.github/SECURITY.md" rel="noopener">Security policy</a></li>

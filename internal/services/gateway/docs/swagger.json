@@ -6003,6 +6003,17 @@
                 }
             }
         },
+        "models.HealthPublicMirror": {
+            "type": "object",
+            "properties": {
+                "stage": {
+                    "type": "string"
+                },
+                "state": {
+                    "$ref": "#/definitions/models.PublicMirrorState"
+                }
+            }
+        },
         "models.HealthResponse": {
             "type": "object",
             "properties": {
@@ -6024,6 +6035,9 @@
                 },
                 "posture": {
                     "$ref": "#/definitions/constants.Posture"
+                },
+                "public_mirror": {
+                    "$ref": "#/definitions/models.HealthPublicMirror"
                 },
                 "state_merkle_root": {
                     "type": "string"
@@ -7271,6 +7285,19 @@
                     "type": "string"
                 }
             }
+        },
+        "models.PublicMirrorState": {
+            "type": "string",
+            "enum": [
+                "verifying",
+                "ready",
+                "failed"
+            ],
+            "x-enum-varnames": [
+                "PublicMirrorStateVerifying",
+                "PublicMirrorStateReady",
+                "PublicMirrorStateFailed"
+            ]
         },
         "models.PublicProofCatalogPushResponse": {
             "type": "object",

@@ -92,6 +92,24 @@ type PubSubPublishRequest struct {
 	Data    json.RawMessage `json:"data"`
 }
 
+// PublicMirrorState describes the lifecycle state of the Gateway's in-process
+// public mirror verification and serving stack.
+type PublicMirrorState string
+
+const (
+	PublicMirrorStateVerifying PublicMirrorState = "verifying"
+	PublicMirrorStateReady     PublicMirrorState = "ready"
+	PublicMirrorStateFailed    PublicMirrorState = "failed"
+)
+
+// HealthPublicMirror is the unauthenticated /health summary for the
+// Gateway-owned public mirror stack. It carries lifecycle state and
+// verification stage only, never paths or secrets.
+type HealthPublicMirror struct {
+	State PublicMirrorState `json:"state"`
+	Stage string            `json:"stage,omitempty"`
+}
+
 // HealthResponse is the typed response for GET /health.
 type HealthResponse struct {
 	Status          constants.GatewayMode `json:"status"`
@@ -103,6 +121,7 @@ type HealthResponse struct {
 	A2AIngress      bool                  `json:"a2a_ingress"` // A2A ingress is mounted (a downstream is configured)
 	StateMerkleRoot string                `json:"state_merkle_root,omitempty"`
 	Consensus       HealthConsensus       `json:"consensus"`
+	PublicMirror    *HealthPublicMirror   `json:"public_mirror,omitempty"`
 }
 
 // HealthConsensus is the unauthenticated /health consensus summary. It carries

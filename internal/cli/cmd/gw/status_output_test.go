@@ -37,6 +37,22 @@ func TestConsensusStatusLine(t *testing.T) {
 	require.Equal(t, "Consensus  NOT BOUND — posture notary requires L2: ztd consensus enroll tribunal --model <tag>", consensusStatusLine(unbound))
 }
 
+func TestPublicMirrorStatusLine(t *testing.T) {
+	require.Empty(t, publicMirrorStatusLine(models.HealthResponse{}))
+	require.Empty(t, publicMirrorStatusLine(models.HealthResponse{
+		PublicMirror: &models.HealthPublicMirror{State: models.PublicMirrorStateReady},
+	}))
+	require.Equal(t, "Public Mirror  verifying (stage: snapshots)", publicMirrorStatusLine(models.HealthResponse{
+		PublicMirror: &models.HealthPublicMirror{State: models.PublicMirrorStateVerifying, Stage: "snapshots"},
+	}))
+	require.Equal(t, "Public Mirror  verifying", publicMirrorStatusLine(models.HealthResponse{
+		PublicMirror: &models.HealthPublicMirror{State: models.PublicMirrorStateVerifying},
+	}))
+	require.Equal(t, "Public Mirror  failed (fail-closed)", publicMirrorStatusLine(models.HealthResponse{
+		PublicMirror: &models.HealthPublicMirror{State: models.PublicMirrorStateFailed},
+	}))
+}
+
 func TestGatewayStatusDistinguishesUnknownAndEmptyRegistry(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -28,6 +28,12 @@ type Metadata struct {
 	ContextLength uint64
 	// ParameterCount is the element count summed over every tensor in every shard.
 	ParameterCount uint64
+	// DecisionType is <architecture>.decision.type (e.g., "pplx-decider"); empty for non-decision models.
+	DecisionType string
+	// KVBytesPerToken is the FP16 K+V cache footprint (bytes per context token)
+	// under swa_full=true derived from attention geometry and shared_kv_layers;
+	// zero when the header omits the required geometry keys.
+	KVBytesPerToken uint64
 }
 
 // GGUF header bounds. A header that exceeds them fails closed rather than
@@ -135,8 +141,9 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 	}
 
 	var header ggufHeader
-	contextKey := ""
-	var contextLengths = map[string]uint64{}
+	archStrings := map[string]string{}
+	archInts := map[string]uint64{}
+	archSWAs := map[string][]bool{}
 	for range kvCount {
 		key, err := reader.string(ggufMaxKeyBytes)
 		if err != nil {
@@ -149,17 +156,18 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 		switch {
 		case keepKV && key == "general.architecture" && valueType == ggufTypeString:
 			header.metadata.Architecture, err = reader.string(ggufMaxStringBytes)
-			contextKey = header.metadata.Architecture + ".context_length"
 		case keepKV && key == "general.size_label" && valueType == ggufTypeString:
 			header.metadata.SizeLabel, err = reader.string(ggufMaxStringBytes)
 		case keepKV && key == "general.file_type":
 			var fileType uint64
 			fileType, err = reader.unsigned(valueType)
 			header.metadata.Quantization = ggufFileTypes[fileType]
-		case keepKV && strings.HasSuffix(key, ".context_length"):
-			var length uint64
-			length, err = reader.unsigned(valueType)
-			contextLengths[key] = length
+		case keepKV && strings.HasSuffix(key, ".decision.type") && valueType == ggufTypeString:
+			archStrings[key], err = reader.string(ggufMaxStringBytes)
+		case keepKV && isGGUFKVGeometryIntKey(key) && isGGUFIntType(valueType):
+			archInts[key], err = reader.unsigned(valueType)
+		case keepKV && strings.HasSuffix(key, ".attention.sliding_window_pattern") && valueType == ggufTypeArray:
+			archSWAs[key], err = reader.boolArray()
 		default:
 			err = reader.skipValue(valueType)
 		}
@@ -167,8 +175,10 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 			return ggufHeader{}, err
 		}
 	}
-	if contextKey != "" {
-		header.metadata.ContextLength = contextLengths[contextKey]
+	if arch := header.metadata.Architecture; arch != "" {
+		header.metadata.ContextLength = archInts[arch+".context_length"]
+		header.metadata.DecisionType = archStrings[arch+".decision.type"]
+		header.metadata.KVBytesPerToken = computeGGUFKVBytesPerToken(arch, archInts, archSWAs)
 	}
 
 	for range tensorCount {
@@ -357,4 +367,123 @@ func (g ggufReader) skipValue(valueType uint32) error {
 	default:
 		return fmt.Errorf("value type %d: %w", valueType, constants.ErrLlamaCppGGUFInvalid)
 	}
+}
+
+func isGGUFIntType(valueType uint32) bool {
+	switch valueType {
+	case ggufTypeUint8, ggufTypeInt8, ggufTypeUint16, ggufTypeInt16,
+		ggufTypeUint32, ggufTypeInt32, ggufTypeUint64, ggufTypeInt64:
+		return true
+	default:
+		return false
+	}
+}
+
+func isGGUFKVGeometryIntKey(key string) bool {
+	for _, suffix := range []string{
+		".context_length",
+		".block_count",
+		".embedding_length",
+		".attention.head_count",
+		".attention.head_count_kv",
+		".attention.key_length",
+		".attention.value_length",
+		".attention.key_length_swa",
+		".attention.value_length_swa",
+		".attention.shared_kv_layers",
+	} {
+		if strings.HasSuffix(key, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g ggufReader) boolArray() ([]bool, error) {
+	itemType, err := g.uint32()
+	if err != nil {
+		return nil, err
+	}
+	count, err := g.uint64()
+	if err != nil {
+		return nil, err
+	}
+	if count > ggufMaxArrayItems {
+		return nil, fmt.Errorf("array length %d out of bounds: %w", count, constants.ErrLlamaCppGGUFInvalid)
+	}
+	if itemType != ggufTypeBool {
+		if size, ok := ggufScalarSize(itemType); ok {
+			return nil, g.skip(size * count)
+		}
+		return nil, fmt.Errorf("array item type %d: %w", itemType, constants.ErrLlamaCppGGUFInvalid)
+	}
+	// Bound SWA layer patterns so malformed files cannot force huge slices.
+	if count > 4096 {
+		return nil, g.skip(count)
+	}
+	raw, err := g.read(int(count))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]bool, len(raw))
+	for i, b := range raw {
+		out[i] = b != 0
+	}
+	return out, nil
+}
+
+// computeGGUFKVBytesPerToken computes the FP16 K+V cache size per token (under
+// swa_full=true) from standard GGUF architecture geometry keys.
+func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, swaPatterns map[string][]bool) uint64 {
+	blocks := ints[arch+".block_count"]
+	headCount := ints[arch+".attention.head_count"]
+	if blocks == 0 || headCount == 0 {
+		return 0
+	}
+	headCountKV := ints[arch+".attention.head_count_kv"]
+	if headCountKV == 0 {
+		headCountKV = headCount
+	}
+	keyLen := ints[arch+".attention.key_length"]
+	if keyLen == 0 {
+		emb := ints[arch+".embedding_length"]
+		if emb == 0 {
+			return 0
+		}
+		keyLen = emb / headCount
+	}
+	valLen := ints[arch+".attention.value_length"]
+	if valLen == 0 {
+		valLen = keyLen
+	}
+	if keyLen == 0 || valLen == 0 {
+		return 0
+	}
+
+	uniqueLayers := blocks
+	if shared := ints[arch+".attention.shared_kv_layers"]; shared > 0 && shared < blocks {
+		uniqueLayers = blocks - shared
+	}
+
+	const fp16Bytes = 2
+	pattern := swaPatterns[arch+".attention.sliding_window_pattern"]
+	keyLenSWA := ints[arch+".attention.key_length_swa"]
+	valLenSWA := ints[arch+".attention.value_length_swa"]
+	if len(pattern) >= int(uniqueLayers) && (keyLenSWA > 0 || valLenSWA > 0) {
+		if keyLenSWA == 0 {
+			keyLenSWA = keyLen
+		}
+		if valLenSWA == 0 {
+			valLenSWA = valLen
+		}
+		var swaLayers uint64
+		for i := uint64(0); i < uniqueLayers; i++ {
+			if pattern[i] {
+				swaLayers++
+			}
+		}
+		fullLayers := uniqueLayers - swaLayers
+		return (fullLayers*(keyLen+valLen) + swaLayers*(keyLenSWA+valLenSWA)) * headCountKV * fp16Bytes
+	}
+	return uniqueLayers * (keyLen + valLen) * headCountKV * fp16Bytes
 }

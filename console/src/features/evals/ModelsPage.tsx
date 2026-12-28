@@ -15,8 +15,9 @@ import { EvalLink, QueryView, useEvalNav } from './common';
 
 const PROVIDERS = [
   { id: '', label: 'Every Inference Operator' },
-  { id: 'ollama', label: 'Ollama' },
+  { id: 'ztd-engine', label: 'ZTD Engine' },
   { id: 'llamacpp', label: 'llama.cpp' },
+  { id: 'ollama', label: 'Ollama' },
 ];
 
 export function ModelsPage({ route }: { route: EvalRoute }) {

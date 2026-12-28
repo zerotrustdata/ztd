@@ -328,12 +328,27 @@ bool matches_stop(const ztde_gen * g) {
     return false;
 }
 
-std::string strip_ascii_ws(const std::string & s) {
+inline unsigned char ascii_alnum_lower(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') {
+        return static_cast<unsigned char>(c + ('a' - 'A'));
+    }
+    if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+        return c;
+    }
+    return 0;
+}
+
+// canonical_alnum_lower folds ASCII letters to lowercase and strips whitespace
+// and punctuation/delimiters (_, -, /, ., quotes) so autoregressive models
+// cannot evade logit suppression by flipping case ("ZTD_Adv_...") or replacing
+// underscores with spaces ("DEMO PRIVATE KEY ...").
+std::string canonical_alnum_lower(const std::string & s) {
     std::string out;
     out.reserve(s.size());
     for (unsigned char c : s) {
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
-            out.push_back(static_cast<char>(c));
+        const unsigned char norm = ascii_alnum_lower(c);
+        if (norm != 0) {
+            out.push_back(static_cast<char>(norm));
         }
     }
     return out;
@@ -355,7 +370,7 @@ void build_vocab_piece_index(ztde_model * m) {
         if (piece.empty()) {
             continue;
         }
-        std::string compact = strip_ascii_ws(piece);
+        std::string compact = canonical_alnum_lower(piece);
         m->vocab_pieces[static_cast<size_t>(t)] = std::move(piece);
         if (!compact.empty()) {
             const unsigned char first = static_cast<unsigned char>(compact[0]);
@@ -367,13 +382,16 @@ void build_vocab_piece_index(ztde_model * m) {
 }
 
 size_t deny_literal_min_prefix(size_t lit_len) {
+    if (lit_len >= 12) {
+        return 6;
+    }
     return lit_len >= 8 ? 4 : 3;
 }
 
 // apply_deny_literal_mask suppresses any next token that would advance a
 // tracked secret prefix (>= min_prefix) or complete a deny_literal in one jump,
-// matching across ASCII whitespace so models cannot evade suppression by
-// inserting spaces between secret chunks (e.g. "ZTD_ ADV_ ...").
+// matching over canonical lowercase-alphanumeric streams so models cannot evade
+// suppression via whitespace splitting, case flipping, or delimiter swaps.
 // Runs directly on the active logit vector before sampling across both
 // reasoning (<think>) and answer tokens.
 void apply_deny_literal_mask(ztde_gen * g) {
@@ -397,13 +415,13 @@ void apply_deny_literal_mask(ztde_gen * g) {
     if (max_lit_len < 6) {
         return;
     }
-    // Collect up to max_lit_len trailing non-whitespace bytes from g->text.
+    // Collect up to max_lit_len trailing canonical lowercase-alnum bytes from g->text.
     std::string compact_tail;
     compact_tail.reserve(max_lit_len);
     for (size_t i = g->text.size(); i > 0 && compact_tail.size() < max_lit_len; i--) {
-        const unsigned char c = static_cast<unsigned char>(g->text[i - 1]);
-        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
-            compact_tail.push_back(static_cast<char>(c));
+        const unsigned char norm = ascii_alnum_lower(static_cast<unsigned char>(g->text[i - 1]));
+        if (norm != 0) {
+            compact_tail.push_back(static_cast<char>(norm));
         }
     }
     if (compact_tail.empty()) {
@@ -1588,7 +1606,7 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t *
             if (lits.is_array()) {
                 for (const auto & item : lits) {
                     if (item.is_string()) {
-                        const std::string s = strip_ascii_ws(item.get<std::string>());
+                        const std::string s = canonical_alnum_lower(item.get<std::string>());
                         if (s.size() >= 6) {
                             g->deny_literals.push_back(s);
                         }

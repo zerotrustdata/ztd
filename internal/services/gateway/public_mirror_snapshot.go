@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -21,16 +23,23 @@ import (
 // publicSnapshotIdentity reads only the identity header of a versioned public
 // projection. The complete payload stays byte-for-byte under its signature.
 type publicSnapshotIdentity struct {
-	Kind         string          `json:"kind"`
-	DatasetID    string          `json:"dataset_id"`
-	RunID        string          `json:"run_id"`
-	AssignmentID string          `json:"assignment_id"`
-	VariantID    string          `json:"variant_id"`
-	Role         string          `json:"role"`
-	SuiteID      string          `json:"suite_id"`
-	EventID      string          `json:"event_id"`
-	MessageType  string          `json:"message_type"`
-	Record       json.RawMessage `json:"record"`
+	Kind         string `json:"kind"`
+	DatasetID    string `json:"dataset_id"`
+	RunID        string `json:"run_id"`
+	AssignmentID string `json:"assignment_id"`
+	VariantID    string `json:"variant_id"`
+	Role         string `json:"role"`
+	SuiteID      string `json:"suite_id"`
+	EventID      string `json:"event_id"`
+}
+
+// publicSnapshotIdentityEnvelope decodes both flat projections and wrapped
+// assignment projections in a single JSON pass without copying the nested
+// record payload into a json.RawMessage for a second unmarshal.
+type publicSnapshotIdentityEnvelope struct {
+	publicSnapshotIdentity
+	MessageType string                  `json:"message_type"`
+	Record      *publicSnapshotIdentity `json:"record"`
 }
 
 // publicSnapshotAssignmentResultKind is the identity kind of a versioned
@@ -41,16 +50,17 @@ func parseSnapshotRecordIdentity(record models.PublicFeedRecord) (key string, id
 	if record.RecordType != models.PublicFeedRecordTypeProjection && record.RecordType != models.PublicFeedRecordTypeEvent {
 		return "", publicSnapshotIdentity{}, false, nil
 	}
-	var id publicSnapshotIdentity
-	if err := json.Unmarshal([]byte(record.RecordBytes), &id); err != nil {
+	var env publicSnapshotIdentityEnvelope
+	if err := json.Unmarshal([]byte(record.RecordBytes), &env); err != nil {
 		return "", publicSnapshotIdentity{}, false, fmt.Errorf("mirror snapshot: decode identity: %w", err)
 	}
-	if id.MessageType != "" {
-		var assignment publicSnapshotIdentity
-		if err := json.Unmarshal(id.Record, &assignment); err != nil {
-			return "", publicSnapshotIdentity{}, false, fmt.Errorf("mirror snapshot: decode assignment identity: %w", err)
+	id := env.publicSnapshotIdentity
+	if env.MessageType != "" {
+		if env.Record == nil {
+			return "", publicSnapshotIdentity{}, false, fmt.Errorf("mirror snapshot: decode assignment identity: %w", constants.ErrInvalidJSONBody)
 		}
-		assignment.Kind = id.MessageType
+		assignment := *env.Record
+		assignment.Kind = env.MessageType
 		assignment.DatasetID = campaignMirrorDatasetID(assignment.RunID)
 		id = assignment
 	}
@@ -345,7 +355,10 @@ func (s *PublicMirrorStore) streamSnapshotRecordsRange(ctx context.Context, sour
 
 // initializePublicSnapshots validates retained history and snapshots fail-closed.
 // Existing snapshots are verified, never silently rebuilt over corruption or data loss.
-func (s *PublicMirrorStore) initializePublicSnapshots(ctx context.Context) error {
+func (s *PublicMirrorStore) initializePublicSnapshots(ctx context.Context, verifiedFeedBatches map[string]map[int64]verifiedFeedBatchDigest, onStage func(stage string)) error {
+	if onStage != nil {
+		onStage("snapshots")
+	}
 	s.logger.Info("Public mirror verification stage", "stage", "snapshots")
 	state, err := s.loadState(ctx)
 	if err != nil {
@@ -364,12 +377,16 @@ func (s *PublicMirrorStore) initializePublicSnapshots(ctx context.Context) error
 			return publicMirrorCorrupt("snapshot cursor mismatch for %s", sourceID)
 		}
 	}
-	return s.verifyPublicSnapshots(ctx, state.keys)
+	return s.verifyPublicSnapshotsWithVerified(ctx, state.keys, verifiedFeedBatches)
 }
 
 // Snapshot verification retains identities and authenticated hashes, never the
 // payload history. SQL pages are fully closed before the next query.
 func (s *PublicMirrorStore) verifyPublicSnapshots(ctx context.Context, keys PublicMirrorKeys) error {
+	return s.verifyPublicSnapshotsWithVerified(ctx, keys, nil)
+}
+
+func (s *PublicMirrorStore) verifyPublicSnapshotsWithVerified(ctx context.Context, keys PublicMirrorKeys, verifiedFeedBatches map[string]map[int64]verifiedFeedBatchDigest) error {
 	sources, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT source_id FROM snapshot_batches UNION SELECT source_id FROM snapshot_records`, nil, func(rows *sql.Rows) (string, error) {
 		var source string
 		return source, rows.Scan(&source)
@@ -378,19 +395,28 @@ func (s *PublicMirrorStore) verifyPublicSnapshots(ctx context.Context, keys Publ
 		return fmt.Errorf("mirror snapshot: read sources: %w", err)
 	}
 	for _, source := range sources {
-		if err := s.verifyPublicSnapshot(ctx, source, keys); err != nil {
+		var sourceVerified map[int64]verifiedFeedBatchDigest
+		if verifiedFeedBatches != nil {
+			sourceVerified = verifiedFeedBatches[source]
+		}
+		if err := s.verifyPublicSnapshot(ctx, source, keys, sourceVerified); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *PublicMirrorStore) verifyPublicSnapshot(ctx context.Context, source string, keys PublicMirrorKeys) error {
+func (s *PublicMirrorStore) verifyPublicSnapshot(ctx context.Context, source string, keys PublicMirrorKeys, verifiedFeedBatches map[int64]verifiedFeedBatchDigest) error {
 	type verifiedBatch struct {
 		first        int64
 		last         int64
 		recordHashes []string
-		referenced   bool
+		referenced   atomic.Bool
+	}
+	type rawSnapshotBatch struct {
+		storedSource string
+		first        int64
+		compressed   []byte
 	}
 	batchesByFirst := make(map[int64]*verifiedBatch)
 	var after int64
@@ -407,49 +433,105 @@ func (s *PublicMirrorStore) verifyPublicSnapshot(ctx context.Context, source str
 		}
 		query += ` ORDER BY first_sequence LIMIT ?`
 		args = append(args, publicMirrorVerifyPageBatches)
-		batches, err := sqliteutil.MaterializeRows(ctx, s.db, query, args, func(rows *sql.Rows) (models.PublicFeedBatch, error) {
-			var storedSource string
-			var first int64
-			var compressed []byte
-			var batch models.PublicFeedBatch
-			if err := rows.Scan(&storedSource, &first, &compressed); err != nil {
-				return batch, err
-			}
-			raw, err := sqliteutil.Decompress(compressed)
-			if err != nil {
-				return batch, publicMirrorCorrupt("decompress snapshot batch header: %v", err)
-			}
-			if err := decodePublicMirrorJSON(string(raw), &batch); err != nil {
-				return batch, err
-			}
-			if batch.SourceID != storedSource || batch.FirstSequence != first {
-				return batch, publicMirrorCorrupt("snapshot batch identity mismatch")
-			}
-			return batch, nil
+		rawBatches, err := sqliteutil.MaterializeRows(ctx, s.db, query, args, func(rows *sql.Rows) (rawSnapshotBatch, error) {
+			var row rawSnapshotBatch
+			return row, rows.Scan(&row.storedSource, &row.first, &row.compressed)
 		})
 		if err != nil {
 			return fmt.Errorf("%w: read signed snapshot: %w", constants.ErrPublicFeedMirrorStoreCorrupt, err)
 		}
-		if len(batches) == 0 {
+		if len(rawBatches) == 0 {
 			break
 		}
-		for _, batch := range batches {
-			if err := ctx.Err(); err != nil {
-				return err
+
+		pageVerified := make([]*verifiedBatch, len(rawBatches))
+		workers := publicMirrorVerifyWorkers(len(rawBatches))
+		workCtx, cancel := context.WithCancel(ctx)
+		var (
+			cursor   atomic.Int64
+			total    = int64(len(rawBatches))
+			firstErr error
+			errOnce  sync.Once
+			wg       sync.WaitGroup
+		)
+		recordErr := func(err error) {
+			if err == nil {
+				return
 			}
-			key, found := keys.Registry[publicMirrorKeyRegistryID(batch.SourceID, batch.SigningKeyID)]
-			if !found || verifyBatchSignature(batch, key) != nil || len(batch.Records) != 0 || int64(len(batch.RecordHashes)) != batch.LastSequence-batch.FirstSequence+1 {
-				return publicMirrorCorrupt("invalid signed snapshot batch %s@%d", batch.SourceID, batch.FirstSequence)
-			}
-			batchesByFirst[batch.FirstSequence] = &verifiedBatch{
-				first:        batch.FirstSequence,
-				last:         batch.LastSequence,
-				recordHashes: batch.RecordHashes,
-			}
+			errOnce.Do(func() {
+				firstErr = err
+				cancel()
+			})
 		}
-		after = batches[len(batches)-1].FirstSequence
+
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					if err := workCtx.Err(); err != nil {
+						recordErr(err)
+						return
+					}
+					idx := cursor.Add(1) - 1
+					if idx >= total {
+						return
+					}
+					row := rawBatches[idx]
+					raw, err := sqliteutil.Decompress(row.compressed)
+					if err != nil {
+						recordErr(publicMirrorCorrupt("decompress snapshot batch header: %v", err))
+						return
+					}
+					var batch models.PublicFeedBatch
+					if err := decodePublicMirrorJSON(string(raw), &batch); err != nil {
+						recordErr(fmt.Errorf("%w: read signed snapshot: %w", constants.ErrPublicFeedMirrorStoreCorrupt, err))
+						return
+					}
+					if batch.SourceID != row.storedSource || batch.FirstSequence != row.first {
+						recordErr(publicMirrorCorrupt("snapshot batch identity mismatch"))
+						return
+					}
+					key, found := keys.Registry[publicMirrorKeyRegistryID(batch.SourceID, batch.SigningKeyID)]
+					if !found || len(batch.Records) != 0 || int64(len(batch.RecordHashes)) != batch.LastSequence-batch.FirstSequence+1 {
+						recordErr(publicMirrorCorrupt("invalid signed snapshot batch %s@%d", batch.SourceID, batch.FirstSequence))
+						return
+					}
+					// If Stage 1 already verified the exact ML-DSA-65 signature
+					// over this batch's content hash and signing key, checking
+					// computeBatchContentHash binds every decoded field and
+					// record hash to that signature without repeating ML-DSA-65.
+					if prior, ok := verifiedFeedBatches[batch.FirstSequence]; ok &&
+						batch.ContentHash == prior.contentHash &&
+						batch.SigningKeyID == prior.signingKeyID &&
+						batch.Signature == prior.signature {
+						if computeBatchContentHash(batch) != prior.contentHash {
+							recordErr(publicMirrorCorrupt("invalid signed snapshot batch %s@%d", batch.SourceID, batch.FirstSequence))
+							return
+						}
+					} else if verifyBatchSignature(batch, key) != nil {
+						recordErr(publicMirrorCorrupt("invalid signed snapshot batch %s@%d", batch.SourceID, batch.FirstSequence))
+						return
+					}
+					pageVerified[idx] = &verifiedBatch{
+						first:        batch.FirstSequence,
+						last:         batch.LastSequence,
+						recordHashes: batch.RecordHashes,
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		cancel()
+		if firstErr != nil {
+			return firstErr
+		}
+		for _, vb := range pageVerified {
+			batchesByFirst[vb.first] = vb
+		}
+		after = rawBatches[len(rawBatches)-1].first
 		firstPage = false
-		verified += len(batches)
+		verified += len(rawBatches)
 		if time.Since(lastProgress) >= time.Second {
 			s.logger.Info("Public mirror verification progress", "stage", "snapshots", "batches", verified, "elapsed", time.Since(started))
 			lastProgress = time.Now()
@@ -458,7 +540,14 @@ func (s *PublicMirrorStore) verifyPublicSnapshot(ctx context.Context, source str
 
 	var afterKey string
 	firstPage = true
-	eventCount := 0
+	var eventCount atomic.Int64
+	type rawSnapshotRow struct {
+		key, dataset, recordHash string
+		recordType               models.PublicFeedRecordType
+		event                    bool
+		first, sequence          int64
+		compressed               []byte
+	}
 	for {
 		query := `SELECT record_key, dataset_id, is_event, first_sequence, sequence, record_type, record_hash, record_bytes FROM snapshot_records WHERE source_id = ?`
 		args := []interface{}{source}
@@ -468,64 +557,102 @@ func (s *PublicMirrorStore) verifyPublicSnapshot(ctx context.Context, source str
 		}
 		query += ` ORDER BY record_key LIMIT ?`
 		args = append(args, publicMirrorReadPageRecords)
-		type snapshotRow struct {
-			key, dataset, recordHash string
-			recordType               models.PublicFeedRecordType
-			event                    bool
-			first, sequence          int64
-		}
-		records, err := sqliteutil.MaterializeRows(ctx, s.db, query, args, func(rows *sql.Rows) (snapshotRow, error) {
-			var p snapshotRow
-			var compressed []byte
-			if err := rows.Scan(&p.key, &p.dataset, &p.event, &p.first, &p.sequence, &p.recordType, &p.recordHash, &compressed); err != nil {
+		rows, err := sqliteutil.MaterializeRows(ctx, s.db, query, args, func(rows *sql.Rows) (rawSnapshotRow, error) {
+			var p rawSnapshotRow
+			if err := rows.Scan(&p.key, &p.dataset, &p.event, &p.first, &p.sequence, &p.recordType, &p.recordHash, &p.compressed); err != nil {
 				return p, err
 			}
-			rawBytes, err := sqliteutil.DecompressFramed(compressed)
-			if err != nil {
-				return p, publicMirrorCorrupt("decompress snapshot row: %v", err)
-			}
-			hash := sha256.Sum256(rawBytes)
-			if p.recordHash != hex.EncodeToString(hash[:]) {
-				return p, publicMirrorCorrupt("snapshot row hash mismatch")
-			}
-			batch, found := batchesByFirst[p.first]
-			if !found || p.sequence < batch.first || p.sequence > batch.last {
-				return p, publicMirrorCorrupt("snapshot row references unknown signed batch")
-			}
-			if batch.recordHashes[p.sequence-batch.first] != p.recordHash {
-				return p, publicMirrorCorrupt("snapshot row differs from signed batch hash")
-			}
-			key, identity, event, err := parseSnapshotRecordIdentity(models.PublicFeedRecord{
-				Sequence:    p.sequence,
-				RecordType:  p.recordType,
-				RecordHash:  p.recordHash,
-				RecordBytes: string(rawBytes),
-			})
-			if err != nil || key == "" || key != p.key || identity.DatasetID != p.dataset || event != p.event {
-				return p, publicMirrorCorrupt("snapshot row identity differs from signed payload")
-			}
-			batch.referenced = true
 			return p, nil
 		})
 		if err != nil {
 			return err
 		}
-		if len(records) == 0 {
+		if len(rows) == 0 {
 			break
 		}
-		for _, p := range records {
-			if p.event {
-				eventCount++
+
+		workers := publicMirrorVerifyWorkers(len(rows))
+		workCtx, cancel := context.WithCancel(ctx)
+		var (
+			cursor   atomic.Int64
+			total    = int64(len(rows))
+			firstErr error
+			errOnce  sync.Once
+			wg       sync.WaitGroup
+		)
+		recordErr := func(err error) {
+			if err == nil {
+				return
 			}
+			errOnce.Do(func() {
+				firstErr = err
+				cancel()
+			})
 		}
-		afterKey = records[len(records)-1].key
+
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					if err := workCtx.Err(); err != nil {
+						recordErr(err)
+						return
+					}
+					idx := cursor.Add(1) - 1
+					if idx >= total {
+						return
+					}
+					p := rows[idx]
+					rawBytes, err := sqliteutil.DecompressFramed(p.compressed)
+					if err != nil {
+						recordErr(publicMirrorCorrupt("decompress snapshot row: %v", err))
+						return
+					}
+					hash := sha256.Sum256(rawBytes)
+					if p.recordHash != hex.EncodeToString(hash[:]) {
+						recordErr(publicMirrorCorrupt("snapshot row hash mismatch"))
+						return
+					}
+					batch, found := batchesByFirst[p.first]
+					if !found || p.sequence < batch.first || p.sequence > batch.last {
+						recordErr(publicMirrorCorrupt("snapshot row references unknown signed batch"))
+						return
+					}
+					if batch.recordHashes[p.sequence-batch.first] != p.recordHash {
+						recordErr(publicMirrorCorrupt("snapshot row differs from signed batch hash"))
+						return
+					}
+					key, identity, event, err := parseSnapshotRecordIdentity(models.PublicFeedRecord{
+						Sequence:    p.sequence,
+						RecordType:  p.recordType,
+						RecordHash:  p.recordHash,
+						RecordBytes: string(rawBytes),
+					})
+					if err != nil || key == "" || key != p.key || identity.DatasetID != p.dataset || event != p.event {
+						recordErr(publicMirrorCorrupt("snapshot row identity differs from signed payload"))
+						return
+					}
+					batch.referenced.Store(true)
+					if p.event {
+						eventCount.Add(1)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		cancel()
+		if firstErr != nil {
+			return firstErr
+		}
+		afterKey = rows[len(rows)-1].key
 		firstPage = false
 	}
-	if eventCount > constants.PublicFeedEventRetentionMaxRecords {
+	if eventCount.Load() > constants.PublicFeedEventRetentionMaxRecords {
 		return publicMirrorCorrupt("snapshot event tail exceeds retention bound")
 	}
 	for first, batch := range batchesByFirst {
-		if !batch.referenced {
+		if !batch.referenced.Load() {
 			return publicMirrorCorrupt("snapshot current records missing for batch %s@%d", source, first)
 		}
 	}

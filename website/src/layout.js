@@ -12,6 +12,8 @@ export const RELEASES_PATH = '/releases/';
 export const TERMS_PATH = '/terms/';
 export const OEM_TERMS_PATH = '/terms/oem/';
 export const REPOSITORY_URL = 'https://github.com/zerotrustdata/ztd';
+export const OPENDEVOPS_URL = 'https://opendevops.ai/';
+export const OPENDEVOPS_DATASETS_URL = 'https://opendevops.ai/datasets';
 
 export const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -57,11 +59,11 @@ ${article ? `<meta name="author" content="${escape(article.author)}"><meta prope
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><div class="shell header-inner">
 <a class="brand" href="/" aria-label="Zero Trust Data home"><img src="/logo.png" width="74" height="32" alt=""><span>ZERO TRUST DATA</span></a>
-<nav aria-label="Primary"><a href="/#how">Platform</a><a href="/#proofs">Proofs</a>${nav}<a class="github-link" href="${REPOSITORY_URL}">GitHub <span aria-hidden="true">↗</span></a></nav>
+<nav aria-label="Primary"><a href="/#how">Platform</a><a href="/#benchmarks">Benchmarks</a>${nav}<a href="${OPENDEVOPS_URL}" rel="noopener">Live Evals ↗</a><a class="github-link" href="${REPOSITORY_URL}">GitHub <span aria-hidden="true">↗</span></a></nav>
 </div></header>
 ${article ? '<progress class="reading-progress" max="100" value="0" aria-label="Reading progress" hidden></progress>' : ''}
 <main id="main" class="shell">${content}</main>
-<footer class="site-footer shell"><a class="footer-brand" href="/">Zero Trust Data<span>A model can ask. The host decides.</span></a><div><a href="${RELEASES_PATH}">Releases ↗</a><a href="${JOURNAL_PATH}feed.xml">RSS feed ↗</a><a href="mailto:danny@zerotrustdata.io">Get in touch ↗</a><a href="${TERMS_PATH}">Terms ↗</a><a href="${REPOSITORY_URL}">Source ↗</a></div><p>© 2026 Lateralus Labs, LLC.</p></footer>
+<footer class="site-footer shell"><a class="footer-brand" href="/">Zero Trust Data<span>A model can ask. The host decides.</span></a><div><a href="${OPENDEVOPS_URL}" rel="noopener">OpenDevOps.ai ↗</a><a href="${OPENDEVOPS_DATASETS_URL}" rel="noopener">Open Datasets ↗</a><a href="${RELEASES_PATH}">Releases ↗</a><a href="${JOURNAL_PATH}feed.xml">RSS feed ↗</a><a href="mailto:danny@zerotrustdata.io">Get in touch ↗</a><a href="${TERMS_PATH}">Terms ↗</a><a href="${REPOSITORY_URL}">Source ↗</a></div><p>© 2026 Lateralus Labs, LLC.</p></footer>
 </body>
 </html>\n`;
 }

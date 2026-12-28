@@ -4,6 +4,7 @@
 # and 36 focused steps targeting kl ~ 0.005-0.01.
 stage: grpo
 model: granite-4.2-3b
+init_adapter: runs/ztd-granite42-3b-gold-rt-smpo-v1/checkpoint-25
 output_dir: runs/track4-granite42-3b-pure-security-loopkill-grpo
 seed: 42
 

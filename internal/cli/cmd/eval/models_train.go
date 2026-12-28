@@ -56,7 +56,7 @@ func modelsTrainCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "train <model>",
 		Short: "Train a LoRA adapter for a registry model on curated query conversations",
-		Long: `Train a LoRA adapter for a local registry model (ollama or llamacpp) on
+		Long: `Train a LoRA adapter for a local registry model (ztd-engine, llamacpp, or ollama) on
 conversations curated by ztd eval query.
 
 Each --data is a bundle written by 'ztd eval query ... --output-dir'. Its

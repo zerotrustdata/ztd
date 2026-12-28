@@ -82,7 +82,7 @@ async function build() {
     writeFile(resolve(OUTPUT_DIRECTORY, 'styles.css'), homepage.styles),
     writeFile(resolve(OUTPUT_DIRECTORY, 'site.js'), homepage.script),
     writeFile(resolve(OUTPUT_DIRECTORY, 'llms-full.txt'), readme),
-    writeFile(resolve(OUTPUT_DIRECTORY, 'llms.txt'), '# ztd: a zero-trust execution layer for AI agents\n\nThe canonical project overview is available at https://zerotrustdata.io/llms-full.txt and the source repository is https://github.com/zerotrustdata/ztd.\n')
+    writeFile(resolve(OUTPUT_DIRECTORY, 'llms.txt'), '# ztd: a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents\n\n- Canonical overview: https://zerotrustdata.io/llms-full.txt\n- Platform & 3D Visualizer: https://zerotrustdata.io/ · https://zerotrustdata.io/visualizer/\n- Live Evaluation Explorer & Apache 2.0 Datasets: https://opendevops.ai/ · https://opendevops.ai/datasets\n- Source repository: https://github.com/zerotrustdata/ztd\n')
   ]);
 }
 

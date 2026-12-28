@@ -396,7 +396,7 @@ env:
 		'' \
 		'Examples:' \
 		'  make status ZTD_ARGS="--json"' \
-		'  make gw MODEL_STORAGE_ROOT=~/.ollama/models' \
+		'  make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/models GW_ARGS="--inference-engine --inference-llamacpp-model-root ~/models --model-storage-format llamacpp"' \
 		"  make eval-quickstart EVAL_ARGS='--formation formation-lite'" \
 		'' \
 		'See ./ztd --help, ./ztd gw start --help, ./ztd operator start --help,' \
@@ -1285,7 +1285,7 @@ up: build
 # one is already running. Provenance attests model weights on this host and is
 # added only when MODEL_STORAGE_ROOT names the local model store. GW_ARGS
 # carries extra flags, for example
-#   make gw MODEL_STORAGE_ROOT=~/.ollama/models GW_ARGS='--inference-ollama-endpoint http://host:11434'
+#   make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/models GW_ARGS='--inference-engine --inference-llamacpp-model-root ~/models --model-storage-format llamacpp'
 GW_CAPABILITIES ?= data
 MODEL_STORAGE_ROOT ?=
 .PHONY: gw

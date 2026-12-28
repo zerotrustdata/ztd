@@ -23,11 +23,11 @@ do_not_use_for:
 
 ## Purpose
 
-Campaign verification compares each scored inference record's model variant digest against the attestation window stored for its `provider_attempt_id`. Local inference dispatch sends governed BEGIN and FINALIZE commands to a **Provenance Operator** at the model storage host when a request carries both a served model tag and a model digest. That Operator resolves the served tag in its local model store, hashes weights locally, and returns a typed attestation window bound to the inference `provider_attempt_id`. The store is an Ollama model directory (manifest and content-addressed blobs) or a llama.cpp `--models-dir` (GGUF files), selected by `--model-storage-format`.
+Campaign verification compares each scored inference record's model variant digest against the attestation window stored for its `provider_attempt_id`. Local inference dispatch sends governed BEGIN and FINALIZE commands to a **Provenance Operator** at the model storage host when a request carries both a served model tag and a model digest. That Operator resolves the served tag in its local model store, hashes weights locally, and returns a typed attestation window bound to the inference `provider_attempt_id`. The store is a GGUF directory (`--model-storage-format llamacpp`, used by **ZTD Engine** and `llama-server`) or an Ollama model directory (manifest and content-addressed blobs, `--model-storage-format ollama`).
 
-A hosted provider attempt (any class in `constants.HostedInferenceProviders`, listed in [Operator Architecture](operator.md) `INV-OP-CAP-05`) sends no BEGIN or FINALIZE. Its weights are not on any host the platform reaches, so weight provenance is impossible for a hosted model. The Gateway instead records a hosted window built from the Inference Operator's signed egress attestation, carrying a provider-reported identity digest in place of weight hashes (see [Hosted Provider Provenance](#hosted-provider-provenance)). Only the local providers (`ollama`, `llamacpp`) produce weight-level provenance; the [Local Models Guide](../guides/local_models.md) sets one up.
+A hosted provider attempt (any class in `constants.HostedInferenceProviders`, listed in [Operator Architecture](operator.md) `INV-OP-CAP-05`) sends no BEGIN or FINALIZE. Its weights are not on any host the platform reaches, so weight provenance is impossible for a hosted model. The Gateway instead records a hosted window built from the Inference Operator's signed egress attestation, carrying a provider-reported identity digest in place of weight hashes (see [Hosted Provider Provenance](#hosted-provider-provenance)). Only the local providers (`ztd-engine`, `llamacpp`, `ollama`) produce weight-level provenance; the [Local Models Guide](../guides/local_models.md) sets one up.
 
-This represents evaluation witness evidence, not an authorization gate. The Provenance Operator does not run inference, inspect prompts, sample provider hardware, or authorize execution. The Inference Operator remains the sole execution path to the configured model provider endpoint (Ollama, llama.cpp, or a hosted provider class).
+This represents evaluation witness evidence, not an authorization gate. The Provenance Operator does not run inference, inspect prompts, sample provider hardware, or authorize execution. The Inference Operator remains the sole execution path to the configured model provider (ZTD Engine, llama.cpp, Ollama, or a hosted provider class).
 
 ## Quick index
 
@@ -117,10 +117,10 @@ Campaign Gateway
                                   • AttestationWindow output
 ```
 
-- **Inference Operator**: The execution path that invokes the configured local provider (Ollama or llama.cpp), or a hosted provider class (`INV-OP-CAP-05`). Capabilities are listed in [Operator Architecture](operator.md).
-- **Provenance Operator**: An independent witness that reads the model storage directory configured with `--model-storage-root`. Under the default `--model-storage-format ollama` that is an Ollama model directory (for example `~/.ollama/models`). Under `--model-storage-format llamacpp` it is a llama-server `--models-dir`. It attests that the served model tag maps to the weights named by the expected digest.
+- **Inference Operator**: The execution path that invokes the configured local provider (ZTD Engine, llama.cpp, or Ollama), or a hosted provider class (`INV-OP-CAP-05`). Capabilities are listed in [Operator Architecture](operator.md).
+- **Provenance Operator**: An independent witness that reads the model storage directory configured with `--model-storage-root`. Under `--model-storage-format llamacpp` it is a GGUF models directory (used by ZTD Engine and `llama-server`). Under the default `--model-storage-format ollama` it is an Ollama model directory (for example `~/.ollama/models`). It attests that the served model tag maps to the weights named by the expected digest.
 - **Observer Operator**: Runs with the `observer` capability. Provenance Operator selection does not consider it.
-- **Self-witnessing hosts**: An Operator that holds `inference`, `provenance`, and `observer` witnesses its own attempts, so several such hosts (for example one llama.cpp host and one Ollama host) run campaigns at the same time, each attested by its own model store (`INV-PROV-TOPO-02`).
+- **Self-witnessing hosts**: An Operator that holds `inference`, `provenance`, and `observer` witnesses its own attempts, so several such hosts (for example one ZTD Engine host and one Ollama host) run campaigns at the same time, each attested by its own model store (`INV-PROV-TOPO-02`).
 
 ## Attestation Flow and Storage Verification
 
@@ -130,7 +130,7 @@ Each local inference attempt that carries a served model tag and model digest tr
 1. Gateway sends BEGIN (provider_attempt_id, served_tag, expected_digest)
                           │
                           ▼
-2. Inference Operator executes scored model call against the configured provider (Ollama or llama.cpp)
+2. Inference Operator executes scored model call against the configured provider (ZTD Engine, llama.cpp, or Ollama)
                           │
                           ▼
 3. Gateway sends FINALIZE to Provenance Operator
@@ -201,23 +201,23 @@ The identity digest rules are in `INV-PROV-ATTEST-08`, the egress attestation in
 
 ### Starting a Provenance Operator
 
-Run on the storage host holding the model directory. The default format is an Ollama model directory:
+Run on the storage host holding the model directory. For a GGUF directory served by **ZTD Engine** (`--inference-engine`) or `llama-server`, pass `--model-storage-format llamacpp`:
+
+```bash
+./ztd operator start \
+  --capabilities provenance \
+  --provenance-operator-id ztd-model-provenance-1 \
+  --model-storage-root /srv/models \
+  --model-storage-format llamacpp
+```
+
+For an optional Ollama model directory (`--model-storage-format` defaults to `ollama`):
 
 ```bash
 ./ztd operator start \
   --capabilities provenance \
   --provenance-operator-id ztd-model-provenance-1 \
   --model-storage-root ~/.ollama/models
-```
-
-For a llama-server `--models-dir`, set the format explicitly:
-
-```bash
-./ztd operator start \
-  --capabilities provenance \
-  --provenance-operator-id ztd-model-provenance-1 \
-  --model-storage-root /srv/llamacpp/models \
-  --model-storage-format llamacpp
 ```
 
 ### Verifying a Campaign Run with Provenance

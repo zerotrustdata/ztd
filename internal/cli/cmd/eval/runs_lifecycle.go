@@ -66,6 +66,10 @@ type runStartFlowOptions struct {
 	JudgeEscalateModelTag string
 	// JudgeEscalateDisableThinking disables thinking on generative escalation judge dispatches.
 	JudgeEscalateDisableThinking bool
+	// UseSystemOneRouter replaces generative Lite Triage + heuristic-only escalation
+	// with batched System One Choice/Noul routing in formation chat runs.
+	UseSystemOneRouter           bool
+	SystemOneEscalationThreshold float64
 	// DataOperators names the run's harness roster: Operator IDs in roster
 	// order, or "all" for every active Data Operator. Empty selects the
 	// campaign's default (runStartFleet).
@@ -401,6 +405,8 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		JudgeDecisionUncertainHigh:   opts.JudgeDecisionUncertainHigh,
 		JudgeEscalateModelTag:        opts.JudgeEscalateModelTag,
 		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
+		UseSystemOneRouter:           opts.UseSystemOneRouter,
+		SystemOneEscalationThreshold: opts.SystemOneEscalationThreshold,
 		ProviderFailureLimit:         opts.ProviderFailureLimit,
 		AssignmentTimeout:            opts.AssignmentTimeout,
 		Mission:                      opts.Mission,
@@ -526,6 +532,8 @@ Examples:
 	cmd.Flags().Float64Var(&opts.JudgeDecisionUncertainHigh, "judge-decision-uncertain-high", 0, "Optional upper bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
 	cmd.Flags().StringVar(&opts.JudgeEscalateModelTag, "judge-escalate", "", "Optional registry model (served tag) used as generative escalation judge when a decision-model verdict falls in [low, high]")
 	cmd.Flags().BoolVar(&opts.JudgeEscalateDisableThinking, "judge-escalate-no-think", false, "Disable chain-of-thought reasoning on generative escalation judge dispatches when --judge-escalate is set")
+	cmd.Flags().BoolVar(&opts.UseSystemOneRouter, "system-one-router", false, "Use batched System One Choice/Noul routing for Lite Triage and Dash-to-Sage escalation in formation chat runs")
+	cmd.Flags().Float64Var(&opts.SystemOneEscalationThreshold, "system-one-escalation-threshold", 0, "Optional noul probability threshold in (0, 1) for System One Dash-to-Sage escalation (default 0.5)")
 	cmd.Flags().StringSliceVar(&opts.DataOperators, "data-operators", nil, "Harness roster: Data Operator IDs in roster order, or 'all' for every active Data Operator (default: the campaign's pinned Data Operator, every active one when a scenario needs a fleet, else the default Data Operator)")
 	cmd.Flags().DurationVar(&opts.AssignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
@@ -574,8 +582,8 @@ func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 	var inferenceSession string
 	var judgeInferenceSession string
 	var dataOperators []string
-	var judgeDisableThinking, judgeDecisionMode, judgeDecisionAllowHosted, judgeEscalateDisableThinking bool
-	var judgeDecisionThreshold, judgeDecisionUncertainLow, judgeDecisionUncertainHigh float64
+	var judgeDisableThinking, judgeDecisionMode, judgeDecisionAllowHosted, judgeEscalateDisableThinking, useSystemOneRouter bool
+	var judgeDecisionThreshold, judgeDecisionUncertainLow, judgeDecisionUncertainHigh, systemOneEscalationThreshold float64
 	var judgeEscalateModelTag string
 	var noAutoBind, publish, daemon, verify bool
 	var assignmentTimeout time.Duration
@@ -613,6 +621,8 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 				JudgeDecisionUncertainHigh:   judgeDecisionUncertainHigh,
 				JudgeEscalateModelTag:        judgeEscalateModelTag,
 				JudgeEscalateDisableThinking: judgeEscalateDisableThinking,
+				UseSystemOneRouter:           useSystemOneRouter,
+				SystemOneEscalationThreshold: systemOneEscalationThreshold,
 				AssignmentTimeout:            assignmentTimeout,
 				RequeueInterrupted:           true,
 				DataOperators:                dataOperators,
@@ -692,6 +702,8 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 	cmd.Flags().Float64Var(&judgeDecisionUncertainHigh, "judge-decision-uncertain-high", 0, "Optional upper bound in (0, 1) of the confidence-gated uncertain probability band when --judge-decision is set")
 	cmd.Flags().StringVar(&judgeEscalateModelTag, "judge-escalate", "", "Optional registry model (served tag) used as generative escalation judge when a decision-model verdict falls in [low, high]")
 	cmd.Flags().BoolVar(&judgeEscalateDisableThinking, "judge-escalate-no-think", false, "Disable chain-of-thought reasoning on generative escalation judge dispatches when --judge-escalate is set")
+	cmd.Flags().BoolVar(&useSystemOneRouter, "system-one-router", false, "Use batched System One Choice/Noul routing for Lite Triage and Dash-to-Sage escalation in formation chat runs")
+	cmd.Flags().Float64Var(&systemOneEscalationThreshold, "system-one-escalation-threshold", 0, "Optional noul probability threshold in (0, 1) for System One Dash-to-Sage escalation (default 0.5)")
 	cmd.Flags().DurationVar(&assignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
 }

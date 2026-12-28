@@ -1033,14 +1033,15 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Responder: ls.responder,
 		},
 		HealthControllerDeps: HealthControllerDeps{
-			Cfg:               cfg,
-			Logger:            logger,
-			DocStore:          ls.docStore,
-			StateRootSvc:      ls.stateRootSvc,
-			Responder:         ls.responder,
-			IsReady:           ls.IsReady,
-			IsGovernanceReady: ls.IsGovernanceReady,
-			ConsensusHealth:   ls.ConsensusHealth,
+			Cfg:                cfg,
+			Logger:             logger,
+			DocStore:           ls.docStore,
+			StateRootSvc:       ls.stateRootSvc,
+			Responder:          ls.responder,
+			IsReady:            ls.IsReady,
+			IsGovernanceReady:  ls.IsGovernanceReady,
+			ConsensusHealth:    ls.ConsensusHealth,
+			PublicMirrorHealth: ls.PublicMirrorHealth,
 		},
 		GovernanceControllerDeps: GovernanceControllerDeps{
 			Cfg:         cfg,
@@ -1165,9 +1166,21 @@ func (ls *GatewayModeService) GetDocStore() *DocumentStoreService {
 }
 
 // GetPublicMirror returns the Gateway-owned public mirror, or nil when the
-// public spectator is disabled.
+// public spectator is disabled or still verifying its durable store.
 func (ls *GatewayModeService) GetPublicMirror() *PublicMirrorServer {
 	return ls.publicSpectator.Mirror()
+}
+
+// PublicMirrorHealth returns the current verification/serving state of the
+// Gateway-owned public mirror stack, or nil when disabled.
+func (ls *GatewayModeService) PublicMirrorHealth() *models.HealthPublicMirror {
+	return ls.publicSpectator.Health()
+}
+
+// WaitPublicSpectatorReady waits until the Gateway-owned public mirror stack
+// finishes startup verification or ctx is cancelled.
+func (ls *GatewayModeService) WaitPublicSpectatorReady(ctx context.Context) error {
+	return ls.publicSpectator.WaitReady(ctx)
 }
 
 // GetPKI returns the PKI authority service.
@@ -1413,13 +1426,13 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 	}
 
 	if ls.publicSpectator != nil {
-		if err := ls.publicSpectator.Start(ctx); err != nil {
+		if err := ls.publicSpectator.StartAsync(ctx); err != nil {
 			return fmt.Errorf("gateway: start public spectator: %w", err)
 		}
 		ls.cfg.Gateway.PublicSpectatorPrivateAddr = ls.publicSpectator.cfg.PrivateListenAddress
 		ls.cfg.Gateway.PublicSpectatorPublicAddr = ls.publicSpectator.cfg.PublicListenAddress
 		ls.cfg.Gateway.EvalExplorerAddr = ls.publicSpectator.cfg.ExplorerListenAddress
-		ls.logger.Info("Public spectator stack started",
+		ls.logger.Info("Public spectator listeners bound; verifying mirror store in background",
 			"mirror_private", ls.publicSpectator.cfg.PrivateListenAddress,
 			"explorer", ls.publicSpectator.cfg.ExplorerListenAddress,
 			"mirror_public", ls.publicSpectator.cfg.PublicListenAddress,

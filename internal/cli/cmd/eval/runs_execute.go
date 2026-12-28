@@ -61,6 +61,10 @@ type runExecuteOptions struct {
 	JudgeEscalateModelTag string
 	// JudgeEscalateDisableThinking disables thinking on generative escalation judge dispatches.
 	JudgeEscalateDisableThinking bool
+	// UseSystemOneRouter replaces generative Lite Triage + heuristic-only escalation
+	// with batched System One Choice/Noul routing over the formation's Lite slot.
+	UseSystemOneRouter           bool
+	SystemOneEscalationThreshold float64
 	ResultOutput                 func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
@@ -491,6 +495,8 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		JudgeDecisionUncertainHigh:   opts.JudgeDecisionUncertainHigh,
 		JudgeEscalateVariant:         runtimeEscalateVariant,
 		JudgeEscalateDisableThinking: opts.JudgeEscalateDisableThinking,
+		UseSystemOneRouter:           opts.UseSystemOneRouter,
+		SystemOneEscalationThreshold: opts.SystemOneEscalationThreshold,
 	}
 	if err := evaluation.ApplyFrozenJudgePolicy(spec, &executionBinding); err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: %w", err)

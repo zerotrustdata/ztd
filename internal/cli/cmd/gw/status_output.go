@@ -24,6 +24,23 @@ func consensusStatusLine(h models.HealthResponse) string {
 	return "Consensus  " + h.Consensus.Describe(h.Posture)
 }
 
+func publicMirrorStatusLine(h models.HealthResponse) string {
+	if h.PublicMirror == nil {
+		return ""
+	}
+	switch h.PublicMirror.State {
+	case models.PublicMirrorStateVerifying:
+		if h.PublicMirror.Stage != "" {
+			return fmt.Sprintf("Public Mirror  verifying (stage: %s)", h.PublicMirror.Stage)
+		}
+		return "Public Mirror  verifying"
+	case models.PublicMirrorStateFailed:
+		return "Public Mirror  failed (fail-closed)"
+	default:
+		return ""
+	}
+}
+
 func printGatewayStatus(cmd *cobra.Command, cfg *config.Config, clientFactory authcmd.APIClientFactory, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error)) error {
 	fileSvc, err := fileSvcFactory("", slog.Default())
 	if err != nil {
@@ -71,6 +88,9 @@ func printGatewayStatus(cmd *cobra.Command, cfg *config.Config, clientFactory au
 	printEnrollmentSummary(cmd.OutOrStdout(), client)
 	if healthy {
 		cmd.Println(consensusStatusLine(health))
+		if line := publicMirrorStatusLine(health); line != "" {
+			cmd.Println(line)
+		}
 	}
 	var launched serve.GatewayConfig
 	if profile, err := serve.ReadLaunchProfile(fileSvc); err == nil {

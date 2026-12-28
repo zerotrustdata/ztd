@@ -18,39 +18,49 @@ import (
 
 // HealthController handles health, state, and landing page endpoints.
 type HealthController struct {
-	cfg               *config.Config
-	logger            *slog.Logger
-	docStore          *DocumentStoreService
-	stateRootSvc      *StateRootService
-	responder         *response.Writer
-	isReady           func() bool
-	isGovernanceReady func(context.Context) bool
-	consensusHealth   func(context.Context) models.HealthConsensus
+	cfg                *config.Config
+	logger             *slog.Logger
+	docStore           *DocumentStoreService
+	stateRootSvc       *StateRootService
+	responder          *response.Writer
+	isReady            func() bool
+	isGovernanceReady  func(context.Context) bool
+	consensusHealth    func(context.Context) models.HealthConsensus
+	publicMirrorHealth func() *models.HealthPublicMirror
 }
 
 // HealthControllerDeps groups all dependencies for HealthController.
 type HealthControllerDeps struct {
-	Cfg               *config.Config
-	Logger            *slog.Logger
-	DocStore          *DocumentStoreService
-	StateRootSvc      *StateRootService
-	Responder         *response.Writer
-	IsReady           func() bool
-	IsGovernanceReady func(context.Context) bool
-	ConsensusHealth   func(context.Context) models.HealthConsensus
+	Cfg                *config.Config
+	Logger             *slog.Logger
+	DocStore           *DocumentStoreService
+	StateRootSvc       *StateRootService
+	Responder          *response.Writer
+	IsReady            func() bool
+	IsGovernanceReady  func(context.Context) bool
+	ConsensusHealth    func(context.Context) models.HealthConsensus
+	PublicMirrorHealth func() *models.HealthPublicMirror
 }
 
 func newHealthController(d HealthControllerDeps) *HealthController {
 	return &HealthController{
-		cfg:               d.Cfg,
-		logger:            d.Logger,
-		docStore:          d.DocStore,
-		stateRootSvc:      d.StateRootSvc,
-		responder:         d.Responder,
-		isReady:           d.IsReady,
-		isGovernanceReady: d.IsGovernanceReady,
-		consensusHealth:   d.ConsensusHealth,
+		cfg:                d.Cfg,
+		logger:             d.Logger,
+		docStore:           d.DocStore,
+		stateRootSvc:       d.StateRootSvc,
+		responder:          d.Responder,
+		isReady:            d.IsReady,
+		isGovernanceReady:  d.IsGovernanceReady,
+		consensusHealth:    d.ConsensusHealth,
+		publicMirrorHealth: d.PublicMirrorHealth,
 	}
+}
+
+func (c *HealthController) publicMirrorSummary() *models.HealthPublicMirror {
+	if c.publicMirrorHealth == nil {
+		return nil
+	}
+	return c.publicMirrorHealth()
 }
 
 // consensusSummary returns the /health consensus block, or the zero value when
@@ -120,6 +130,7 @@ func (c *HealthController) handleHealth(w http.ResponseWriter, r *http.Request) 
 		A2AIngress:      c.cfg.Gateway.A2AIngressEnabled(),
 		StateMerkleRoot: root,
 		Consensus:       c.consensusSummary(r.Context()),
+		PublicMirror:    c.publicMirrorSummary(),
 	})
 }
 

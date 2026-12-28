@@ -208,7 +208,7 @@ export function EvalCatalogSection() {
               type="text"
               className="input"
               style={{ maxWidth: 160, padding: '6px 10px' }}
-              placeholder="Provider (e.g. ollama)"
+              placeholder="Provider (e.g. ztd-engine)"
               value={modelProvider}
               onChange={(e) => setModelProvider(e.target.value)}
             />

@@ -4,7 +4,7 @@
 import { Link } from 'react-router-dom';
 import { useFeedStatus } from '../state/store';
 import { useMirrorOrigin } from '../state/mirror';
-import { AMAZON_AFFILIATE_DISCLOSURE, AMAZON_GPU_AFFILIATE_LABEL, AMAZON_GPU_AFFILIATE_URL, ZTD_REPO_URL } from '../content/platform';
+import { AMAZON_AFFILIATE_DISCLOSURE, AMAZON_GPU_AFFILIATE_LABEL, AMAZON_GPU_AFFILIATE_URL, ZTD_REPO_URL, ZTD_SITE_URL } from '../content/platform';
 import descriptorUrl from '../contract/descriptor.json?url';
 import { formatNumber, formatTimestamp } from '../utils/format';
 
@@ -66,6 +66,7 @@ export function AppFooter() {
         <Link to="/tasks">Tasks</Link>
         <Link to="/about">About</Link>
         <Link to="/datasets">Datasets</Link>
+        <a href={ZTD_SITE_URL} {...external}>zerotrustdata.io</a>
         <a href={ZTD_REPO_URL} {...external}>Source</a>
       </nav>
     </footer>

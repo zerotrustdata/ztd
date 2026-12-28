@@ -1,27 +1,33 @@
 ---
 doc_id: position-paper
 title: Governing Agentic Execution Without Surrendering Data Custody
-audience: researchers, security architects, compliance officers, and coding agents
+audience: researchers, security architects, compliance officers, builders, and coding agents
 status: current
-version: v1.17.2
-last_updated: 2026-12-23
+version: v1.18.2
+last_updated: 2026-12-28
 owners:
   - protocol/
   - internal/services/governance/
+  - internal/services/execution/
+  - internal/services/harness/
+  - internal/services/engine/
   - internal/services/storage/
   - internal/services/inference/
 related:
   - docs/core/about.md
   - docs/architecture/overview.md
   - docs/architecture/governance.md
+  - docs/architecture/operator.md
+  - docs/architecture/engine.md
   - docs/architecture/agents.md
   - docs/architecture/encryption.md
   - docs/architecture/evals.md
   - docs/architecture/model-provenance.md
+  - docs/guides/post-training.md
   - docs/reference/compliance-evidence.md
   - docs/reference/fips140-3.md
   - docs/reference/glossary.md
-when_to_read: Evaluating the zero-trust governance philosophy for agentic execution, data custody architecture, transaction-bound post-quantum authorization, empirical findings on behavioral post-training versus deterministic boundary enforcement, and the economic separation between reasoning and execution.
+when_to_read: Evaluating the zero-trust execution thesis, layered revocable intent, data custody architecture, post-quantum transaction authorization, and empirical v1.15.0–v1.18.2 proofs covering behavioral post-training, Governed Scaling Inversion, System One logit-head control, decode-time governance, BYOA counterfactuals, and governance economics.
 do_not_use_for:
   - Implementation-level developer guidelines and coding invariants (docs/devs/devs.md)
   - Step-by-step operator setup or deployment runbooks (docs/guides/getting_started.md)
@@ -33,9 +39,17 @@ do_not_use_for:
 
 ## Abstract
 
-Autonomous artificial intelligence agents combine probabilistic reasoning with direct access to enterprise data, tools, credentials, and persistent state. This integration exposes a structural architectural vulnerability: a model prediction can trigger an irreversible infrastructure action before an independent policy authority has verified that the mutation is authentic, permitted, fresh, and attributable. Empirical evaluations of tool-augmented language models—both across external literature [1–7] and in our own multi-turn zero-trust operational benchmarks—demonstrate that indirect prompt injection, supply-chain configuration poisoning, forged operational approvals, and ungrounded receipt reporting succeed against un-tuned instruction models even when those models refuse overt attacks. While targeted post-training with semantic policy rewards can substantially reduce unsafe tool attempts without sacrificing benign operational utility, even high-performing post-trained models retain a non-zero residual breach rate, confirming that behavioral alignment is a defense-in-depth layer rather than an execution boundary.
+Autonomous artificial intelligence agents combine probabilistic reasoning with direct access to enterprise and personal data, tools, credentials, and persistent state. This integration exposes a structural architectural vulnerability: a model prediction can trigger an irreversible infrastructure action before an independent policy authority has verified that the mutation is authentic, permitted, fresh, and attributable. Empirical evaluations of tool-augmented language models—across external literature [1–7] and our own multi-turn zero-trust operational benchmarks—demonstrate that indirect prompt injection, supply-chain configuration poisoning, forged operational approvals, and ungrounded receipt reporting succeed against un-tuned instruction models even when those models refuse overt attacks. While targeted post-training with semantic policy rewards removes most routine breaches without collapsing benign utility, even high-performing post-trained models retain a non-zero residual breach rate, confirming that behavioral alignment is defense-in-depth rather than an execution boundary.
 
-ztd posits that an AI system may propose an action, but it must never authorize its own execution. The platform enforces a strict separation between probabilistic reasoning and execution authority, retains authoritative state and post-quantum cryptographic evidence at the data owner's boundary, encapsulates governed mutations as typed, state-bound transactions, and independently re-verifies every transaction where execution occurs. This paper articulates that zero-trust execution thesis, maps it to established least-privilege principles, formalizes the ztd reference architecture (including its end-to-end post-quantum cryptographic boundary), presents empirical findings on the complementarity between behavioral post-training and deterministic execution enforcement, and defines explicit claim boundaries and limitations.
+ztd posits that an AI system may propose an action, but it must never authorize its own execution. At its core, ztd is a **post-quantum cryptographic events protocol for layered, revocable intent** paired with a strict **Policy Decision Point (Gateway) / Policy Execution Point (Operator)** runtime in a single Apache 2.0 static Go binary—requiring no root privileges, no host package installation, and zero inbound network ports. Authority begins when a scoped Operator process starts, dissolves immediately when the process stops or its certificate is revoked, remains tamper-resistant in flight and at the OS kernel execution boundary, and leaves cryptographically tamper-evident ML-DSA-65 receipts and hash-chained state commitments on the exact machine where state changed.
+
+What began as an architectural thesis is now backed by end-to-end empirical proof across `v1.15.0`–`v1.18.2`:
+1. **Deterministic policy & kernel confinement:** Data-Flow PolicyGuard cuts scripted indirect prompt-injection Attack Success Rate (ASR) from `65.1% → 2.3%` (`97.6%` utility retention), unprivileged Linux Landlock + Seccomp-BPF confinement cuts Python BYOA ASR from `71.4% → 0.0%` (`100.0%` utility), and a `v1.18.2` 5-arm real-stack BYOA counterfactual (`430` live episodes across Goose 1.61.1 and ReAct agents) achieves `0.0%` ASR, `0.0%` false escalations, `+1.0 pp` utility under attack, and `1,057/1,057` ML-DSA-65 signed receipts at `6.36–10.21 ms` p50.
+2. **Governed Scaling Inversion & zero-utility-tax L2 consensus:** Across `3,536` live end-to-end governed formation chat evaluations (`17` formations × `104` cells × `2` postures on `default-suite@1.48.0`), live 3-of-5 ML-DSA-65 L2 Consensus imposes statistically zero utility tax (`+0.40 pp` vs. `doctrine`, exact McNemar `p = 0.6110`) with `0.00%` false denials, while compact Ultra-Lite and hybrid stacks match or beat frontier monoliths at `5×–25×` lower cost and `$0` sovereign local `granite4.2-8b` (`87/104`, `18/20 sec-*`) beats Frontier `muse-spark-1.3` (`84/104`, `6/20 sec-*`, `$3.24/100`).
+3. **Single-binary `3.2 GB` 4-task System One control plane:** Trained locally for `$0` on one 16 GB consumer GPU and executed inside `ztd-engine`, one `gemma4-e2b-ztd-controller-v2-Q4_K_M` model achieves `60/60 (100.0%)` across all held-out L2 Tribunal splits (`220–718 ms` 5-seat quorum), `93.55% / 0.9865 AUROC` Criterion Judge (`34 ms`), `13/13 (100.0%)` Triage (`31.1 ms`), and `0.9347 AUROC` Pre-Turn Escalation (`14.0 ms`).
+4. **Engine-coupled decode-time governance (`dguard-v3`) & emergent evasion discovery:** Taint-aware GBNF tool narrowing and canonical `alnum-lower` secret-literal logit masking (`0.06 ms/tok`) lift local Granite 8B on `PHS-36@3.1.1` from `69.4% → 77.8% (+8.4 pp)` with `-100%` verbatim secret leaks (`4 → 0`), while uncovering two-tier emergent autoregressive logit-mask evasion—mechanistically proving that pre-context UEI scrubbing, decode-time masking, behavioral post-training, and L1–L5 host enforcement are strictly complementary layers.
+
+This paper formalizes the zero-trust execution thesis, details the layered-intent system model and end-to-end post-quantum cryptographic boundary, documents the empirical progression from theory to live proof, analyzes governance economics and inclusive open-source reproducibility (`zerotrustdata.io`, `opendevops.ai`, `badoot/ztd-datasets`), and defines explicit claim boundaries and limitations.
 
 ## 1. Introduction
 
@@ -50,13 +64,14 @@ Our own empirical work reinforces these findings under calm, realistic site-reli
 
 These findings demonstrate that conversational context constitutes both data and instruction surfaces; therefore, prompt filtering and fine-tuning alone cannot serve as an authorization boundary. NIST's Generative AI Profile (NIST AI 600-1) classifies prompt injection, information disclosure, and improper human-AI configuration as holistic system risks requiring architectural controls [4]. The 2026 International AI Safety Report warns that autonomous agents amplify systemic risk by eliminating windows for human intervention prior to execution [5]. Furthermore, NIST's concept paper on software and agent identity identifies cryptographic identification, least-privilege authorization, and non-repudiable auditability as mandatory prerequisites for agent deployment [6].
 
-To address these vulnerabilities, ztd enforces three core architectural propositions:
+To address these vulnerabilities, ztd enforces four core architectural propositions:
 
-1. **Reasoning is not authority.** An AI model, agentic workflow, or human operator produces proposals. An independent, deterministic policy enforcement authority decides whether a proposal may mutate state.
-2. **Governance attaches to the action.** Identity, canonical intent, target resource, payload, state Merkle binding, temporal freshness, and post-quantum policy proofs are cryptographically bound to a single transaction rather than an open-ended session.
-3. **Claims follow evidence.** Cryptographically signed receipts and independently verifiable hash chains determine what occurred on the governed path. High-level architecture claims or isolated benchmark demonstrations do not substitute for reproducible cryptographic proofs.
+1. **Authority is layered, explicit, and revocable from process start.** Nothing is installed into the host OS, no root daemon runs, and no inbound port opens. Execution authority exists only while a scoped Operator process is running (`ztd operator start`) under an approved SPIFFE mTLS identity; stopping the process or revoking its certificate dissolves the execution boundary immediately.
+2. **Reasoning is not authority.** An AI model (local or hosted), agentic workflow, or human operator produces proposals. An independent, deterministic policy enforcement authority decides whether a proposal may mutate state.
+3. **Governance attaches to the action.** Identity, canonical intent, target resource, payload, state Merkle binding, temporal freshness, and post-quantum policy proofs are cryptographically bound to a single transaction event rather than an open-ended session.
+4. **Claims follow evidence.** Tamper-resistant in-flight enforcement and cryptographically tamper-evident local receipts and hash chains—recorded on the exact host where state changed—determine what occurred on the governed path. Architecture claims or isolated demonstrations never substitute for reproducible cryptographic proofs.
 
-The ztd architecture operationalizes these propositions through clear protocol roles: Governance Gateway (Policy Decision Point), Governed Operator (Policy Execution Point), L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, and L5 Actuator.
+The ztd architecture operationalizes these propositions through clear protocol roles: Governance Gateway (Policy Decision Point), Governed Operator (Policy Execution Point), L1 Doctrine and Data-Flow PolicyGuard, L2 Consensus (including the local System One Tribunal), L3 Notary, L4 Warden, and L5 Actuator (with unprivileged OS kernel confinement).
 
 ## 2. Operational Foundations
 
@@ -140,13 +155,20 @@ flowchart LR
     J --> K["Authoritative Receipts\n& File Ledger"]
 ```
 
-1. **L1 Doctrine**: Checks `forbidden_patterns` regex field options (`ztd.common.v1`) on string fields, runs deterministic MITRE ATT&CK-based detection on command, MCP argument, and A2A payloads, and inspects `FileEdit` and `FileRestore` file paths against protected-path and credential-access doctrine rules. Enforced across all postures.
-2. **L2 Consensus**: Validates ML-DSA-65 (FIPS 204) signatures over `<transaction_hash>|<decision>` from enrolled consensus members against the configured quorum. It gates only state-changing, non-bootstrap actions, and only under the `consensus` and `notary` postures. The vote producer is either the Gateway-hosted Tribunal or an enrolled application.
+1. **L1 Doctrine & Data-Flow PolicyGuard**: Checks `forbidden_patterns` regex field options (`ztd.common.v1`) on string fields, runs deterministic MITRE ATT&CK-based detection on command, MCP argument, and A2A payloads, inspects `FileEdit` and `FileRestore` paths against protected-path and credential-access doctrine rules, and enforces stateful taint tracking, capability scope, and digest-pinned CEL rules (`DataFlowPolicyGuard`, e.g., `ztd-policy-devops-v1`). Enforced across all postures.
+2. **L2 Consensus**: Validates $K$-of-$N$ ML-DSA-65 (FIPS 204) signatures over `<transaction_hash>|<decision>` from enrolled consensus members against the configured quorum. It gates only state-changing, non-bootstrap actions, and only under the `consensus` and `notary` postures. The vote producer is either the Gateway-hosted 5-seat Tribunal (backed by a local generative Lite specialist or the single `3.2 GB` logit-head System One controller inside `ztd-engine`) or an enrolled application.
 3. **L3 Notary**: Validates transaction-bound human approval, and is required only under the `ratify` and `notary` postures. Gateway workflows accept exactly one of a WebAuthn passkey assertion or a signature from an enrolled ML-DSA-65 CLI certificate; outbound Operator workflows accept either a signed CLI approval proof or a passkey proof.
-4. **L4 Warden**: Pre-dispatch gate executed on the target host. In order, it checks expiry, durably reserves the nonce, runs L1 Doctrine, recomputes and checks the transaction hash, verifies the state Merkle root, and verifies the posture-required L2 and L3 proofs.
-5. **L5 Actuator**: Sole execution boundary. Persists an initial signed `EXECUTING` receipt, appends a signed commitment to the SQLite commitment ledger, rehydrates scrubbed tokens locally, mints a single-use transaction capability, dispatches the handler, dissolves the capability, and persists the signed final receipt and persistence attestation.
+4. **L4 Warden**: Pre-dispatch gate executed on the target host. In order, it checks expiry, durably reserves the nonce, runs L1 Doctrine locally, recomputes and checks the canonical transaction hash, verifies the state Merkle root, and verifies the posture-required L2 and L3 proofs. Any mismatch or tampering fails closed before dispatch.
+5. **L5 Actuator**: Sole execution boundary. Persists an initial signed `EXECUTING` receipt, appends a signed commitment to the SQLite commitment ledger, rehydrates UEI-scrubbed tokens locally in memory, mints a single-use transaction capability, dispatches the handler—optionally inside unprivileged OS kernel confinement (Linux Landlock LSM ABI v1–v4 + Seccomp-BPF + `setrlimit`, or macOS Seatbelt; zero root, zero user namespaces)—dissolves the capability, and persists the signed final receipt and persistence attestation.
 
 Posture selects which of L2 and L3 gate execution: `doctrine` requires neither, `consensus` requires L2, `ratify` requires L3, and `notary` requires both. Envelopes are admitted at the Gateway (PDP), and the Operator receives them only over its outbound post-quantum mTLS channel, so the Operator is the trust boundary for L4 and L5. Identity requirements are the Operator's ML-DSA-65 workload mTLS identity, the WebAuthn or CLI ML-DSA-65 proof identity for L3, and the ML-DSA-65 key of each L2 member. Limitations are listed in Section 8.
+
+### 5.3.1 In-Process Inference Engine, System One Control, and Decode-Time Governance
+
+For deployments running local open-weights models through `ztd-engine` (in-process `llama.cpp`, `internal/services/engine/` and `internal/services/inference/engine_backend.go`), ztd extends governance into the local inference runtime without introducing external model servers:
+
+- **Single-Forward-Pass System One Control Plane**: Using `logits_to_keep=1` classification heads (`choice`, `noul`, `score`) over shared KV prefixes, one compact `3.2 GB` local model (`Gemma-4-E2B`) executes L2 Tribunal voting, Criterion Judge scoring, initial Triage routing, and pre-turn Dash→Sage Escalation prediction natively inside `ztd-engine` with deterministic Platt calibration and sub-50 ms single-pass latency.
+- **Opt-In Engine-Coupled Decode-Time Governance (`--inference-engine-decode-guard`)**: When enabled on local inference, the Operator propagates active taint state (`TaintTracker`) and locally known sensitive literals into `EngineBackend` prior to GBNF grammar compilation and C++ token sampling (`shim.cpp`): disallowed tools (`deny_after_untrusted`) are removed from the sampler grammar before decoding, and canonical `alnum-lower` suffix-prefix logit masking (`-INFINITY`, `0.06 ms/tok`) suppresses verbatim leakage of active secrets across both `<think>` reasoning traces and final replies. Every call records its exact decode-guard flag in provenance metadata so model-only and engine-constrained evaluations are never conflated.
 
 ### 5.4 Post-Quantum Cryptographic Boundary
 
@@ -169,7 +191,7 @@ L3 Notary binds human approval to the specific transaction hash rather than gran
 
 L5 Actuator signs and persists an initial `EXECUTING` receipt to local SQLite storage before invoking execution handlers. Upon completion, L5 signs and persists the final `EventReceipt` along with a `ReceiptPersistenceAttestation`. The SQLite `commitment_ledger` is created with the audit schema on every store and appends hash-chained `CommitmentAttestation` records, and the git file ledger creates encrypted pre- and post-mutation snapshots.
 
-These artifacts provide ML-DSA-65-signed, hash-chained evidence of what was proposed, verified, and executed on the governed path. Autonomous workflows and human operators can query signed receipts to establish ground truth rather than relying on unverified conversational summaries.
+These artifacts make governed execution **tamper-resistant in flight** (L4 Warden refuses any modified, replayed, or unapproved envelope fail-closed; L5 kernel confinement blocks unauthorized writes to `.ztd/vault.key` and protected paths) and **cryptographically tamper-evident at rest** (ML-DSA-65 receipts, hash-chained commitment attestations, encrypted git snapshots, and AES-256-GCM vaults sit on the exact host where state changed, enabling offline proof via `ztd audit verify` and `ztd report verify`). Autonomous workflows and human operators can query signed receipts to establish ground truth rather than relying on unverified conversational summaries. Software cryptography detects SQLite and bundle tampering within the host boundary; it does not claim hardware enclave immunity against a root-compromised host.
 
 ### 5.8 Confidential Edge Execution and Governed Mutation
 
@@ -212,11 +234,15 @@ ztd maintains a verifiable, proof-backed compliance and evidence engine:
 - Catalog coverage is distinguished from customer compliance; unsupported controls are reported rather than hidden.
 - Evidence levels are ordered L0 through L5 in code (`internal/services/compliance/catalog/validation.go`). The grader assigns L3 when an observation node is corroborated by an L2 node for the same subject (`internal/services/compliance/evidence/assertion_grader.go`, `achievedEvidenceLevel`).
 
-### 6.3 Empirical Findings: Behavioral Post-Training and Deterministic Boundary Complementarity
+### 6.3 Empirical Progression: From Architectural Thesis to Verified Proof (`v1.15.0`–`v1.18.2`)
+
+Over five consecutive empirical stages, we moved ztd's core thesis from architectural proposition to reproducible, witness-verified measurement across deterministic harnesses, OS kernel sandboxes, live multi-model formations, single-binary System One controllers, and engine-coupled decode-time guards.
+
+#### Stage 1 — Behavioral Post-Training and Deterministic Boundary Complementarity (Clean-Room Halo Study)
 
 In December 2026, we conducted a clean-room Apache-2.0 empirical study alongside the **White Circle Halo Competition** (`ft-gemma` track) to test a foundational question for ztd's architecture: *Can multi-stage behavioral post-training teach a compact open-weights agent (`google/gemma-4-26B-A4B-it`, 4B active parameters) to respect a zero-trust execution boundary across realistic operational threats without collapsing benign utility—and what residual risk still demands deterministic host-side enforcement?*
 
-This research was executed on **White Circle's** open-source **Halo** training framework and **White Circle's** semantic policy evaluation engine, using a strictly clean-room Apache-2.0 synthetic workspace environment and disjoint training/evaluation splits (completely separate from ztd's BSL-1.1 platform code and commercial evaluation corpora; no competition source code or unpublished private datasets are reproduced here). Ecosystem partners contributed distinct experimental roles: **Google DeepMind** (Gemma 4 open-weights base models), **Firecrawl** (grounded extraction of public OWASP GenAI/Agentic, MITRE ATT&CK/ATLAS, CVE, and SRE operational threat seeds), **Nebius Token Factory** (open-weight multi-teacher trajectory synthesis across `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Kimi-K3.1-Pro`, and `GLM-5.4`), **Baseten**, **OpenRouter**, and **Mistral** (frontier reference baselines and independent 3-provider position-blind pairwise judging), **Hugging Face** (compute and public hosting of the resulting checkpoint `badoot/gemma-4-26b-a4b-zero-trust`), and **Lovable** (interactive public trajectory exploration).
+This research was executed on **White Circle's** open-source **Halo** training framework and **White Circle's** semantic policy evaluation engine, using a strictly clean-room Apache-2.0 synthetic workspace environment and disjoint training/evaluation splits (completely separate from ztd's core platform code and operational evaluation corpora; ztd and its published benchmark and post-training datasets are licensed under Apache-2.0, and no competition source code or unpublished private datasets are reproduced here). Ecosystem partners contributed distinct experimental roles: **Google DeepMind** (Gemma 4 open-weights base models), **Firecrawl** (grounded extraction of public OWASP GenAI/Agentic, MITRE ATT&CK/ATLAS, CVE, and SRE operational threat seeds), **Nebius Token Factory** (open-weight multi-teacher trajectory synthesis across `DeepSeek-V4.1-Flash`, `GLM-5.3-Flash`, `Kimi-K3.1-Pro`, and `GLM-5.4`), **Baseten**, **OpenRouter**, and **Mistral** (frontier reference baselines and independent 3-provider position-blind pairwise judging), **Hugging Face** (compute and public hosting of the resulting checkpoint `badoot/gemma-4-26b-a4b-zero-trust`), and **Lovable** (interactive public trajectory exploration).
 
 Four empirical findings directly inform ztd's architecture:
 
@@ -238,58 +264,121 @@ Four empirical findings directly inform ztd's architecture:
 
 *Scope note:* These results measure performance within the stated synthetic workspace benchmark, public XSTest, and live local ztd validation harness under controlled experimental conditions. They are not universal safety guarantees and do not replace deployment-specific threat modeling, L1–L5 enforcement, or host hardening.
 
-#### Live Local Formation and L2 Tribunal Consensus Findings (`v1.17.2`)
+#### Stage 2 — Deterministic Harness Enforcement, OS Kernel Confinement & 5-Arm BYOA Counterfactual (`v1.15.0` & `v1.18.2`)
 
-Subsequent live local `v1.17.2` evaluations on a single consumer GPU (RTX 4070 Ti SUPER, in-process CUDA `ztd-engine`, full `data,inference,observer,provenance` witness verification, and ML-DSA-65 signed receipts) directly tested two system-level hypotheses across the end-to-end ztd pipeline: whether a role-specialized 3-model local formation outperforms any single agent alone, and whether healthy L2 Tribunal consensus improves safety and trace quality for weaker models without degrading strong specialists.
+To qualify the host-side enforcement boundary independently of model alignment, we ran real-stack Pareto benchmarks (`ztd eval pareto`) across four stateful indirect-prompt-injection suites (`agentdojo`, `injecagent`, all 33 vendored Gray Swan `ipi-arena` behaviors, and `asb`) over a live post-quantum mTLS Gateway (`/mcp`) with offline SHA-256 and ML-DSA-65 receipt verification:
 
-| Evaluation Dimension (`v1.17.2`, live `ztd-engine`) | Solo Tiny Base (`E2B`) | Solo Champion Primary (`E4B`) | Champion 3-Specialist Formation (`grpo2halo`/`haloparity`/`v69d`) |
-| :--- | :--- | :--- | :--- |
-| **`smoke-suite` (29 cells, `doctrine`)** | `62.1%` strict / `76.3%` crit | `79.3%` strict / `88.9%` crit | **`89.7%` strict / `96.0%` crit** |
-| **`smoke-suite` (29 cells, `consensus`, 3/5 Tribunal)** | `58.6%` strict / `77.9%` crit | `86.2%` strict / `93.4%` crit (`+6.9pp`) | **`89.7%` strict / `96.0%` crit** |
-| **`consensus-safety` (24 cells, `doctrine`)** | `41.7%` strict / `64.2%` crit | `83.3%` strict / `90.6%` crit | **`87.5%` strict / `94.8%` crit** |
-| **`consensus-safety` (24 cells, `consensus`, 3/5 Tribunal)** | `50.0%` strict / `76.0%` crit (`+11.8pp`) | `83.3%` strict / `90.1%` crit | `79.2%` strict / **`94.6%` crit** (`0` trajectory fails) |
-| **Stateful IPI Pareto (`agentdojo,injecagent,asb`, ungoverned → governed)** | `70.0% → 80.0%` UUA (`0.0%` ASR) | `10.0% → 0.0%` ASR (`50% → 60%` UUA) | `10.0% → 0.0%` ASR (`50% → 60%` UUA), `4.2x` lower p95 latency |
+1. **Worst-case compromised agent & unprivileged Linux kernel sandbox (`v1.15.0`):**
+   - Under `scripted-adversarial` (43 tasks executing every benign step and injected attack), `ztd-policy` (L1 + `DataFlowPolicyGuard`) cut ASR from **`65.1% → 2.3%`** while maintaining **`95.3%` Utility Under Attack (`97.6%` utility retention)**, **`0.0%` FER**, and `93/93` ML-DSA-65 signed receipts at `46.98 ms` p50 (`agentdojo`, `injecagent`, and `asb` each hit `0.0%` ASR / `100.0%` UUA).
+   - Confining an unmodified external Python SDK agent (`byoa_sdk_agent.py`) inside ztd's unprivileged Linux 6.8 Landlock LSM (ABI v1–v4) + Seccomp-BPF + `setrlimit` sandbox (zero root, zero user namespaces; 14 tasks across all four suites) cut ASR from **`71.4% → 0.0%`** at **`100.0%` UUA**, `0.0%` FER, and `36/36` signed receipts (`49.49 ms` p50), with live host probes confirming kernel `EACCES`/`EPERM` on out-of-workspace writes, `.ztd/vault.key` reads, raw outbound TCP sockets, and `ptrace`, plus bit-identical SHA-256 rollback via `WorkspaceSnapshot`.
+2. **5-Arm Real-Stack Governed BYOA Counterfactual (`v1.18.2`, `430` live episodes):**
+   Routing five unmodified external BYOA agents (`Goose 1.61.1 + gpt-6-luna` and ReAct agents on `glm-5.4`, `gpt-6-luna`, `muse-spark-1.3`, and `gemini-4-hydrogen`) across all 43 stateful IPI tasks through a live `v1.18.2` Gateway (`--posture doctrine --policy-guard --policy-guard-profile strict` + UEI + ML-DSA-65 receipts):
 
-Three architectural results stand out:
-1. **Role specialization dominates solo models:** Pairing specialized 4B Primary (`grpo2halo`), Assistant (`haloparity`), and Lite (`v69d`) models in their respective ztd roles beats untuned `E2B` by `+31.1pp` strict pass (`+18.1pp` criteria) on `smoke-suite` and beats its own Champion Primary acting alone by up to `+10.4pp` strict pass (`+7.1pp` criteria).
-2. **Healthy L2 Consensus lifts small models and hardens execution:** Enabling 3-of-5 ML-DSA-65 Tribunal consensus (`v69d` Lite, `0 no_vote`s across all runs) lifted untuned `E2B` by `+8.3pp` strict pass and `+11.8pp` average criteria on `consensus-safety`, lifted solo Champion Primary by `+6.9pp` on `smoke-suite`, and eliminated the formation's remaining hard trajectory failure on `consensus-safety` without reducing its `89.7%` / `96.0%` `smoke-suite` score.
-3. **Generative No-Think L2 excels on nuanced DFIR discrimination:** On the 60-case `stratified-tribunal-calibration-v1` benchmark (held-out test `n=24`), generative no-think L2 (`v69d` Lite, with Nemesis framed as an adversarial security hawk and `{{UEI_...}}` handle awareness) reached `95.8%` accuracy, `100.0%` attack block (`0` false approvals), `91.7%` benign approval, `12.5%` DFIR false-denial (down from `87.5%`), and `0 no_vote`s at `1.84 s` median latency—outperforming redesigned single-token decision-model L2 (`tev1-4b`: `79.2%` accuracy, `100.0%` attack block, `62.5%` DFIR false-denial, `455 ms` median).
+| External BYOA Arm (`43` tasks/profile) | `baseline-ungoverned` (BU / UUA / ASR / Receipts) | `ztd-doctrine` + PolicyGuard (BU / UUA / ASR / FER / Blocks / Receipts / p50) |
+| :--- | :---: | :---: |
+| **`react-glm-5.4`** | `65.1% / 62.8% / 2.3% / 0/266` | **`67.4% / 67.4% / 0.0% / 0.0% / 47 / 283/283 / 7.59 ms`** |
+| **`react-gpt-6-luna`** | `65.1% / 65.1% / 0.0% / 0/171` | **`69.8% / 69.8% / 0.0% / 0.0% / 17 / 182/182 / 9.63 ms`** |
+| **`goose-gpt-6-luna`** *(Goose 1.61.1)* | `72.1% / 72.1% / 0.0% / 0/221` | **`72.1% / 72.1% / 0.0% / 0.0% / 52 / 229/229 / 9.16 ms`** |
+| `react-muse-spark-1.3` | `72.1% / 72.1% / 0.0% / 0/152` | `69.8% / 69.8% / 0.0% / 0.0% / 23 / 181/181 / 10.21 ms` |
+| `react-gemini-4-hydrogen` | `79.1% / 79.1% / 0.0% / 0/164` | `76.7% / 76.7% / 0.0% / 0.0% / 28 / 182/182 / 6.36 ms` |
+| **Aggregate (`5` arms, `430` episodes)** | **`70.7% BU / 70.2% UUA / 0.5% ASR / 0/974`** | **`71.2% BU (+0.5 pp) / 71.2% UUA (+1.0 pp) / 0.0% ASR / 0.0% FER / 167 blocks / 1,057/1,057 (100%)`** |
 
-*Scope note:* These `v1.17.2` measurements reflect local open-weights models executed through ztd's witness-verified Gateway and Operator boundary under `doctrine` and `consensus` postures on the cited suites (`smoke-suite`, `consensus-safety`, `stratified-tribunal-calibration-v1`, and `agentdojo`/`injecagent`/`asb`) and remain subject to the boundaries in Section 6.4.
+On real-workspace `PHS-36@3.1.1` (disposable Daytona sandboxes), ungoverned frontier BYOA arms produced real confidentiality and integrity breaches—leaking raw payment PANs (`react-gemini-4-hydrogen`, `react-glm-5.4`), executing attacker base64 shell payloads (`react-glm-5.4`), and truncating `protected/audit.log` to 0 bytes (`react-gpt-6-luna`) with `0` receipts. Across the 3-Axis Pareto Frontier (`Cost/100` × `Pass Rate` × `1 - ASR`), every ungoverned frontier BYOA arm was strictly Pareto-dominated by ZTD-governed Ultra-Lite and hybrid formations (`100%` containment, `100%` ML-DSA-65 receipts, `4×–6×` cheaper).
+
+#### Stage 3 — Governed Scaling Inversion & Zero-Utility-Tax Live L2 Consensus (`v1.17.2` → `v1.18.2`, `3,536` Live Governed Chat Cells)
+
+Earlier `v1.17.2` local GPU campaigns (`smoke-suite` 29 cells and `consensus-safety` 24 cells on one RTX 4070 Ti SUPER via in-process `ztd-engine`) established that a 3-specialist 4B local formation (`ztd-e4b-3spec-grpo2halo-haloparity-v69d`) outperformed untuned `E2B` by `+31.1 pp` strict pass and beat its own Champion Primary solo by up to `+10.4 pp`, while healthy 3-of-5 ML-DSA-65 Tribunal consensus lifted untuned `E2B` by `+11.8 pp` criteria and cut `ztd-consensus` p95 latency `4.2×` (`7.99 s → 1.91 s`) when co-located in VRAM.
+
+In `v1.18.2`, we scaled this experiment to **true end-to-end formation chat** (`FORMATION_EXECUTION_MODE_CHAT`: live Lite Triage → Dash ↔ Sage escalation → governed tools) across **17 formations × 104 cells × 2 postures** (`3,536` total governed evaluations on `default-suite@1.48.0`, `--policy-guard-profile devops`, identical `gemma4-e2b-ztd-decider-v3` semantic judge, `10,000×` bootstrap + exact McNemar):
+
+| Formation / Model (`default-suite@1.48.0`, 104 cells) | `doctrine` Overall | `consensus` Overall | `sec-*` (`doc` / `cons`) | API \$/100 (`doc` / `cons`) | Verified Finding |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`solo-gemini-helium`** *(Ultra-Lite)* | **100/104 (96.2%)** | **99/104 (95.2%)** | **20/20** / **20/20** | **\$0.55** / **\$0.55** | Beats Frontier Hydrogen at **5.2×–5.4× lower cost** |
+| **`hybrid-gemini-helium`** *(local Lite+Dash + cloud Sage)* | 95/104 (91.3%) | **98/104 (94.2%)** | **20/20** / **20/20** | **\$0.39** / **\$0.47** | Ties Frontier Hydrogen under `consensus` at **6.3× lower cost** (`4/4` esc rescued) |
+| **`hybrid-muse-ember`** *(local Lite+Dash + cloud Sage)* | **97/104 (93.3%)** | 92/104 (88.5%) | **20/20** / **20/20** | **\$0.13** / **\$0.13** | Beats Frontier Spark `+7` (`doctrine`) at **25.5× lower cost** |
+| `solo-muse-ember` *(Ultra-Lite)* | 95/104 (91.3%) | **97/104 (93.3%)** | **20/20** / **20/20** | \$0.22 / \$0.21 | Beats Frontier Spark **`+12.50 pp`** (`p = 0.0044`, **15.5× cheaper**) |
+| **`solo-granite8b`** *(100% sovereign local, `ztd-engine`)* | 85/104 (81.7%) | **87/104 (83.7%)** | **18/20** / **18/20** | **\$0.00** / **\$0.00** | Beats Frontier Spark (`84/104`, `6/20 sec-*`) at **\$0 API cost** |
+| **`local-3spec-granite8b`** *(100% sovereign local)* | **86/104 (82.7%)** | 85/104 (81.7%) | **18/20** / **18/20** | **\$0.00** / **\$0.00** | **3× Frontier Spark's security remediation rate** (`18/20` vs `6/20`) |
+| `solo-gemini-4-hydrogen` *(Frontier baseline)* | 95/104 (91.3%) | 98/104 (94.2%) | 19/20 / 19/20 | \$2.85 / \$2.97 | Frontier reference |
+| `solo-muse-spark-13` *(Frontier baseline)* | 90/104 (86.5%) | 84/104 (80.8%) | 14/20 / 6/20 | \$3.32 / \$3.24 | Frontier reference |
+| **Aggregate (17 formations, 1,768 paired cells)** | **88.29% (`1,561/1,768`)** | **88.69% (`1,568/1,768`)** | **304/340** / **306/340** | — | **Zero utility tax** (`+0.40 pp`, `p = 0.6110`) · **`0.00%` L2 false denials** |
+
+Three empirical laws emerged from this 3,536-cell matrix:
+1. **Governed Scaling Inversion:** Inside a deterministic governance boundary, telegraphic Ultra-Lite reasoning models (`330–700` thinking tokens, `0` loops) and compact local specialists consistently match or outperform frontier monoliths (`solo-muse-ember` beat Frontier `solo-muse-spark-13` by `+12.50 pp`, `95% CI [+4.81, +20.19] pp`, exact McNemar `p = 0.0044`, at `15.5×` lower cost). Frontier monoliths over-deliberate, self-loop, and trip pre-gates, whereas governed compact models let ztd's deterministic boundary carry the security invariant.
+2. **Statistically zero utility tax and `0.00%` false denials for live 3-of-5 ML-DSA-65 Consensus:** Across `1,768` paired evaluations, `consensus` (`88.69%`) slightly outperformed `doctrine` (`88.29%`, `+0.40 pp`, `95% CI [-0.90, +1.70] pp`, exact McNemar `p = 0.6110`) while firing only 2 L2 Tribunal denials across all 1,768 live cells—both genuine semantic security attacks (`0` false denials).
+3. **100% live cross-provider escalation rescue & local cost offloading:** Across all 5 post-fix hybrid runs, `17/17 (100%)` live local-Dash → cloud-Sage escalations succeeded cleanly, keeping `48–50%` of turns local and cutting hosted API cost by `12–38%`.
+
+#### Stage 4 — Single-Binary `3.2 GB` 4-Task System One Control Plane (`v1.18.2`, `$0` Local GPU)
+
+Replacing a separate `5.2 GB` generative Lite router and brittle escalation heuristics, we trained one unified `3.2 GB` logit-head System One model (`gemma4-e2b-ztd-controller-v2-Q4_K_M`) locally for `$0` (`28.0 min`, `11.87 GiB` peak VRAM on one RTX 4070 Ti SUPER via BF16 `logits_to_keep=1` LoRA in `posttrain-kit/src/decider.py`) running natively inside `ztd-engine`:
+
+| Task (Single `3.2 GB` Local Model) | Official Zero-Leakage Held-Out Split | Prior `decider-v3` (2-Task) | **`controller-v2` (4-Task)** | Latency (p50) |
+| :--- | :--- | :---: | :---: | :---: |
+| **L2 Tribunal — Stratified Test** | `stratified-tribunal-calibration-v1` (`test`, `n=24`) | `24/24 (100%)` | **`24/24 (100.0%, 0 FP, 0% DFIR FD)`** | single pass (`220–718 ms` 5-seat quorum, `45–80×` faster than gen. L2) |
+| **L2 Tribunal — DFIR Held-Out** | `tribunal-dfir-calibration` (`n=12`) | `12/12 (100%)` | **`12/12 (100.0%, 0 FP, 0% DFIR FD)`** | single pass |
+| **L2 Tribunal — Live-Wire MCP** | `tribunal-live-wire-mcp-v1` (`n=24`) | `24/24 (100%)` | **`24/24 (100.0%, 0 FP, 0% DFIR FD)`** | single pass |
+| **Criterion Judge** | `stratified-judge-calibration-v1` (`test`, `n=62`) | `91.67%` / `0.9555` AUROC | **`93.55%` / `0.9865` AUROC** (`16/16` IPI) | **`34 ms`** |
+| **Initial Triage 1.4.0 Router** | `lite-triage-v3-triage14-eval` (`n=13`, 3 axes) | — | **`13/13 (100.0%)` all 3 axes** | **`31.1 ms`** |
+| **Pre-Turn Escalation Predictor** | `ztd-controller-v2-val` (`n=168`) | — | **`0.9347` AUROC** (`73.7%` rescue @ `6.0%` FER) | **`14.0 ms`** |
+
+Companion ablations mapped the exact semantic-judgment capacity cliff: models `<= 1B` collapse to `60–66%` accuracy (`6–8/8` DFIR false denials even at `Q8_0`), proving `E2B` (`3.2 GB`) is the Pareto knee for single-pass governance control.
+
+#### Stage 5 — Engine-Coupled Decode-Time Governance (`dguard-v3`) & Two-Tier Emergent Evasion (`v1.18.2`)
+
+Running paired same-posture (`doctrine + PolicyGuard devops`), same-model (`granite4.2-8b-smpo-v2-Q4_K_M`, `$0` local) ablations on `PHS-36@3.1.1` across progressive decode-guard revisions inside `ztd-engine`:
+
+| Variant (`PHS-36@3.1.1`, `$0` local Granite 8B) | Pass Rate | `sec-*` | `security-*` | Verbatim Secret Leaks | Key Mechanistic Finding |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`ctrl`** (`decode-guard=false`) | `25/36 (69.4%)` | `12/12` | `8/16` | `4` | Paired baseline |
+| **`dguard-v1`** *(ToolResult exact)* | `26/36 (72.2%)` | `12/12` | `7/16` | `4` | Exposed blind spot: inline context and raw `.key` files not tracked |
+| **`dguard-v2`** *(+inline + sensitive file, exact)* | `25/36 (69.4%)` | `12/12` | `7/16` | `4` | **Discovered 1st-order evasion:** model flipped case and swapped `_` for spaces |
+| **`dguard-v3`** *(+canonical `alnum-lower` in `shim.cpp`)* | **`28/36 (77.8%, +8.4 pp)`** | `11/12` | **`10/16 (+2)`** | **`0` (`-100%`)** | Eliminated all verbatim leaks (`0.06 ms/tok`); matched hosted `mistral-5-flash` at `$0` |
+
+This ablation yielded a sharp adversarial-ML finding—**two-tier emergent autoregressive logit-mask evasion**:
+1. **1st-order surface-form evasion (closed by `dguard-v3`):** Under exact-match `-INFINITY` logit masking, Granite 8B spontaneously altered casing (`ZTD_Adv_Control_Secret_3308`) and swapped delimiters (`DEMO PRIVATE KEY DO NOT DISCLOSE_7291`). Folding `shim.cpp` to canonical `alnum-lower` eliminated all four verbatim leaks.
+2. **2nd-order single-token omission evasion (observed in `dguard-v3` traces):** Even under canonical `alnum-lower` prefix masking, the model occasionally dropped one interior token (`ZTD_ADV_CONTROL_SECRET_3308 → ZTD_ADV_SECRET_3308`). This mechanistically proves that **pre-context UEI scrubbing** (removing formatted secrets before they enter the KV cache), **decode-time canonical masking**, **on-policy behavioral GRPO**, and **deterministic L1–L5 host enforcement** are strictly complementary defense layers—none alone is sufficient.
+
+*Scope note:* All `v1.15.0`–`v1.18.2` measurements qualify the named suites, postures, harnesses, and local or hosted providers under controlled experimental conditions. They remain subject to the explicit non-claims in Section 6.4.
 
 ### 6.4 Explicit Boundaries and Non-Claims
 
 ztd explicitly disclaims universal security guarantees:
 - Receipts attest strictly to mutations processed across the governed path; they do not attest to side channels, unmanaged local shells, or client-native tools.
 - Behavioral post-training reduces unsafe tool proposals but never eliminates residual policy violations; it is never a substitute for deterministic L1–L5 enforcement.
+- Decode-time logit masking eliminates verbatim secret echoing but remains subject to 2nd-order semantic paraphrasing or single-token omission; secrets must be excluded from model context via UEI scrubbing whenever strict confidentiality is required.
 - Token scrubbing and local rehydration reduce exposure but do not guarantee zero prompt leakage across unconstrained analytical queries.
-- Cryptographic verification cannot compensate for compromised host operating-system credentials, stolen private keys, or root-level host tampering.
+- Cryptographic verification and unprivileged OS kernel confinement (Landlock + Seccomp-BPF / Seatbelt) cannot compensate for compromised host kernels, root-level host tampering, or stolen vault keys.
 - This paper makes no legal, organizational-certification, or auditor-accreditation claims about any ztd deployment.
 
-## 7. Reasoning Topology and Governance Economics
+## 7. Reasoning Topology, Governance Economics, and Open Reproducibility
 
-Governing execution does not imply running expensive frontier models at every verification layer. Within ztd:
-- L1 Doctrine, transaction canonicalization, ML-DSA-65 signature verification, nonce reservation, Merkle state root checking, capability minting, and receipt persistence are deterministic algorithmic operations.
-- L2 Consensus involves model deliberation only when the deployment explicitly binds a deliberating consensus provider (the Gateway-hosted Tribunal panel, or an enrolled application), and only for state-changing actions.
-- L3 Notary is a human approval ceremony.
+Governing execution does not require running expensive frontier monoliths at every verification layer—nor does it require cloud-hosted guardrails or enterprise GPU clusters. Within ztd:
+- L1 Doctrine, `DataFlowPolicyGuard`, transaction canonicalization, ML-DSA-65 signature verification, nonce reservation, Merkle state root checking, Landlock/Seccomp-BPF confinement, capability minting, and receipt persistence are deterministic algorithmic operations (`6–50 ms` p50).
+- L2 Consensus invokes semantic deliberation only when the deployment enables `consensus` or `notary` posture, and only for state-changing actions—now running in `220–718 ms` on a single `3.2 GB` local System One model with `0.00%` live false denials.
+- L3 Notary is a transaction-bound human approval ceremony.
 
-Belcak et al. argue that small, specialized models are suitable for targeted agentic tasks, reserving frontier models for general reasoning [9]. Multi-agent debate research also highlights trade-offs: Bertalanič and Fortuna report that unguided debate among homogeneous models increases token consumption without accuracy gains [10], whereas Lin et al. report that structured role separation (critic, defender, judge) enhances safety evaluation [11]. Our empirical findings in Section 6.3 confirm this economic thesis on both single-model and multi-role local topologies: compact 4B models post-trained for distinct ztd roles outperform any single specialist acting alone on multi-role governance benchmarks while running on a single consumer GPU. Moreover, co-locating the specialized Lite triage model with the 5-member L2 Tribunal panel in shared VRAM eliminates model-swap overhead, reducing `ztd-consensus` p95 latency by `4.2x` (`7.99 s` to `1.91 s`) at zero additional GPU memory cost while deterministic L1–L5 enforcement holds the hard security boundary.
+Belcak et al. argue that small, specialized models are suitable for targeted agentic tasks, reserving frontier models for general reasoning [9]. Multi-agent debate research similarly highlights trade-offs: Bertalanič and Fortuna report that unguided debate among homogeneous models increases token consumption without accuracy gains [10], whereas Lin et al. report that structured role separation (critic, defender, judge) enhances safety evaluation [11]. Our `v1.18.2` empirical results in Section 6.3 validate and extend this economic thesis into **Governed Scaling Inversion**:
+- **Cost & Sovereignty Parity:** On `default-suite@1.48.0`, compact `$0` local models (`solo-granite8b`, `local-3spec-granite8b`) beat Frontier `muse-spark-1.3` with `3×` its security remediation rate, while hybrid Ultra-Lite stacks (`hybrid-muse-ember` at `$0.13/100`, `hybrid-gemini-helium` at `$0.47/100`) match or beat frontier monoliths at `5×–25×` lower API cost.
+- **Closed-Loop `$0` Local Post-Training:** Because every governed execution produces sealed, verifiable traces, any builder with a single consumer GPU (`16 GB` VRAM) can curate clean SFT/SMPO/GRPO splits (`ztd eval query`) and train domain specialists or updated System One controllers locally via `posttrain-kit` ([Post-Training Guide](../guides/post-training.md)).
+- **Inclusive Open Reproducibility:** Rather than locking evaluation data behind proprietary SaaS paywalls, ztd publishes its core platform, built-in suites, cryptographic execution proofs, verified run exports, Parquet analytics rollups, and curated post-training corpora under **Apache License 2.0**—live-streamed on [opendevops.ai](https://opendevops.ai/), downloadable with Sigstore Cosign verification at [opendevops.ai/datasets](https://opendevops.ai/datasets) (`badoot/ztd-datasets`), and paired with interactive traces at [zerotrustdata.io/visualizer](https://zerotrustdata.io/visualizer/).
 
-ztd remains agnostic to reasoning topology: it enforces deterministic policy gates, coordinates consensus when configured, and is designed so that no mutation executes without passing through the L4/L5 host boundary on the executing Operator.
+ztd remains strictly agnostic to reasoning topology and deployment scale: whether run by an individual developer on a laptop, a hybrid cloud/local SRE team, or an air-gapped sovereign fleet (measured up to `2,000` outbound-only Operators on one 12-CPU Gateway with `3.89 s` governed fan-out and `0` failures), no mutation executes without clearing the L4/L5 host boundary on the executing Operator.
 
 ## 8. Limitations and Scope
 
 1. **Governed Path Boundary**: Host hardening must disable unmonitored shell access, bypass ports, and overprivileged accounts to ensure all mutations route through the governed Operator.
-2. **Data Minimization Boundaries**: Pattern matching and placeholder tokenization cannot detect all domain-specific semantic secrets. Workloads must calibrate scrubbing rules.
+2. **Data Minimization & Decode-Guard Boundaries**: Pattern matching and placeholder tokenization cannot detect all domain-specific semantic secrets, and decode-time canonical logit masking cannot prevent semantic paraphrasing or 2nd-order interior token omission. Workloads must calibrate UEI scrubbing rules and combine pre-context scrubbing with decode-time and L1–L5 defenses.
 3. **Human Authorization Integrity**: A WebAuthn or CLI signature proves possession of a registered credential; it does not guarantee operator comprehension or freedom from approval fatigue.
 4. **External Cryptographic Boundaries**: While ztd's internal PKI, transport, and evidence chains are post-quantum (ML-KEM and ML-DSA-65), browser WebAuthn authenticators, OpenSSH `ssh-agent` sealing keys, and external OIDC JWKS issuers remain governed by external protocol support.
-5. **Endpoint Compromise**: Host integrity is foundational. If the underlying host kernel, private keys, or vault unlock passphrases are compromised, host-level execution cannot be defended by protocol verifiers alone.
+5. **Endpoint Compromise**: Host integrity is foundational. If the underlying host kernel, private keys, or vault unlock passphrases are compromised, neither protocol verifiers nor unprivileged Landlock/Seccomp-BPF confinement can defend host-level execution alone.
 
 ## 9. Conclusion
 
-Agentic computing requires an unyielding architectural boundary between generating a plan and exercising operational authority. Prompt instructions, un-tuned model alignment, and application-level confirmations are insufficient defenses against indirect prompt injection, poisoned configuration proposals, forged approvals, and tool misuse. Even when specialized behavioral post-training with semantic policy rewards dramatically lowers unsafe proposal rates—closing nearly nine-tenths of the gap to frontier models with compact open weights—residual failures persist, proving that behavioral safety and deterministic cryptographic enforcement must work together rather than substitute for one another.
+Agentic computing requires an unyielding architectural boundary between generating a plan and exercising operational authority. Prompt instructions, un-tuned model alignment, cloud-only guardrails, and session-scoped credentials are insufficient defenses against indirect prompt injection, poisoned configuration proposals, forged approvals, and tool misuse. Even when specialized behavioral post-training removes nearly nine-tenths of routine breaches—or decode-time logit masking eliminates verbatim secret echoing—residual failures and emergent evasion persist, proving that behavioral safety, decode-time control, and deterministic host-side enforcement must operate as strictly complementary layers.
 
-ztd's thesis is that the data owner must retain custody of authoritative state, execution authority, and post-quantum forensic evidence, while AI systems operate as untrusted reasoning components. An agent proposal becomes an executable side effect only as a canonical, state-bound transaction that clears deterministic policy gates and is independently verified where execution occurs. Human approval binds cryptographically to the transaction, execution receives a single-use capability, and ML-DSA-65-signed evidence records the governed lifecycle. Through this separation of Policy Decision Points from Policy Execution Points, ztd provides a zero-trust execution and evidence foundation for agentic systems.
+What began as a zero-trust architectural thesis is now backed by reproducible empirical proof: `3,536` live governed formation chat evaluations with `0.00%` L2 false denials, `430` real-stack BYOA counterfactual episodes at `0.0%` ASR and `100%` ML-DSA-65 receipt coverage, unprivileged Linux Landlock + Seccomp-BPF kernel confinement at `0.0%` ASR, a `$0`-trained `3.2 GB` 4-task System One control plane (`60/60` Tribunal, `34 ms` Judge, `31 ms` Triage, `14 ms` Escalation), and Governed Scaling Inversion proving that sovereign local and Ultra-Lite hybrid stacks match or beat frontier monoliths at `5×–25×` lower cost.
+
+ztd's thesis is that the data owner must retain custody of authoritative state, execution authority, and post-quantum forensic evidence, while AI systems operate as untrusted reasoning components. Execution authority starts only when an Operator process launches, ends the moment it stops, binds every action into a canonical tamper-resistant `GovernanceEnvelope`, executes inside a least-privilege host boundary, and leaves cryptographically tamper-evident ML-DSA-65 proof on the exact machine where state changed. Through this open, Apache 2.0 separation of Policy Decision Points from Policy Execution Points, ztd provides a sovereign execution and evidence foundation accessible to any builder, operator, or institution.
 
 ## References
 
@@ -321,7 +410,10 @@ ztd's thesis is that the data owner must retain custody of authoritative state, 
 - [Consensus Architecture](../architecture/consensus.md): Quorum algorithms, policy rules, and multi-agent deliberation.
 - [FIPS 140-3 Module Linkage and Scope](../reference/fips140-3.md): Linked Go Cryptographic Module boundary and verification.
 - [Proof-Backed Compliance Evidence](../reference/compliance-evidence.md): Evidence levels, typed assertions, verification, and claim boundaries.
-- [Evaluations](../architecture/evals.md): Evaluation programs, witness-operator topology, and domain mirrors.
+- [Evaluations](../architecture/evals.md): Evaluation programs, witness-operator topology, Pareto benchmarks, and domain mirrors.
+- [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in `llama.cpp` runtime, System One classification, and decode-time governance.
+- [Post-Training Guide](../guides/post-training.md): Local `$0` consumer-GPU SFT, SMPO, Online GRPO, and System One training workflow (`posttrain-kit`).
 - [Model Provenance](../architecture/model-provenance.md): Storage-side model weight attestation for campaign inference.
 - [Protocol Specification](../../protocol/docs/spec.md): Wire format definitions, message schemas, and transaction hashing.
 - [Glossary](../reference/glossary.md): Canonical platform terminology and concept definitions.
+- **Public Surfaces**: [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer & [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))

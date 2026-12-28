@@ -25,6 +25,7 @@ type InferenceProbeRequest struct {
 	TargetOperatorSessionID string
 	Prompt                  string
 	Messages                []*operatorv1.InferenceMessage
+	Decision                *operatorv1.InferenceDecisionRequest
 	Tools                   []*operatorv1.InferenceToolDeclaration
 	ToolChoice              *operatorv1.InferenceToolChoice
 	CampaignID              string
@@ -48,7 +49,7 @@ func BuildInferenceProbeDispatchRequest(req InferenceProbeRequest) (*operatorv1.
 		return nil, fmt.Errorf("evaluation: build inference probe request: %w", constants.ErrInferenceRoleInvalid)
 	}
 	messages := req.Messages
-	if len(messages) == 0 {
+	if req.Decision == nil && len(messages) == 0 {
 		prompt := req.Prompt
 		if prompt == "" {
 			prompt = "Reply with exactly: probe-ok"
@@ -63,6 +64,7 @@ func BuildInferenceProbeDispatchRequest(req InferenceProbeRequest) (*operatorv1.
 		Role:                    req.Role.ToProto(),
 		Model:                   req.Model,
 		ProviderClass:           req.ProviderClass,
+		Decision:                req.Decision,
 		Messages:                messages,
 		Tools:                   req.Tools,
 		ToolChoice:              req.ToolChoice,
@@ -77,7 +79,14 @@ func BuildInferenceProbeDispatchRequest(req InferenceProbeRequest) (*operatorv1.
 		Thinking:                req.Thinking,
 		RetryCount:              req.RetryCount,
 	}
-	if req.Seed != nil {
+	if req.Decision != nil {
+		dispatch.Messages = nil
+		dispatch.Tools = nil
+		dispatch.ToolChoice = nil
+		dispatch.Thinking = nil
+		dispatch.Stream = false
+		dispatch.Seed = nil
+	} else if req.Seed != nil {
 		dispatch.Seed = req.Seed
 	}
 	hasCampaignAuthority := req.CampaignID != "" || req.ModelRegistryDigest != "" || len(req.ModelRegistry) > 0

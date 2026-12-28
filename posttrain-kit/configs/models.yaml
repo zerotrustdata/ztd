@@ -69,6 +69,15 @@ models:
     reasoning: {open: "<think>", close: "</think>"}
     serve_args: [--enable-auto-tool-choice, --tool-call-parser, hermes, --reasoning-parser, qwen3]
 
+  qwen3-1.7b:
+    repo: Qwen/Qwen3-1.7B
+    revision: 70d244cc86ccca08cf5af4e1e306ecf908b1ad5e
+    end_of_turn: ["<|im_end|>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    reasoning: {open: "<think>", close: "</think>"}
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, hermes, --reasoning-parser, qwen3]
+
   qwen3-4b:
     repo: Qwen/Qwen3-4B
     revision: 1cfa9a7208912126459214e8b04321603b3df60c

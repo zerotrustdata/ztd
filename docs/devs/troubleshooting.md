@@ -261,7 +261,7 @@ The explicit endpoint overrides a remote `ZTD_OLLAMA_ENDPOINT` in `.env`; it doe
 
 | Sentinel | Cause | Action |
 | :--- | :--- | :--- |
-| `ErrInferenceProviderConflict` | More than one local provider selector was passed (`--inference-ollama-endpoint`, `--inference-llamacpp-endpoint`, `--inference-llamacpp-managed`, `--inference-engine`). | Select exactly one local provider. When using `.env`, `ZTD_OLLAMA_ENDPOINT` does not conflict because it is ignored when a llama.cpp selector is set; remove any explicit `--inference-ollama-endpoint`. |
+| `ErrInferenceProviderConflict` | More than one local provider selector was passed (`--inference-ollama-endpoint`, `--inference-llamacpp-endpoint`, `--inference-llamacpp-managed`, `--inference-engine`). | Select exactly one local engine or provider. When using `.env`, `ZTD_OLLAMA_ENDPOINT` does not conflict because it is ignored when `--inference-engine` or a llama.cpp selector is set; remove any explicit `--inference-ollama-endpoint`. |
 | `ErrInferenceLlamaCppManagedRequiresInference` | `--inference-llamacpp-managed` was passed without `inference` in `--capabilities`. | Include `inference` in `--capabilities` (for example `--capabilities data,inference`). |
 | `ErrInferenceEngineRequiresInference` | `--inference-engine` was passed without `inference` in `--capabilities`. | Include `inference` in `--capabilities` (for example `--capabilities data,inference`). |
 | `ErrInferenceEngineNotBuilt` | `--inference-engine` or `ztd engine serve` was invoked on a binary compiled without `-tags llamaengine` (for example a cross-compiled target or `ZTD_ENGINE=0`). | Rebuild natively on the target host with `make build-go ZTD_ENGINE=1` (add `ZTD_ENGINE_GPU=cuda`, `vulkan`, or `metal` for GPU offload), or use `--inference-llamacpp-managed` with an external `llama-server`. |
@@ -305,7 +305,7 @@ A run that stops with `the provider does not have the requested model` and a que
 
 ### Inference Context Overflow
 
-Chat requests fail closed with `constants.ErrInferenceContextOverflow` when the prompt exceeds or fills the model's loaded context window (`num_ctx` on Ollama, which receives `truncate: false`, or the context limit on llama.cpp and hosted providers), rather than silently dropping the oldest messages. The Gateway returns HTTP 422 (`Unprocessable Entity`) for inference dispatch, `EventReceipt` records `RECEIPT_FAILURE_CODE_CONTEXT_OVERFLOW`, and evaluation attempts record `context_overflow`. Reduce the prompt or tool-output size, or select a model or context-window configuration that fits the turn rather than retrying the same oversized request.
+Chat requests fail closed with `constants.ErrInferenceContextOverflow` when the prompt exceeds or fills the model's loaded context window (configured context limit on ZTD Engine, `llama.cpp`, and hosted providers, or `num_ctx` on Ollama, which receives `truncate: false`), rather than silently dropping the oldest messages. The Gateway returns HTTP 422 (`Unprocessable Entity`) for inference dispatch, `EventReceipt` records `RECEIPT_FAILURE_CODE_CONTEXT_OVERFLOW`, and evaluation attempts record `context_overflow`. Reduce the prompt or tool-output size, or select a model or context-window configuration that fits the turn rather than retrying the same oversized request.
 
 ### Rollout Failure Classes and Record Repair
 
