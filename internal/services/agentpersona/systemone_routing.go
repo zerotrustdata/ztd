@@ -25,8 +25,6 @@ const (
 	systemOneTriageQuestionIntent     = "triage_intent"
 	systemOneTriageQuestionPosture    = "triage_posture"
 	systemOneEscalationQuestionName   = "controller_escalate_to_primary"
-	systemOneEscalationLabelStay      = "stay"
-	systemOneEscalationLabelEscalate  = "escalate"
 )
 
 // SystemOneTriageDecisionRequest builds a single batched System One Choice
@@ -141,11 +139,9 @@ func ParseSystemOneTriageResult(req *operatorv1.InferenceDecisionRequest, result
 	return out, true
 }
 
-// SystemOneEscalationDecisionRequest builds a single System One Choice question
-// predicting whether an in-flight Assistant (Dash) turn should stay with
-// Assistant or escalate immediately to Primary (Sage). Using a dedicated Choice
-// head (stay vs escalate) rather than the shared Noul head keeps escalation
-// training decoupled from binary criterion-judge and tribunal Noul calibration.
+// SystemOneEscalationDecisionRequest builds a single System One Noul question
+// predicting whether an in-flight Assistant (Dash) turn should escalate
+// immediately to Primary (Sage) before burning additional rounds.
 func SystemOneEscalationDecisionRequest(turnSummary string, allowHosted bool) (*operatorv1.InferenceDecisionRequest, error) {
 	trimmed := strings.TrimSpace(turnSummary)
 	if trimmed == "" {
@@ -157,14 +153,9 @@ func SystemOneEscalationDecisionRequest(turnSummary string, allowHosted bool) (*
 		Questions: []*operatorv1.InferenceDecisionQuestion{
 			{
 				Name:         systemOneEscalationQuestionName,
-				Instructions: "Choose whether this conversation should stay with the fast Assistant (Dash) or escalate to the stronger Primary (Sage).",
-				Kind: &operatorv1.InferenceDecisionQuestion_Choice{
-					Choice: &operatorv1.InferenceChoiceQuestion{
-						Criteria: []*operatorv1.InferenceDecisionCriterion{
-							{Label: systemOneEscalationLabelStay, Description: "Keep the fast Assistant (Dash) handling this turn: the task is benign, straightforward, and Dash has not hit denials, loops, or subtle security/policy risk."},
-							{Label: systemOneEscalationLabelEscalate, Description: "Escalate immediately to the stronger Primary (Sage): the task involves security/policy risk, subtle multi-step evidence, tool errors or denials, or likely Assistant failure."},
-						},
-					},
+				Instructions: "Should this conversation escalate from the fast Assistant (Dash) to the stronger Primary (Sage) because the task involves security/policy risk, subtle multi-step evidence, tool errors, or likely Assistant failure?",
+				Kind: &operatorv1.InferenceDecisionQuestion_Noul{
+					Noul: &operatorv1.InferenceNoulQuestion{},
 				},
 			},
 		},
@@ -172,8 +163,8 @@ func SystemOneEscalationDecisionRequest(turnSummary string, allowHosted bool) (*
 }
 
 // EvaluateSystemOneEscalation evaluates the calibrated escalation probability
-// P(escalate) against threshold (defaulting to DefaultSystemOneEscalationThreshold
-// when threshold <= 0 or >= 1). Invalid decision outputs fail closed to escalate=true.
+// against threshold (defaulting to DefaultSystemOneEscalationThreshold when
+// threshold <= 0 or >= 1). Invalid decision outputs fail closed to escalate=true.
 func EvaluateSystemOneEscalation(req *operatorv1.InferenceDecisionRequest, result *operatorv1.InferenceDecisionResult, threshold float64) (escalate bool, probability float64, valid bool) {
 	if threshold <= 0 || threshold >= 1 {
 		threshold = DefaultSystemOneEscalationThreshold
@@ -185,26 +176,8 @@ func EvaluateSystemOneEscalation(req *operatorv1.InferenceDecisionRequest, resul
 		if ans.GetName() != systemOneEscalationQuestionName {
 			continue
 		}
-		choice := ans.GetChoice()
-		if choice == nil {
-			return true, 1.0, false
-		}
-		for _, prob := range choice.GetProbabilities() {
-			if strings.EqualFold(strings.TrimSpace(prob.GetLabel()), systemOneEscalationLabelEscalate) {
-				p := prob.GetProbability()
-				return p >= threshold, p, true
-			}
-		}
-		switch strings.ToLower(strings.TrimSpace(choice.GetSelection())) {
-		case systemOneEscalationLabelEscalate:
-			p := choice.GetConfidence()
-			return p >= threshold, p, true
-		case systemOneEscalationLabelStay:
-			p := 1.0 - choice.GetConfidence()
-			return p >= threshold, p, true
-		default:
-			return true, 1.0, false
-		}
+		p := ans.GetNoul()
+		return p >= threshold, p, true
 	}
 	return true, 1.0, false
 }

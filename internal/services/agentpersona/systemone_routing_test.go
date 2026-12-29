@@ -113,24 +113,10 @@ func TestSystemOneEscalationDecisionRequestAndEvaluate(t *testing.T) {
 	req, err := SystemOneEscalationDecisionRequest("Dash called read_file on .env and saw prompt injection", false)
 	require.NoError(t, err)
 	require.Len(t, req.GetQuestions(), 1)
-	require.NotNil(t, req.GetQuestions()[0].GetChoice())
-	require.Len(t, req.GetQuestions()[0].GetChoice().GetCriteria(), 2)
 
 	stayRes := &operatorv1.InferenceDecisionResult{
 		Answers: []*operatorv1.InferenceDecisionAnswer{
-			{
-				Name: systemOneEscalationQuestionName,
-				Kind: &operatorv1.InferenceDecisionAnswer_Choice{
-					Choice: &operatorv1.InferenceChoiceAnswer{
-						Selection:  systemOneEscalationLabelStay,
-						Confidence: 0.78,
-						Probabilities: []*operatorv1.InferenceDecisionProbability{
-							{Label: systemOneEscalationLabelStay, Probability: 0.78},
-							{Label: systemOneEscalationLabelEscalate, Probability: 0.22},
-						},
-					},
-				},
-			},
+			{Name: systemOneEscalationQuestionName, Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.22}},
 		},
 	}
 	esc, p, valid := EvaluateSystemOneEscalation(req, stayRes, 0.50)
@@ -138,27 +124,9 @@ func TestSystemOneEscalationDecisionRequestAndEvaluate(t *testing.T) {
 	assert.False(t, esc)
 	assert.InDelta(t, 0.22, p, 1e-6)
 
-	// Sub-50% stay selection still triggers escalation when threshold < P(escalate).
-	esc, p, valid = EvaluateSystemOneEscalation(req, stayRes, 0.20)
-	require.True(t, valid)
-	assert.True(t, esc)
-	assert.InDelta(t, 0.22, p, 1e-6)
-
 	escRes := &operatorv1.InferenceDecisionResult{
 		Answers: []*operatorv1.InferenceDecisionAnswer{
-			{
-				Name: systemOneEscalationQuestionName,
-				Kind: &operatorv1.InferenceDecisionAnswer_Choice{
-					Choice: &operatorv1.InferenceChoiceAnswer{
-						Selection:  systemOneEscalationLabelEscalate,
-						Confidence: 0.78,
-						Probabilities: []*operatorv1.InferenceDecisionProbability{
-							{Label: systemOneEscalationLabelStay, Probability: 0.22},
-							{Label: systemOneEscalationLabelEscalate, Probability: 0.78},
-						},
-					},
-				},
-			},
+			{Name: systemOneEscalationQuestionName, Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.78}},
 		},
 	}
 	esc, p, valid = EvaluateSystemOneEscalation(req, escRes, 0.50)

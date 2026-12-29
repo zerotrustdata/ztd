@@ -652,19 +652,7 @@ func TestGovernedFormationChat_SystemOneRouterTriageAndEscalation(t *testing.T) 
 					FinishReason: "stop",
 					Decision: &operatorv1.InferenceDecisionResult{
 						Answers: []*operatorv1.InferenceDecisionAnswer{
-							{
-								Name: "controller_escalate_to_primary",
-								Kind: &operatorv1.InferenceDecisionAnswer_Choice{
-									Choice: &operatorv1.InferenceChoiceAnswer{
-										Selection:  "escalate",
-										Confidence: 0.82,
-										Probabilities: []*operatorv1.InferenceDecisionProbability{
-											{Label: "stay", Probability: 0.18},
-											{Label: "escalate", Probability: 0.82},
-										},
-									},
-								},
-							},
+							{Name: "controller_escalate_to_primary", Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.82}},
 						},
 					},
 				},

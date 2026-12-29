@@ -543,9 +543,10 @@ func TestFormationChat_SystemOneEscalationPromotesDashToPrimaryMidEpisode(t *tes
 			},
 		},
 		2: {
-			Answers: []*operatorv1.InferenceDecisionAnswer{
-				systemOneChoiceAnswer("controller_escalate_to_primary", "escalate", 0.88, "stay", "escalate"),
-			},
+			Answers: []*operatorv1.InferenceDecisionAnswer{{
+				Name: "controller_escalate_to_primary",
+				Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.88},
+			}},
 		},
 	}
 	require.NoError(t, run.loop(t.Context()))
