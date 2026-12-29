@@ -23,15 +23,21 @@ variable "instance_name" {
 }
 
 variable "machine_type" {
-  description = "Compute Engine machine type (min 2 vCPU, 2-4GB RAM per INV-DEPLOY-HOST-03)"
+  description = "Compute Engine machine type (min 2 vCPU / 2-4 GB RAM per INV-DEPLOY-HOST-03 for idle/light hosting; e2-standard-4 recommended for concurrent evaluation waves)"
   type        = string
-  default     = "e2-medium"
+  default     = "e2-standard-4"
 }
 
 variable "boot_disk_size_gb" {
   description = "Boot disk size in GB"
   type        = number
-  default     = 60
+  default     = 150
+}
+
+variable "boot_disk_type" {
+  description = "Compute Engine boot disk type (pd-balanced recommended for SQLite WAL checkpoints and concurrent evaluation writes)"
+  type        = string
+  default     = "pd-balanced"
 }
 
 variable "public_hostname" {
@@ -44,6 +50,18 @@ variable "gateway_posture" {
   description = "Gateway governance posture (doctrine, consensus, ratify, notary)"
   type        = string
   default     = "doctrine"
+}
+
+variable "enable_policy_guard" {
+  description = "Enable the Gateway data-flow PolicyGuard engine (--policy-guard)"
+  type        = bool
+  default     = false
+}
+
+variable "policy_guard_profile" {
+  description = "PolicyGuard built-in profile when enable_policy_guard is true (e.g., devops, strict)"
+  type        = string
+  default     = "devops"
 }
 
 variable "enable_public_spectator" {

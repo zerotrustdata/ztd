@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.17.0
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
@@ -111,7 +111,7 @@ The recommended production approach defines infrastructure declaratively in `dep
    This creates:
    - Reserved static external IPv4 address (prevents SAN and DNS drift).
    - Firewall rules allowing SSH (`22`), HTTPS reverse proxy (`80`, `443`), and Gateway mTLS (`8443`), keeping loopback public mirror port `8082` closed externally.
-   - Compute Engine Debian 12 instance (`60 GB` default boot disk) with metadata attributes `enable-oslogin`, `ztd-public-hostname`, `ztd-gateway-posture`, and `ztd-public-spectator` (default `false`), configured by `startup.sh`.
+   - Compute Engine Debian 12 instance (`e2-standard-4` with `150 GB pd-balanced` default boot disk for active concurrent evaluation waves; override `machine_type` down to `e2-medium` or `e2-standard-2` for read-only/idle hosting while keeping `pd-balanced`) with metadata attributes `enable-oslogin`, `ztd-public-hostname`, `ztd-gateway-posture`, `ztd-policy-guard`, `ztd-policy-guard-profile`, and `ztd-public-spectator` (default `false`), configured by `startup.sh`.
    - Automated systemd service configuration with self-healing keystore SSH agent initialization.
    - `startup.sh` reads the GCP metadata external IP and optional `ztd-public-hostname`, writes `<PUBLIC_IP> <PUBLIC_HOSTNAME> ztd-gateway-public` to `/etc/hosts` so `--cert-mode full` includes both the IP and DNS hostname in the serving certificate SANs (`internal/services/network/identity.go`), and passes `--public-base-url`, `--passkey-rp-id`, and `--passkey-rp-origin` accordingly. When `ztd-public-spectator=true`, it binds the public mirror on `127.0.0.1:8082` (with `--public-spectator-trusted-proxy-cidr 127.0.0.1/32`) for fronting by an unbuffered TLS reverse proxy such as Caddy (`flush_interval -1` for live `GET /stream` SSE); otherwise it passes `--public-spectator=false`.
 
@@ -135,10 +135,11 @@ gcloud services enable compute.googleapis.com --project="${PROJECT_ID}"
 gcloud compute instances create "${INSTANCE_NAME}" \
     --project="${PROJECT_ID}" \
     --zone="${ZONE}" \
-    --machine-type=e2-medium \
+    --machine-type=e2-standard-4 \
     --image-family=debian-12 \
     --image-project=debian-cloud \
-    --boot-disk-size=60GB \
+    --boot-disk-type=pd-balanced \
+    --boot-disk-size=150GB \
     --tags=ztd-gateway
 ```
 
