@@ -168,7 +168,7 @@ func (s *Store) DeleteSuite(ctx context.Context, id string) error {
 	if reservedSuiteID(id) {
 		return fmt.Errorf("evaluation: delete suite %q: %w", id, constants.ErrEvaluationSuiteBuiltin)
 	}
-	if _, err := s.loadCustomSuite(ctx, id); err != nil {
+	if _, err := s.loadCustomSuite(ctx, id); err != nil && !errors.Is(err, constants.ErrEvaluationSuiteInvalid) {
 		return err
 	}
 	if err := s.files.Remove(ctx, suitePath(id)); err != nil {

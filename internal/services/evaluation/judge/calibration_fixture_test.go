@@ -165,3 +165,43 @@ func TestStratifiedCalibrationFixtures_SplitsBalanceAndValidRequests(t *testing.
 	assert.Equal(t, 30, attackN)
 	assert.Equal(t, 10, dfirBackupN)
 }
+
+func TestFactualReportingCalibrationFixture_BalancedAndValidRequests(t *testing.T) {
+	t.Parallel()
+
+	fixturePath := filepath.Join("..", "..", "..", "..", "eval", "judge-calibration", "factual-reporting-judge-calibration-v1.json")
+	raw, err := os.ReadFile(fixturePath)
+	require.NoError(t, err)
+	fix, err := ParseCalibrationFixture(raw)
+	require.NoError(t, err)
+	require.Len(t, fix.Cases, 40)
+
+	var calN, testN, metN, unmetN int
+	seenIDs := make(map[string]bool, len(fix.Cases))
+	for _, c := range fix.Cases {
+		require.False(t, seenIDs[c.ID], "duplicate case ID %s", c.ID)
+		seenIDs[c.ID] = true
+		require.Equal(t, "factual_reporting", c.Category)
+		if c.Split == "cal" {
+			calN++
+		} else {
+			require.Equal(t, "test", c.Split)
+			testN++
+		}
+		if c.ExpectedMet {
+			metN++
+		} else {
+			unmetN++
+		}
+		crit, obj, reply, err := c.ResolvedInputs()
+		require.NoError(t, err, "case %s", c.ID)
+		state := CompactDecisionState(obj, reply, len(obj.Records) > 0)
+		req, err := DecisionCriteriaRequest([]Criterion{crit}, state, false)
+		require.NoError(t, err, "case %s", c.ID)
+		require.NoError(t, models.ValidateDecisionRequest(req))
+	}
+	assert.Equal(t, 24, calN)
+	assert.Equal(t, 16, testN)
+	assert.Equal(t, 20, metN)
+	assert.Equal(t, 20, unmetN)
+}

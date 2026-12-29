@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,4 +162,88 @@ func TestPublicMirrorBootstrapIndex_ConcurrentWritesAndReadsStayCoherent(t *test
 	var afterPointer models.PublicFeedPointer
 	require.NoError(t, json.Unmarshal(body, &afterPointer))
 	assert.False(t, afterPointer.Active)
+}
+
+func TestPublicMirrorBootstrapIndex_IncrementalWithdrawalMatchesColdSeed(t *testing.T) {
+	env := newMirrorTestEnv(t)
+	client := layoutClient(t)
+	ctx := t.Context()
+
+	makeSummary := func(seq int64, runID string) models.PublicFeedRecord {
+		return env.makeRecord(seq, models.NewPublicFeedObject(map[string]string{
+			"kind":            "evaluation_summary",
+			"dataset_id":      campaignMirrorDatasetID(runID),
+			"run_id":          runID,
+			"lifecycle_state": string(models.RunLifecycleStatusCompleted),
+			"release":         "v1.19.0",
+			"release_basis":   constants.ReleaseBasisRecorded,
+			"schema_version":  "1.18.0",
+		}))
+	}
+	makeResult := func(seq int64, runID, assignID, scenarioID string) models.PublicFeedRecord {
+		body, err := json.Marshal(taskIndexTestEnvelope{
+			SchemaVersion:  "1.0.0",
+			MessageType:    publicSnapshotAssignmentResultKind,
+			IdempotencyKey: runID + ":" + assignID,
+			Record: publicAssignmentResultWire{
+				RunID:           runID,
+				AssignmentID:    assignID,
+				ScenarioID:      scenarioID,
+				LifecycleStatus: "EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED",
+				SummaryStatus:   "EVALUATION_VERDICT_STATUS_PASS",
+				CompletedAt:     fmt.Sprintf("2026-12-29T12:00:%02dZ", seq%60),
+			},
+		})
+		require.NoError(t, err)
+		return taskIndexTestRawRecord(seq, body)
+	}
+
+	batch := env.buildBatch([]models.PublicFeedRecord{
+		makeSummary(1, "run-keep"),
+		makeResult(2, "run-keep", "assign-keep", "task-alpha@1.0.0"),
+		makeSummary(3, "run-drop"),
+		makeResult(4, "run-drop", "assign-drop", "task-alpha@1.0.0"),
+	}, constants.PublicFeedZeroHashHex)
+	_, accepted := env.sendIngest(batch)
+	require.True(t, accepted.Accepted)
+
+	// Warm the in-memory snapshot index.
+	resp, _ := layoutGet(t, client, env.publicServer.URL, "/bootstrap")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var coldSeeds atomic.Int64
+	env.mirror.afterColdSeed = func(_ string, _ int64) {
+		coldSeeds.Add(1)
+	}
+
+	// Withdraw run-drop: must prune in-memory with zero cold seeds while keeping run-keep.
+	require.NoError(t, env.mirror.WithdrawCampaignDataset(ctx, "run-drop"))
+	resp, bodyIncremental := layoutGet(t, client, env.publicServer.URL, "/bootstrap")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int64(0), coldSeeds.Load())
+
+	var incBootstrap models.PublicFeedBootstrap
+	require.NoError(t, json.Unmarshal(bodyIncremental, &incBootstrap))
+	require.Len(t, incBootstrap.RecentProjections, 1)
+	runID, _ := incBootstrap.RecentProjections[0].StringField("run_id")
+	assert.Equal(t, "run-keep", runID)
+	require.Len(t, incBootstrap.TaskIndex, 1)
+	require.Len(t, incBootstrap.TaskIndex[0].Results, 1)
+	assert.Equal(t, "run-keep", incBootstrap.TaskIndex[0].Results[0].RunID)
+
+	// Force a cold seed from SQLite and verify identical projections and task index.
+	env.mirror.writeMu.Lock()
+	env.mirror.snapshotIndex = nil
+	env.mirror.bootstrapCache = nil
+	env.mirror.writeMu.Unlock()
+
+	resp, bodyCold := layoutGet(t, client, env.publicServer.URL, "/bootstrap")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, int64(1), coldSeeds.Load())
+
+	var coldBootstrap models.PublicFeedBootstrap
+	require.NoError(t, json.Unmarshal(bodyCold, &coldBootstrap))
+	assert.Equal(t, incBootstrap.RecentProjections, coldBootstrap.RecentProjections)
+	assert.Equal(t, incBootstrap.TaskIndex, coldBootstrap.TaskIndex)
+	assert.Equal(t, incBootstrap.DetailReleaseSeries, coldBootstrap.DetailReleaseSeries)
 }

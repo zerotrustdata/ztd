@@ -443,11 +443,15 @@ func TestPublicMirrorLayout_DatasetWithdrawalInvalidatesFeedAndLayout(t *testing
 
 	require.NoError(t, env.mirror.WithdrawCampaignDataset(ctx, "run-1"))
 
-	// Both epochs must advance and both feed and layout caches must clear.
+	// Both epochs must advance; layout caches and detail windows clear while the
+	// warm snapshotIndex is pruned incrementally in memory without a cold SQLite scan.
 	env.mirror.writeMu.Lock()
 	assert.Equal(t, feedEpochBefore+1, env.mirror.layout.feedWithdrawalVersion)
 	assert.Equal(t, layoutEpochBefore+1, env.mirror.layout.readModelWithdrawalVersion)
-	assert.Nil(t, env.mirror.snapshotIndex)
+	require.NotNil(t, env.mirror.snapshotIndex[env.sourceID])
+	assert.Equal(t, env.mirror.layout.feedWithdrawalVersion, env.mirror.snapshotIndex[env.sourceID].feedEpoch)
+	assert.Empty(t, env.mirror.snapshotIndex[env.sourceID].nonResults)
+	assert.Empty(t, env.mirror.snapshotIndex[env.sourceID].taskCandidates)
 	assert.Nil(t, env.mirror.detailWindows)
 	assert.Nil(t, env.mirror.bootstrapCache)
 	assert.Nil(t, env.mirror.layout.readModels)
@@ -461,7 +465,8 @@ func TestPublicMirrorLayout_DatasetWithdrawalInvalidatesFeedAndLayout(t *testing
 	assert.NotEqual(t, constants.PublicFeedZeroHashHex, resyncSnap.WithdrawalDigest)
 	sseCancel()
 
-	// Old read model is gone; subsequent read cold-seeds and excludes run-1.
+	// Old read model is gone; subsequent read serves from the pruned in-memory index
+	// without triggering a SQLite cold seed, and excludes run-1.
 	oldResp, _ := layoutGet(t, client, env.publicServer.URL, "/read-model/"+beforePointer.ReadModelSHA256+".json.gz")
 	assert.Equal(t, http.StatusNotFound, oldResp.StatusCode)
 
@@ -471,7 +476,7 @@ func TestPublicMirrorLayout_DatasetWithdrawalInvalidatesFeedAndLayout(t *testing
 	require.NoError(t, json.Unmarshal(bootstrapBody, &afterBootstrap))
 	assert.Empty(t, afterBootstrap.RecentProjections)
 	assert.Empty(t, afterBootstrap.TaskIndex)
-	assert.Equal(t, int64(1), coldSeeds.Load(), "dataset withdrawal must rebuild the feed index from SQLite")
+	assert.Equal(t, int64(0), coldSeeds.Load(), "warm snapshot index must prune withdrawn datasets incrementally without cold-seeding SQLite")
 }
 
 func TestPublicMirrorLayout_AcceptBatchContinuesIncrementallyAfterProofWithdrawal(t *testing.T) {

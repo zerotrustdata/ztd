@@ -378,6 +378,26 @@ func (m *PublicMirrorServer) discardLayoutReadModels() {
 	m.bootstrapBuildMu.Unlock()
 }
 
+// withdrawDatasetFromReadModels advances both feed and layout invalidation
+// epochs and clears cached read models after a dataset withdrawal. When the
+// source's in-memory snapshotIndex is warm and aligned with the withdrawn
+// dataset's source sequence, it prunes the withdrawn dataset in place and
+// advances the index's feedEpoch so subsequent reads avoid a full SQLite cold
+// scan; otherwise it drops that source's index so the next read cold-seeds.
+// The caller holds writeMu.
+func (m *PublicMirrorServer) withdrawDatasetFromReadModels(sourceID, datasetID string, withdrawn map[string]bool, highWaterSequence int64) {
+	oldFeedEpoch := m.layout.feedWithdrawalVersion
+	m.layout.feedWithdrawalVersion++
+	newFeedEpoch := m.layout.feedWithdrawalVersion
+	if idx := m.snapshotIndex[sourceID]; idx != nil && idx.feedEpoch == oldFeedEpoch && idx.sequence == highWaterSequence {
+		idx.withdrawDataset(withdrawn, datasetID, newFeedEpoch)
+	} else {
+		delete(m.snapshotIndex, sourceID)
+	}
+	m.detailWindows = nil
+	m.discardLayoutReadModels()
+}
+
 // discardFeedAndLayoutReadModels invalidates both feed-derived state
 // (snapshotIndex, detailWindows) and layout read models after a dataset
 // withdrawal. The caller holds writeMu.

@@ -513,8 +513,13 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
                 # when multi-task controller heads are present; preserve legacy 0.65/0.35 otherwise.
                 crit_auroc = val_m["by_task"].get("criterion_noul", {}).get("auroc", val_m["accuracy"])
                 trib_auroc = val_m["by_task"].get("tribunal_noul", {}).get("auroc", val_m["accuracy"])
-                if "escalation_noul" in val_m["by_task"]:
-                    esc_auroc = val_m["by_task"]["escalation_noul"].get("auroc", val_m["accuracy"])
+                esc_task_key = (
+                    "escalation_choice"
+                    if "escalation_choice" in val_m["by_task"]
+                    else ("escalation_noul" if "escalation_noul" in val_m["by_task"] else "")
+                )
+                if esc_task_key:
+                    esc_auroc = val_m["by_task"][esc_task_key].get("auroc", val_m["accuracy"])
                     triage_acc = val_m["by_task"].get("triage_choice", {}).get("accuracy", val_m["accuracy"])
                     sel_score = 0.45 * crit_auroc + 0.30 * trib_auroc + 0.20 * esc_auroc + 0.05 * triage_acc
                 else:

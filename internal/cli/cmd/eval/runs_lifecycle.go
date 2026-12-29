@@ -533,7 +533,7 @@ Examples:
 	cmd.Flags().StringVar(&opts.JudgeEscalateModelTag, "judge-escalate", "", "Optional registry model (served tag) used as generative escalation judge when a decision-model verdict falls in [low, high]")
 	cmd.Flags().BoolVar(&opts.JudgeEscalateDisableThinking, "judge-escalate-no-think", false, "Disable chain-of-thought reasoning on generative escalation judge dispatches when --judge-escalate is set")
 	cmd.Flags().BoolVar(&opts.UseSystemOneRouter, "system-one-router", false, "Use batched System One Choice/Noul routing for Lite Triage and Dash-to-Sage escalation in formation chat runs")
-	cmd.Flags().Float64Var(&opts.SystemOneEscalationThreshold, "system-one-escalation-threshold", 0, "Optional noul probability threshold in (0, 1) for System One Dash-to-Sage escalation (default 0.5)")
+	cmd.Flags().Float64Var(&opts.SystemOneEscalationThreshold, "system-one-escalation-threshold", 0, "Optional escalation probability threshold in (0, 1) for System One Dash-to-Sage escalation (default 0.5)")
 	cmd.Flags().StringSliceVar(&opts.DataOperators, "data-operators", nil, "Harness roster: Data Operator IDs in roster order, or 'all' for every active Data Operator (default: the campaign's pinned Data Operator, every active one when a scenario needs a fleet, else the default Data Operator)")
 	cmd.Flags().DurationVar(&opts.AssignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd

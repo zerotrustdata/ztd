@@ -48,6 +48,37 @@ func mirrorProjectionMatchesCampaignRun(item models.PublicFeedObject, runID stri
 	return false
 }
 
+type publicMirrorWithdrawnNested struct {
+	DatasetID string `json:"dataset_id"`
+	RunID     string `json:"run_id"`
+}
+
+type publicMirrorWithdrawnEnvelope struct {
+	DatasetID      string                       `json:"dataset_id"`
+	RunID          string                       `json:"run_id"`
+	IdempotencyKey string                       `json:"idempotency_key"`
+	Record         *publicMirrorWithdrawnNested `json:"record"`
+}
+
+func mirrorIdempotencyKeyWithdrawn(withdrawn map[string]bool, key string) bool {
+	if key == "" || len(withdrawn) == 0 {
+		return false
+	}
+	if runID, _, ok := strings.Cut(key, ":"); ok && withdrawn[campaignMirrorDatasetID(runID)] {
+		return true
+	}
+	for withdrawnDatasetID := range withdrawn {
+		if !strings.HasPrefix(withdrawnDatasetID, constants.PublicLiveDatasetPrefix) {
+			continue
+		}
+		runID := strings.TrimPrefix(withdrawnDatasetID, constants.PublicLiveDatasetPrefix)
+		if runID != "" && strings.HasPrefix(key, runID+":") {
+			return true
+		}
+	}
+	return false
+}
+
 func mirrorProjectionWithdrawn(withdrawn map[string]bool, item models.PublicFeedObject) bool {
 	if len(withdrawn) == 0 {
 		return false
@@ -58,13 +89,18 @@ func mirrorProjectionWithdrawn(withdrawn map[string]bool, item models.PublicFeed
 	if runID, ok := item.StringField("run_id"); ok && withdrawn[campaignMirrorDatasetID(runID)] {
 		return true
 	}
-	for withdrawnDatasetID := range withdrawn {
-		if !strings.HasPrefix(withdrawnDatasetID, constants.PublicLiveDatasetPrefix) {
-			continue
-		}
-		runID := strings.TrimPrefix(withdrawnDatasetID, constants.PublicLiveDatasetPrefix)
-		if mirrorProjectionMatchesCampaignRun(item, runID) {
-			return true
+	if key, ok := item.StringField("idempotency_key"); ok && mirrorIdempotencyKeyWithdrawn(withdrawn, key) {
+		return true
+	}
+	if recordBytes, ok := item["record"]; ok {
+		var nested publicMirrorWithdrawnNested
+		if err := json.Unmarshal(recordBytes, &nested); err == nil {
+			if nested.DatasetID != "" && withdrawn[nested.DatasetID] {
+				return true
+			}
+			if nested.RunID != "" && withdrawn[campaignMirrorDatasetID(nested.RunID)] {
+				return true
+			}
 		}
 	}
 	return false
@@ -94,11 +130,25 @@ func mirrorRecordWithdrawn(withdrawn map[string]bool, record models.PublicFeedRe
 	if len(withdrawn) == 0 {
 		return false
 	}
-	var item models.PublicFeedObject
-	if err := json.Unmarshal([]byte(record.RecordBytes), &item); err != nil {
+	var env publicMirrorWithdrawnEnvelope
+	if err := json.Unmarshal([]byte(record.RecordBytes), &env); err != nil {
 		return false
 	}
-	return mirrorProjectionWithdrawn(withdrawn, item)
+	if env.DatasetID != "" && withdrawn[env.DatasetID] {
+		return true
+	}
+	if env.RunID != "" && withdrawn[campaignMirrorDatasetID(env.RunID)] {
+		return true
+	}
+	if env.Record != nil {
+		if env.Record.DatasetID != "" && withdrawn[env.Record.DatasetID] {
+			return true
+		}
+		if env.Record.RunID != "" && withdrawn[campaignMirrorDatasetID(env.Record.RunID)] {
+			return true
+		}
+	}
+	return mirrorIdempotencyKeyWithdrawn(withdrawn, env.IdempotencyKey)
 }
 
 // WithdrawCampaignDataset hides one live campaign dataset from anonymous mirror
@@ -132,7 +182,7 @@ func (m *PublicMirrorServer) WithdrawCampaignDataset(ctx context.Context, runID 
 	m.mu.Lock()
 	m.sources[sourceID] = &next
 	m.mu.Unlock()
-	m.discardFeedAndLayoutReadModels()
+	m.withdrawDatasetFromReadModels(sourceID, datasetID, next.WithdrawnDatasetIDs, next.HighWaterSequence)
 	m.requestSnapshotResync(sourceID)
 	return nil
 }
