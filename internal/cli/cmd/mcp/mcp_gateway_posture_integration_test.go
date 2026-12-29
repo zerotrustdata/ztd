@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"context"
 	"log/slog"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 )
 
 func TestStartGatewayIfNeeded_RejectsInvalidPostureBeforeAnyWork(t *testing.T) {
-	_, err := startGatewayIfNeeded(func(string, *slog.Logger) (fs.RuntimeFileService, error) {
+	_, err := startGatewayIfNeeded(context.Background(), func(string, *slog.Logger) (fs.RuntimeFileService, error) {
 		t.Fatal("file service must not be built for an invalid posture")
 		return nil, nil
 	}, constants.Posture("strict"))

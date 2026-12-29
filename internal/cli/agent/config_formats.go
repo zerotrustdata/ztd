@@ -146,9 +146,9 @@ var openCodeDeniedPermissions = []string{
 
 // openCodeConfig is the typed view of OpenCode's opencode.json used by verification.
 type openCodeConfig struct {
-	Schema     string                  `json:"$schema,omitempty"`
-	MCP        *openCodeMCPBlock       `json:"mcp,omitempty"`
-	Permission map[string]string       `json:"permission,omitempty"`
+	Schema     string            `json:"$schema,omitempty"`
+	MCP        *openCodeMCPBlock `json:"mcp,omitempty"`
+	Permission map[string]string `json:"permission,omitempty"`
 }
 
 type openCodeMCPBlock struct {

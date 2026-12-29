@@ -32,7 +32,7 @@ func TestAgentCmd(t *testing.T) {
 		cmd := agentCmd()
 		assert.Equal(t, "agent", cmd.Use)
 		assert.Contains(t, cmd.Short, "Agent integration")
-		assert.Contains(t, cmd.Long, "popular AI agent binaries")
+		assert.Contains(t, cmd.Long, "popular AI agent platforms")
 	})
 
 	t.Run("agent list command works", func(t *testing.T) {
@@ -46,14 +46,21 @@ func TestAgentCmd(t *testing.T) {
 		err := cmd.Execute()
 		require.NoError(t, err)
 		output := buf.String()
-		assert.Contains(t, output, "claude")
-		assert.Contains(t, output, "codex")
-		assert.Contains(t, output, "devin")
-		assert.Contains(t, output, "gemini")
-		assert.Contains(t, output, "goose")
-		assert.NotContains(t, output, "cursor")
+		for _, id := range []string{"claude", "cline", "codex", "cursor", "devin", "gemini", "goose", "hermes", "openclaw", "opencode", "vscode"} {
+			assert.Contains(t, output, id)
+		}
 		assert.NotContains(t, output, "aider")
 		assert.NotContains(t, output, "generic")
+	})
+
+	t.Run("agent list supports json output", func(t *testing.T) {
+		root, buf := wrapWithJSONRoot(t, agentListCmd(), true)
+		root.SetArgs([]string{"list"})
+		require.NoError(t, root.Execute())
+
+		var entries []agentListEntryJSON
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &entries))
+		assert.Len(t, entries, len(agent.All()))
 	})
 
 	t.Run("agent show command requires exactly one argument", func(t *testing.T) {

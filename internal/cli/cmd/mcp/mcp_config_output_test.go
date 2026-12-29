@@ -38,10 +38,12 @@ func TestMCPConfigOutput_AgentShowStdioOnly(t *testing.T) {
 				"agent show output must include the header")
 			assert.Contains(t, output, "Stdio Transport",
 				"agent show output must include the Stdio Transport section")
-			assert.Contains(t, output, "\"ztd-native\"",
-				"agent show output must include the stdio server entry")
-			assert.Contains(t, output, "\"stdio\"",
+			assert.Contains(t, output, "ztd",
+				"agent show output must include the ztd server entry")
+			assert.Contains(t, output, "stdio",
 				"agent show output must include the mcp stdio args")
+			assert.Contains(t, output, "ztd mcp agent setup "+agentID,
+				"agent show output must mention auto-configure setup command")
 
 			assert.NotContains(t, output, "ztd.local",
 				"agent show output must not include the ztd.local mTLS section")

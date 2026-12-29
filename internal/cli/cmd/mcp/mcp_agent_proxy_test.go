@@ -8,11 +8,10 @@ import (
 	"os"
 	"testing"
 
-	"github.com/zerotrustdata/ztd/internal/cli/agent"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -43,6 +42,6 @@ func TestAgentVerify_PassesForEveryRegisteredAgentWithoutTheAgentInstalled(t *te
 
 func TestAgentVerify_UnknownAgentFailsClosed(t *testing.T) {
 	scratchFactory := agentScratchFileSvcFactory(t)
-	err := runAgentVerify(agentVerifyCmd(scratchFactory), "cursor", scratchFactory)
+	err := runAgentVerify(agentVerifyCmd(scratchFactory), "unknown-agent", scratchFactory)
 	require.ErrorIs(t, err, constants.ErrAgentNotFound)
 }

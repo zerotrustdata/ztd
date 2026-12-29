@@ -13,14 +13,12 @@ import (
 	"strconv"
 	"testing"
 
-	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
-
-	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -35,7 +33,7 @@ func TestStartGatewayIfNeeded_ConfigLoadError(t *testing.T) {
 		}
 		t.Cleanup(func() { shared.ConfigLoad = originalLoad })
 
-		_, err := startGatewayIfNeeded(shared.NewFileSvc, "")
+		_, err := startGatewayIfNeeded(context.Background(), shared.NewFileSvc, "")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "mcp: load config")
 	})
@@ -51,7 +49,7 @@ func TestLaunchAgentWithGovernance_ConfigLoadError(t *testing.T) {
 		}
 		t.Cleanup(func() { shared.ConfigLoad = originalLoad })
 
-		err := launchAgentWithGovernance("claude", nil, false, "", shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+		err := launchAgentWithGovernance(context.Background(), "claude", nil, false, "", shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 		require.Error(t, err)
 		assert.ErrorIs(t, err, constants.ErrGatewayNotReady)
 	})
@@ -68,7 +66,7 @@ func TestLaunchAgentWithGovernance_UnknownAgentReturnsBeforeEnrollment(t *testin
 	}
 	t.Cleanup(func() { shared.ConfigLoad = originalLoad })
 
-	err := launchAgentWithGovernance("unknown-agent-xyz", nil, false, "", cmdtest.FileSvcFactoryFor(fileSvc), authcmd.PanickingEnrollerFactory())
+	err := launchAgentWithGovernance(context.Background(), "unknown-agent-xyz", nil, false, "", cmdtest.FileSvcFactoryFor(fileSvc), authcmd.PanickingEnrollerFactory())
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrAgentNotFound)
 	assert.NotContains(t, err.Error(), "enrollerFactory should not be called on this code path")

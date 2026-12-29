@@ -6,27 +6,26 @@
 package mcp
 
 import (
+	"context"
 	"testing"
-
-	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
-
-	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
 func TestRunMCPAgentRun_NoArgsReturnsError(t *testing.T) {
-	err := runMCPAgentRunWithOptions(nil, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+	err := runMCPAgentRunWithOptions(context.Background(), nil, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrAgentNotFound)
 	assert.Contains(t, err.Error(), "specify an agent name")
 }
 
 func TestRunMCPAgentRun_UnknownAgentReturnsError(t *testing.T) {
-	err := runMCPAgentRunWithOptions([]string{"unknown-agent"}, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+	err := runMCPAgentRunWithOptions(context.Background(), []string{"unknown-agent"}, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrAgentNotFound)
 }

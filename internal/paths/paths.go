@@ -204,26 +204,26 @@ func InitWithBase(baseDir string) error {
 // AgentConfigPaths holds precomputed agent configuration paths for a given home directory.
 // Call once per command with the user's home directory to avoid repeated filepath.Join calls.
 type AgentConfigPaths struct {
-	ClineConfigDir       string
-	ClineConfigPath      string
-	CodexConfigDir       string
-	CodexConfigPath      string
-	CursorConfigDir      string
-	CursorConfigPath     string
-	DevinConfigDir       string
-	DevinConfigPath      string
-	GeminiConfigDir      string
-	GeminiConfigPath     string
-	GooseYAMLConfigDir   string
-	GooseYAMLConfigPath  string
-	HermesConfigDir      string
-	HermesConfigPath     string
-	OpenClawConfigDir    string
-	OpenClawConfigPath   string
-	OpenCodeConfigDir    string
-	OpenCodeConfigPath   string
-	VSCodeConfigDir      string
-	VSCodeConfigPath     string
+	ClineConfigDir      string
+	ClineConfigPath     string
+	CodexConfigDir      string
+	CodexConfigPath     string
+	CursorConfigDir     string
+	CursorConfigPath    string
+	DevinConfigDir      string
+	DevinConfigPath     string
+	GeminiConfigDir     string
+	GeminiConfigPath    string
+	GooseYAMLConfigDir  string
+	GooseYAMLConfigPath string
+	HermesConfigDir     string
+	HermesConfigPath    string
+	OpenClawConfigDir   string
+	OpenClawConfigPath  string
+	OpenCodeConfigDir   string
+	OpenCodeConfigPath  string
+	VSCodeConfigDir     string
+	VSCodeConfigPath    string
 }
 
 // VSCodeConfigDirForOS returns the home-relative VS Code user configuration

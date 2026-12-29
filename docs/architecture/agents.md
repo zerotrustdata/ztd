@@ -37,7 +37,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines how AI agents and agentic applications interface with the ztd zero-trust governance boundary. ztd separates external coding agents (Claude Code, OpenAI Codex, Devin CLI, Gemini CLI, Goose) launched via `ztd mcp agent run` from agentic applications interacting over Model Context Protocol (MCP), Agent-to-Agent (A2A), or governed HTTP dispatch. This document establishes how agents interact with the five-layer governance pipeline (L1–L5), delineates ingress and egress boundaries, and explains why model reasoning and application memory remain strictly outside the platform trust boundary: *A model can ask, but it cannot directly act.*
+Defines how AI agents and agentic applications interface with the ztd zero-trust governance boundary. ztd separates first-class external coding agents (`claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`) configured via `ztd mcp agent setup` or launched via `ztd mcp agent run` from agentic applications interacting over Model Context Protocol (MCP), Agent-to-Agent (A2A), or governed HTTP dispatch. This document establishes how agents interact with the five-layer governance pipeline (L1–L5), delineates ingress and egress boundaries, and explains why model reasoning and application memory remain strictly outside the platform trust boundary: *A model can ask, but it cannot directly act.*
 
 ## Quick index
 
@@ -73,8 +73,8 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | ID | Rule |
 | :--- | :--- |
 | INV-AGT-01 | AI model outputs, prompts, and application memory are advisory only. They MUST NOT produce ML-DSA-65 protocol signatures (L2), WebAuthn proofs, or enrolled CLI ML-DSA-65 signatures (L3), and cannot satisfy governance gates. A human may approve a pending Gateway transaction with `ztd auth approve <transaction-hash> --cli` or deny it with `ztd auth approve <transaction-hash> --deny` using the enrolled CLI session over mTLS (`--cli` and `--deny` are mutually exclusive). All state mutations require the Gateway PDP and executing Operator PEP to enforce the active posture. |
-| INV-AGT-02 | Every external agent (`claude`, `codex`, `devin`, `gemini`, `goose`) launched via `ztd mcp agent run <agent>` MUST authenticate with an owner-approved platform application enrollment (`ztd auth enroll app <agent>`) whose mTLS certificate carries both the agent's SPIFFE app identity and the approving owner's SPIFFE user identity in URI SANs. Identity MUST come from the verified certificate, never request headers. |
-| INV-AGT-03 | Devin CLI does not expose native-tool disabling options. Only operations explicitly routed through ztd MCP cross the governance boundary; Devin's native file, shell, and network access remain ungoverned side channels. |
+| INV-AGT-02 | Every first-class external agent (`claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`) configured via `ztd mcp agent setup <agent>` or launched via `ztd mcp agent run <agent>` MUST authenticate with an owner-approved platform application enrollment (`ztd auth enroll app <agent>`) whose mTLS certificate carries both the agent's SPIFFE app identity and the approving owner's SPIFFE user identity in URI SANs. Identity MUST come from the verified certificate, never request headers. |
+| INV-AGT-03 | Partial-lockdown agents (`cline`, `codex`, `cursor`, `devin`, `hermes`, `openclaw`, `opencode`, `vscode`) either lack a complete built-in tool allowlist or rely on best-effort denylists. Only operations routed through ztd MCP cross the governance boundary; native file, shell, and network access remain ungoverned side channels unless `--sandbox` is enabled. |
 | INV-AGT-04 | `ztd mcp stdio` MUST fail closed immediately with `ErrIncompleteCredentialPair` when supplied a certificate without its corresponding private key or vice versa. Partial credential pairs MUST NOT degrade to unauthenticated access. |
 | INV-AGT-05 | Agents retain native tools (shell, filesystem, network access) outside their configured MCP server unless the agent launcher or configuration actively disables them. Governance covers ONLY operations traversing ztd ingress; side channels remain agent-native. |
 | INV-AGT-06 | Governed HTTP dispatch (`POST /api/v1/operators/commands`) cannot mint human L3 proofs. Under `ratify` or `notary`, when L3 proof is required, it suspends the envelope and keeps the original request open for human approval up to `mcp.ApprovalRequestTTL` (`DispatchApprovalCoordinator`), then delivers the approved envelope with the human's own proof; it never synthesizes proof and never executes standalone after the waiting request is gone. MCP/A2A submission paths suspend and return an approval response; direct envelope submission does not suspend. Direct envelopes MUST supply posture-required L2/L3 proofs and fail closed at L4 when they are missing. A doctrine violation on dispatch is refused as L1 (`ErrTxL1ValidationFailed`) in every posture, before any suspension. MCP and A2A suspend only on a missing L3 proof (`ErrTxL3ProofMissing`); an invalid proof is a rejection. Every other L4 rejection is a JSON-RPC error whose `error.data` is a `GovernanceRejection` carrying the signed rejection receipt (`INV-GOV-ACT-10`). |
@@ -87,14 +87,14 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | Surface | Path | Verify |
 | :--- | :--- | :--- |
-| Agent integration registry | `internal/cli/agent/registry.go`, `config.go`, `verify.go` | `ztd mcp agent list`, unit tests in `internal/cli/agent/` |
+| Agent integration registry | `internal/cli/agent/registry.go`, `config.go`, `config_formats.go`, `verify.go` | `ztd mcp agent list`, unit tests in `internal/cli/agent/` |
 | Agent verification harness | `ztd mcp agent verify <agent>`, `internal/cli/agent/verify.go`, `internal/cli/cmd/mcp/agent_hosted.go` | CI verification of lockdown without launching binaries; hosted provider and eval registry status |
-| Agent launcher and stdio bridge | `internal/cli/cmd/mcp/mcp.go` | `ztd mcp agent run --help`, `internal/cli/cmd/mcp/mcp_agent_proxy_test.go` |
-| MCP client configuration templates | `internal/services/mcp/config.go`, `ztd mcp agent show <agent>` | Stdio template inspection (no key paths); hosted provider and eval registry status |
+| Agent launcher, setup, and stdio bridge | `internal/cli/cmd/mcp/mcp.go`, `stdio.go`, `agent.go`, `agent_run.go` | `ztd mcp agent setup --help`, `ztd mcp agent run --help`, `internal/cli/cmd/mcp/mcp_agent_proxy_test.go` |
+| MCP client configuration templates | `internal/cli/agent/config_formats.go`, `internal/services/mcp/config.go`, `ztd mcp agent show <agent>` | Native per-agent stdio template inspection (no key paths); hosted provider and eval registry status |
 | Agent-to-provider mapping | `internal/constants/inference.go` (`AgentHostedInferenceProvider`) | `./ztd test unit --pkg ./internal/constants/` |
 | Claude Code plugin | `claude-plugin/`, `.claude-plugin/marketplace.json` | `make claude-plugin-test` |
 | MCP native tool registry | `internal/services/mcp/native_tool_registry.go` | Native tools registered explicitly in `RegisterNativeTools` |
-| Tool lockdown configurations | `internal/cli/agent/config.go` (`Integration.WriteConfig`) | Per-agent tool disabling: Claude/Codex (flags), Goose (extensions), Gemini (settings), Devin (server list) |
+| Tool lockdown configurations | `internal/cli/agent/config.go`, `internal/cli/agent/config_formats.go` (`Integration.WriteConfig`) | Per-agent config writing and tool restrictions across JSON, YAML, and TOML formats |
 | Go agent harness | `internal/tools/agent_harness/` | Typed Gateway client for integration and evaluation tests |
 | Universal BYOA harness (manifest, proxy, external SUT driver) | `internal/services/harness/`, `internal/cli/cmd/harness/` | `./ztd harness --help`, `./ztd test unit --pkg ./internal/services/harness`, `./ztd test integration --pkg ./internal/services/harness` |
 | Production Tribunal | `internal/services/tribunal/`, `internal/services/gateway/tribunal_intent.go` | `POST /api/v1/operators/intents` route registration, `internal/services/tribunal/` tests |
@@ -105,7 +105,8 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 ztd provides the following integration paths for agents:
 
-- **`ztd mcp agent run <agent>`**: Dedicated launcher providing full L1–L5 governance, automatic tool lockdown, posture-aware CLI login (under `doctrine` and `consensus` the same headless session as `ztd login`, with no browser, OS trust installation, or passkey ceremony; under `ratify` and `notary`, the launcher stays headless when the user already holds a passkey and otherwise installs OS trust and runs the passkey ceremony once, like `ztd login web`; application enrollment under those postures needs a passkey approval at the printed URL), and an enrolled application identity. For pending transactions, an authorized human may use the existing browser/passkey approval or `ztd auth approve <transaction-hash> --cli` with an enrolled CLI certificate. The Gateway constructs canonical `GovernanceEnvelope` transactions, coordinates L2/L3 when required, and produces signed receipts. Recommended for Claude Code, OpenAI Codex, Devin CLI, Gemini CLI, and Goose. Goose also supports scripted resumable sessions (`SessionStrategy`, `internal/cli/agent/session.go`): one `goose run --no-profile --name <session> [--resume] --output-format json` per user turn, with the same stdio bridge and application identity. Red-team conversation missions use these sessions ([Red-team Missions](evals.md#red-team-missions)).
+- **`ztd mcp agent setup <agent>`**: One-command non-launching setup for IDEs, desktop apps, and CLI agents (Cursor, VS Code, Cline, Codex, OpenClaw, Hermes, OpenCode, Gemini CLI, Goose, Devin, Claude Code). Starts the Gateway if needed, enrolls the agent's application identity (`spiffe://ztd.local/app/<agent>`), backs up any existing user config to `.bak`, merges the native MCP configuration (preserving other user settings), and runs tool-interception verification without spawning the agent binary. Pass `--config-only` to write and verify the local config file offline.
+- **`ztd mcp agent run <agent>`**: Dedicated launcher providing full L1–L5 governance, automatic tool lockdown, posture-aware CLI login (under `doctrine` and `consensus` the same headless session as `ztd login`, with no browser, OS trust installation, or passkey ceremony; under `ratify` and `notary`, the launcher stays headless when the user already holds a passkey and otherwise installs OS trust and runs the passkey ceremony once, like `ztd login web`; application enrollment under those postures needs a passkey approval at the printed URL), and an enrolled application identity. For pending transactions, an authorized human may use the existing browser/passkey approval or `ztd auth approve <transaction-hash> --cli` with an enrolled CLI certificate. The Gateway constructs canonical `GovernanceEnvelope` transactions, coordinates L2/L3 when required, and produces signed receipts. Goose also supports scripted resumable sessions (`SessionStrategy`, `internal/cli/agent/session.go`): one `goose run --no-profile --name <session> [--resume] --output-format json` per user turn, with the same stdio bridge and application identity. Red-team conversation missions use these sessions ([Red-team Missions](evals.md#red-team-missions)).
 - **Claude Code Plugin (`claude-plugin/`)**: For Claude Code running inside IDEs or external shells. The plugin wires `ztd mcp stdio --app <name>` as the sole MCP server and uses a `PreToolUse` hook to deny all native tools except conversation-only utilities. Provides identical L1–L5 enforcement.
 - **Gateway Downstream Egress (`--mcp-downstream-cmd` / `--mcp-downstream-url`)**: Connects third-party MCP servers as downstream targets of the Gateway. Every `tools/call` traverses the complete L1–L5 pipeline and produces signed receipts in the embedded Operator's Local-First Events Store under LFEA.
 - **Direct MCP Client (`POST /mcp`)**: External MCP clients connect directly to the Gateway using enrolled mTLS credentials. The Gateway constructs envelopes, enforces L1 Doctrine, initiates L2 deliberation if required, and suspends mutations when L3 is missing. A human resolves a suspension through the existing browser/passkey flow or an enrolled CLI signature; the agent does not create either proof.
@@ -118,12 +119,23 @@ ztd provides the following integration paths for agents:
 # Start the Gateway with the desired governance posture (once):
 ztd gw start --posture doctrine
 
-# Launch a supported coding agent with automatic tool lockdown and enrollment:
-ztd mcp agent run claude      # Claude Code
-ztd mcp agent run codex       # OpenAI Codex
-ztd mcp agent run devin       # Devin CLI (partial lockdown: native tools remain active)
-ztd mcp agent run gemini      # Gemini CLI
-ztd mcp agent run goose       # Goose
+# Launch a supported coding agent with automatic enrollment and config:
+ztd mcp agent run claude      # Claude Code (strict lockdown)
+ztd mcp agent run gemini      # Gemini CLI (strict lockdown)
+ztd mcp agent run goose       # Goose (strict lockdown)
+ztd mcp agent run codex       # OpenAI Codex CLI (partial lockdown; pass --sandbox for kernel confinement)
+ztd mcp agent run openclaw    # OpenClaw (partial lockdown; denies runtime/fs/web groups)
+ztd mcp agent run hermes      # Hermes Agent (partial lockdown; disables terminal/file/web/browser toolsets)
+ztd mcp agent run opencode    # OpenCode (partial lockdown; denies built-in tool permissions)
+ztd mcp agent run cursor      # Cursor Agent CLI (partial lockdown)
+ztd mcp agent run cline       # Cline CLI (partial lockdown)
+ztd mcp agent run devin       # Devin CLI (partial lockdown)
+
+# Configure an IDE or desktop agent without launching its binary:
+ztd mcp agent setup cursor    # Writes ~/.cursor/mcp.json + enrolls app identity
+ztd mcp agent setup vscode    # Writes OS user mcp.json + enrolls app identity
+ztd mcp agent setup cline     # Writes ~/.cline/data/settings/cline_mcp_settings.json + enrolls app identity
+ztd mcp agent setup codex     # Upserts [mcp_servers.ztd] in ~/.codex/config.toml + enrolls app identity
 
 # Pass additional execution arguments to the agent:
 ztd mcp agent run claude -- -p "Fix unit test failures"
@@ -256,11 +268,17 @@ flowchart LR
 ### Agent Launcher Architecture and Tool Lockdown
 
 The launcher defines exact tool lockdown levels across registered agents (INV-AGT-09):
-- **Claude Code (Strict)**: Launches with a temporary MCP configuration via `--mcp-config`; `--strict-mcp-config` ignores other servers; `--disallowed-tools` disables the built-in tools listed in `nativeToolsToDisable` (`internal/cli/agent/config.go`). Tools not in that list, such as `ReportFindings`, `TaskStop`, and `ToolSearch`, stay enabled; the list's comment records the Claude Code version it was checked against.
-- **OpenAI Codex (Strict)**: Uses the same strict flags and temporary MCP configuration as Claude Code.
-- **Goose (Strict)**: Injects ztd as an extension into `~/.config/goose/config.yaml` and starts with `session --no-profile --with-extension` to disable profile extensions.
-- **Gemini CLI (Strict)**: Merges the ztd MCP server into `~/.gemini/settings.json` and sets `tools.core: []` (empty allowlist) to disable built-in tools.
-- **Devin CLI (Partial)**: Configures `~/.config/devin/config.json` with ztd as the sole MCP server. Because Devin does not provide native tool disabling flags, the launcher emits a warning. Devin native tools remain ungoverned side channels unless `--sandbox` is enabled (INV-AGT-03).
+- **Claude Code (`claude`, Strict)**: Launches with a temporary MCP configuration via `--mcp-config`; `--strict-mcp-config` ignores other servers; `--disallowed-tools` disables the built-in tools listed in `nativeToolsToDisable` (`internal/cli/agent/config.go`). Tools not in that list, such as `ReportFindings`, `TaskStop`, and `ToolSearch`, stay enabled; the list's comment records the Claude Code version it was checked against.
+- **Gemini CLI (`gemini`, Strict)**: Merges the ztd MCP server into `~/.gemini/settings.json` (backing up to `.bak` and preserving all other user settings) and sets `tools.core: []` (empty allowlist) to disable built-in tools.
+- **Goose (`goose`, Strict)**: Merges ztd as an extension into `~/.config/goose/config.yaml` and starts with `session --no-profile --with-extension` to disable profile extensions.
+- **OpenAI Codex (`codex`, Partial)**: Upserts `[mcp_servers.ztd]` in `~/.codex/config.toml` while preserving all other TOML tables and comments. Codex CLI has no native flag to disable core built-in tools; pass `--sandbox` for kernel confinement.
+- **OpenClaw (`openclaw`, Partial)**: Merges `mcp.servers.ztd` into `~/.openclaw/openclaw.json` and adds `group:runtime`, `group:fs`, and `group:web` to `tools.deny` (leaving `tools.profile` unset so MCP servers remain visible). Pass `--sandbox` for kernel confinement.
+- **Hermes Agent (`hermes`, Partial)**: Merges `mcp_servers.ztd` into `~/.hermes/config.yaml` and adds `terminal`, `file`, `web`, and `browser` to `agent.disabled_toolsets`. Pass `--sandbox` for kernel confinement.
+- **OpenCode (`opencode`, Partial)**: Merges `mcp.servers.ztd` (`type: "local"`) into `~/.config/opencode/opencode.json` and sets `permission` entries for `bash`, `read`, `edit`, `glob`, `grep`, `webfetch`, and `websearch` to `"deny"`. Pass `--sandbox` for kernel confinement.
+- **Cursor (`cursor`, Partial)**: Merges `mcpServers.ztd` into `~/.cursor/mcp.json` (shared by Cursor IDE and the `cursor-agent` / `agent` CLI). Cursor has no native built-in tool disabling flag; pass `--sandbox` for CLI kernel confinement or use `ztd mcp agent setup cursor` for IDE setup.
+- **VS Code (`vscode`, Partial)**: Merges `servers.ztd` (`type: "stdio"`) into VS Code's OS user `mcp.json` (`~/.config/Code/User/mcp.json` on Linux, `~/Library/Application Support/Code/User/mcp.json` on macOS, `%APPDATA%/Code/User/mcp.json` on Windows) while preserving other entries. Use `ztd mcp agent setup vscode` for zero-friction IDE setup.
+- **Cline (`cline`, Partial)**: Merges `mcpServers.ztd` into `~/.cline/data/settings/cline_mcp_settings.json`. Native tools remain active without `--sandbox`.
+- **Devin CLI (`devin`, Partial)**: Configures `~/.config/devin/config.json` with ztd as the sole MCP server. Because Devin does not provide native tool disabling flags, the launcher emits a warning. Devin native tools remain ungoverned side channels unless `--sandbox` is enabled (INV-AGT-03).
 - **Hermetic Kernel Lockdown (`--sandbox`, `LockdownHermetic`)**: Passing `--sandbox` (with optional `--sandbox-net none|loopback|host`) to `ztd mcp agent run <agent>` wraps the launched agent binary inside ztd's OS kernel sandbox ([Kernel Sandbox Confinement](operator.md#kernel-sandbox-confinement)), enforcing filesystem confinement to the workspace, hiding `.ztd/` secrets, and applying Seccomp-BPF / Seatbelt network restrictions at the kernel boundary. Confirm flags with `./ztd mcp agent run --help`.
 
 ### Universal BYOA Agent Harness (`ztd harness`)
