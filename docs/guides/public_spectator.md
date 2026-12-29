@@ -3,8 +3,8 @@ doc_id: public_spectator
 title: Public Spectator Operations Guide
 audience: platform operators, release managers, publication reviewers
 status: current
-version: v1.17.0
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/public_spectator.md
   - internal/cli/cmd/public/
@@ -35,7 +35,9 @@ The Gateway-owned evaluation feed runs inside the Gateway process when started w
 - **Evaluation explorer** (`--eval-explorer-listen`, default `127.0.0.1:5173`): dedicated explorer listener that serves the Explorer SPA and the same anonymous read routes, so the Explorer reads its feed from the listener that served it. It runs whenever `--eval-explorer` is true (default). The public read listener also serves the explorer assets (`GET` and `HEAD`), so the public origin hosts the explorer.
 
 `--public-spectator` (default `true`) controls the public read listener and bucket publishing. `--public-spectator=false` binds no `8082` listener and starts no bucket publisher; the feed store, private ingest on `8081`, the publisher, and the explorer listener on `5173` still run, so the local explorer works without the public mirror. `--eval-explorer=false` starts no feed listener at all (no `8081`, `8082`, or `5173`), and `--public-spectator` then has no effect.
-- **Detail window** (`--public-spectator-detail-release-series`, default `2`, at least `1`): controls how many of the newest release series (`vMAJOR.MINOR.x`) the read model (schema `2.1.0`) publishes in full (`detail_release_series`). Runs outside those series or with an unknown release stay summary-only (`catalog_snapshot`, `evaluation_summary`, `model_summary`, and `suite_summary`) so the Leaderboard, Models, and Runs views still include them, while their results leave `task_index` and the layout omits their run bundles (`runs/`). The mirror store and signed proof log retain every accepted row and artifact; see [Public Spectator Architecture](../architecture/public_spectator.md#data-classification-and-projection-inv-spec-data). Run `./ztd gw start --help` for the full Gateway spectator flag set.
+
+- **Asynchronous startup verification (`StartAsync` + fail-closed `503`)**: On Gateway start, `PublicSpectatorRuntime.StartAsync` binds the configured listeners and validates feed configuration and sealed secrets synchronously so port or config errors fail immediately, then runs parallel mirror-store verification in the background without blocking the primary Gateway control plane (`:8443`). Until verification succeeds, mirror routes answer fail-closed HTTP `503` and swap atomically to the verified handlers upon completion. Monitor readiness via `GET /api/v1/health` (`public_mirror` status) or `./ztd gw status`.
+- **Schemas and detail window (`--public-spectator-detail-release-series`, default `2`, at least `1`)**: Explorer view records use View Schema `1.19.0` (including formation chat live `agent_activity` purposes `"turn"`, `"interrogation"`, `"triage"`, and `"escalation"`), and the compiled read model uses schema `2.1.0`. The detail window controls how many of the newest release series (`vMAJOR.MINOR.x`) the read model publishes in full (`detail_release_series`). Runs outside those series or with an unknown release stay summary-only (`catalog_snapshot`, `evaluation_summary`, `model_summary`, and `suite_summary`) so the Leaderboard, Models, and Runs views still include them, while their results leave `task_index` and the layout omits their run bundles (`runs/`). The mirror store and signed proof log retain every accepted row and artifact; see [Public Spectator Architecture](../architecture/public_spectator.md#data-classification-and-projection-inv-spec-data). Run `./ztd gw start --help` for the full Gateway spectator flag set.
 
 Publisher configuration, signing key, ingest token, outbox state, and bucket journal/credentials live under `.ztd/public-feed/`. The publisher's signed proof log and artifacts live under `.ztd/public-proofs/`, with its delivery checkpoint in `.ztd/proof-mirror-sync.json`. Together these form one feed generation. If generation state exists without publisher configuration, startup fails closed with `ErrPublicFeedOrphanedGeneration` instead of adopting that state. The mirror database and content-addressed proof artifacts live under `.ztd/public-mirror/`. Listeners bind loopback by default. Only CIDRs passed to `--public-spectator-trusted-proxy-cidr` are trusted to supply `CF-Connecting-IP`.
 
@@ -121,12 +123,12 @@ The bucket publisher copies the mirror's layout to an S3-compatible bucket serve
 Set up the bucket in the Cloudflare account that owns the zone:
 
 1. Create an R2 bucket. Add `feed.opendevops.ai` as its custom domain. The domain must be in the same account as the zone.
-2. Add a Cache Rule for `feed.opendevops.ai` that honors origin `Cache-Control`. The layout's cache headers are listed in [Bucket Layout](../architecture/public_spectator.md#bucket-layout), and the reason the rule is required is in [Read Rate Limits](../architecture/public_spectator.md#read-rate-limits).
+2. Add a Cache Rule for `feed.opendevops.ai` that honors origin `Cache-Control`. The layout's cache headers are listed in [Bucket Layout](../architecture/public_spectator.md#bucket-layout), and the reason the rule is required is in [Limits and Retention](../architecture/public_spectator.md#limits-and-retention).
 3. Leave the bucket without a CORS policy. Add a Response Header Transform Rule for `feed.opendevops.ai` that sets `Access-Control-Allow-Origin: *`. The mirror listener sends the same header on its anonymous read routes. Do not combine the rule with a bucket CORS policy: R2 echoes the request origin, and the rule then adds a second value, which browsers reject.
 4. Create an API token limited to object read and write on this bucket. The publisher uses it for uploads, deletes, and listings.
 5. Create a second API token limited to cache purge for this zone. The publisher uses it for purges.
 
-The bucket holds one feed source. The first sync—and any sync after a new release series enters the detail window—deletes the run bundles and scenario fixtures that the mirror's selected active set does not list (including bundles of summary-only runs outside `detail_release_series`), as described in [First Sync](../architecture/public_spectator.md#first-sync) and [Retention](../architecture/public_spectator.md#retention).
+The bucket holds one feed source. The first sync—and any sync after a new release series enters the detail window—deletes the run bundles and scenario fixtures that the mirror's selected active set does not list (including bundles of summary-only runs outside `detail_release_series`), as described in [Bucket Layout](../architecture/public_spectator.md#bucket-layout) and [Limits and Retention](../architecture/public_spectator.md#limits-and-retention).
 
 Write the credentials to a JSON file with `access_key_id`, `secret_access_key` (from step 4), and `purge_token` (from step 5). Set the shell variable `ACCOUNT_ID` to the Cloudflare account ID and `ZONE_ID` to the zone ID. Then set the bucket on the publisher configuration:
 

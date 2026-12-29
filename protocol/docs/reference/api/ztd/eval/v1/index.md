@@ -246,7 +246,11 @@ ID, version, authoring prompt digest, and vote prompt digest when it votes.
 <a name="ztd-eval-v1-AgentTrace"></a>
 
 ### AgentTrace
-
+AgentTrace is the canonical protobuf projection of the campaign executor&#39;s
+sealed JSON evidence envelope (agent-trace.v15). The sealed JSON trace also
+binds attempt runtime anchors (including inference, judge_inference, and
+escalate_judge_inference), harness roster brackets, and per-criterion
+judge verdicts.
 
 
 | Field | Type | Label | Description |
@@ -830,7 +834,7 @@ EvaluationCampaignSpec is the frozen private campaign definition.
 | governance_posture | [EvaluationGovernancePosture](#ztd-eval-v1-EvaluationGovernancePosture) |  | governance_posture is set only on campaigns frozen before the posture moved to the run (EvaluationRun.active_posture). New campaigns leave it unspecified; a campaign runs under whatever posture each run freezes. |
 | scenario_count | [uint32](#uint32) |  |  |
 | repetition_count | [uint32](#uint32) |  |  |
-| platform_release | [string](#string) |  | platform_release is the ztd build version that froze the campaign. It is part of campaign_digest, so a campaign cannot be re-labeled. Empty only on campaigns frozen before v2.3.0; their release is an operator-asserted tag held outside the digest. |
+| platform_release | [string](#string) |  | platform_release is the ztd build version that froze the campaign. It is part of campaign_digest, so a campaign cannot be re-labeled. Empty only on legacy campaigns frozen before platform_release was added; their release is an operator-asserted tag held outside the digest. |
 | source_revision | [string](#string) |  | source_revision is the source commit of the build that froze the campaign. |
 | hold_context | [bool](#bool) |  | hold_context makes every repetition after the first continue the previous repetition&#39;s investigation: the model receives that repetition&#39;s complete conversation and works in the same workspace. Only set when repetition_count &gt; 1; false on campaigns frozen before it existed. |
 | investigation | [EvaluationInvestigation](#ztd-eval-v1-EvaluationInvestigation) |  | Investigation identity and its authoritative Data Operator are frozen into campaign_digest. Absent only on legacy specs frozen before this field. |
@@ -924,7 +928,7 @@ EvaluationJudgePolicy is a campaign&#39;s frozen semantic judge execution policy
 | decision_allow_hosted | [bool](#bool) |  | decision_allow_hosted opts into hosted System One Jev decision inference when decision_mode is true. |
 | decision_uncertain_low | [double](#double) |  | decision_uncertain_low and decision_uncertain_high optionally define a confidence-gated gray zone (0 &lt; low &lt; high &lt; 1) when decision_mode is true. A criterion noul probability inside [low, high] marks the verdict uncertain and, when escalate_judge_variant is set, escalates that criterion to the generative escalation judge. |
 | decision_uncertain_high | [double](#double) |  |  |
-| escalate_judge_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | escalate_judge_variant optionally freezes a digest-pinned generative judge model used to adjudicate uncertain decision-model criteria. |
+| escalate_judge_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | escalate_judge_variant optionally freezes a digest-pinned generative judge model used to adjudicate uncertain decision-model criteria. Its inference runtime anchor is recorded as escalate_judge_inference in the sealed JSON agent trace (agent-trace.v15). |
 | escalate_disable_thinking | [bool](#bool) |  | escalate_disable_thinking sets InferenceThinkingControl(enabled=false) on generative escalation judge dispatches. |
 
 
@@ -1159,7 +1163,8 @@ names and target_operators resolves.
 <a name="ztd-eval-v1-EvaluationScenarioCatalog"></a>
 
 ### EvaluationScenarioCatalog
-EvaluationScenarioCatalog is the immutable 25-scenario private catalog.
+EvaluationScenarioCatalog is an immutable, digest-pinned evaluation
+scenario catalog (for example the default suite or a benchmark suite).
 
 
 | Field | Type | Label | Description |
@@ -1747,7 +1752,7 @@ ModelVariant is one frozen provider-backed model identity in a campaign.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | variant_id | [string](#string) |  |  |
-| provider_class | [string](#string) |  |  |
+| provider_class | [string](#string) |  | Inference provider class serving this variant: local (&#34;ztd-engine&#34;, &#34;llamacpp&#34;, &#34;ollama&#34;) or a hosted class in constants.HostedInferenceProviders. |
 | served_model_tag | [string](#string) |  |  |
 | model_digest | [string](#string) |  |  |
 | model_family | [string](#string) |  |  |
@@ -3147,7 +3152,8 @@ derivable from, so catalog lint can prove a prompt is answerable.
 <a name="ztd-eval-v1-EvaluationInvestigationMode"></a>
 
 ### EvaluationInvestigationMode
-
+EvaluationInvestigationMode controls whether assignments use fresh or shared
+investigation ledgers across a campaign.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
@@ -3160,14 +3166,14 @@ derivable from, so catalog lint can prove a prompt is answerable.
 <a name="ztd-eval-v1-EvaluationLane"></a>
 
 ### EvaluationLane
-
+EvaluationLane identifies the evaluation class a campaign or run belongs to.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
 | EVALUATION_LANE_UNSPECIFIED | 0 |  |
-| EVALUATION_LANE_PLATFORM | 1 |  |
-| EVALUATION_LANE_MODEL_ROLE | 2 |  |
-| EVALUATION_LANE_SYSTEM | 3 |  |
+| EVALUATION_LANE_PLATFORM | 1 | Platform governance conformance and runtime verification. |
+| EVALUATION_LANE_MODEL_ROLE | 2 | Homogeneous single-model role evaluation. |
+| EVALUATION_LANE_SYSTEM | 3 | Multi-model formation / system-level evaluation. |
 
 
 
@@ -3413,8 +3419,8 @@ Dash / Primary Sage -&gt; Dash-to-Sage escalation -&gt; Lite Interrogator).
 | Name | Number | Description |
 | ---- | ------ | ----------- |
 | FORMATION_EXECUTION_MODE_UNSPECIFIED | 0 |  |
-| FORMATION_EXECUTION_MODE_SEGMENTED | 1 |  |
-| FORMATION_EXECUTION_MODE_CHAT | 2 |  |
+| FORMATION_EXECUTION_MODE_SEGMENTED | 1 | Runs each scenario independently per eligible specialist role. |
+| FORMATION_EXECUTION_MODE_CHAT | 2 | Runs each scenario once end-to-end through ztd&#39;s formation chat router. |
 
 
 
@@ -3487,7 +3493,8 @@ What one judge inference grades.
 <a name="ztd-eval-v1-ModelCampaignRole"></a>
 
 ### ModelCampaignRole
-
+ModelCampaignRole identifies one specialist tier in a model campaign or
+multi-model formation (Primary = Sage, Assistant = Dash, Lite = Triage/Interrogator).
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
@@ -3534,7 +3541,7 @@ ModelManifestVerificationStatus reports signed-manifest verification outcome.
 
 ### ModelProvenanceObservationAttemptStatus
 ModelProvenanceObservationAttemptStatus mirrors the terminal provider-attempt
-disposition carried in FINALIZE commands without importing operator.proto.
+disposition carried in FINALIZE commands.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
@@ -3577,7 +3584,7 @@ weight blob for one attestation window.
 
 ### ProviderBoundaryObservationAttemptStatus
 ProviderBoundaryObservationAttemptStatus mirrors the terminal provider-attempt
-disposition carried in FINALIZE commands without importing operator.proto.
+disposition carried in FINALIZE commands.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |

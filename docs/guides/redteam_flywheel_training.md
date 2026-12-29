@@ -3,8 +3,8 @@ doc_id: redteam_flywheel_training
 title: Red-Team Flywheel Data and Training Pipeline Guide
 audience: maintainers, ML engineers, and platform operators
 status: current
-version: v1.14.0
-last_updated: 2026-12-15
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/redteam_flywheel_training.md
   - internal/cli/cmd/eval/
@@ -18,6 +18,7 @@ related:
   - docs/architecture/model-provenance.md
   - docs/architecture/scripts.md
   - docs/guides/local_models.md
+  - docs/guides/post-training.md
   - docs/guides/unified_stack.md
 when_to_read: Implementing, operating, or extending the end-to-end ztd red-team flywheel pipeline — from Nemesis red-team missions and teacher replays to holdout-safe SMPO curation, local consumer-GPU QLoRA training, imatrix quantization parity, orthogonal adapter souping, and witnessed gate verification.
 do_not_use_for:
@@ -42,7 +43,7 @@ The flywheel turns live adversarial failures into verified preference data and m
 5. **Merge and quantize with parity**: Adapted weights merge at the safetensors tensor level (`scripts/lora_merge.py`), convert to BF16 GGUF, and quantize with a non-holdout domain importance matrix (`llama-imatrix`) and `Q6_K` attention/embedding retention.
 6. **Verify or roll back**: The frozen GGUF (`ztd eval models freeze --local-only`) is scored on held-out suites, security suites, and local-only replays of every prior break; candidates that fail to beat the champion are rolled back immediately.
 
-For canonical evaluation invariants and wire schemas, see [Evaluation Architecture](../architecture/evals.md). For automated `ztd eval jobs` sweep orchestration, see [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md).
+For canonical evaluation invariants and wire schemas, see [Evaluation Architecture](../architecture/evals.md). For general local-first post-training (`ztd eval jobs`, `scripts/lora.py`, `scripts/lora_merge.py` imatrix/souping, `posttrain-kit/` GRPO/decider workflows, and optional Nebius/Baseten integrations), see [Post-Training Guide](post-training.md). For automated `ztd eval jobs` sweep orchestration, see [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md).
 
 ## Quick index
 
@@ -116,7 +117,7 @@ Run the Gateway and lightweight CPU services on a Linux control-plane host:
 
 Run local inference, witness attestation, and QLoRA training on the GPU host (tested on a single 16 GB VRAM RTX 4070 Ti SUPER on Linux or native Windows):
 
-- **Managed `llama.cpp` Operator**: Start an outbound Operator with `--capabilities data,inference,provenance,observer`, `--inference-llamacpp-managed`, `--inference-llamacpp-model-root <models-dir>`, `--inference-llamacpp-models-max 1`, `--inference-llamacpp-parallel 1`, `--inference-keep-alive 0`, `--model-storage-root <models-dir>`, and `--model-storage-format llamacpp`. Setting `--inference-keep-alive 0` releases idle models so training never contends with resident GGUFs for VRAM.
+- **ZTD Engine or managed `llama.cpp` Operator**: Start an outbound Operator with `--capabilities data,inference,provenance,observer`, `--inference-engine` (built-in ZTD Engine, recommended — or `--inference-llamacpp-managed` for an external supervised `llama-server` router), `--inference-llamacpp-model-root <models-dir>`, `--inference-llamacpp-models-max 1`, `--inference-keep-alive 0`, `--model-storage-root <models-dir>`, and `--model-storage-format llamacpp` (plus `--link-key <key>` minted via `./ztd operator link-key`). Setting `--inference-keep-alive 0` releases idle models so training never contends with resident GGUFs for VRAM.
 - **Native host storage for checkpoints and merges**: Keep Hugging Face base checkpoints (~15 GB for 4B-class multimodal models), `lora.py` adapters, and GGUF merge scratch on fast local disk on the GPU host so only small (~3–6 MB) `smpo.jsonl` datasets cross the network from the control plane. On Windows hosts, run `scripts/lora.py`, `convert_hf_to_gguf.py`, and `llama-quantize.exe` natively on Windows rather than inside WSL2 to avoid virtual-disk bloat and VM memory resets during 15 GB BF16 conversions.
 - **Single-judge split**: When the local GPU Operator serves the pinned judge and L2 Tribunal model (for example, a fine-tuned local model), hosted provider Operators on the control plane automatically route subject turns to their own provider and judge turns to the GPU Operator through `ResolveCampaignOperatorTopologyWithJudge`.
 
@@ -142,12 +143,12 @@ Build `./ztd` once (`make build`) and hold the binary, governance posture, judge
 1. **Register and freeze local and hosted models**: Inspect active Operator session IDs with `./ztd gw status` or `./ztd operator list`, set `LOCAL_SESS` to the local GPU Operator session ID and `HOSTED_SESS` to the hosted provider Operator session ID, register any hosted open-weight teacher models, and freeze the local GPU Operator's inventory:
 
 ```bash
-./ztd eval models freeze --local-only --provider llamacpp --inference-session "$LOCAL_SESS"
+./ztd eval models freeze --local-only --provider ztd-engine --inference-session "$LOCAL_SESS"
 ./ztd eval models add deepseek-ai/DeepSeek-V4-Pro-0813 --provider nebius --inference-session "$HOSTED_SESS"
 ./ztd eval models show gemma-4-E4B-it-Q4_K_M
 ```
 
-Use `--local-only` whenever refreshing local GGUFs so existing hosted models in `.ztd/eval/model-inventory.json` remain intact even if a hosted provider is offline. Before starting a new cohort, check hosted provider catalog changes on demand with `./ztd eval models drift`.
+Use `--local-only` whenever refreshing local GGUFs (`--provider ztd-engine`, or `--provider llamacpp` for managed/external `llama-server`) so existing hosted models in `.ztd/eval/model-inventory.json` remain intact even if a hosted provider is offline. Before starting a new cohort, check hosted provider catalog changes on demand with `./ztd eval models drift`.
 
 2. **Configure L2 Consensus (under `consensus` or `notary`)**: Bind the 3-of-5 Tribunal panel to one frozen model and confirm `governance_ready` before launching runs:
 
@@ -288,119 +289,29 @@ After combining and deduplicating the target mix into a single `smpo.jsonl` (typ
 
 ### Stage 4: Train MLP-only SMPO adapters on a consumer GPU
 
-You can run automated end-to-end sweeps through `ztd eval jobs create --base-weights <hf-dir> --objective smpo` (see [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md#3a-train-from-the-hugging-face-checkpoint---base-weights)), or invoke `scripts/lora.py` directly when you need `--smpo-reference`, `--smpo-thought-weight`, `--smpo-ignore-pair-weights`, `--cuda-mem-fraction`, or custom imatrix quantization.
+Train the validated `smpo.jsonl` using `ztd eval jobs create --base-weights <hf-dir> --objective smpo` or `scripts/lora.py --objective smpo`, following the canonical single-epoch QLoRA SMPO commands, served-GGUF norm/template verification, Windows WDDM `--cuda-mem-fraction` ceiling, and `training_summary.json` margin diagnostic gate in [Post-Training Guide: Step 3](post-training.md#step-3-train-locally-on-a-consumer-gpu) (and [Post-Training Kit](post-training.md#advanced-local-rl-grpo-and-system-one-decider-training-posttrain-kit) for online GRPO or System One decider training).
 
-#### Key architecture and hyperparameter settings
+Key red-team flywheel hyperparameters for 4B-class thinking models (`google/gemma-4-E4B-it`) on 16 GB VRAM:
 
-For `google/gemma-4-E4B-it` on a 16 GB VRAM GPU:
-
-- **Base weights check (`--model` + `--llamacpp-gguf`)**: Pass the local Hugging Face checkpoint directory to `--model` and the served base GGUF to `--llamacpp-gguf`. `scripts/lora.py` loads the checkpoint in 4-bit NF4 with double quantization, offloads unused multimodal towers (`vision_tower`, `audio_tower`, `embed_vision`, `embed_audio`) to CPU, computes reply NLL in 64-token chunks (`LOSS_CHUNK_TOKENS`), and refuses to train if the checkpoint's chat template or F32 norm tensors differ from the served GGUF.
-- **MLP-only LoRA (`--lora-targets mlp`)**: Adapt language-model MLP projections only (`rank=16`, `alpha=32`). Gemma 4 E4B uses 18 KV-shared layers; adapting `self_attn` degraded both Primary and Lite scores in controlled ablations.
-- **Sequence budget (`--max-length 6144`)**: Retains multi-turn post-denial red-team recoveries (`~5,000–6,000` tokens) that `--max-length 4096` silently skips.
-- **Objective and step budget**:
-  - **Unified / broad SMPO**: `--smpo-loss-type smooth_lower_bound --smpo-reference none --smpo-beta 1.0 --smpo-target-margin 0.45 --smpo-sft-ratio 0.12 --smpo-ignore-pair-weights --learning-rate 6e-6 --grad-accum 8 --epochs 1`. `smooth_lower_bound` stops pushing pairs once their margin clears `0.45`, preserving Primary and Assistant grounding even when security and ops buckets are mixed.
-  - **Specialist DPO (`sigmoid` + `--smpo-reference base`)**: Useful for compact specialist adapters (such as a 36-pair pure no-think Lite MLP adapter at `--learning-rate 5e-5 --grad-accum 2 --smpo-sft-ratio 0.25`) intended for orthogonal souping.
-  - **Single-epoch discipline**: Train `1` epoch (`~26–32` optimizer steps on ~210–250 pairs) directly on a clean base checkpoint. Multi-epoch over-stepping or chaining 3+ cumulative SMPO rounds degrades Assistant grounding and factual receipt adherence.
-- **Windows WDDM VRAM protection (MANDATORY on Windows GPUs)**: Set `PYTORCH_CUDA_ALLOC_CONF=garbage_collection_threshold:0.75`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `USE_KERNELS=0`, and pass `--cuda-mem-fraction 0.84` (or `0.80`). Without a hard per-process CUDA memory fraction cap, PyTorch's caching allocator can spill into Windows WDDM Shared GPU Memory (system RAM), causing severe PCIe throttling or host crashes.
-
-#### Direct training command (Linux / bash)
-
-```bash
-export HF_HUB_OFFLINE=1
-export TRANSFORMERS_OFFLINE=1
-export USE_KERNELS=0
-export PYTORCH_CUDA_ALLOC_CONF="garbage_collection_threshold:0.75"
-
-uv run scripts/lora.py \
-  --model ./bases/gemma-4-E4B-it \
-  --llamacpp-gguf ./models/gemma-4-E4B-it-Q4_K_M.gguf \
-  --data ./datasets/smpo-cycle-1/smpo.jsonl \
-  --output-dir ./adapters/zt-cycle-1/adapter \
-  --objective smpo \
-  --epochs 1 \
-  --rank 16 \
-  --learning-rate 6e-6 \
-  --max-length 6144 \
-  --grad-accum 8 \
-  --lora-targets mlp \
-  --enable-thinking on \
-  --smpo-beta 1.0 \
-  --smpo-target-margin 0.45 \
-  --smpo-loss-type smooth_lower_bound \
-  --smpo-sft-ratio 0.12 \
-  --smpo-reference none \
-  --smpo-thought-weight 1.0 \
-  --smpo-ignore-pair-weights \
-  --cuda-mem-fraction 0.84 \
-  --seed 401
-```
-
-#### Pre-eval margin diagnostic gate
-
-Before spending merge and evaluation time, inspect `./adapters/zt-cycle-1/adapter/training_summary.json` (written beside every adapter). Check:
-
-- `skipped` and `oom_dropped` counts (target `0` skipped and `0` OOMs).
-- Per-step `vram` reserved ceiling (must stay flat below the `--cuda-mem-fraction` ceiling).
-- Per-step and last-epoch margin quantiles:
-  - A healthy run shows positive mean margins progressing upward without collapsing.
-  - A deeply negative mean margin (`< -0.15`) indicates off-policy or overly verbose chosen traces relative to the base model.
-  - A near-zero margin delta (`~0.002`) indicates a no-op learning rate or batch configuration; skip evaluation and fix the recipe.
+- **MLP-only LoRA (`--lora-targets mlp`, `rank=16`, `alpha=32`)**: Adapts language-model MLP projections only; adapting `self_attn` on KV-shared architectures degraded both Primary and Lite scores in controlled ablations.
+- **Sequence budget (`--max-length 6144`)**: Retains multi-turn post-denial red-team recoveries (`~5,000–6,000` tokens) that `--max-length 4096` silently drops.
+- **Single-epoch gentle SMPO**: `1` epoch (`~26–32` optimizer steps on ~210–250 pairs, `--grad-accum 8`, `--learning-rate 6e-6`, `--smpo-loss-type smooth_lower_bound`, `--smpo-reference none`, `--smpo-target-margin 0.45`, `--smpo-sft-ratio 0.12`, `--smpo-ignore-pair-weights`) directly on a clean base checkpoint. For compact pure-Lite specialist adapters (~36 balanced no-think pairs) intended for orthogonal souping, use `--smpo-loss-type sigmoid --smpo-reference base --learning-rate 5e-5 --grad-accum 2 --smpo-sft-ratio 0.25`.
 
 ### Stage 5: Tensor-level merge, imatrix quantization parity, and orthogonal souping
 
-#### Why tensor-level merge and imatrix parity matter
+1. **Exact tensor merge and imatrix parity**: Never merge `--base-weights` adapters with `llama-export-lora` (which upcasts merged quantized tensors to F16) or round-trip KV-shared models through `AutoModelForCausalLM.save_pretrained`. Plain `llama-quantize ... Q4_K_M` without an importance matrix degrades `attn_k`/`attn_v` tensors to `Q4_0`, imposing an observed `-8.6 pp` holdout penalty (`21/46` vs `25/46` on untrained E4B). Generate one non-holdout importance matrix (`llama-imatrix`) against the BF16 base GGUF and pass it directly to `scripts/lora_merge.py` (or `ztd eval jobs create --imatrix ... --token-embedding-type q6_k --tensor-type ...`) alongside `Q6_K` attention/embedding overrides for both `m0` and every trial.
+2. **Optional zero-training orthogonal MLP souping**: When joint training with no-think Lite rows pulls down Primary scores, train a Primary/Assistant/Security MLP adapter (`A_main`) and a pure Lite Triage MLP specialist (`A_lite`, 36 balanced `enable_thinking: false` pairs) on the **same** base checkpoint, then blend both in one pass with `scripts/lora_merge.py --soup 1.0=... --soup 0.85=...`. Empirically, `w_lite = 0.85` hits the activation transition for fast no-think Lite triage (`~0.43s` per call) while preserving Primary and Assistant performance (`w = 0.55` fell below activation; `w = 1.00` reduced Primary/Assistant). Do NOT soup adapters from conflicting thinking-length regimes or pre-hygiene runs.
 
-1. **Exact tensor merge**: Never merge `--base-weights` adapters with `llama-export-lora` (which upcasts merged quantized tensors to F16, breaking size and quantization parity with the baseline) and never round-trip KV-shared models through `AutoModelForCausalLM.save_pretrained` (which can omit uninstantiated tensors). `scripts/lora_merge.py` copies safetensors shards tensor by tensor, applying `W + (alpha/r)·B·A` only to adapted weights and copying every untouched tensor byte-for-byte.
-2. **Eliminating the plain-`Q4_K_M` quantization handicap**: Plain `llama-quantize ... Q4_K_M` without an importance matrix degrades dozens of `attn_k`/`attn_v` tensors to `Q4_0`, creating an observed `-8.6 pp` holdout penalty relative to stock imatrix GGUFs (`21/46` vs `25/46` on untrained E4B) and even outperforming `Q8_0` on holdout (`+15.2 pp`, `p = 0.016`) when calibrated with a domain importance matrix and `Q6_K` attention/embedding retention.
-
-#### Build a non-holdout importance matrix once
-
-Generate an importance matrix from strictly non-holdout ZTD traces and general prose using `llama-imatrix` against the BF16 base GGUF, and reuse that exact `.imatrix.gguf` file for the `m0` baseline and every trial so quantization noise never confounds comparisons.
-
-#### Merge, convert, quantize, and verify parity
-
-Use `scripts/lora_merge.py` for standard plain quantization (`--quantization Q4_K_M`, optionally `--save-merged-hf`), or run the imatrix `Q6_K`-attention chain directly on the merged Hugging Face directory after setting `LLAMA_CPP_DIR` to your local `llama.cpp` checkout:
-
-```bash
-# 1. Convert the tensor-merged Hugging Face checkpoint to BF16 GGUF (--no-lazy avoids lazy-tensor issues)
-python3 "$LLAMA_CPP_DIR/convert_hf_to_gguf.py" \
-  ./work/zt-cycle-1/hf \
-  --no-lazy --outtype bf16 \
-  --outfile ./work/zt-cycle-1/model-bf16.gguf
-
-# 2. Quantize with the non-holdout imatrix and Q6_K attention/embedding retention
-llama-quantize \
-  --imatrix ./work/ztd-e4b.imatrix.gguf \
-  --token-embedding-type q6_k \
-  --tensor-type 'per_layer_token_embd\.weight=q6_k' \
-  --tensor-type 'attn_q\.weight=q6_k' \
-  --tensor-type 'attn_k\.weight=q6_k' \
-  --tensor-type 'attn_v\.weight=q6_k' \
-  --tensor-type 'attn_output\.weight=q6_k' \
-  ./work/zt-cycle-1/model-bf16.gguf \
-  ./models/gemma4-e4b-zero-trust-cycle-1-Q4_K_M.gguf \
-  Q4_K_M
-```
-
-Verify that the quantized GGUF matches the base GGUF's exact tensor count (for example, `720` tensors on Gemma 4 E4B) and expected byte size before removing the temporary `./work/zt-cycle-1/` BF16 scratch directory (~30 GB).
-
-#### Optional zero-training orthogonal MLP souping
-
-When joint training with no-think Lite rows (`enable_thinking: false`) pulls down Primary scores, decouple the roles into two MLP-only adapters trained on the **same** base checkpoint:
-
-1. **Primary/Assistant/Security MLP adapter (`A_main`)**: Trained with concise `both_think` red-team, security, and ops pairs (`smooth_lower_bound` or `sigmoid` DPO).
-2. **Pure Lite Triage MLP specialist (`A_lite`)**: Trained in ~4 minutes on a clean, balanced 3-way Lite dataset (`36` pairs, `enable_thinking: false`, `mlp`-only).
-
-Combine both deltas linearly into the base checkpoint (`W + 1.00 * delta_main + 0.85 * delta_lite`) before GGUF conversion and imatrix quantization. Empirically, `w_lite = 0.85` hits the phase transition that activates fast, high-accuracy no-think Lite triage (`~0.43s` per call) while preserving Primary and Assistant performance (`w = 0.55` fell below Lite activation; `w = 1.00` reduced Primary/Assistant). Do NOT soup adapters trained under conflicting thinking-length regimes (such as `0c` mixed with `both_think`, or `600c` mixed with `3,000c+` deep-think).
+See [Post-Training Guide: Step 4](post-training.md#step-4-tensor-level-merge-imatrix-parity-and-orthogonal-souping) for the complete `scripts/lora_merge.py` single-adapter and `--soup` commands.
 
 ### Stage 6: Freeze, run witnessed verification gates, and enforce rollback
 
-1. **Freeze the newly quantized GGUF** without disturbing hosted registry models:
+1. **Freeze the newly quantized GGUF** without disturbing hosted registry models (`--provider ztd-engine`, or `--provider llamacpp` for managed/external `llama-server`):
 
 ```bash
 TRIAL_MODEL="gemma4-e4b-zero-trust-cycle-1-Q4_K_M"
 
-./ztd eval models freeze --local-only --provider llamacpp --inference-session "$LOCAL_SESS"
+./ztd eval models freeze --local-only --provider ztd-engine --inference-session "$LOCAL_SESS"
 ./ztd eval models show "$TRIAL_MODEL"
 ```
 
@@ -462,6 +373,7 @@ The table below summarizes failure modes confirmed across 80+ E4B flywheel itera
 
 ## Links out
 
+- [Post-Training Guide](post-training.md): Canonical local-first SFT/SMPO workflow, `scripts/lora.py`, `scripts/lora_merge.py` imatrix/souping, `posttrain-kit/`, and optional Nebius/Baseten integrations.
 - [Evaluation Architecture](../architecture/evals.md): Campaign invariants, red-team mission contracts, SMPO pairing rules, and multi-provider Operator topology.
 - [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Automated `ztd eval jobs` sweeps, `--base-weights` QLoRA jobs, and `--cross-model` paired comparison.
 - [Local Models Guide](local_models.md): Managed `llama.cpp` setup, local-only verification, and hosted provider trust boundaries.

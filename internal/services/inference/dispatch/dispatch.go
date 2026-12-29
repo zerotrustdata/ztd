@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package dispatch owns the platform-internal inference dispatch service on
-// the User Gateway. It constructs a governed InferenceRequested envelope,
-// resolves the Inference Node's operator session by querying enrolled
-// operators whose capabilities include inference, and
+// the Gateway. It constructs a governed InferenceRequested envelope,
+// resolves the Inference Operator's session by querying enrolled
+// Operators whose capabilities include inference, and
 // dispatches through the gateway's CommandDispatcher (the same
 // DispatchService used for every other governed command). It never calls
-// the Ollama backend directly; inference is a governed mutation that
-// traverses the full L1–L5 gauntlet on the Inference Node.
+// an inference backend directly; inference is a governed mutation that
+// traverses the full L1–L5 gauntlet on the Inference Operator.
 package dispatch
 
 import (
@@ -113,7 +113,7 @@ type OperatorLister interface {
 	// ListUserOperators returns every operator document owned by userID,
 	// including platform-enrolled operators. The dispatch service filters
 	// these by the inference capability (RuntimeConfig.Capabilities) to resolve
-	// the Inference Node's operator session.
+	// the Inference Operator's session.
 	ListUserOperators(ctx context.Context, userID string) ([]*operatorv1.OperatorDocument, error)
 }
 
@@ -168,9 +168,9 @@ func InferenceOperatorSessionFromContext(ctx context.Context) string {
 }
 
 // DispatchService is the platform-internal inference dispatch service on
-// the User Gateway. It is not a NativeTool and is not registered in the MCP
+// the Gateway. It is not a NativeTool and is not registered in the MCP
 // ToolRegistry. App workloads call DispatchInference to route
-// a governed inference request to the Inference Node through the full
+// a governed inference request to an Inference Operator through the full
 // L1–L5 gauntlet.
 type DispatchService struct {
 	dispatcher          CommandDispatcher
@@ -218,14 +218,14 @@ func (s *DispatchService) SetHostedProvenanceRecorder(recorder HostedProvenanceR
 	s.hostedProvenance = recorder
 }
 
-// DispatchInferenceRequest is the input to DispatchInference. Role and ordered messages are required; optional fields override the Inference Node's config defaults when non-zero/non-empty.
+// DispatchInferenceRequest is the input to DispatchInference. Role and ordered messages are required; optional fields override the Inference Operator's config defaults when non-zero/non-empty.
 type DispatchInferenceRequest struct {
 	Decision         *operatorv1.InferenceDecisionRequest
 	TargetOperatorID string
 	// Role is the chat-tier role for this request (primary, assistant, lite).
 	Role models.InferenceModelRole
 
-	// Messages and Tools preserve the typed request sent to the Inference Node. The node validates and re-scrubs every data-bearing part before crossing the provider boundary.
+	// Messages and Tools preserve the typed request sent to the Inference Operator. The Operator validates and re-scrubs every data-bearing part before crossing the provider boundary.
 	Messages []*operatorv1.InferenceMessage
 	Tools    []*operatorv1.InferenceToolDeclaration
 
@@ -233,10 +233,11 @@ type DispatchInferenceRequest struct {
 	// inference accepts only the configured model for the role.
 	Model string
 
-	// ProviderClass names the hosted provider class (gemini, anthropic,
-	// openai) serving Model. Empty selects the Inference Operator's local
-	// provider. A hosted class routes only to an Operator whose enrolled
-	// runtime config lists it (inference_hosted_providers).
+	// ProviderClass names the hosted provider class (e.g. gemini, anthropic,
+	// openai, baseten, nebius, openrouter, mistral, meta) serving Model. Empty
+	// selects the Inference Operator's local provider. A hosted class routes
+	// only to an Operator whose enrolled runtime config lists it
+	// (inference_hosted_providers).
 	ProviderClass string
 
 	// Temperature overrides the backend's default temperature. Zero means
@@ -274,14 +275,14 @@ type DispatchInferenceRequest struct {
 	ModelRegistry       []*operatorv1.InferenceModelVariant
 	ModelRegistryDigest string
 
-	// TargetOperatorSessionID pins the dispatch to a specific Inference Node
+	// TargetOperatorSessionID pins the dispatch to a specific Inference Operator
 	// session. When empty, exactly one inference-capable operator session
 	// must be enrolled for the requestor; zero or multiple matches are
 	// rejected rather than resolved by query order.
 	TargetOperatorSessionID string
 
 	// RequestorUserID is the user who initiated the inference request.
-	// Used to resolve the Inference Node's operator session from the user's
+	// Used to resolve the Inference Operator's session from the user's
 	// enrolled operators.
 	RequestorUserID string
 
@@ -337,12 +338,12 @@ func (r *DispatchInferenceResult) Response() *operatorv1.InferenceDispatchRespon
 }
 
 // DispatchInference constructs a governed InferenceRequested envelope,
-// resolves the Inference Node's operator session from the requestor's
+// resolves the Inference Operator's session from the requestor's
 // enrolled operators (filtering by the inference capability),
 // dispatches through the gateway's CommandDispatcher, and decodes the
-// InferenceResult from the result envelope's payload. It never calls the
-// Ollama backend directly; the Inference Node executes the request through
-// the full L1–L5 gauntlet.
+// InferenceResult from the result envelope's payload. It never calls an
+// inference backend directly; the Inference Operator executes the request
+// through the full L1–L5 gauntlet.
 func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInferenceRequest) (*DispatchInferenceResult, error) {
 	if req.RequestorUserID == "" {
 		return nil, fmt.Errorf("inference dispatch: %w", constants.ErrRegistrationUserIDRequired)
@@ -366,8 +367,8 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 		return nil, fmt.Errorf("inference dispatch: %w", err)
 	}
 
-	// Resolve the Inference Node's operator session from the requestor's
-	// enrolled operators. The Inference Node advertises the inference
+	// Resolve the Inference Operator's session from the requestor's
+	// enrolled operators. The Inference Operator advertises the inference
 	// capability at enrollment time; the dispatch service filters by it.
 	inferenceOperator, err := s.ResolveInferenceOperator(ctx, req)
 	if err != nil {
@@ -418,7 +419,7 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 
 	// Dispatch through the gateway's CommandDispatcher. The dispatcher
 	// constructs the GovernanceEnvelope with the gateway's state root and
-	// posture, publishes to the Inference Node's cmd channel, and
+	// posture, publishes to the Inference Operator's cmd channel, and
 	// correlates the result by transaction ID. The timeout is the single
 	// request deadline contract (RequestDeadline): it outlives an in-flight
 	// provider call, and its expiry is an unknown remote outcome, not a
@@ -875,7 +876,7 @@ func validateInferenceResult(result *operatorv1.InferenceResult, req DispatchInf
 	return nil
 }
 
-// ResolveInferenceOperator resolves the Inference Node's operator document
+// ResolveInferenceOperator resolves the Inference Operator's document
 // from the requestor's enrolled operators. With an explicit
 // TargetOperatorSessionID the target must appear in the requestor's
 // operator list (ownership) and carry inference capability; without one,

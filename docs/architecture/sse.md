@@ -3,13 +3,14 @@ doc_id: sse
 title: SSE Streaming
 audience: maintainers and coding agents
 status: current
-version: v1.15.1
-last_updated: 2026-12-18
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - internal/services/gateway/sse_controller.go
   - internal/services/gateway/sse_event_publisher.go
   - internal/services/gateway/sse_event_service.go
   - internal/services/gateway/approvals_events.go
+  - internal/services/gateway/eval_manage_events.go
   - internal/services/gateway/operator_status_events.go
   - internal/services/gateway/passkey_orchestrator.go
   - internal/services/gateway/observe_producer_controller.go
@@ -36,7 +37,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines the Gateway's Server-Sent Events (SSE) delivery channel for session-targeted events. The Gateway publishes session-targeted events to browsers and CLIs from its internal services (approvals, Operator status, heartbeats, model provenance evidence, approval and passkey completion notifications) and from the observe producer endpoints that application workloads call over mTLS. The MCP endpoint (`GET /mcp`) also writes `text/event-stream` responses using its own routing outside this document's session model. Anonymous public evaluation streaming (`GET /stream` on the public mirror read listener, with static-layout fallback to `pointer.json` and `live/status.json`) is completely separate from this authenticated channel and is specified in [Public Spectator Architecture](public_spectator.md).
+Defines the Gateway's Server-Sent Events (SSE) delivery channel for session-targeted events. The Gateway publishes session-targeted events to browsers and CLIs from its internal services (approvals, evaluation control-plane invalidations, Operator status, heartbeats, model provenance and provider-boundary evidence, approval and passkey completion notifications) and from the observe producer endpoints that application workloads call over mTLS. The MCP endpoint (`GET /mcp`) also writes `text/event-stream` responses using its own routing outside this document's session model. Anonymous public evaluation streaming (`GET /stream` on the public mirror read listener, including live `agent_activity` and `policy_decision` events, with static-layout fallback to `pointer.json` and `live/status.json`) is completely separate from this authenticated channel and is specified in [Public Spectator Architecture](public_spectator.md).
 
 SSE is a session-scoped delivery channel for asynchronous notifications and telemetry. Publishing an event neither mutates governed state nor alters the five-layer governance interlock; authoritative outcomes reside in signed receipts and platform records.
 
@@ -63,35 +64,35 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-SSE-EVT-01 | Every SSE event is keyed by two routing dimensions: `user_id` (ownership) and exactly one of `web_session_id` or `cli_session_id` (delivery target). A bare `user_id` is not a valid route. The Gateway does not provide user-wide fan-out. |
-| INV-SSE-EVT-02 | Registered event type strings are constants generated from `protocol/constants/events.json` (`internal/constants/events_gen.go`). Non-registry CLI notification types such as `approval.completed` and `passkey.registered` are defined by their owning producers. The registry's `persistence` value is the contract for registered events: an `ephemeral` event is published with `SSEEventPublisher.PublishEphemeral`, and every other persistence value (for example `gateway.sse_store`) is published with `SSEEventPublisher.Publish`. |
-| INV-SSE-EVT-03 | SSE frames carry a `data:` field and, for persisted events, an `id:` field; no `event:` field is emitted. Ephemeral events have no durable row and therefore no `id:` line. Consumers read the application event type from the nested `event.type` value in the JSON data payload. Heartbeats are SSE comments (`: heartbeat\n\n`) and do not advance the event cursor. |
-| INV-SSE-EVT-04 | Ephemeral events are delivered via live streams but not persisted to the SSE store; consumers cannot recover them via replay. Persisted events are appended before live publication, so a persistence failure prevents delivery. A live ephemeral event is emitted without an `id:` line to avoid rewinding the client's `Last-Event-ID` cursor. |
+| INV-SSE-EVT-01 | Every SSE event MUST be keyed by two routing dimensions: `user_id` (ownership) and exactly one of `web_session_id` or `cli_session_id` (delivery target). A bare `user_id` MUST NOT be accepted as a valid route. The Gateway MUST NOT provide user-wide fan-out. |
+| INV-SSE-EVT-02 | Registered event type strings MUST be constants generated from `protocol/constants/events.json` (`internal/constants/events_gen.go`). Non-registry CLI notification types such as `approval.completed` and `passkey.registered` are defined by their owning producers. The registry's `persistence` value is the contract for registered events: an `ephemeral` event MUST be published with `SSEEventPublisher.PublishEphemeral`, and every other persistence value (for example `gateway.sse_store`) MUST be published with `SSEEventPublisher.Publish`. |
+| INV-SSE-EVT-03 | SSE frames MUST carry a `data:` field and, for persisted events, an `id:` field; an `event:` field MUST NOT be emitted. Ephemeral events have no durable row and MUST NOT emit an `id:` line. Consumers MUST read the application event type from the nested `event.type` value in the JSON data payload. Heartbeats MUST be SSE comments (`: heartbeat\n\n`) and MUST NOT advance the event cursor. |
+| INV-SSE-EVT-04 | Ephemeral events MUST be delivered via live streams only and MUST NOT be persisted to the SSE store; consumers cannot recover them via replay. Persisted events MUST be appended before live publication so a persistence failure prevents delivery. A live ephemeral event MUST be emitted without an `id:` line to avoid rewinding the client's `Last-Event-ID` cursor. |
 
 ### Producer authentication (`INV-SSE-PROD`)
 
 | ID | Rule |
 | --- | --- |
-| INV-SSE-PROD-03 | The observe producer endpoints (`POST /api/v1/observe/producer/agent-state`, `POST /api/v1/observe/producer/run-state`, `POST /api/v1/observe/producer/stop`, `POST /api/v1/observe/producer/assignment-started`, `POST /api/v1/observe/producer/assignment-completed`, `POST /api/v1/observe/producer/tool-call-fanned-out`) accept only app-workload mTLS certificates (`RouteAuthMTLS`). Strict JSON decoding rejects unknown fields. `user_id` is derived from the mTLS peer certificate; the request body carries no `user_id` field. |
-| INV-SSE-PROD-04 | Observe producer validation, lifecycle, ownership, and persistence rejections return a typed `models.ObserveProducerRejection` body with a stable `code`. Transition and stale-update rejections include their typed details; ownership misses return `forbidden` without record details, and unclassified failures return `internal` without details. The agent harness client decodes the body and preserves its classified cause for `errors.Is` and `errors.As`. Authentication and method rejection responses retain their shared boundary formats. |
-| INV-SSE-PROD-05 | Terminal run projection statuses (`completed`, `failed`, `cancelled`) accept no ordinary transition. A run-state request naming `reopens` is a producer repair. It is valid only when it names a terminal status and moves toward a non-terminal one (otherwise `ErrObserveStatusInvalid`). It is applied as a compare-and-set: the projection must hold exactly the status `reopens` names, or the normal transition rules decide. The stale-update guard still applies, and each applied reopen is logged as a warning with its from and to statuses. |
+| INV-SSE-PROD-03 | The observe producer endpoints (`POST /api/v1/observe/producer/agent-state`, `POST /api/v1/observe/producer/run-state`, `POST /api/v1/observe/producer/stop`, `POST /api/v1/observe/producer/assignment-started`, `POST /api/v1/observe/producer/assignment-completed`, `POST /api/v1/observe/producer/tool-call-fanned-out`) MUST accept only app-workload mTLS certificates (`RouteAuthMTLS`). Strict JSON decoding MUST reject unknown fields. `user_id` MUST be derived from the mTLS peer certificate; the request body MUST NOT carry a `user_id` field. |
+| INV-SSE-PROD-04 | Observe producer validation, lifecycle, ownership, and persistence rejections MUST return a typed `models.ObserveProducerRejection` body with a stable `code`. Transition and stale-update rejections MUST include their typed details; ownership misses MUST return `forbidden` without record details, and unclassified failures MUST return `internal` without details. The agent harness client MUST decode the body and preserve its classified cause for `errors.Is` and `errors.As`. Authentication and method rejection responses retain their shared boundary formats. |
+| INV-SSE-PROD-05 | Terminal run projection statuses (`completed`, `failed`, `cancelled`) MUST NOT accept ordinary transitions. A run-state request naming `reopens` is a producer repair and MUST be accepted only when it names a terminal status and moves toward a non-terminal one (otherwise `ErrObserveStatusInvalid`). It MUST be applied as a compare-and-set: the projection MUST hold exactly the status `reopens` names, or the normal transition rules decide. The stale-update guard MUST still apply, and each applied reopen MUST be logged as a warning with its from and to statuses. |
 
 ### Consumer authentication (`INV-SSE-CONS`)
 
 | ID | Rule |
 | --- | --- |
-| INV-SSE-CONS-01 | Consumers use dual authentication: either a web-session cookie (browser) or an mTLS certificate (CLI or Operator). When both are presented, mTLS takes precedence; an invalid certificate does not fall back to cookie auth. App certificates cannot consume SSE events. |
-| INV-SSE-CONS-02 | `GET /api/v1/sse/events` (cursor fetch) and `GET /api/v1/sse/stream` (live) build the route entirely from authenticated context; routing query parameters are ignored. Queries match both the authenticated user and session before returning rows. |
-| INV-SSE-CONS-03 | A CLI certificate selects its own CLI session via `X-ZTD-CLI-Session-ID`. The Gateway verifies the CLI session belongs to the authenticated user and, when the request carries an Operator session, that the Operator session is in the CLI session's persisted operator binding list (the primary binding or any secondary bound operator session, checked with the same binding-record rule `handleCLIAuth` uses). An unbound Operator session fails closed with `403`. An Operator certificate never selects a CLI session (`INV-AUTH-OP-BIND-07`); it selects an owned web session via `X-ZTD-Web-Session-ID`, and the Gateway verifies the Operator session's binding record names that web session before returning events. |
+| INV-SSE-CONS-01 | Consumers MUST use dual authentication: either a web-session cookie (browser) or an mTLS certificate (CLI or Operator). When both are presented, mTLS MUST take precedence; an invalid certificate MUST NOT fall back to cookie auth. App certificates MUST NOT consume SSE events. |
+| INV-SSE-CONS-02 | `GET /api/v1/sse/events` (cursor fetch) and `GET /api/v1/sse/stream` (live) MUST build the route entirely from authenticated context; routing query parameters MUST be ignored. Queries MUST match both the authenticated user and session before returning rows. |
+| INV-SSE-CONS-03 | A CLI certificate selects its own CLI session via `X-ZTD-CLI-Session-ID`. The Gateway MUST verify the CLI session belongs to the authenticated user and, when the request carries an Operator session, that the Operator session is in the CLI session's persisted operator binding list (the primary binding or any secondary bound operator session, checked with the same binding-record rule `handleCLIAuth` uses). An unbound Operator session MUST fail closed with `403`. An Operator certificate MUST NOT select a CLI session (`INV-AUTH-OP-BIND-07`); it selects an owned web session via `X-ZTD-Web-Session-ID`, and the Gateway MUST verify the Operator session's binding record names that web session before returning events. |
 
 ### Delivery semantics (`INV-SSE-DEL`)
 
 | ID | Rule |
 | --- | --- |
-| INV-SSE-DEL-01 | `GET /api/v1/sse/events` returns rows with `id > since_id`, ordered ascending. `limit` defaults to 200; values below 1 or above 1000 also use 200. A cursor fetch does not delete or acknowledge rows. |
-| INV-SSE-DEL-02 | `GET /api/v1/sse/stream` replays at most 1,000 rows per connection. With no cursor parameters, a fresh connection replays from ID 0; a `Last-Event-ID` header or positive `since_id` query parameter replays from that cursor. Explicit `since_id=0` without `Last-Event-ID` requests a live-only stream. When replay returns 1,000 rows, an unnumbered `truncated` sentinel carries the last emitted ID and limit; the client may reconnect with a higher cursor. |
-| INV-SSE-DEL-03 | Each live stream maintains a 100-event in-memory queue. If a consumer falls behind, the Gateway drops the oldest queued event; persisted events can be recovered through cursor-based replay on reconnect, while ephemeral events cannot. |
-| INV-SSE-DEL-04 | The stream installs its live listener and clears the server write deadline before flushing response headers. Heartbeats are sent every 30 seconds as SSE comments. The maintenance loop (every 30 seconds) removes events older than one hour from `sse_events`. |
+| INV-SSE-DEL-01 | `GET /api/v1/sse/events` MUST return rows with `id > since_id`, ordered ascending. `limit` defaults to 200; values below 1 or above 1000 MUST use 200. A cursor fetch MUST NOT delete or acknowledge rows. |
+| INV-SSE-DEL-02 | `GET /api/v1/sse/stream` MUST replay at most 1,000 rows per connection. With no cursor parameters, a fresh connection replays from ID 0; a `Last-Event-ID` header or positive `since_id` query parameter replays from that cursor. Explicit `since_id=0` without `Last-Event-ID` requests a live-only stream. When replay returns 1,000 rows, an unnumbered `truncated` sentinel MUST carry the last emitted ID and limit; the client MAY reconnect with a higher cursor. |
+| INV-SSE-DEL-03 | Each live stream MUST maintain a 100-event in-memory queue. If a consumer falls behind, the Gateway MUST drop the oldest queued event; persisted events can be recovered through cursor-based replay on reconnect, while ephemeral events cannot. |
+| INV-SSE-DEL-04 | The stream MUST install its live listener and clear the server write deadline before flushing response headers. Heartbeats MUST be sent every 30 seconds as SSE comments. The maintenance loop (every 30 seconds) MUST remove events older than one hour from `sse_events`. |
 | INV-SSE-DEL-05 | The pub/sub broker MUST invoke in-process callbacks outside its handler registry lock so callbacks can publish notifications while other handlers unregister. Unregistration prevents selection by later publishes; callbacks already selected MAY finish. SSE teardown MUST leave its queue safe for these callbacks; the request context owns stream termination. |
 
 ## Owned surfaces
@@ -152,6 +153,7 @@ Persisted Event             Ephemeral Event
 | Event Type | Persistence | Publisher / Trigger | Description |
 | :--- | :--- | :--- | :--- |
 | `ztd.v1.platform.approvals.changed` | `ephemeral` | `approvals_events.go` | Signals pending L3 transactions or platform enrollment changes. Sent to every unexpired web session and active CLI session of the owner |
+| `ztd.v1.platform.evaluations.changed` | `ephemeral` | `eval_manage_events.go` | Signals managed eval task output/state (`subject: "tasks"`) or campaign run progress (`subject: "runs"`) so the console refreshes without polling. Sent to every unexpired web session of the owner |
 | `ztd.v1.operator.status.updated.<state>` | `gateway.sse_store` | `operator_status_events.go` | Operator status announcements: `active` when the Operator's command-channel subscription is established (ready for commands), and the `offline`, `stopped`, and `terminated` transitions; `stale` is never stored or announced as a transition and is derived on read |
 | `ztd.v1.operator.heartbeat.received` | `ephemeral` | `operator_status_events.go` | Real-time telemetry carrying `last_heartbeat_at` and `stale_at`. Sent to the owner's connected web and CLI sessions |
 | `ztd.v1.inference.model.provenance.attestation.recorded` | `ephemeral` | `evidence_window_publisher.go` | The Gateway stored a Provenance Operator attestation window; carries `provider_attempt_id`. Sent to the owner's connected CLI sessions |

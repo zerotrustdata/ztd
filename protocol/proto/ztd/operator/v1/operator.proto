@@ -422,8 +422,8 @@ message OperatorRuntimeConfig {
   bool cloud_mode = 1;
   string cloud_provider = 2;
   string log_level = 5;
-  // Enabled capabilities (data, inference, provenance, observer). Deployment
-  // shape is OperatorDocument.operator_type, never a capability.
+  // Enabled capabilities (data, inference, provenance, observer, web).
+  // Deployment shape is OperatorDocument.operator_type, never a capability.
   repeated string capabilities = 7;
   string local_dir = 8;
   string account = 9;
@@ -463,9 +463,10 @@ message OperatorRuntimeConfig {
   // (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
   // router's loopback URL and carries --inference-llamacpp-port.
   bool inference_llamacpp_managed = 28;
-  // The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
-  // -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
-  // is set.
+  // llama.cpp tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel,
+  // -device, -models-max) passed to a managed llama-server router or the
+  // built-in in-process ZTD Engine (--inference-engine). Unset when no tuning
+  // flag is set.
   LlamaCppTuning inference_llamacpp_tuning = 29;
   // Execution boundary profile for data-capable Operators. Unspecified defaults
   // to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
@@ -963,7 +964,7 @@ message GovernedDispatchResult {
 // authorized to be executed.
 message CommitmentAttestation {
   // TransactionID and TransactionHash identify the envelope being
-  // committed (these mirror UAPEnvelope.Id / TransactionHash).
+  // committed (mirroring GovernanceEnvelope.id and transaction_hash).
   string transaction_id = 1;
   string transaction_hash = 2;
 
@@ -1666,7 +1667,7 @@ message RevokePasskeyCredentialResult {
 }
 
 // ---------------------------------------------------------------------------
-// Inference (ztdllama)
+// Governed Inference
 // ---------------------------------------------------------------------------
 
 // ModelRole identifies the chat-tier role for a governed inference request.
@@ -1784,14 +1785,19 @@ message InferenceModelVariant {
   string digest = 2;
 }
 
-// Payload for ztd.v1.operator.inference.requested. The handler receives an ordered typed conversation, validates and scrubs every data-bearing part, and sends only the normalized request across the provider boundary.
-// Decision inference uses named, typed questions; no generated text or tools.
+// Payload types for System One decision inference (named, typed noul/choice/score
+// questions with no generated text or tools). Served natively by the built-in
+// ZTD Engine (ztd-engine) or, when allow_hosted is true, a hosted decision backend.
 message InferenceDecisionRequest {
+  // Structured context state evaluated against each question.
   string state = 1;
+  // Ordered typed decision questions evaluated in one batch.
   repeated InferenceDecisionQuestion questions = 2;
   // Explicit consent to hosted egress, committed into the governed envelope.
   bool allow_hosted = 3;
 }
+
+// InferenceDecisionQuestion defines one named System One decision question.
 message InferenceDecisionQuestion {
   string name = 1;
   string instructions = 2;
@@ -1801,11 +1807,23 @@ message InferenceDecisionQuestion {
     InferenceScoreQuestion score = 5;
   }
 }
+
+// InferenceNoulQuestion asks a binary probability question between true_label and false_label.
 message InferenceNoulQuestion { string true_label = 1; string false_label = 2; }
+
+// InferenceDecisionCriterion pairs a choice label with its rubric description.
 message InferenceDecisionCriterion { string label = 1; string description = 2; }
+
+// InferenceChoiceQuestion selects one label from a closed list of criteria.
 message InferenceChoiceQuestion { repeated InferenceDecisionCriterion criteria = 1; }
+
+// InferenceScoreQuestion scores an input against ordered numeric rubric criteria.
 message InferenceScoreQuestion { repeated string criteria = 1; }
+
+// InferenceDecisionResult holds the ordered typed answers to an InferenceDecisionRequest.
 message InferenceDecisionResult { repeated InferenceDecisionAnswer answers = 1; }
+
+// InferenceDecisionAnswer carries the typed answer for one named decision question.
 message InferenceDecisionAnswer {
   string name = 1;
   oneof kind {
@@ -1814,24 +1832,32 @@ message InferenceDecisionAnswer {
     InferenceScoreAnswer score = 4;
   }
 }
+
+// InferenceDecisionProbability records the calibrated probability for one candidate label.
 message InferenceDecisionProbability { string label = 1; double probability = 2; }
+
+// InferenceChoiceAnswer returns the selected label, full label distribution, and confidence.
 message InferenceChoiceAnswer {
   string selection = 1;
   repeated InferenceDecisionProbability probabilities = 2;
   double confidence = 3;
 }
+
+// InferenceScoreAnswer returns the numeric score, class distribution, and confidence.
 message InferenceScoreAnswer {
   double score = 1;
   repeated InferenceDecisionProbability probabilities = 2;
   double confidence = 3;
 }
 
+// Payload for ztd.v1.operator.inference.requested. The Inference Operator
+// validates and scrubs every data-bearing part before crossing the provider boundary.
 message InferenceRequested {
   // Chat-tier role for this request (primary, assistant, lite).
   ModelRole role = 1;
 
-  // Ollama model name (e.g., "gemma3:4b"). Encodes the role; Ollama routes by
-  // model name in the API call.
+  // Model identifier routed by the Inference Operator's local provider
+  // (built-in ztd-engine, llama.cpp, or Ollama) or hosted provider class.
   string model = 2;
 
   reserved 3;
@@ -1872,7 +1898,7 @@ message InferenceRequested {
   repeated InferenceModelVariant model_registry = 25;
   string model_registry_digest = 26;
 
-  // When true, the Inference Node publishes bounded InferenceProgressEvent
+  // When true, the Inference Operator publishes bounded InferenceProgressEvent
   // telemetry on the results channel while the provider stream is active.
   // Progress events are delivery telemetry only; the signed
   // InferenceCompletion remains the sole authoritative terminal outcome.
@@ -1889,11 +1915,11 @@ message InferenceRequested {
   // Exclusive with messages, tools, streaming and generation controls.
   InferenceDecisionRequest decision = 30;
 
-  // Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty
-  // selects the Operator's local provider (Ollama or llama.cpp). A hosted
-  // class is the envelope's explicit consent to hosted egress: the Operator
-  // serves it only when its runtime config lists that class, discovered from
-  // the class's API key when the Operator started.
+  // Hosted provider class (constants.HostedInferenceProviders) that serves model.
+  // Empty selects the Operator's local provider (built-in ztd-engine, llama.cpp,
+  // or Ollama). A hosted class is the envelope's explicit consent to hosted
+  // egress: the Operator serves it only when its runtime config lists that
+  // class, discovered from the class's API key when the Operator started.
   string provider_class = 31;
 }
 
@@ -1967,9 +1993,9 @@ message InferenceResult {
 
   // Canonical digest of the complete result: lowercase hex SHA-256 over the
   // deterministic protobuf serialization of this message with result_digest
-  // cleared. The Inference Node computes it at execution time; the signed
-  // EventReceipt's result_summary binds it, and the User Gateway verifies
-  // digest equality before returning success to the caller.
+  // cleared. The Inference Operator computes it at execution time; the signed
+  // EventReceipt's result_summary binds it, and the Gateway verifies digest
+  // equality before returning success to the caller.
   string result_digest = 7;
 
   // Ordered model response parts covered by result_digest.
@@ -2032,7 +2058,7 @@ message InferenceProgressEvent {
 }
 
 // InferenceCompletion is the protocol-owned completion publication for a
-// governed inference request. The Inference Node publishes it to the
+// governed inference request. The Inference Operator publishes it to the
 // results channel only after the L5 Actuator has finalized and signed the
 // EventReceipt, so the complete result and its verified receipt are a
 // single correlated outcome. A failed execution carries the FAILED receipt
@@ -2050,7 +2076,7 @@ message InferenceCompletion {
 // InferenceDispatchRequest is the protocol-owned request body for
 // POST /api/v1/inference/dispatch, the mTLS-protected platform-internal
 // endpoint app workloads call to dispatch a governed
-// inference request to the Inference Node.
+// inference request to the Inference Operator.
 message InferenceDispatchRequest {
   // Chat-tier role for this request (primary, assistant, lite).
   ModelRole role = 1;
@@ -2073,8 +2099,8 @@ message InferenceDispatchRequest {
   // Ollama keep-alive duration override (empty = use config default).
   string keep_alive = 6;
 
-  // Explicit Inference Node target. When empty, the gateway requires exactly
-  // one enrolled inference-capable operator for the requestor; zero or
+  // Explicit Inference Operator target. When empty, the gateway requires
+  // exactly one enrolled inference-capable operator for the requestor; zero or
   // multiple matches are rejected.
   string target_operator_session_id = 7;
 
@@ -2088,7 +2114,9 @@ message InferenceDispatchRequest {
   string web_session_id = 12;
   string cli_session_id = 13;
 
-  // Ordered conversation turns sent to the Inference Node. The node validates and re-scrubs every data-bearing part before crossing the provider boundary.
+  // Ordered conversation turns sent to the Inference Operator. The Operator
+  // validates and re-scrubs every data-bearing part before crossing the
+  // provider boundary.
   repeated InferenceMessage messages = 14;
 
   // Ordered callable function declarations available to the model.

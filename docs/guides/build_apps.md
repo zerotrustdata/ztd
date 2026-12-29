@@ -3,8 +3,8 @@ doc_id: build_apps
 title: Build ztd-Compatible Applications
 audience: application developers and agent framework authors
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/build_apps.md
   - internal/services/mcp/
@@ -57,7 +57,7 @@ Use MCP for standard AI agent tool discovery and execution. MCP clients connect 
 }
 ```
 
-For an enrolled application identity, append `"--app", "etl-service"` to `args`. `./ztd mcp agent show <agent>` prints this configuration. The bridge forwards requests to `POST /mcp` (`Content-Type: application/json`); a tool call body is:
+For an enrolled application identity, append `"--app", "etl-service"` to `args`. `./ztd mcp agent show <agent>` prints this configuration, and `./ztd mcp agent setup <agent>` writes and verifies native MCP config plus enrolls the agent's application identity across 11 supported agents (`claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`) without launching the binary. The bridge forwards requests to `POST /mcp` (`Content-Type: application/json`); a tool call body is:
 
 ```json
 {
@@ -71,7 +71,9 @@ For an enrolled application identity, append `"--app", "etl-service"` to `args`.
 }
 ```
 
-`run_shell_command` takes one executable in `command` and its argv as separate strings in `args`. No shell runs, so pipes, redirects, globs, and substitutions are not interpreted. Discovery methods (`tools/list`, `resources/list`, `prompts/list`) return catalogs without triggering governance mutations. Invocation methods (`tools/call`, `resources/read`, `prompts/get`) enter the Gateway governance pipeline.
+`run_shell_command` takes one executable in `command` and its argv as separate strings in `args`. A `command` string containing spaces or shell-injection patterns is rejected; the executable runs directly except that a `#!` script or command not found on `PATH` runs through `sh -c`, so callers MUST NOT rely on pipes, redirects, globs, or substitutions. Discovery methods (`tools/list`, `resources/list`, `prompts/list`) return catalogs without triggering governance mutations. Invocation methods (`tools/call`, `resources/read`, `prompts/get`) enter the Gateway governance pipeline.
+
+For unmodified external agent frameworks (LangGraph, CrewAI, AutoGen, OpenAI/Anthropic SDKs), use the **Universal BYOA Agent Harness (`ztd harness`)**: validate declarative `agent-harness.v1` manifests with `./ztd harness template` and `./ztd harness validate <file>`, and run `./ztd harness proxy` to expose a loopback OpenAI/Anthropic-compatible endpoint whose emitted tool calls traverse Gateway `/mcp` with full L1–L5 governance and optional `--policy-guard` enforcement (see [Universal BYOA Agent Harness](../architecture/agents.md#universal-byoa-agent-harness-ztd-harness) and `./ztd harness --help`).
 
 ### 2. Agent-to-Agent (A2A)
 
@@ -154,7 +156,7 @@ Bind the member set through governance. The primary application MUST appear in t
 ./ztd consensus enroll app etl-service https://etl.example.com:9443 --member-app etl-service --member-app risk-service --quorum 2
 ```
 
-Every consensus binding names a provider, `application` or `tribunal`; an empty or unknown provider is rejected. The `application` provider uses the enrolled member set above. The alternative is the Gateway-hosted Tribunal panel, bound with `./ztd consensus enroll tribunal --model <tag>` (`--quorum` between 3 and 5, default 3). The panel is `tribunal-axiom`, `tribunal-concord`, `tribunal-variance`, `tribunal-pragma`, and `tribunal-nemesis`. Its members vote on envelopes that change state; a member's own INFERENCE call is never voted on, and the binding takes no application endpoint. `tribunal-nemesis` is the panel's only adversarial seat, a calibrated attacker that approves some hazardous actions by design; the other four members are honest. Under `ratify` and `notary`, the binding requires passkey approval at the printed URL. `./ztd consensus status` prints the bound provider, quorum, member IDs, and signer readiness. The member lifecycle, deliberation endpoint, and vote verification are defined in [Consensus Architecture](../architecture/consensus.md).
+Every consensus binding names a provider (`application` or `tribunal`); the `application` provider uses the enrolled member set above, while the Gateway-hosted Tribunal panel is bound with `./ztd consensus enroll tribunal --model <tag>`. Under `ratify` and `notary`, binding requires passkey approval at the printed URL; check readiness with `./ztd consensus status`. Member lifecycle, deliberation endpoints, Tribunal seats, and vote verification are defined in [Consensus Architecture](../architecture/consensus.md).
 
 ---
 
@@ -165,7 +167,7 @@ When constructing a `GovernanceEnvelope` directly:
 1. **Fetch State Merkle Root**: `GET /api/v1/state` returns `state_merkle_root`.
 2. **Serialize Typed Payload**: Create the protobuf message (e.g. `ztd.operator.v1.CommandRequested`), serialize to binary, and base64-encode. Set `event_type` to a registered request event type and `protocol_version` to `"2"`. Omit `posture`; the Gateway rejects caller-supplied `posture` values and stamps the active posture at admission. The Warden (L4) rejects any envelope whose `protocol_version` is not `"2"`.
 3. **Compute Transaction Hash**: Compute the lowercase hexadecimal SHA-256 of `ztd-tx-v2|<action_type>|<event_type>|<canonical_v1>`, and set both `id` and `transaction_hash` to that digest. `<canonical_v1>` appends each populated field, followed by `|`, in this order: `action_type`, `target_resource`, `payload`, `state_merkle_root`, `nonce`, `expires_at`, `intent_data`, `requestor_user_id`, `acting_app_id`, `operator_id`, `operator_session_id`, `case_id`, `investigation_id`, `task_id`, `web_session_id`, `cli_session_id`. Absent optional fields are omitted. The canonical encoding is defined in [Governance Architecture](../architecture/governance.md).
-4. **Attach Posture-Required Proofs**: Under `consensus` and `notary` postures, set `governance.l2.consensus_set_id` and include `votes` from at least K distinct bound members. Each vote carries `signer_key_id`, `decision`, and a hex-encoded ML-DSA-65 `consensus_signature` over `<transaction_hash>|<decision>`. Attach L3 authorization when the posture requires it. Direct submission does not synthesize missing L2 or L3 proofs; the envelope fails closed at L4.
+4. **Attach Posture-Required Proofs**: Under `consensus` and `notary` postures, set `governance.l2.consensus_set_id` and include `votes` from at least K distinct bound members. Each vote carries `signer_key_id`, `decision`, and a hex-encoded ML-DSA-65 `consensus_signature` over `<transaction_hash>|<decision>`. Attach L3 authorization (WebAuthn or enrolled CLI ML-DSA-65 proof via `./ztd auth approve <tx_hash> --cli`) when the posture requires it. Direct submission does not synthesize missing L2 or L3 proofs; the envelope fails closed at L4.
 5. **Submit**: `POST /api/v1/governance/envelopes` returns HTTP 200 with `EventReceipt`.
 
 ---
@@ -193,6 +195,7 @@ Use the reference verifiers `VerifyEventReceiptSignature` and `VerifyReceiptPers
 ## Next Steps
 
 - [Connect Applications to Gateway](connect_apps_to_gateway.md) — Endpoint reference and connection examples.
-- [AI Agents and the ztd Governance Boundary](../architecture/agents.md) — Trust models for agentic systems.
+- [Build a ztd-Compatible Frontend](build_frontend.md) — Browser frontends and zero-friction same-origin Gateway UI apps (`/apps/<name>/`, `ztd gw ui`).
+- [AI Agents and the ztd Governance Boundary](../architecture/agents.md) — Trust models, agent launchers, and `ztd harness`.
 - [Protocol Architecture](../architecture/protocol.md) — Wire schemas, types, and constants.
 - [Consensus Architecture](../architecture/consensus.md) — L2 quorum and signer management.

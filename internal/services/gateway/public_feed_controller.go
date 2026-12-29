@@ -310,6 +310,17 @@ func (c *PublicFeedController) handlePublicFeedProofsPush(w http.ResponseWriter,
 	})
 }
 
+// @Summary		Prune proof catalog entries for a run
+// @Description	Removes proof catalog entries belonging to a single evaluation run from the gateway-owned proof catalog (mTLS owner CLI only).
+// @Tags			public-feed
+// @Accept			json
+// @Produce		json
+// @Param			request	body		models.PublicProofCatalogPruneRequest	true	"Proof catalog prune request"
+// @Success		200		{object}	models.PublicProofCatalogPruneResponse
+// @Failure		400		{string}	string	"Bad Request"
+// @Failure		405		{string}	string	"Method Not Allowed"
+// @Failure		503		{string}	string	"Public spectator unavailable"
+// @Router			/api/v1/public-feed/proofs/prune [post]
 func (c *PublicFeedController) handlePublicFeedProofsPrune(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())

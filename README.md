@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.18.4-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.19.0-green.svg)](CHANGELOG.md)
 
 **A post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local models, and sovereign infrastructure.**
 
@@ -16,7 +16,7 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 
 - **Layered, revocable intent from process start to execution:** Nothing is installed on your host. Execution authority exists only while an Operator process is running (`./ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`) and an approved SPIFFE mTLS identity. **Start the process to grant a scoped boundary; stop it (or revoke its certificate) to dissolve authority immediately.** Quick deploy, instant kill.
 - **Tamper-resistant in flight, cryptographically tamper-evident at rest:** Every proposed action — tool call, file edit, shell command, inference turn, or human approval — becomes a canonical protobuf `GovernanceEnvelope` bound by SHA-256 hash, durable replay nonce, expiry, and incremental Merkle state root. L4 Warden refuses any modified, replayed, or unapproved envelope fail-closed; L5 Actuator executes under a single-use JIT capability inside an unprivileged OS kernel sandbox (Linux Landlock + Seccomp-BPF / macOS Seatbelt) and writes **ML-DSA-65 (FIPS 204)** signed receipts, hash-chained commitments, and encrypted git diffs into the executing host's own AES-256-GCM SQLite ledger — leaving the authoritative audit trail of state **exactly where state was changed**.
-- **Model-agnostic, harness-agnostic, sovereign, and air-gap capable:** Wrap Claude Code, Codex, Gemini CLI, Goose, MCP, A2A, or any OpenAI/Anthropic SDK agent via `ztd harness proxy`. Run fully offline with built-in in-process **ZTD Engine** (`ztd-engine`, no external model server) — or optional local providers (`llama-server`, Ollama) — with SHA-256 weight provenance, or route hosted APIs strictly as untrusted proposers while keeping credentials, execution authority, and evidence on your host.
+- **Model-agnostic, harness-agnostic, sovereign, and air-gap capable:** Configure or launch 11 first-class coding agents (`Claude Code`, `Codex`, `Cursor`, `OpenClaw`, `Hermes`, `OpenCode`, `Gemini CLI`, `VS Code`, `Devin`, `Cline`, `Goose`) through `ztd mcp agent setup|run`, or wrap MCP, A2A, and any OpenAI/Anthropic SDK agent via `ztd harness proxy`. Run fully offline with built-in in-process **ZTD Engine** (`ztd-engine`, no external model server) — or optional local providers (`llama-server`, Ollama) — with SHA-256 weight provenance, or route hosted APIs strictly as untrusted proposers while keeping credentials, execution authority, and evidence on your host.
 - **Small-model focus, local `$0` post-training, and open datasets:** Deterministic execution governance unlocks **Governed Scaling Inversion** — compact specialized local models (`3B–8B` executors + a single `3.2 GB` 4-task System One controller) and hybrid Ultra-Lite formations match or beat frontier monoliths at **5×–25× lower cost** (or **`$0` fully local**). Every governed run feeds a reproducible local post-training pipeline (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training on a single 16 GB consumer GPU), with Apache 2.0 benchmarks, proofs, and corpora published live at [opendevops.ai/datasets](https://opendevops.ai/datasets).
 
 *Commercial OEM white-label licensing, enterprise deployment, and strategic IP inquiries: `danny@zerotrustdata.io` (100% sole-author IP owned by Lateralus Labs, LLC; zero GPL/AGPL dependencies).*
@@ -306,7 +306,7 @@ Local inference is the primary use case and needs no account, API key, or extern
 
 The [Local Models Guide](docs/guides/local_models.md) covers ZTD Engine step by step, optional external local providers (`llama-server` and Ollama), how to verify that no hosted class is enabled, local L2 consensus, coding agents, and separate GPU hosts. For engine internals and standalone `ztd engine serve`, see [In-Process Inference Engine Architecture](docs/architecture/engine.md).
 
-Hosted classes are optional and treated as untrusted. A hosted call is still admitted, signed, and receipted by your Operator, but those receipts prove only what your Operator sent and received: the request leaves your hosts, and ztd cannot prove which model produced the reply or what the vendor kept. Coding agents launched with `./ztd mcp agent run claude|codex|gemini` are governed for tool execution only; their model traffic goes directly to the vendor, outside ztd.
+Hosted classes are optional and treated as untrusted. A hosted call is still admitted, signed, and receipted by your Operator, but those receipts prove only what your Operator sent and received: the request leaves your hosts, and ztd cannot prove which model produced the reply or what the vendor kept. Coding agents configured or launched with `./ztd mcp agent setup|run <agent>` (`./ztd mcp agent list` for all 11 supported agents) are governed for tool execution only; their model traffic goes directly to the vendor, outside ztd.
 
 ---
 
@@ -330,7 +330,10 @@ Run `./ztd <command> --help` for authoritative flags and defaults on any command
 # Inspect audit events for one Operator session
 ./ztd gw data audit list --operator-session-id "$OPERATOR_SESSION_ID"
 
-# Launch a coding agent through the governed MCP stdio bridge (add --sandbox for Landlock/Seatbelt confinement)
+# Configure an IDE agent's native MCP config and enroll its app identity without launching it
+./ztd mcp agent setup cursor
+
+# Launch a CLI coding agent through the governed MCP stdio bridge (add --sandbox for Landlock/Seatbelt confinement)
 ./ztd mcp agent run claude --sandbox
 
 # Validate an agent-harness.v1 manifest or run the OpenAI/Anthropic-compatible governed proxy
@@ -368,13 +371,14 @@ Full measurements, profiles, and SQLite concurrency notes are documented in [Fro
 ```text
 cmd/ztd/              Static binary entry point (Gateway, Operator, CLI, TUI)
 internal/
-  cli/                Cobra CLI groups (gw, operator, auth, consensus, mcp, harness, audit, eval, compliance, public, tui)
+  cli/                Cobra CLI groups (gw, operator, auth, consensus, mcp, harness, engine, audit, eval, compliance, public, tui)
   pqcrypto/           FIPS 204 ML-DSA-65 signing, verification, PKCS#8 PEM, and KeyID primitives
   certs/              Post-quantum TLS 1.3 ML-KEM curve preferences and mTLS trust/identity stores
   services/
     gateway/          Gateway PDP control plane, ML-DSA-65 PKI CA, HTTP/SSE APIs, session routing
     governance/       Five-layer pipeline (L1–L5) and Data-Flow Policy Guard (taint, capability scope, CEL)
     execution/        Governed command/file execution and OS kernel sandbox (Linux Landlock + Seccomp-BPF / macOS Seatbelt)
+    engine/           Built-in in-process ZTD Engine (llama.cpp), grammar-enforced tool policy, System One decider
     harness/          Universal BYOA agent harness (agent-harness.v1 manifest, OpenAI/Anthropic proxy, external SUT driver)
     evaluation/       Conformance harness, witness-verified campaigns, Pareto benchmarks, query engine, red-team missions
     compliance/       FedRAMP 20x / NIST 800-53 / COSAiS evidence graph and signed reports
@@ -387,7 +391,10 @@ console/              React + TypeScript (Vite) browser console (embedded at /co
 evaluation-explorer/  Live & archived model-campaign explorer SPA (embedded in Gateway)
 ztd-adapter/          Audited browser observe adapter and contract pack
 claude-plugin/        Claude Code governance plugin (hooks + MCP wiring)
+mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
+posttrain-kit/        Self-contained local SFT, SMPO/DPO/ORPO, GRPO, System One decider, and Phase-0 gate toolkit
 eval/                 Vendored public refusal benchmark datasets and generated suites
+examples/             Runnable Go, engine policy, external console, and MCP client integration examples
 demos/                Runnable fictional business infrastructure sandboxes
 website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
 docs/                 Architecture specifications, developer invariants, guides, and position paper

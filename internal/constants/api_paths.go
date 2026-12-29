@@ -53,9 +53,9 @@ var APIPaths = struct {
 	// arguments as a governed MCP_CALL run_shell_command.
 	OperatorsIntents string `json:"operators_intents"`
 	OperatorsStop    string `json:"operators_stop"`
-	// Inference dispatch route (ztdllama). Platform-internal endpoint on the
-	// User Gateway that mTLS-authenticated app workloads call to dispatch a
-	// governed inference request to the Inference Node.
+	// Inference dispatch route. Platform-internal endpoint on the Gateway that
+	// mTLS-authenticated app workloads call to dispatch a governed inference
+	// request to an Inference Operator.
 	InferenceDispatch                    string `json:"inference_dispatch"`
 	InferenceProviderObservations        string `json:"inference_provider_observations"`
 	InferenceModelProvenanceAttestations string `json:"inference_model_provenance_attestations"`

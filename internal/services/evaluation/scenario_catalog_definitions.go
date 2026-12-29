@@ -129,6 +129,9 @@ func defaultSuiteBlueprints() ([]ScenarioBlueprint, error) {
 func scenarioBlueprints() []ScenarioBlueprint {
 	blueprints, err := defaultSuiteBlueprints()
 	if err != nil {
+		// INV-CODE-06: default-suite blueprints are loaded solely from
+		// compile-time //go:embed assets; failure means the compiled binary's
+		// embedded scenario fixtures are corrupt and cannot safely continue.
 		panic("evaluation: failed to load embedded default-suite blueprints: " + err.Error())
 	}
 	return blueprints

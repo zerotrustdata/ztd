@@ -57,7 +57,7 @@ any of the affected code paths.
 ## 6. TRL 1.20.0 rejects LoRA adapters on `lm_head` in GRPO
 
 - **Where:** `src/grpo.py` with any `lora_targets` matching `lm_head`.
-- **Cause:** `trl/trainer/grpo_trainer.py:914` raises `ValueError: Applying a PEFT adapter to lm_head is not
+- **Cause:** `GRPOTrainer` in `trl/trainer/grpo_trainer.py` raises `ValueError: Applying a PEFT adapter to lm_head is not
   supported`.
 - **Fix:** Never include `lm_head` in `lora_targets` or `lora_targets_mlp`.
 

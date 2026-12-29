@@ -1,7 +1,7 @@
 # Protocol Constants System
 
-Last Updated: 2026-12-16
-Version: v1.18.4
+Last Updated: 2026-12-29
+Version: v1.19.0
 
 The ztd platform maintains a centralized, cryptographically verified constant management architecture. The JSON specifications located in `protocol/constants/` represent the **Single Source of Truth (SSOT)** for the registries they cover (collections, status and action types, events, API paths, ports, channels, senders, and env vars). Some constants are hand-maintained Go with no JSON source; section 7 marks them.
 
@@ -145,7 +145,7 @@ Permitted terminals come from the closed `allowedTerminals` list in `internal/to
 The governance engine determines the action class of any governed request via `constants.Registry.ActionFor(event)`. Hand-coded mapping tables are strictly prohibited.
 
 ### 3.4 Hierarchical Go Accessors
-The generated file `internal/constants/events_gen.go` exposes a nested `Event` struct accessor for type-safe code navigation. Its only root is `Event.Operator`, and its paths come from `internal/tools/constgen/operator_hierarchy.json`. Every other event is referenced by its flat `Event<Name>` constant. The nested groups under `Event.Operator` are `A2a`, `Audit`, `Bootstrap`, `Command` (including `Command.StatusUpdated`), `Eval` (including `Eval.WorkspaceSeed`), `FetchFileDiff`, `FetchFileHistory`, `FetchHistory`, `FetchLogs`, `FileEdit`, `FsGrep`, `FsList`, `FsRead`, `Inference`, `Intent`, `Mcp`, `ModelProvenanceObservation`, `NetworkPing`, `Notary`, `OllamaModelCopy`, `OllamaModelInventory`, `OllamaModelPull`, `OllamaModelRelease`, `OllamaModelResidency`, `PortCheck`, `ProviderBoundaryObservation`, `Receipt`, `RestoreFile`, and `StatusUpdated`. Ungrouped operator events, such as `Event.Operator.Bound`, are `EventType` fields.
+The generated file `internal/constants/events_gen.go` exposes a nested `Event` struct accessor for type-safe code navigation. Its only root is `Event.Operator`, and its paths come from `internal/tools/constgen/operator_hierarchy.json`. Every other event is referenced by its flat `Event<Name>` constant. The nested groups under `Event.Operator` are `A2a`, `Audit`, `Bootstrap`, `Command` (including `Command.StatusUpdated`), `Eval` (including `Eval.WorkspaceSeed`), `FetchFileDiff`, `FetchFileHistory`, `FetchHistory`, `FetchLogs`, `FileEdit`, `FsGrep`, `FsList`, `FsRead`, `Inference`, `Intent`, `LlamaCppModelStage`, `Mcp`, `ModelProvenanceObservation`, `NetworkPing`, `Notary`, `OllamaModelCopy`, `OllamaModelInventory`, `OllamaModelPull`, `OllamaModelRelease`, `OllamaModelResidency`, `PortCheck`, `ProviderBoundaryObservation`, `Receipt`, `RestoreFile`, and `StatusUpdated`. Ungrouped operator events, such as `Event.Operator.Bound`, are `EventType` fields.
 
 ---
 
@@ -185,15 +185,29 @@ Route values are defined in `protocol/constants/api_paths.json`. The `APIPaths` 
   - `GovernanceEnvelopes`: `/api/v1/governance/envelopes`
   - `OperatorsCommands`: `/api/v1/operators/commands`
   - `OperatorsIntents`: `/api/v1/operators/intents`
+  - `OperatorsDeployLinkKeys`: `/api/v1/operators/deploy-link-keys`
+  - `InferenceDispatch`: `/api/v1/inference/dispatch`
+  - `InferenceProviderObservations`: `/api/v1/inference/provider-observations/`
+  - `InferenceModelProvenanceAttestations`: `/api/v1/inference/model-provenance/attestations/`
 - **Session & Identity**:
   - `AuthPasskeys*`: Passkey registration, verification, and authentication routes
   - `AuthCLISession`: `/api/v1/auth/cli/session`
   - `AuthCLIRecovery*`: `/api/v1/auth/cli/recovery/{request,status,approve,approve-cli,approve-host,complete}`
+  - `AuthDeviceLinkKeys`: `/api/v1/auth/device-link-keys`
   - `AuthPlatformEnrollment*`: Workload PKI enrollment routes
   - `Approvals`: `/api/v1/approvals`
   - `ApprovePage`: `/api/v1/approve/`
-- **Evaluation Management**:
+- **UI Apps & Well-Known Assets**:
+  - `ConsolePrefix`: `/console/`
+  - `AppsPrefix`: `/apps/`
+  - `WellKnownClientJS`: `/.well-known/ztd/client.js`
+  - `WellKnownBinPrefix`: `/.well-known/ztd/bin/`
+  - `WellKnownPKIPrefix`: `/.well-known/ztd/pki/`
+- **Evaluation Management & Public Feed**:
   - `EvalManage*`: `/api/v1/eval/manage/{catalog,exec,tasks,tasks/}`
+  - `EvalOperatorLeases`: `/api/v1/eval/operator-leases`
+  - `EvalCampaignPublicationStateByRun`: `/api/v1/eval/campaign/runs/`
+  - `PublicFeed*`: `/api/v1/public-feed/{bootstrap,snapshot,batches,proofs,proofs/batch,proofs/push,proofs/prune,proofs/run-bundle}`
 - **Observe Read Models (User-Scoped, WebSession Authenticated)**:
   - `ObservePrefix`: `/api/v1/observe/`
   - `ObserveBootstrap`: `/api/v1/observe/bootstrap`
@@ -226,7 +240,7 @@ The platform explicitly declares all recognized environment variables in `protoc
 Environment variables MUST be read only through typed keys in `protocol/constants/env_vars.json`, each declared with one `category`: `host`, `secret`, `test`, or `user_endpoint`. Platform configuration (ports, postures, directory locations, and timeouts) MUST NOT be read from environment variables. It is supplied by explicit CLI command flags or strongly typed code defaults.
 
 Production Go code accesses the environment solely via typed constants defined on `constants.EnvVar`:
-- **Host Facts**: `EnvVar.Shell` (`SHELL`), `EnvVar.Lang` (`LANG`), `EnvVar.Term` (`TERM`), `EnvVar.TZ` (`TZ`), `EnvVar.Home` (`HOME`), `EnvVar.User` (`USER`), `EnvVar.SSHAuthSock` (`SSH_AUTH_SOCK`), `EnvVar.XDGRuntimeDir` (`XDG_RUNTIME_DIR`), `EnvVar.DBusSessionBusAddress` (`DBUS_SESSION_BUS_ADDRESS`), `EnvVar.Display` (`DISPLAY`), `EnvVar.WaylandDisplay` (`WAYLAND_DISPLAY`), `EnvVar.Browser` (`BROWSER`), `EnvVar.UserProfile` (`USERPROFILE`), `EnvVar.SystemRoot` (`SYSTEMROOT`), `EnvVar.Path` (`PATH`), `EnvVar.Tmp` (`TMP`), `EnvVar.Temp` (`TEMP`), `EnvVar.TmpDir` (`TMPDIR`), `EnvVar.LlamaCache` (`LLAMA_CACHE`), `EnvVar.GOCache` (`GOCACHE`), `EnvVar.GOModCache` (`GOMODCACHE`), `EnvVar.GOPath` (`GOPATH`).
+- **Host Facts**: `EnvVar.Shell` (`SHELL`), `EnvVar.Lang` (`LANG`), `EnvVar.Term` (`TERM`), `EnvVar.TZ` (`TZ`), `EnvVar.Home` (`HOME`), `EnvVar.User` (`USER`), `EnvVar.SSHAuthSock` (`SSH_AUTH_SOCK`), `EnvVar.XDGRuntimeDir` (`XDG_RUNTIME_DIR`), `EnvVar.DBusSessionBusAddress` (`DBUS_SESSION_BUS_ADDRESS`), `EnvVar.Display` (`DISPLAY`), `EnvVar.WaylandDisplay` (`WAYLAND_DISPLAY`), `EnvVar.Browser` (`BROWSER`), `EnvVar.UserProfile` (`USERPROFILE`), `EnvVar.SystemRoot` (`SYSTEMROOT`), `EnvVar.Path` (`PATH`), `EnvVar.Tmp` (`TMP`), `EnvVar.Temp` (`TEMP`), `EnvVar.TmpDir` (`TMPDIR`), `EnvVar.LlamaCache` (`LLAMA_CACHE`), `EnvVar.LDLibraryPath` (`LD_LIBRARY_PATH`), `EnvVar.GOCache` (`GOCACHE`), `EnvVar.GOModCache` (`GOMODCACHE`), `EnvVar.GOPath` (`GOPATH`).
 - **Secrets**: `EnvVar.CloudflareAPIToken` (`CLOUDFLARE_API_TOKEN`), `EnvVar.GeminiAPIKey` (`GEMINI_API_KEY`), `EnvVar.AnthropicAPIKey` (`ANTHROPIC_API_KEY`), `EnvVar.OpenAIAPIKey` (`OPENAI_API_KEY`), `EnvVar.BasetenAPIKey` (`BASETEN_API_KEY`), `EnvVar.NebiusAPIKey` (`NEBIUS_API_KEY`), `EnvVar.OpenRouterAPIKey` (`OPENROUTER_API_KEY`), `EnvVar.MistralAPIKey` (`MISTRAL_API_KEY`), `EnvVar.MuseAPIKey` (`MUSE_API_KEY`). The hosted provider keys enable the hosted inference providers an Inference Operator serves when they are set at its start.
 - **User Endpoints**: `EnvVar.OllamaEndpoint` (`ZTD_OLLAMA_ENDPOINT`), the environment fallback for `--inference-ollama-endpoint`. The flag wins when set; otherwise the built-in default is `http://127.0.0.1:11434`.
 - **Test Harness**: `EnvVar.TestReexec` (`ZTD_TEST_REEXEC`) selects test-binary Gateway-child behavior in process-lifecycle tests. The `EnvVar.E2E*` keys (`ZTD_E2E_RUNTIME_ROOT`, `ZTD_E2E_GATEWAY_HTTPS_PORT`, and the `ZTD_E2E_FLEET_*` keys), set by `ztd test scale` and read by the E2E suite under `test/e2e/`.
@@ -248,7 +262,7 @@ Pub/Sub channels enforce structured naming conventions:
 ### 7.2 Network Ports (`ports.json` / `ports.go`)
 - `OperatorHttps` (`8443`): Gateway HTTPS port (TLS 1.3 and mTLS for all Gateway, Console, bootstrap, and Operator traffic). The Gateway has no plaintext HTTP listener.
 
-`ports.go` also declares Gateway-owned deployment defaults that are not in `ports.json` and are not protocol ports: the public spectator ingest and read listeners (`8081`, `8082`), the evaluation explorer (`5173`), a suggested pprof port (`6060`), and Ollama's loopback API default (`11434`).
+`ports.go` also declares Gateway-owned deployment defaults that are not in `ports.json` and are not protocol ports: the public spectator ingest and read listeners (`8081`, `8082`), the evaluation explorer (`5173`), a suggested pprof port (`6060`), Ollama's loopback API default (`11434`), and the managed `llama-server` router default (`11480`).
 
 ### 7.3 Message Senders (`senders.json` / `senders.go`)
 Defines message attribution sources:
@@ -275,3 +289,7 @@ Message content types: `text`, `code`, `call`, `result`, `error`, `thinking`.
 - `ErrCodeGatewayNotReady` (`-32101`)
 
 The file's comment reserves the range -32000 to -32099; `-32100` and `-32101` sit outside it.
+
+### 7.5 Doctrine & Compliance Sub-Registries
+- **L1 Doctrine Registries (`protocol/constants/doctrine/*.json`)**: Hand-authored JSON rule sets (`blacklist_doctrine.json`, `whitelist_doctrine.json`, `gitleaks_doctrine.json`, `halo_mitre_doctrine.json`, `mcp_vectors_doctrine.json`, `owasp_crs_doctrine.json`) and their index (`doctrine_registry.json`), validated with `make doctrines-validate`.
+- **Compliance Catalogs (`protocol/constants/compliance/*.json`)**: Digest-verified assertion (`assertion-catalog.json`), framework (`framework-catalog.json`), and FedRAMP-to-NIST crosswalk (`fedramp-nist-crosswalk.json`) catalogs embedded into Go via `protocol/constants/compliance/catalogs.go`.

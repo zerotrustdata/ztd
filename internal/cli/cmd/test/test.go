@@ -34,7 +34,7 @@ func Cmd() *cobra.Command {
 		Use:     "test",
 		Aliases: []string{"tests"},
 		Short:   "Run test suites and release qualification commands",
-		Long:    `Run different tiers of the ztd test suite. Unit tests run fast without external dependencies. Integration tests use in-memory components. E2E tests require a running gateway. Lint runs static analysis. Chaos generates governance events for testing.`,
+		Long:    `Run different tiers of the ztd test suite. Unit tests run fast without external dependencies. Integration tests run in-process against real local SQLite databases, PKI, and pub/sub. E2E tests require a running gateway. Lint runs static analysis. Chaos generates governance events for testing.`,
 	}
 
 	cmd.AddCommand(

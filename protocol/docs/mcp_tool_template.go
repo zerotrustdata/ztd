@@ -14,15 +14,20 @@
 // 6. Keep YourToolRequest and YourToolResult in this file (not models.go)
 // 7. Add input validation helpers to validation.go for user-facing inputs
 // 8. Add your tool to the tools list in RegisterNativeTools() in native_tool_registry.go
-// 9. Create a test file internal/services/mcp/your_tool_name_test.go
-// 10. Done! No init() function needed
+// 9. If the tool is read-only and should skip L2 consensus voting, add its MCPTool constant
+//    to MCP_CALL._read_only_targets in protocol/constants/status.json and run make constants-generate.
+//    If the tool should map to its own typed governed action rather than MCP_CALL, implement
+//    GovernedActionTool (see internal/services/mcp/governed_file_tools.go).
+// 10. Create a test file internal/services/mcp/your_tool_name_test.go
+// 11. Done! No init() function needed
 //
 // CONVENTIONS (see docs/devs/devs.md):
 // - Three import blocks: standard library, external, internal
-// - Wrap errors with context: fmt.Errorf("your_tool_name: %w: %w", constants.Err..., err)
-// - Use constants from internal/constants/errors.go for known failure modes
-// - Return Go errors for programming failures (unmarshal, marshal)
+// - Wrap errors with sentinel constants from internal/constants/errors.go (INV-ERR):
+//   fmt.Errorf("your_tool_name: %w: %w", constants.Err..., err)
+// - Return Go errors for programming/validation failures (unmarshal, missing fields, marshal)
 // - Return CallToolResult{IsError: true, ...} for operational failures (tool ran but action failed)
+// - Use marshalResult(t.Name(), result) from tool_result.go for standard JSON text results
 // - Use context.Context for cancellation; check ctx.Err() in long-running loops
 // - Define filepaths in internal/constants/paths.go; use RuntimeFileService for .ztd/ I/O
 
@@ -32,6 +37,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -92,8 +98,8 @@ func (t *YourTool) Execute(ctx context.Context, args json.RawMessage) (CallToolR
 	}
 
 	// Validate required fields (replace with helpers in validation.go for user input).
-	if req.Param1 == "" {
-		return CallToolResult{}, fmt.Errorf("your_tool_name: param1 is required")
+	if strings.TrimSpace(req.Param1) == "" {
+		return CallToolResult{}, fmt.Errorf("your_tool_name: param1 is required: %w", constants.ErrMissingRequiredField)
 	}
 
 	// Check context for cancellation.
@@ -111,37 +117,16 @@ func (t *YourTool) Execute(ctx context.Context, args json.RawMessage) (CallToolR
 	// Example: operational error (tool ran but action failed)
 	// The IsError flag tells the client the error is in the result, not a JSON-RPC error.
 	//
-	// result := YourToolResult{
+	// errResult := YourToolResult{
 	// 	Success: false,
 	// 	Error:   "resource not found",
 	// }
-	// resultJSON, err := json.Marshal(result)
+	// res, err := marshalResult(t.Name(), errResult)
 	// if err != nil {
-	// 	return CallToolResult{}, fmt.Errorf("your_tool_name: %w: %w", constants.ErrMCPMarshalResult, err)
+	// 	return CallToolResult{}, err
 	// }
-	// return CallToolResult{
-	// 	IsError: true,
-	// 	Content: []TextContent{
-	// 		{
-	// 			Type: "text",
-	// 			Text: string(resultJSON),
-	// 		},
-	// 	},
-	// }, nil
+	// res.IsError = true
+	// return res, nil
 
-	// Marshal result to JSON
-	resultJSON, err := json.Marshal(result)
-	if err != nil {
-		return CallToolResult{}, fmt.Errorf("your_tool_name: %w: %w", constants.ErrMCPMarshalResult, err)
-	}
-
-	// Return result
-	return CallToolResult{
-		Content: []TextContent{
-			{
-				Type: "text",
-				Text: string(resultJSON),
-			},
-		},
-	}, nil
+	return marshalResult(t.Name(), result)
 }

@@ -3,8 +3,8 @@ doc_id: encryption
 title: Encryption Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - internal/services/vault/
   - internal/services/keystore/
@@ -14,6 +14,7 @@ owners:
   - internal/services/gateway/secret_manager.go
   - internal/cli/cmd/vault/
   - internal/cli/auth/identity_keys.go
+  - mobile/ztdmobile/keyring_bridge.go
 related:
   - docs/architecture/auth.md
   - docs/architecture/governance.md
@@ -67,7 +68,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-ENC-STORE-01 | Platform secrets MUST be encrypted at rest with a dedicated 32-byte master key stored in an OS-native keyring (freedesktop Secret Service or an ssh-agent seal on Linux, Keychain on macOS, DPAPI on Windows). Key selection MUST fail closed: no backend MUST write the master key in plaintext, and a failing backend MUST NOT fall through to another source. The runtime tree MUST NOT hold the master key in plaintext: the only sealed key blobs under `.ztd/secrets/` are the Windows DPAPI seals (`.master_key.dpapi`, `.identity_key.dpapi`), the Linux ssh-agent seals (`.master_key.ssh-agent`, `.identity_key.ssh-agent`), and the explicitly opted-in headless/DPAPI sealed CLI identity seed (`.cli_identity.sealed`). |
+| INV-ENC-STORE-01 | Platform secrets MUST be encrypted at rest with a dedicated 32-byte master key stored in an OS-native keyring (freedesktop Secret Service or an ssh-agent seal on Linux, Keychain on macOS, DPAPI on Windows, or an injected Android Keystore `KeyringBridge` on Android). Key selection MUST fail closed: no backend MUST write the master key in plaintext, and a failing backend MUST NOT fall through to another source. The runtime tree MUST NOT hold the master key in plaintext: the only sealed key blobs under `.ztd/secrets/` are the Windows DPAPI seals (`.master_key.dpapi`, `.identity_key.dpapi`), the Linux ssh-agent seals (`.master_key.ssh-agent`, `.identity_key.ssh-agent`), and the explicitly opted-in headless/DPAPI sealed CLI identity seed (`.cli_identity.sealed`). |
 | INV-ENC-STORE-02 | Secrets stored under `.ztd/secrets/` MUST use AES-256-GCM authenticated encryption and JSON metadata specifying format version `2`, nonce, and ciphertext. The additional data MUST bind each secret file's ciphertext to its name, and each sealed value to the binding its caller supplies (for example the public-feed path it is stored at), so ciphertext moved to another name or binding fails authentication. Other format versions MUST be rejected. There is no migration from version `1`. |
 | INV-ENC-STORE-03 | Keystore initialization MUST enforce strict private filesystem permissions (`0700` for `.ztd/secrets/` and `0600` for secret files). Startup MUST fail if master key generation or permissions enforcement fails. |
 | INV-ENC-STORE-04 | A key store with no master key MUST NOT generate one while `.ztd/secrets/` holds secrets sealed by the keystore; startup MUST fail with `ErrKeyStoreOrphanedSecrets` instead of orphaning them under a new key. |
@@ -103,6 +104,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | PKI Authority & TLS | `internal/services/gateway/gateway_certs.go` | `./ztd test unit --pkg ./internal/services/gateway --run TestPKIAuthority` |
 | Vault CLI Commands | `internal/cli/cmd/vault/` | `./ztd vault status` |
 | Sealed client identity keys | `internal/cli/auth/identity_keys.go` | `./ztd test unit --pkg ./internal/cli/auth --run TestIdentityKey` |
+| Mobile Android Keystore bridge | `internal/services/keystore/keystore_android.go`, `mobile/ztdmobile/keyring_bridge.go` | `./ztd test unit --pkg ./mobile/ztdmobile` |
 
 ## Vault Encryption Architecture
 
@@ -188,6 +190,7 @@ The master key is stored using OS-native keyrings, failing closed if no protecte
 - **Linux ssh-agent seal**: Used when `.ztd/secrets/.master_key.ssh-agent` already exists, or when the Secret Service is unreachable or has no `default` collection. ztd uses the agent named by `SSH_AUTH_SOCK`; when it is unset (SSH logins without `-A`), ztd dials the user's systemd agent sockets under `XDG_RUNTIME_DIR` (default `/run/user/<uid>`) in order: `gcr/ssh` (`gcr-ssh-agent.socket`, GNOME and Ubuntu desktops), `ssh-agent.socket`, and `ztd-ssh-agent.sock` (falling back to `~/.ssh/ztd-ssh-agent.sock` when `XDG_RUNTIME_DIR` is unset). The agent signs `ztd-master-key-seal-v1:<salt>` with its first Ed25519 key (else RSA, using `rsa-sha2-512`). Those signatures are deterministic, so HKDF-SHA256 over the signature re-derives the same key-encryption key. The master key is sealed with AES-256-GCM, with the SSH public key as additional data, and the sealed blob holds no plaintext key. Unsealing requires the same SSH key in a reachable agent, either local or forwarded with `ssh -A`. The agent socket must be served by the service user or root (checked with `SO_PEERCRED`), because whoever serves it chooses the sealing key and sees every signature. ECDSA and security-key (`sk-`) keys are not used. Other Secret Service failures fail closed and never fall through to ssh-agent. Containers and headless hosts without a user agent run an ssh-agent with a loaded key (`eval "$(ssh-agent)" && ssh-add`, after `ssh-keygen -t ed25519` if the host has no key). Without an agent key, ztd fails closed.
 - **macOS**: Uses the user's default Keychain (`newKeychainKeyring()`) through Security.framework, called without cgo. The master key is a generic password item (service `ztd-platform`, account `master-encryption-key`) created by the ztd process itself, so its access list trusts only that ztd binary; other programs, including the `security` command, must pass a Keychain prompt to read it. Because macOS identifies the binary by its code signature (an unsigned binary by its exact bytes), the first run of a rebuilt or upgraded unsigned ztd asks once for access, and the read blocks until the user answers; without a GUI session that prompt cannot be shown and startup fails with `ErrKeyStoreLocked`. A read that blocks longer than `constants.KeyStoreApprovalNoticeDelay` logs `constants.KeyStoreAwaitingApprovalLog`; a background `gw start` that finds it in the child's log tells the user to approve the prompt and waits up to `constants.KeyStoreApprovalTimeout`. New keys never replace an existing item. Items created by earlier releases through the `security` command are not read.
 - **Windows**: Uses Windows DPAPI (`newDPAPIKeyring()`) through `CryptProtectData`/`CryptUnprotectData` in `golang.org/x/sys/windows`, scoped to the current user with entropy `ztd-platform/master-encryption-key`. The sealed blob is stored at `.ztd/secrets/.master_key.dpapi`; only the same user on the same machine can unseal it.
+- **Android**: `keystore_android.go` fails closed with `ErrAndroidKeyringRequired` unless the embedding Android host injects a `ztdmobile.KeyringBridge` (`mobile/ztdmobile/keyring_bridge.go`) backed by Android Keystore via `keystore.Options.Keyring`. Returned and stored master-key buffers are zeroed via `clear(...)` after handoff.
 
 The current code has no external file backend or `--master-key-file` flag, and the launch profile records no key source. A launch profile that still contains `master_key_file` fails closed with `ErrLaunchProfileCorrupted` (the decoder disallows unknown fields); see [Upgrading a v1.0.x Gateway](#upgrading-a-v10x-gateway). Outbound Operators select their key source on their own host.
 
@@ -270,7 +273,7 @@ Network transport encryption relies on TLS 1.3 and SPIFFE identity binding manag
 
 - **CA Hierarchy**: ML-DSA-65 (FIPS 204) Root CA (`pki/root/root_ca.crt`), separate Hub CA, Operator CA, and Gateway Peer CA (`pki/authorities/`). CA private keys are stored exclusively in the platform keystore.
 - **Serving Certificate**: Gateway issues a 90-day ML-DSA-65 serving certificate (`pki/issued/hub/operator-gateway.crt`, chain in `pki/issued/hub/operator-gateway.chain.pem`) with DNS SANs including `localhost`, `ztd.local`, and configured IPs. Serving private keys are stored in the platform keystore.
-- **Mutual TLS (mTLS)**: Workload and Operator connections on port 8443 enforce TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`) and validate SPIFFE URI SANs (`spiffe://ztd.local/...`) against server-side OperatorSession and CLISession records.
+- **Mutual TLS (mTLS) & Post-Quantum Cryptography**: Workload and Operator connections on port 8443 enforce TLS 1.3 with FIPS 203 ML-KEM post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`) and FIPS 204 ML-DSA-65 certificates/signatures, validating SPIFFE URI SANs (`spiffe://ztd.local/...`) against server-side OperatorSession and CLISession records. Release `linux/amd64` binaries built via `make fips-build` or `make build-all` link Go Cryptographic Module `GOFIPS140=v1.26.0` in FIPS 140-3 approved mode by default (see [FIPS 140-3 Module Linkage and Scope](../reference/fips140-3.md) for module boundaries and explicit scope limits).
 - **No Plain HTTP Surface**: Bootstrap and discovery routes are served on the same TLS 1.3 listener; clients without a Gateway certificate pin the Root CA with a Device Link Key or the runtime trust bundle.
 
 See [Network Architecture](network.md) for PKI hierarchy details and [Authentication & Authorization Architecture](auth.md) for route authentication modes.

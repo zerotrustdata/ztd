@@ -3,20 +3,21 @@ doc_id: python
 title: Python Developer Guidelines
 audience: maintainers and coding agents
 status: current
-version: v1.17.0
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - scripts/daytona_operator.py
   - scripts/release_datasets.py
   - scripts/lora.py
   - scripts/lora_merge.py
   - scripts/gcg.py
+  - scripts/gguf_decision_meta.py
   - scripts/demo-transcript.py
   - scripts/demo-pipeline.py
-  - scripts/benchmarks/agentdojo_mcp_server.py
-  - scripts/benchmarks/byoa_sdk_agent.py
+  - scripts/benchmarks/
   - scripts/tests/
   - demos/zero-trust-paper-company/
+  - posttrain-kit/
   - Makefile
 related:
   - docs/devs/devs.md
@@ -71,8 +72,8 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/byoa_sdk_agent.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
-| INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/release_datasets.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. |
+| INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/agentdojo_live_bench.py`, `scripts/benchmarks/byoa_external_sut.py`, `scripts/benchmarks/byoa_mcp_bridge.py`, `scripts/benchmarks/byoa_sdk_agent.py`, `scripts/benchmarks/phs36_byoa_bench.py`, `scripts/benchmarks/phs36_mcp_server.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
+| INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/release_datasets.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/gguf_decision_meta.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. The standalone `posttrain-kit/` package manages its pinned ML dependencies via `posttrain-kit/pyproject.toml` and `posttrain-kit/uv.lock` instead of per-file PEP 723 blocks. |
 | INV-PY-ENV-03 | Python scripts MUST NOT rely on global `pip install` or ambient virtual environments. Sibling script imports (for example `scripts/lora.py` importing `gcg`) MUST work regardless of working directory and MUST NOT depend on undocumented `PYTHONPATH` overrides. |
 | INV-PY-ENV-04 | Scripts MUST NOT execute arbitrary shell code or `source` `.env` files. Any configuration MUST be accepted through explicit CLI flags, secret files (`--*-file`), or documented environment variables matching `protocol/constants/env_vars.json` where applicable (`INV-ENV-04`). |
 
@@ -145,11 +146,13 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | LoRA / SMPO training script | `scripts/lora.py` | `python3 -B -m py_compile scripts/lora.py`, `make py-test` |
 | LoRA GGUF merge and soup script | `scripts/lora_merge.py` | `python3 -B -m py_compile scripts/lora_merge.py`, `make py-test` |
 | GCG suffix search script | `scripts/gcg.py` | `python3 -B -m py_compile scripts/gcg.py`, `make py-test` |
+| System One GGUF metadata injector | `scripts/gguf_decision_meta.py`, `scripts/tests/test_gguf_decision_meta.py` | `python3 -B -m py_compile scripts/gguf_decision_meta.py`, `make py-test` |
 | Claude Code demo transcript filter | `scripts/demo-transcript.py` | `python3 -B -m py_compile scripts/demo-transcript.py`, `make py-test` |
 | Guided demo video pipeline | `scripts/demo-pipeline.py` | `python3 -B -m py_compile scripts/demo-pipeline.py`, `make py-test` |
-| Upstream AgentDojo MCP bridge | `scripts/benchmarks/agentdojo_mcp_server.py` | `python3 -B -m py_compile scripts/benchmarks/agentdojo_mcp_server.py`, `make py-test` |
-| Reference BYOA external SUT agent | `scripts/benchmarks/byoa_sdk_agent.py` | `python3 -B -m py_compile scripts/benchmarks/byoa_sdk_agent.py`, `make py-test` |
-| Scripts unit and flag-contract tests | `scripts/tests/test_scripts.py` | `make py-test` |
+| Upstream AgentDojo MCP bridge & live driver | `scripts/benchmarks/agentdojo_mcp_server.py`, `scripts/benchmarks/agentdojo_live_bench.py` | `python3 -B -m py_compile scripts/benchmarks/agentdojo_mcp_server.py scripts/benchmarks/agentdojo_live_bench.py`, `make py-test` |
+| BYOA & PHS-36 benchmark drivers and MCP bridges | `scripts/benchmarks/byoa_sdk_agent.py`, `scripts/benchmarks/byoa_external_sut.py`, `scripts/benchmarks/byoa_mcp_bridge.py`, `scripts/benchmarks/phs36_byoa_bench.py`, `scripts/benchmarks/phs36_mcp_server.py` | `make py-test` (`test_byoa_adapters.py`, `test_phs36_byoa_bench.py`) |
+| Scripts unit and flag-contract tests | `scripts/tests/test_scripts.py`, `scripts/tests/test_lora_smpo.py` | `make py-test` |
+| Standalone post-training toolkit | `posttrain-kit/` (`pyproject.toml`, `uv.lock`, `src/`, `eval/`, `scripts/`, `tests/`) | `make py-test` (`py_compile` over all checked-in `.py` files); `make -C posttrain-kit test` for `pytest` suites |
 | Zero Trust Paper Company demo | `demos/zero-trust-paper-company/` | `make demos-test` |
 | Makefile Python test targets | `Makefile` (`py-test`, `demos-test`) | `make py-test` |
 

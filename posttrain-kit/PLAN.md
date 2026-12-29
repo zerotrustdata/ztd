@@ -15,7 +15,8 @@ Makefile                  setup, test, golden, smoke, sweep, gate
 configs/
   models.yaml             the adapter data: repo, revision, stop tokens, template facts, serve flags
   optim/*.yaml            one file per optimizer; a run picks one by name
-  train/*.yaml            one file per run
+  templates/*.jinja       System One Jinja templates matching GGUF `tokenizer.chat_template.systemone`
+  train/*.yaml            one file per run (sft, pref, grpo, decider/controller, smoke-*, ztd-*)
   sweep.yaml              the grid scripts/sweep.py runs
   gate.yaml               suites, tracked metrics, allowed regressions
 src/
@@ -28,11 +29,12 @@ src/
   common.py               what the stages share: seeds, resume, trainer arguments, final save
   metrics.py              metrics.jsonl; stops a run whose loss is not a number
   sft.py pref.py grpo.py  one stage each, thin wrappers over TRL
+  decider.py              single-position `logits_to_keep=1` System One decision-head trainer
   rewards/                pure reward functions
 eval/                     suites, metrics, contamination check, gate
-scripts/                  show_mask.py, sweep.py, toy_data.py
+scripts/                  show_mask.py, sweep.py, toy_data.py, export_ztd_grpo.py, build_decider_dataset.py, fit_gguf_temperature.py
 tests/                    tokenization/ (milestone 1), training/ (milestones 2 and 3), rewards/ (milestone 3)
-docs/                     architecture, tokenizer, optimizer, rl, defaults, failure modes, swap runbook
+docs/                     architecture, tokenizer, optimizer, rl, failure modes, swap runbook
 ```
 
 ## Milestones and what each one has to prove

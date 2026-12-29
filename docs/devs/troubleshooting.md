@@ -3,8 +3,8 @@ doc_id: troubleshooting
 title: Troubleshooting Guide
 audience: maintainers and coding agents
 status: current
-version: v1.17.0
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - internal/cli/cmd/
   - internal/services/logging/
@@ -50,6 +50,7 @@ Diagnose and resolve common contributor setup, build, test, Gateway startup, aut
   - [Vault Validation and Key Recovery](#vault-validation-and-key-recovery)
   - [WSL Ollama Reachability](#wsl-ollama-reachability)
   - [Embedded Inference Startup Failures](#embedded-inference-startup-failures)
+  - [Public Mirror Startup Verification (HTTP 503)](#public-mirror-startup-verification-http-503)
   - [Feed Drift](#feed-drift)
   - [Bucket Publication](#bucket-publication)
   - [Model Not Found in a Rollout](#model-not-found-in-a-rollout)
@@ -84,10 +85,10 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | INV-TROUBLE-GW-04 | `gw start` against a running Gateway succeeds only when every explicitly set startup flag (`--capabilities`, `--posture`, `--listen-host`, `--https-port`, `--model-storage-root`, `--model-storage-format`, `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT` when llama.cpp is not selected, `--inference-llamacpp-endpoint`, `--inference-llamacpp-model-root`, `--inference-llamacpp-managed`, `--inference-engine`, `--inference-llamacpp-server-bin`, `--inference-llamacpp-port`, `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-parallel`, `--inference-llamacpp-device`, `--inference-llamacpp-models-max`, `--eval-explorer`, `--public-spectator`, `--public-base-url`, `--cors-origin`, `--passkey-rp-id`, `--passkey-rp-name`, `--passkey-rp-origin`, and `--pprof-listen`) matches the running launch profile. Otherwise it prints the differences and fails with `ErrGatewayAlreadyRunning`; stop the Gateway (`./ztd gw stop` or `make down`), then rerun the start command. Runtime state in `.ztd/` is kept. |
 | INV-TROUBLE-GW-05 | On macOS a rebuilt or upgraded `ztd` MUST be approved once for the `ztd-platform` Keychain item. While the dialog is open the Gateway logs `[Keystore] Waiting for approval to read the master key from the OS key store`, and a background `gw start` prints the remedy and allows five minutes for approval in addition to its startup budget. The dialog wants the Mac login password, not a ztd account. Approve it and choose **Always Allow**. The dialog needs a GUI session. If approval or subsequent startup does not complete within that allowance, the start fails and includes the latest child diagnostic. |
 | INV-TROUBLE-GW-06 | `gw start --pprof-listen` accepts only `localhost` or a loopback IP (`ErrProfilingListenAddress`); profiles expose command lines, heap contents, and goroutine stacks. Profiling is off when the flag is unset, and it is a startup flag covered by `INV-TROUBLE-GW-04`. |
-| INV-TROUBLE-GW-07 | The public spectator mirror verifies `.ztd/public-mirror/mirror.db` and its proof files on every open; a tampered or truncated store fails startup with `ErrPublicFeedMirrorStoreCorrupt` and MUST NOT be hand-edited back into shape. Restore `.ztd/public-mirror/` from backup. |
+| INV-TROUBLE-GW-07 | The public spectator mirror verifies `.ztd/public-mirror/mirror.db` and its proof files in parallel on every open via `PublicSpectatorRuntime.StartAsync`. While verification runs (`state: "verifying"`), spectator and Explorer endpoints fail closed with HTTP `503` and `Retry-After: 5`; a tampered or truncated store transitions to `state: "failed"` with `ErrPublicFeedMirrorStoreCorrupt`, keeps spectator endpoints failing closed with HTTP `503`, and MUST NOT be hand-edited back into shape. Restore `.ztd/public-mirror/` from backup. |
 | INV-TROUBLE-GW-08 | The first `gw start` or `operator start` that creates a master key prints a recovery key once and stores it only after the operator retypes it. A start with no terminal fails with `ErrKeyStoreRecoveryRequired` unless `--accept-unrecoverable` is set. Losing the recovery key and the OS key store makes that runtime unrecoverable. `gw recover` and `operator recover` install a saved key and refuse to replace a different readable one. An ssh-agent seal whose sealing key is not loaded (`ErrKeyStoreSSHAgentKeyMissing`) is installed the same way; `gw start` names `gw recover` for that failure. `gw clean` and `gw reset` MUST NOT be used to repair a lost master key. |
 
-Managed startup failures include the latest bounded child diagnostic from the current attempt and the full log location. Verification progress records preserve their stage, counts, and elapsed time in timeout diagnostics. See [Durable Mirror Store](../architecture/public_spectator.md#durable-mirror-store) for verification budgets and readiness behavior.
+Managed startup failures include the latest bounded child diagnostic from the current attempt and the full log location. Verification progress records preserve their stage, counts, and elapsed time in timeout diagnostics. See [Durable Mirror Store, Async Startup, and Multi-Core Verification](../architecture/public_spectator.md#durable-mirror-store-async-startup-and-multi-core-verification) for verification budgets and readiness behavior.
 
 `gw restart` restores configuration using the current executable; it does not restore an earlier binary. If startup fails with the same certificate configuration, restart returns the failure without repeating the identical launch. If identity detection changed the certificate configuration, it can attempt to restore the previous configuration. A profile-write failure after a healthy start still stops the untracked process and attempts configuration restoration. The previous launch profile remains available after a failed restart.
 
@@ -270,6 +271,17 @@ The explicit endpoint overrides a remote `ZTD_OLLAMA_ENDPOINT` in `.env`; it doe
 | `ErrInferenceLlamaCppServerBinNotFound` | `llama-server` was not found on `PATH` or `--inference-llamacpp-server-bin` is missing, a directory, or non-executable. | Install `llama.cpp` on `PATH` or pass `--inference-llamacpp-server-bin <path>`. |
 | `ErrInferenceLlamaCppPortInvalid` | `--inference-llamacpp-port` is outside `1..65535` or collides with the Gateway HTTP/HTTPS ports or auxiliary listeners (`8081`, `8082`, `5173`, `6060`). | Choose a free loopback port (default `11480`). |
 | `ErrInferenceLlamaCppKeepAliveInvalid` | `--inference-keep-alive` on a llama.cpp provider was set to a value other than `-1` or `0`. | Omit `--inference-keep-alive` (defaults to `-1`) or pass `0`. |
+
+### Public Mirror Startup Verification (HTTP 503)
+
+`GatewayModeService.Start` starts the public spectator runtime asynchronously (`PublicSpectatorRuntime.StartAsync` in `internal/services/gateway/public_spectator_runtime.go`), binding the private ingest (`127.0.0.1:8081`), public mirror (`127.0.0.1:8082`), and Evaluation Explorer (`127.0.0.1:5173`) listeners immediately while verifying `.ztd/public-mirror/mirror.db` and proof artifacts in parallel across `publicMirrorVerifyWorkers`. This prevents large mirror stores from blocking Gateway `/api/v1/health` or Operator mTLS availability.
+
+While verification runs, every bound spectator listener and `/api/v1/public-feed/*` endpoint returns HTTP `503 Service Unavailable` with `Retry-After: 5` and a JSON status payload (`{"state":"verifying","stage":"..."}`). The Gateway's `/health` endpoint reports the same state under `public_mirror`.
+
+| Symptom | Cause | Action |
+| :--- | :--- | :--- |
+| HTTP `503` with `Retry-After: 5` and `public_mirror.state: "verifying"` | Background parallel verification of `.ztd/public-mirror/mirror.db` and proof segments is still in progress after Gateway start. | Wait for verification to complete; `PublicSpectatorRuntime` swaps atomically to live handlers once `state` reaches `"ready"`. Monitor progress via `./ztd gw status` or `./ztd gw logs`. |
+| HTTP `503` without `Retry-After` and `public_mirror.state: "failed"` | Store or proof verification failed closed (commonly `ErrPublicFeedMirrorStoreCorrupt`). Non-mirror Gateway routes remain available, while spectator and publication routes stay unavailable. | Inspect `.ztd/logs/ztd.log` for the exact verification error and stage. Do not edit `.ztd/public-mirror/mirror.db` by hand (`INV-TROUBLE-GW-07`); stop the Gateway, restore `.ztd/public-mirror/` from backup (or re-seed from verified local evaluation runs via `./ztd public restore`), and restart. |
 
 ### Feed Drift
 

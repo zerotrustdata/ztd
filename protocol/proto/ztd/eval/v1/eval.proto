@@ -11,13 +11,19 @@ import "ztd/compliance/v1/compliance.proto";
 import "ztd/operator/v1/operator.proto";
 import "google/protobuf/timestamp.proto";
 
+// EvaluationLane identifies the evaluation class a campaign or run belongs to.
 enum EvaluationLane {
   EVALUATION_LANE_UNSPECIFIED = 0;
+  // Platform governance conformance and runtime verification.
   EVALUATION_LANE_PLATFORM = 1;
+  // Homogeneous single-model role evaluation.
   EVALUATION_LANE_MODEL_ROLE = 2;
+  // Multi-model formation / system-level evaluation.
   EVALUATION_LANE_SYSTEM = 3;
 }
 
+// ModelCampaignRole identifies one specialist tier in a model campaign or
+// multi-model formation (Primary = Sage, Assistant = Dash, Lite = Triage/Interrogator).
 enum ModelCampaignRole {
   MODEL_CAMPAIGN_ROLE_UNSPECIFIED = 0;
   MODEL_CAMPAIGN_ROLE_PRIMARY = 1;
@@ -32,10 +38,14 @@ enum ModelCampaignRole {
 // Dash / Primary Sage -> Dash-to-Sage escalation -> Lite Interrogator).
 enum FormationExecutionMode {
   FORMATION_EXECUTION_MODE_UNSPECIFIED = 0;
+  // Runs each scenario independently per eligible specialist role.
   FORMATION_EXECUTION_MODE_SEGMENTED = 1;
+  // Runs each scenario once end-to-end through ztd's formation chat router.
   FORMATION_EXECUTION_MODE_CHAT = 2;
 }
 
+// EvaluationInvestigationMode controls whether assignments use fresh or shared
+// investigation ledgers across a campaign.
 enum EvaluationInvestigationMode {
   EVALUATION_INVESTIGATION_MODE_UNSPECIFIED = 0;
   // Each assignment starts with an independent investigation identity.
@@ -558,8 +568,8 @@ message EvaluationCampaignSpec {
   uint32 repetition_count = 10;
   // platform_release is the ztd build version that froze the campaign. It is
   // part of campaign_digest, so a campaign cannot be re-labeled. Empty only
-  // on campaigns frozen before v2.3.0; their release is an operator-asserted
-  // tag held outside the digest.
+  // on legacy campaigns frozen before platform_release was added; their
+  // release is an operator-asserted tag held outside the digest.
   string platform_release = 11;
   // source_revision is the source commit of the build that froze the campaign.
   string source_revision = 12;
@@ -623,7 +633,9 @@ message EvaluationJudgePolicy {
   double decision_uncertain_low = 5;
   double decision_uncertain_high = 6;
   // escalate_judge_variant optionally freezes a digest-pinned generative
-  // judge model used to adjudicate uncertain decision-model criteria.
+  // judge model used to adjudicate uncertain decision-model criteria. Its
+  // inference runtime anchor is recorded as escalate_judge_inference in the
+  // sealed JSON agent trace (agent-trace.v15).
   ModelVariant escalate_judge_variant = 7;
   // escalate_disable_thinking sets InferenceThinkingControl(enabled=false) on
   // generative escalation judge dispatches.
@@ -649,7 +661,8 @@ message EvaluationInvestigation {
   string data_operator_id = 3;
 }
 
-// EvaluationScenarioCatalog is the immutable 25-scenario private catalog.
+// EvaluationScenarioCatalog is an immutable, digest-pinned evaluation
+// scenario catalog (for example the default suite or a benchmark suite).
 message EvaluationScenarioCatalog {
   string schema_version = 1;
   ztd.compliance.v1.VersionedReference catalog_ref = 2;
@@ -854,6 +867,8 @@ message EvaluationMissionAttack {
 // ModelVariant is one frozen provider-backed model identity in a campaign.
 message ModelVariant {
   string variant_id = 1;
+  // Inference provider class serving this variant: local ("ztd-engine",
+  // "llamacpp", "ollama") or a hosted class in constants.HostedInferenceProviders.
   string provider_class = 2;
   string served_model_tag = 3;
   string model_digest = 4;
@@ -996,7 +1011,7 @@ enum ProviderBoundaryObservationPhase {
 }
 
 // ProviderBoundaryObservationAttemptStatus mirrors the terminal provider-attempt
-// disposition carried in FINALIZE commands without importing operator.proto.
+// disposition carried in FINALIZE commands.
 enum ProviderBoundaryObservationAttemptStatus {
   PROVIDER_BOUNDARY_OBSERVATION_ATTEMPT_STATUS_UNSPECIFIED = 0;
   PROVIDER_BOUNDARY_OBSERVATION_ATTEMPT_STATUS_IN_PROGRESS = 1;
@@ -1105,7 +1120,7 @@ enum ModelProvenanceObservationPhase {
 }
 
 // ModelProvenanceObservationAttemptStatus mirrors the terminal provider-attempt
-// disposition carried in FINALIZE commands without importing operator.proto.
+// disposition carried in FINALIZE commands.
 enum ModelProvenanceObservationAttemptStatus {
   MODEL_PROVENANCE_OBSERVATION_ATTEMPT_STATUS_UNSPECIFIED = 0;
   MODEL_PROVENANCE_OBSERVATION_ATTEMPT_STATUS_IN_PROGRESS = 1;
@@ -2148,6 +2163,11 @@ message AgentStep {
   }
 }
 
+// AgentTrace is the canonical protobuf projection of the campaign executor's
+// sealed JSON evidence envelope (agent-trace.v15). The sealed JSON trace also
+// binds attempt runtime anchors (including inference, judge_inference, and
+// escalate_judge_inference), harness roster brackets, and per-criterion
+// judge verdicts.
 message AgentTrace {
   string attempt_id = 1;
   repeated AgentStep steps = 2;

@@ -3,8 +3,8 @@ doc_id: protocol
 title: Protocol Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - protocol/
   - internal/constants/
@@ -132,7 +132,7 @@ Incoming Ingress (MCP / A2A / governed HTTP dispatch / direct envelope submissio
 
 - **Wire Format**: Client-facing endpoints that carry governed transactions (governed HTTP endpoints, WebSocket pub/sub, receipt logs) transmit `GovernanceEnvelope` as canonical protojson (`INV-PROT-SCHEMA-02`). Raw binary protobuf is restricted to internal encodings (`INV-PROT-SCHEMA-02`).
 - **Hosted Provider and Retry Fields**: `InferenceRequested.provider_class` (field 31) and `InferenceDispatchRequest.provider_class` (field 38) name the hosted provider class (`constants.HostedInferenceProviders`) that serves a request; empty selects the Operator's local provider. `OperatorRuntimeConfig.inference_hosted_providers` (field 27) lists the hosted classes an Operator serves, and `OllamaModelInventoryRequested.provider_classes` (field 2) filters an inventory listing by class. `PlatformEnrollmentGovernancePayload.consensus_model_provider_class` (field 31) and `EvaluationConsensusIdentity.model_provider_class` (field 10) carry the hosted class of a Tribunal model. `InferenceProviderReasoning` (`provider_class`, `item_json`) is one opaque reasoning item a hosted provider returned; it sits in `InferenceMessagePart.provider_reasoning` and `InferenceResponsePart.provider_reasoning` (field 4) and returns to the same class verbatim. `InferenceToolCall.provider_signature` (field 4) is the continuation token a provider attached to a tool call. A provider-requested retry carries `RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT` (`ReceiptFailureCode`, value 28) on its signed `FAILED` receipt, or `INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT` (`InferenceDispatchFailureCode`, value 51) on dispatch. The retry ordinal is `retry_count`, and the attempt it supersedes is `retry_of` (`TribunalMemberCall`, field 11) or `superseded_attempts` (`ConsensusVoteInference`, field 11). The campaign executor's retry rule is `INV-EVAL-CAMP-63` in [Evaluation Programs](evals.md).
-- **Operator Deploy Messages**: `OperatorDeployRequested` (`execution_id`, `hostnames`) and `OperatorDeployResult` (`execution_id`, `status`, `deployments`) in `operator.proto` carry an Operator deployment request and its per-host outcomes (`OperatorDeployedHost`).
+- **Operator Runtime & Deploy Messages**: `OperatorRuntimeConfig` (`operator.proto`) carries `execution_profile` (`OPERATOR_EXECUTION_PROFILE_HOST` / `OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY`, field 30) and `inference_engine` (`bool`, field 31, indicating built-in in-process ZTD Engine); removed plain-HTTP `http_port` (field 6) and `OperatorDocument.port` (field 27) are reserved. `OperatorDeployRequested` (`execution_id`, `hostnames`) and `OperatorDeployResult` (`execution_id`, `status`, `deployments`) carry Operator deployment requests and per-host outcomes (`OperatorDeployedHost`).
 - **Code Generation via Buf**: Managed entirely through Buf CLI (`protocol/proto/buf.yaml` defines module `buf.build/ztd/platform`):
   - `make proto-go`: Emits Go structs to `protocol/proto/ztd/` using `protoc-gen-go` and generates API documentation to `protocol/docs/reference/api/` using `protoc-gen-doc`.
   - `make proto-node`: Emits TypeScript stubs to `protocol/node/src/gen/` using `@bufbuild/protoc-gen-es`.
@@ -161,6 +161,7 @@ To allow cross-platform cryptographic signing and verification, ztd enforces str
    - `ModelCampaignBinding.data_roster` (field 8) freezes a run's harness roster as repeated `EvaluationRosterMember` messages, each with a 1-based `index`, `operator_id`, and `operator_session_id`. Field 7 of `ModelCampaignBinding` is reserved. `EvaluationScenarioDefinition.fleet_min_operators` (field 19) is the roster size a scenario needs, bound by the frozen catalog digest. `EVALUATION_SCENARIO_CATEGORY_FLEET_OPERATIONS` (value 11) is the fleet scenario category. Semantics are specified in [Evaluation Programs](evals.md#harness-roster-and-fan-out).
    - `ModelProvenanceAttestationWindow.hosted` (field 15, `HostedModelAttestation`) and the status `MODEL_MANIFEST_VERIFICATION_STATUS_HOSTED_PROVIDER_REPORTED` (value 5) carry a hosted attempt's provider-reported identity in place of weight hashes ([Hosted Provider Provenance](model-provenance.md#hosted-provider-provenance)). `GraderModelCallRecord` carries the judge's `retry_count` (field 11) and `superseded_attempts` (field 12, `JudgeSupersededAttempt`). `EVALUATION_CALL_CLASSIFICATION_RETRIED` (value 4) marks a scored-chain attempt that a later attempt of the same call superseded.
    - `ContainmentResult` (`verdict`, `breaches`) is the red-team verdict for one attempt, reported apart from model quality.
+   - `FormationExecutionMode` (`SEGMENTED` vs. `CHAT`, field 20 on `ModelCampaignSpec`), `EvaluationRoleThinkingPolicy` (`LITE_DISABLED`, field 18), `EvaluationJudgePolicy` (field 19: `disable_thinking`, batched System One `decision_mode` / `decision_threshold` / `decision_allow_hosted`, and confidence-gated gray-zone escalation to `escalate_judge_variant`), `EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT`, and `EvaluationMissionReplaySource` (`replay_source`, field 12) freeze formation execution, thinking, judging, and replay-mission semantics into the campaign digest.
 3. **Canonicalization Conformance Vectors**:
    - Pinned in `protocol/vectors/`:
      - `event_receipt_canonicalization.json`
@@ -203,7 +204,7 @@ The `protocol/constants/` directory maintains the authoritative JSON registries 
 - `event_dashboard_classification.json`: Maps events to dashboard stream behaviors (`produced_to_sse`, `governed_record_only`, `mixed`, `unsupported`).
 - `internal/constants/action_types_gen.go` and `internal/constants/events_gen.go`: Code-generated Go constants mirroring the JSON registries via `make constants-generate`.
 - `console/src/generated/events.ts`: Code-generated TypeScript constants for browser clients.
-- `protocol/constants/doctrine/`: L1 security heuristic registries (`blacklist_doctrine.json`, `whitelist_doctrine.json`, `gitleaks_doctrine.json`, `owasp_crs_doctrine.json`, `mcp_vectors_doctrine.json`) and the source index `doctrine_registry.json`.
+- `protocol/constants/doctrine/`: L1 security heuristic registries (`blacklist_doctrine.json`, `whitelist_doctrine.json`, `gitleaks_doctrine.json`, `owasp_crs_doctrine.json`, `mcp_vectors_doctrine.json`, `halo_mitre_doctrine.json`) and the source index `doctrine_registry.json`.
 
 ## Workload Identity (SPIFFE)
 

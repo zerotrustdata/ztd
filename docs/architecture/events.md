@@ -3,8 +3,8 @@ doc_id: events
 title: Event and Action Protocol
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - protocol/constants/events.json
   - internal/services/gateway/
@@ -142,13 +142,13 @@ Event wire values follow the pattern `ztd.v1.<domain>.<entity>[.<qualifier>...].
 
 | Domain | Scope and Responsibilities |
 | :--- | :--- |
-| **`operator`** | Operator lifecycle, deployment, OperatorSession binding, heartbeats, command dispatch, and local execution state. |
+| **`operator`** | Operator lifecycle, deployment, OperatorSession binding, heartbeats, command dispatch, governed Ollama/llama.cpp model staging (`ztd.v1.operator.llamacpp.model.stage.*`), and local execution state. |
 | **`ai`** | AI evaluation lifecycle (`ztd.v1.ai.eval.*`) and LLM chat filter updates (`ztd.v1.ai.llm.chat.filter.updated`). |
 | **`app`** | Application entities: cases, investigations, documents, agent and run status updates, and task completion. |
-| **`platform`** | Core infrastructure: authentication and sessions, platform enrollment, approval changes, notifications, SSE connection lifecycle, console logs, telemetry, and usage. |
-| **`public`** | Public spectator feed batches, feed key rotation, and published proofs. |
+| **`platform`** | Core infrastructure: authentication and sessions, platform enrollment, approval and evaluation invalidations (`ztd.v1.platform.approvals.changed`, `ztd.v1.platform.evaluations.changed`), notifications, SSE connection lifecycle, console logs, telemetry, and usage. |
+| **`public`** | Public spectator feed batches, feed key rotation, and published proofs. Anonymous public spectator live SSE events (`agent_activity`, `policy_decision`) on the independent public read listener are outside this authenticated registry and are specified in `docs/architecture/public_spectator.md`. |
 | **`consensus`** | L2 consensus vote records (`ztd.v1.consensus.vote.recorded`). |
-| **`inference`** | Model provenance attestations and provider-boundary observations. |
+| **`inference`** | Model provenance attestations (`ztd.v1.inference.model.provenance.attestation.recorded`) and provider-boundary observations (`ztd.v1.inference.provider.boundary.observation.recorded`). |
 
 ### Event Kinds and Operational Semantics
 

@@ -1,15 +1,20 @@
 {
     "swagger": "2.0",
     "info": {
-        "contact": {}
+        "description": "Zero-trust execution and evidence platform Gateway HTTPS/mTLS API covering L1-L5 governance, post-quantum ML-DSA-65 / ML-KEM-768 PKI, WebAuthn passkey L3 approvals, Operator control plane, audit receipts, observability, public feed, and evaluation management.",
+        "title": "ztd Gateway API",
+        "contact": {},
+        "license": {
+            "name": "Apache-2.0",
+            "url": "https://www.apache.org/licenses/LICENSE-2.0"
+        },
+        "version": "1.19.0"
     },
+    "basePath": "/",
     "paths": {
         "/": {
             "get": {
-                "description": "Returns the public landing page for the gateway",
-                "consumes": [
-                    "text/html"
-                ],
+                "description": "Redirects the root path to the embedded Console SPA at /console/",
                 "produces": [
                     "text/html"
                 ],
@@ -18,8 +23,8 @@
                 ],
                 "summary": "Landing page",
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "302": {
+                        "description": "Redirect to /console/",
                         "schema": {
                             "type": "string"
                         }
@@ -29,7 +34,7 @@
         },
         "/.well-known/ztd/bin/{filename}": {
             "get": {
-                "description": "Downloads the ztd binary file binary for the current platform (internal endpoint)",
+                "description": "Downloads the ztd binary for the current platform (bootstrap endpoint)",
                 "produces": [
                     "application/octet-stream"
                 ],
@@ -37,11 +42,46 @@
                     "bootstrap"
                 ],
                 "summary": "Download ztd binary",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Binary artifact filename",
+                        "name": "filename",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
                             "type": "file"
+                        }
+                    }
+                }
+            }
+        },
+        "/.well-known/ztd/client.js": {
+            "get": {
+                "description": "Serves the embedded ES module browser SDK for same-origin and connected UI apps (WebAuthn, L3 approvals, SSE, and audit helpers).",
+                "produces": [
+                    "text/javascript"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Standalone ztd browser SDK",
+                "responses": {
+                    "200": {
+                        "description": "ES module JavaScript source",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "405": {
+                        "description": "Method Not Allowed",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -72,12 +112,9 @@
         },
         "/.well-known/ztd/pki/crl": {
             "get": {
-                "description": "Returns the certificate revocation list",
-                "consumes": [
-                    "application/json"
-                ],
+                "description": "Returns the DER-encoded X.509 certificate revocation list",
                 "produces": [
-                    "application/json"
+                    "application/pkix-crl"
                 ],
                 "tags": [
                     "pki"
@@ -87,10 +124,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "type": "file"
                         }
                     }
                 }
@@ -113,10 +147,30 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/models.PKIFingerprintResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/a2a/call": {
+            "post": {
+                "description": "Governed Agent-to-Agent (A2A) ingress mounted when --a2a-downstream-url is configured.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "a2a"
+                ],
+                "summary": "A2A call",
+                "responses": {
+                    "200": {
+                        "description": "A2A call result",
+                        "schema": {
+                            "type": "object"
                         }
                     }
                 }
@@ -641,52 +695,6 @@
                 }
             }
         },
-        "/api/v1/auth/passkeys/authenticate/challenge": {
-            "post": {
-                "description": "Generates a WebAuthn authentication challenge. Config-driven trust posture:\nmTLS (session-user binding), CLI bootstrap (public), or console (public).",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "passkey"
-                ],
-                "summary": "Generate WebAuthn authentication challenge",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/models.PasskeyChallengeResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/api/v1/auth/passkeys/authenticate/verify": {
-            "post": {
-                "description": "Verifies a WebAuthn assertion response. Config-driven trust posture:\nmTLS (session-user binding, may mint web session in body), CLI bootstrap (public), or console (public, may mint web session + cookie).",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "passkey"
-                ],
-                "summary": "Verify WebAuthn authentication",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/models.PasskeyAuthVerifyResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/v1/auth/passkeys/cli/status": {
             "get": {
                 "description": "Returns the passkey credential list for the mTLS-authenticated user. Identity comes from the mTLS auth context; user_id query params are ignored.",
@@ -710,9 +718,55 @@
                 }
             }
         },
-        "/api/v1/auth/passkeys/register/challenge": {
+        "/api/v1/auth/passkeys/console/authenticate/challenge": {
             "post": {
-                "description": "Generates a WebAuthn registration challenge. Config-driven trust posture:\nmTLS (session-user binding), JIT (first-credential-only), CLI bootstrap (public), console (public, may auto-create user),\nor enrollment-token (public, token-gated — the CLI enrollment flow).",
+                "description": "Generates a WebAuthn authentication challenge for Console passkey sign-in.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "passkey"
+                ],
+                "summary": "Generate WebAuthn authentication challenge",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PasskeyChallengeResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/passkeys/console/authenticate/verify": {
+            "post": {
+                "description": "Verifies a WebAuthn assertion response for Console passkey sign-in and sets the HttpOnly web session cookie.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "passkey"
+                ],
+                "summary": "Verify WebAuthn authentication",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PasskeyAuthVerifyResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/passkeys/console/register/challenge": {
+            "post": {
+                "description": "Generates a WebAuthn registration challenge. Config-driven trust posture:\nconsole (public, may auto-create first user), enrollment-token (public, token-gated — the CLI enrollment flow),\nor JIT (JWT-authenticated, first-credential-only when JWKS is configured).",
                 "consumes": [
                     "application/json"
                 ],
@@ -733,9 +787,101 @@
                 }
             }
         },
-        "/api/v1/auth/passkeys/register/verify": {
+        "/api/v1/auth/passkeys/console/register/verify": {
             "post": {
-                "description": "Verifies a WebAuthn attestation response and stores the credential. Config-driven trust posture:\nmTLS (session-user binding), JIT (first-credential-only), CLI bootstrap (public), console (public, may mint web session + cookie),\nor enrollment-token (public, token-gated — the CLI enrollment flow).",
+                "description": "Verifies a WebAuthn attestation response and stores the credential. Config-driven trust posture:\nconsole (public, may mint web session + cookie), enrollment-token (public, token-gated — the CLI enrollment flow),\nor JIT (JWT-authenticated, first-credential-only when JWKS is configured).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "passkey"
+                ],
+                "summary": "Verify WebAuthn registration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PasskeyVerifyResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/passkeys/enrollment/register/challenge": {
+            "post": {
+                "description": "Generates a WebAuthn registration challenge. Config-driven trust posture:\nconsole (public, may auto-create first user), enrollment-token (public, token-gated — the CLI enrollment flow),\nor JIT (JWT-authenticated, first-credential-only when JWKS is configured).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "passkey"
+                ],
+                "summary": "Generate WebAuthn registration challenge",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PasskeyRegisterChallengeResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/passkeys/enrollment/register/verify": {
+            "post": {
+                "description": "Verifies a WebAuthn attestation response and stores the credential. Config-driven trust posture:\nconsole (public, may mint web session + cookie), enrollment-token (public, token-gated — the CLI enrollment flow),\nor JIT (JWT-authenticated, first-credential-only when JWKS is configured).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "passkey"
+                ],
+                "summary": "Verify WebAuthn registration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PasskeyVerifyResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/passkeys/jit-register/challenge": {
+            "post": {
+                "description": "Generates a WebAuthn registration challenge. Config-driven trust posture:\nconsole (public, may auto-create first user), enrollment-token (public, token-gated — the CLI enrollment flow),\nor JIT (JWT-authenticated, first-credential-only when JWKS is configured).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "passkey"
+                ],
+                "summary": "Generate WebAuthn registration challenge",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PasskeyRegisterChallengeResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/auth/passkeys/jit-register/verify": {
+            "post": {
+                "description": "Verifies a WebAuthn attestation response and stores the credential. Config-driven trust posture:\nconsole (public, may mint web session + cookie), enrollment-token (public, token-gated — the CLI enrollment flow),\nor JIT (JWT-authenticated, first-credential-only when JWKS is configured).",
                 "consumes": [
                     "application/json"
                 ],
@@ -946,7 +1092,7 @@
                 }
             }
         },
-        "/api/v1/data/blobs/{namespace}/{id}": {
+        "/api/v1/blobs/{namespace}/{id}": {
             "get": {
                 "description": "Retrieves a blob from the data store",
                 "produces": [
@@ -956,6 +1102,22 @@
                     "data"
                 ],
                 "summary": "Get blob",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Blob namespace",
+                        "name": "namespace",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Blob ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -1856,9 +2018,32 @@
                 }
             }
         },
+        "/api/v1/health": {
+            "get": {
+                "description": "Returns the current health status of the gateway",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "summary": "Health check",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.HealthResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/inference/dispatch": {
             "post": {
-                "description": "Platform-internal endpoint (mTLS, app workload) that routes an inference request through the L1-L5 governance gauntlet to the Inference Node and returns the verified result plus final signed receipt.",
+                "description": "Platform-internal endpoint (mTLS, app workload) that routes an inference request through the L1-L5 governance gauntlet to an Inference Operator and returns the verified result plus final signed receipt.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3081,14 +3266,42 @@
                     "pki"
                 ],
                 "summary": "PKI device enrollment",
+                "parameters": [
+                    {
+                        "description": "Device CSR enrollment request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/models.OperatorRegistrationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/models.OperatorRegistrationResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/pki/revocation-bundle": {
+            "get": {
+                "description": "Returns the DER-encoded X.509 certificate revocation list",
+                "produces": [
+                    "application/pkix-crl"
+                ],
+                "tags": [
+                    "pki"
+                ],
+                "summary": "Get CRL",
                 "responses": {
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "type": "file"
                         }
                     }
                 }
@@ -3293,6 +3506,58 @@
                 }
             }
         },
+        "/api/v1/public-feed/proofs/prune": {
+            "post": {
+                "description": "Removes proof catalog entries belonging to a single evaluation run from the gateway-owned proof catalog (mTLS owner CLI only).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public-feed"
+                ],
+                "summary": "Prune proof catalog entries for a run",
+                "parameters": [
+                    {
+                        "description": "Proof catalog prune request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/models.PublicProofCatalogPruneRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.PublicProofCatalogPruneResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "405": {
+                        "description": "Method Not Allowed",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Public spectator unavailable",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/public-feed/proofs/push": {
             "post": {
                 "description": "Flushes the gateway-owned proof catalog and manifest to the public mirror (mTLS owner CLI only).",
@@ -3432,6 +3697,26 @@
                 }
             }
         },
+        "/api/v1/pubsub/stream": {
+            "get": {
+                "description": "Upgrades to a WebSocket connection for bidirectional publish/subscribe messaging.\nRequires mTLS authentication. Topic ACLs enforce that subscribers can only\nsubscribe to channels matching their mTLS workload identity.",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "pubsub"
+                ],
+                "summary": "WebSocket pub/sub",
+                "responses": {
+                    "101": {
+                        "description": "WebSocket Upgrade",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/sse/events": {
             "get": {
                 "description": "Returns one page of stored SSE events after a given ID, for backfill; live delivery uses /api/v1/sse/stream. Dual auth: mTLS for CLI/operator, web session\ncookie for browser. The route is built entirely from auth context: user_id from\ncert/cookie, session from header/cookie. The query string carries only since_id and limit.",
@@ -3525,6 +3810,29 @@
                         "description": "Forbidden — unauthorized",
                         "schema": {
                             "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/state": {
+            "get": {
+                "description": "Returns the current state merkle root for envelope binding",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "state"
+                ],
+                "summary": "State root",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.StateResponse"
                         }
                     }
                 }
@@ -3648,6 +3956,80 @@
                 }
             }
         },
+        "/apps/": {
+            "get": {
+                "description": "Returns the sorted inventory of installed same-origin UI apps served under /apps/{name}/.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "List installed same-origin UI apps",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{name}/{asset}": {
+            "get": {
+                "description": "Serves an allowlisted static asset from an installed same-origin UI app under .ztd/ui-apps/{name}/ with strict CSP headers.",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Serve same-origin UI app asset",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Installed UI app slug",
+                        "name": "name",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Relative static asset path (defaults to index.html)",
+                        "name": "asset",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "405": {
+                        "description": "Method Not Allowed",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/console/": {
             "get": {
                 "description": "Serves the ztd Console: passkey authentication, approvals, Operator inventory, binding, deploy, and stop, and the native API reference.",
@@ -3671,9 +4053,9 @@
                 }
             }
         },
-        "/health": {
-            "get": {
-                "description": "Returns the current health status of the gateway",
+        "/mcp": {
+            "post": {
+                "description": "Unified governed Model Context Protocol (MCP) JSON-RPC 2.0 ingress enforcing L1-L5 governance over mTLS (or JWT when JWKS is configured).",
                 "consumes": [
                     "application/json"
                 ],
@@ -3681,57 +4063,14 @@
                     "application/json"
                 ],
                 "tags": [
-                    "health"
+                    "mcp"
                 ],
-                "summary": "Health check",
+                "summary": "MCP JSON-RPC endpoint",
                 "responses": {
                     "200": {
-                        "description": "OK",
+                        "description": "JSON-RPC 2.0 response",
                         "schema": {
-                            "$ref": "#/definitions/models.HealthResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/state": {
-            "get": {
-                "description": "Returns the current state merkle root for envelope binding",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "state"
-                ],
-                "summary": "State root",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/models.StateResponse"
-                        }
-                    }
-                }
-            }
-        },
-        "/ws/v1/pubsub": {
-            "get": {
-                "description": "Upgrades to a WebSocket connection for bidirectional publish/subscribe messaging.\nRequires mTLS authentication. Topic ACLs enforce that subscribers can only\nsubscribe to channels matching their mTLS workload identity.",
-                "produces": [
-                    "text/event-stream"
-                ],
-                "tags": [
-                    "pubsub"
-                ],
-                "summary": "WebSocket pub/sub",
-                "responses": {
-                    "101": {
-                        "description": "WebSocket Upgrade",
-                        "schema": {
-                            "type": "string"
+                            "type": "object"
                         }
                     }
                 }
@@ -3763,7 +4102,7 @@
                     "type": "string"
                 },
                 "action_type": {
-                    "description": "action_type is the UAP-compatible action classification (e.g., EXECUTE_BASH, FILE_EDIT).\nIncluded in the transaction hash canonicalization.",
+                    "description": "action_type is the registry-derived governance action classification\n(e.g., EXECUTE_BASH, FILE_EDIT, MCP_CALL). Included in the transaction\nhash canonicalization.",
                     "type": "string"
                 },
                 "binding_persona": {
@@ -3838,7 +4177,7 @@
                     "type": "string"
                 },
                 "protocol_version": {
-                    "description": "UAP-compatible protocol version (e.g., \"1.0\")",
+                    "description": "Governance envelope protocol version (\"2\" for all current ingress;\n\"1.0\" is retained only for verifying historical records).",
                     "type": "string"
                 },
                 "requestor_user_id": {
@@ -3856,7 +4195,7 @@
                     "type": "string"
                 },
                 "target_resource": {
-                    "description": "UAP-compatible target resource",
+                    "description": "Target resource for the governed action (e.g., file path, shell command,\nMCP tool name, or A2A skill name).",
                     "type": "string"
                 },
                 "task_id": {
@@ -3894,9 +4233,11 @@
             "type": "object",
             "properties": {
                 "validated": {
+                    "description": "True when L1 doctrine validation completed with no violations.",
                     "type": "boolean"
                 },
                 "violations": {
+                    "description": "Policy violations or forbidden-pattern matches detected during L1 checks.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -4017,24 +4358,29 @@
             "type": "object",
             "properties": {
                 "allowed_origins": {
+                    "description": "Allowed WebAuthn origins permitted to produce assertions.",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
                 "credential_id": {
+                    "description": "WebAuthn credential identifier.",
                     "type": "string"
                 },
                 "public_key_cose": {
+                    "description": "COSE-encoded authenticator public key bytes.",
                     "type": "array",
                     "items": {
                         "type": "integer"
                     }
                 },
                 "rp_id": {
+                    "description": "Relying Party identifier bound to the credential.",
                     "type": "string"
                 },
                 "user_id": {
+                    "description": "Enrolled user ID owning the passkey credential.",
                     "type": "string"
                 }
             }
@@ -6649,6 +6995,94 @@
                 }
             }
         },
+        "models.OperatorRegistrationRequest": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "string"
+                },
+                "arch": {
+                    "type": "string"
+                },
+                "cli_csr_pem": {
+                    "type": "string"
+                },
+                "csr_pem": {
+                    "type": "string"
+                },
+                "hostname": {
+                    "type": "string"
+                },
+                "ip_address": {
+                    "type": "string"
+                },
+                "local_dir": {
+                    "type": "string"
+                },
+                "operator_capabilities": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/constants.OperatorCapability"
+                    }
+                },
+                "os": {
+                    "type": "string"
+                },
+                "system_fingerprint": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.OperatorRegistrationResponse": {
+            "type": "object",
+            "properties": {
+                "cli_cert": {
+                    "type": "string"
+                },
+                "cli_cert_chain": {
+                    "type": "string"
+                },
+                "cli_session_id": {
+                    "type": "string"
+                },
+                "config": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "error": {
+                    "type": "string"
+                },
+                "hub_trust_bundle": {
+                    "type": "string"
+                },
+                "operator_cert": {
+                    "type": "string"
+                },
+                "operator_cert_chain": {
+                    "type": "string"
+                },
+                "operator_id": {
+                    "type": "string"
+                },
+                "operator_session_id": {
+                    "type": "string"
+                },
+                "operator_session_summary": {
+                    "$ref": "#/definitions/models.SessionSummary"
+                },
+                "success": {
+                    "type": "boolean"
+                },
+                "user_id": {
+                    "type": "string"
+                }
+            }
+        },
         "models.OperatorSessionValidationRequest": {
             "type": "object",
             "properties": {
@@ -6747,6 +7181,14 @@
                     "type": "string"
                 },
                 "certificate_pem": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.PKIFingerprintResponse": {
+            "type": "object",
+            "properties": {
+                "root_ca": {
                     "type": "string"
                 }
             }
@@ -7299,6 +7741,28 @@
                 "PublicMirrorStateFailed"
             ]
         },
+        "models.PublicProofCatalogPruneRequest": {
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.PublicProofCatalogPruneResponse": {
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "type": "boolean"
+                },
+                "remaining_count": {
+                    "type": "integer"
+                },
+                "removed_count": {
+                    "type": "integer"
+                }
+            }
+        },
         "models.PublicProofCatalogPushResponse": {
             "type": "object",
             "properties": {
@@ -7601,6 +8065,20 @@
                     "items": {
                         "$ref": "#/definitions/models.SSEEventRow"
                     }
+                }
+            }
+        },
+        "models.SessionSummary": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "operator_session_id": {
+                    "type": "string"
                 }
             }
         },
@@ -8306,12 +8784,14 @@
                     "type": "boolean"
                 },
                 "questions": {
+                    "description": "Ordered typed decision questions evaluated in one batch.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/operatorv1.InferenceDecisionQuestion"
                     }
                 },
                 "state": {
+                    "description": "Structured context state evaluated against each question.",
                     "type": "string"
                 }
             }
@@ -8511,7 +8991,7 @@
                     "type": "integer"
                 },
                 "messages": {
-                    "description": "Ordered conversation turns sent to the Inference Node. The node validates and re-scrubs every data-bearing part before crossing the provider boundary.",
+                    "description": "Ordered conversation turns sent to the Inference Operator. The Operator\nvalidates and re-scrubs every data-bearing part before crossing the\nprovider boundary.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/operatorv1.InferenceMessage"
@@ -8582,7 +9062,7 @@
                     "type": "boolean"
                 },
                 "target_operator_session_id": {
-                    "description": "Explicit Inference Node target. When empty, the gateway requires exactly\none enrolled inference-capable operator for the requestor; zero or\nmultiple matches are rejected.",
+                    "description": "Explicit Inference Operator target. When empty, the gateway requires\nexactly one enrolled inference-capable operator for the requestor; zero or\nmultiple matches are rejected.",
                     "type": "string"
                 },
                 "task_id": {
@@ -8866,7 +9346,7 @@
                     "type": "string"
                 },
                 "result_digest": {
-                    "description": "Canonical digest of the complete result: lowercase hex SHA-256 over the\ndeterministic protobuf serialization of this message with result_digest\ncleared. The Inference Node computes it at execution time; the signed\nEventReceipt's result_summary binds it, and the User Gateway verifies\ndigest equality before returning success to the caller.",
+                    "description": "Canonical digest of the complete result: lowercase hex SHA-256 over the\ndeterministic protobuf serialization of this message with result_digest\ncleared. The Inference Operator computes it at execution time; the signed\nEventReceipt's result_summary binds it, and the Gateway verifies digest\nequality before returning success to the caller.",
                     "type": "string"
                 },
                 "retry_classification": {

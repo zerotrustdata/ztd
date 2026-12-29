@@ -11,6 +11,7 @@ closed-model output is used as training data or target.
 | Governed trace curation, SMPO export, holdout validation | `ztd` | `ztd eval missions`, `ztd eval query --format smpo`, `ztd eval jobs check` |
 | GRPO dataset export from curated ZTD traces | `posttrain-kit` | `scripts/export_ztd_grpo.py` |
 | SFT, SMPO/SimPO/DPO/ORPO, and online GRPO training | `posttrain-kit` | `src/sft.py`, `src/pref.py`, `src/grpo.py` |
+| System One single-position decision-head training & calibration | `posttrain-kit` | `src/decider.py`, `scripts/build_decider_dataset.py`, `scripts/fit_gguf_temperature.py` |
 | Fast pre-merge Phase-0 contamination & OOD regression gate | `posttrain-kit` | `eval/gate.py` (`make gate`) |
 | Tensor-level LoRA merge, orthogonal souping, imatrix GGUF quant | `ztd` | `scripts/lora_merge.py` (consumes `runs/<stage>/final/` directly) |
 | Witnessed multi-role benchmark evaluation & promotion | `ztd` | `ztd eval campaigns/runs`, `ztd eval runs compare --cross-model` |
@@ -21,7 +22,8 @@ closed-model output is used as training data or target.
 configs/
   models.yaml         Model adapter specs (repo, full SHA revision, stop tokens, template facts, LoRA regexes)
   optim/*.yaml        Optimizer configs (adamw, adamw_8bit, adamw_paged, muon)
-  train/*.yaml        Stage configs (sft, pref, grpo, smoke-*, ztd-*)
+  templates/*.jinja   System One Jinja templates matching GGUF `tokenizer.chat_template.systemone`
+  train/*.yaml        Stage configs (sft, pref, grpo, decider/controller, smoke-*, ztd-*)
   gate*.yaml          Phase-0 eval gate suites, tolerances, and contamination thresholds
 src/
   adapter.py          Loads models.yaml (or local model_path), tokenizer, model; resolves LoRA targets;
@@ -36,6 +38,7 @@ src/
   metrics.py          Appends step time, token throughput, peak VRAM to metrics.jsonl; stops on NaN/Inf loss
   serve.py            Manages local vLLM render/serve subprocess and no-proxy HTTP client
   sft.py pref.py grpo.py  Thin stage entry points over TRL SFTTrainer, CPOTrainer/DPOTrainer, GRPOTrainer
+  decider.py          Single-position `logits_to_keep=1` System One decision-head trainer (`ztd-engine` parity)
   rewards/            Pure deterministic rewards (math + ZTD security rewards)
 eval/
   contamination.py    Word n-gram overlap check across the full init_adapter run.json lineage

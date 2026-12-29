@@ -3,8 +3,8 @@ doc_id: diagram-operator-lifecycle
 title: "Diagram: Operator Lifecycle State Machine"
 audience: maintainers, architects, and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - internal/services/gateway/registration_service.go
   - internal/services/gateway/operator_controller.go
@@ -45,8 +45,8 @@ stateDiagram-v2
 
 ### 1. Enrollment
 
-Remote Operators enroll through one of two Gateway paths:
-- **Platform enrollment bootstrap**: the WebSocket at `/ws/operator/bootstrap` runs the platform enrollment flow (`internal/services/gateway/platform_enrollment_operator_bootstrap.go`). The completed enrollment persists the Operator document with status `offline`.
+Remote Operators enroll over the Gateway's single post-quantum TLS 1.3 (`ML-KEM`) HTTPS `:8443` listener through one of two Gateway paths:
+- **Platform enrollment bootstrap**: the WebSocket at `/ws/operator/bootstrap` runs the owner-approved platform enrollment flow (`internal/services/gateway/platform_enrollment_operator_bootstrap.go`), pinned to the Gateway Root CA SHA-256 fingerprint carried in a one-time Device Link Key (`--link-key`). The completed enrollment persists the Operator document (including its declared capabilities and `OperatorExecutionProfile`: `HOST` or `WORKSPACE_ONLY`) with status `offline`.
 - **CSR registration**: `RegisterDeviceCSR` in `internal/services/gateway/registration_service.go`.
 
 Steps:
@@ -58,7 +58,7 @@ Steps:
 
 ### 2. Outbound Connection
 
-The Operator connects to `wss://<gateway-host>:8443/api/v1/pubsub/stream` over mTLS.
+The Operator connects to `wss://<gateway-host>:8443/api/v1/pubsub/stream` over post-quantum mTLS (TLS 1.3 with ML-KEM key exchange and ML-DSA-65 workload certificates).
 - **Channels**: The Operator subscribes to `cmd:<operator_id>:<operator_session_id>` to receive dispatched work and publishes telemetry to `heartbeat:<operator_id>:<operator_session_id>`.
 - **Activation**: The Gateway's command-subscribed handler calls `OperatorCommandSubscribed`, which sets `active` only when the stored status is `offline` (`activateSubscribedOperator`, conditional write). A stopped or stale Operator is not revived by subscribing.
 - **Connection loss**: No stored status write follows a dropped connection. The stored status stays `active` and reads as `stale` once the stale window passes.

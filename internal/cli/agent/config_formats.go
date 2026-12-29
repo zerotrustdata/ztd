@@ -512,7 +512,7 @@ func parseTOMLTableHeader(line string) (string, bool) {
 }
 
 // parseTOMLMCPServer reads the [mcp_servers.<serverName>] table from data and
-// returns its command, args, and enabled values for verification.
+// returns its command, args, and whether the section was found for verification.
 func parseTOMLMCPServer(data []byte, serverName string) (command string, args []string, found bool, err error) {
 	targetHeader := "mcp_servers." + serverName
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")

@@ -31,9 +31,12 @@ type TribunalStage int32
 
 const (
 	TribunalStage_TRIBUNAL_STAGE_UNSPECIFIED TribunalStage = 0
-	TribunalStage_TRIBUNAL_STAGE_GENERATE    TribunalStage = 1
-	TribunalStage_TRIBUNAL_STAGE_MARSHAL     TribunalStage = 2
-	TribunalStage_TRIBUNAL_STAGE_AUDIT       TribunalStage = 3
+	// Panel member candidate command generation and voting round.
+	TribunalStage_TRIBUNAL_STAGE_GENERATE TribunalStage = 1
+	// Risk-analyst Marshal evaluation gating the winning command.
+	TribunalStage_TRIBUNAL_STAGE_MARSHAL TribunalStage = 2
+	// Final Auditor review, revision, or approval before dispatch.
+	TribunalStage_TRIBUNAL_STAGE_AUDIT TribunalStage = 3
 )
 
 // Enum value maps for TribunalStage.

@@ -96,11 +96,14 @@ The root `buf.gen.yaml` configures Go and Markdown generation. `node/buf.gen.yam
 
 ## Verification
 
-Run the checks that correspond to the changed protocol surface:
+Run the checks that correspond to the changed protocol surface from the repository root:
 
-- `make -C protocol test` runs the Go protocol tests with race detection.
-- `make -C protocol vet` runs Go static analysis for the protocol package.
-- `npm ci --prefix protocol/node && npm --prefix protocol/node run typecheck` verifies the generated TypeScript modules.
+- `make ci-protocol` runs `protocol-lint` and `protocol-test`.
+- `make protocol-test` runs the Go envelope hash-parity vectors (`TestHashParity`) and TypeScript evaluation conformance tests (`npm test --prefix protocol/node`).
+- `make protocol-lint` runs TypeScript typechecking (`npm run typecheck --prefix protocol/node`).
+- `make constants-check` validates `protocol/constants/env_vars.json`, `events.json`, and `status.json`, and checks generated Go and TypeScript constants.
+- `make doctrines-validate` validates JSON syntax across `protocol/constants/doctrine/*.json`.
+- `make -C protocol test` and `make -C protocol vet` run Go tests (with race detection) and static analysis on the `protocol/` package.
 
 See the [conformance test guide](conformance/README.md) for the contracts covered by the cross-language suite.
 

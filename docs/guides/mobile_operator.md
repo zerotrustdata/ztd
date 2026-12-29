@@ -1,6 +1,40 @@
+---
+doc_id: mobile_operator
+title: Mobile Operator Guide (Android)
+audience: platform operators, mobile developers, and evaluators
+status: current
+version: v1.19.0
+last_updated: 2026-12-29
+owners:
+  - docs/guides/mobile_operator.md
+  - mobile/ztdmobile/
+  - mobile/android/
+  - Makefile
+related:
+  - docs/architecture/operator.md
+  - docs/guides/connect_operator_to_gateway.md
+  - docs/guides/build_operator.md
+  - docs/guides/local_models.md
+when_to_read: Building, enrolling, and qualifying the embeddable Go Operator (`mobile/ztdmobile`) and native Android Kotlin app (`mobile/android`) with `WORKSPACE_ONLY` data tools and on-device managed `llama.cpp` inference.
+do_not_use_for:
+  - Desktop or server Operator deployment (docs/guides/connect_operator_to_gateway.md)
+  - Full Operator capability invariants and architecture (docs/architecture/operator.md)
+  - Host ZTD Engine in-process inference setup (docs/guides/local_models.md)
+---
+
 # Mobile Operator Guide (Android)
 
-Run a sovereign, outbound-only ztd Operator on an Android device that executes workspace-confined `data` tools and ztd's native managed `llamacpp` `inference` runtime for a remote ztd Gateway. Canonical architecture and invariants live in [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-07`).
+Run a sovereign, outbound-only ztd Operator on an Android device that executes workspace-confined `data` tools and ztd's native managed `llamacpp` `inference` runtime for a remote ztd Gateway. Canonical architecture and invariants live in [Operator Architecture](../architecture/operator.md#mobile-operators-android) (`INV-OP-CAP-07`).
+
+## Quick index
+
+- [How the Mobile Operator Runs](#how-the-mobile-operator-runs)
+- [Trust Boundary, Identity, and Limitations](#trust-boundary-identity-and-limitations)
+- [Prerequisites](#prerequisites)
+- [Build and Install](#build-and-install)
+- [Enroll With a Remote Gateway](#enroll-with-a-remote-gateway)
+- [Qualification Checklist](#qualification-checklist)
+- [Links out](#links-out)
 
 ## How the Mobile Operator Runs
 
@@ -99,3 +133,10 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags netgo,osusergo -o /dev/nu
 3. **Fail-closed workspace confinement**: Dispatch `read_file` targeting `../runtime/.ztd/data/ztd.db` or `/etc/hosts`; confirm a signed `FAILED` receipt with zero leaked content.
 4. **On-device managed `llamacpp` inference**: Dispatch a governed inference request targeting the mobile Operator session and an imported GGUF model; confirm `libllama_server.so` serves the completion on key-gated `127.0.0.1` and L5 signs a `COMPLETED` receipt.
 5. **Network handoff and local audit inspection**: Switch between Wi-Fi and cellular; confirm `OperatorForegroundService` transitions `reconnecting` to `active` and the **Audit** tab displays the local LFEA chain head and recent event metadata.
+
+## Links out
+
+- [Operator Architecture: Mobile Operators (Android)](../architecture/operator.md#mobile-operators-android) — Canonical `WORKSPACE_ONLY` invariants (`INV-OP-CAP-07`), directory isolation, and lifecycle model.
+- [Connect Operator to Gateway](connect_operator_to_gateway.md) — Gateway listener requirements, Device Link Keys, and owner enrollment approval.
+- [Build and Run an Operator](build_operator.md) — Host Operator build targets and capabilities.
+- [Android Mobile Operator README](../../mobile/android/README.md) — Quick-start build instructions for the Android Gradle project.

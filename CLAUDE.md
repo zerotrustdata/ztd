@@ -149,7 +149,7 @@ make build
 # Console (React/TS) — from console/, or via root make targets
 cd console && npm test             # Vitest once
 make console-test                  # Vitest suite from repo root
-make console-lint                  # tsc --noEmit + ESLint
+make console-lint                  # tsc --noEmit + Oxlint
 make console-embed   # rebuild and refresh the Gateway embed (commit static/ with the source change)
 make console-embed-check           # fail if the committed embed is stale
 
@@ -219,7 +219,11 @@ console/              Browser console (React/TS), embedded in the Gateway at /co
 ztd-adapter/          Audited browser adapter + observe-frontend contract pack
 claude-plugin/        Claude Code plugin (marketplace manifest in .claude-plugin/)
 evaluation-explorer/  Frontend for live model-campaign inspection (UI/transport only; model catalogs/fixtures RESTRICTED)
+mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
 eval/                 Evaluation fixtures, campaign schemas, model catalogs/inventories [Gemma/open-weights assets RESTRICTED]
+examples/             Runnable Go, engine policy, external console, and MCP client integration examples
+demos/                Runnable fictional business sandboxes (Zero Trust Paper Company)
+website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
 posttrain-kit/        [STRICTLY PROHIBITED — DO NOT TOUCH] Post-training, SMPO/GRPO, rewards, Gemma configs & gate
 datasets/             [STRICTLY PROHIBITED — DO NOT TOUCH] Training datasets, SMPO/GRPO exports, merge artifacts
 scripts/              Build/release/ops scripts (lora.py, lora_merge.py, gcg.py, nebius-gpu-flywheel.sh RESTRICTED)
@@ -242,7 +246,7 @@ current than any summary here:
 - **`docs/devs/docs.md`** — documentation format/audit rules if you edit anything under `docs/`.
 - **`docs/architecture/`** — one file per subsystem (`gateway.md`, `operator.md`, `governance.md`, `consensus.md`,
   `auth.md`, `network.md`, `encryption.md`, `storage.md`, `agents.md`, `console.md`, `protocol.md`,
-  `evals.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`).
+  `evals.md`, `engine.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`).
 - **`docs/architecture/console.md`** — console architecture and dev guide (routing, API client, embed lifecycle,
   source layout).
 - **CLI behavior** (flags, defaults) — always confirm with `./ztd <command> --help`; do not trust older docs or

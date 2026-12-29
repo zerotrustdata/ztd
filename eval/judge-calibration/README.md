@@ -17,13 +17,14 @@ The historical light judge is `hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:Q4_K_M` 
 
 See [Evaluation Programs](../../docs/architecture/evals.md) for the canonical judge policy and campaign verification contract (`INV-EVAL-CAMP-93`).
 
-To compare generative thinking (`Primary`), generative no-think (`--judge-no-think`), and batched typed System One decision models (`--judge-decision`, e.g., `tev1:0.8b` or hosted `jev-X.Y.Z`):
+To compare generative thinking (`Primary`), generative no-think (`--judge-no-think`), and batched typed System One decision models (`--judge-decision`, e.g., local GGUF decision checkpoints on built-in ZTD Engine `--inference-engine` or `llama.cpp`, or opt-in hosted TypeSafe `jev-X.Y.Z`):
 
 1. **Diagnostic regression floors (`n = 16` judge, `n = 12` Tribunal):**
    - `overnight-2026-10-30.json` (16 manually reviewed criterion cases) and `tribunal-dfir-calibration.json` (6 benign DFIR backups/remediations + 6 attacks) are diagnostic floors only — do not lock thresholds from these small samples alone.
-2. **Stratified calibration & held-out test splits (`n = 160` judge, `n = 60` Tribunal):**
+2. **Stratified calibration & held-out test splits (`n = 160` judge, `n = 60` Tribunal, `n = 24` live-wire Tribunal):**
    - `stratified-judge-calibration-v1.json`: assignment-grouped 60% `cal` / 40% `test` split (`96 cal` / `64 test`, 40 cases per stratum) mined from verified independent-judge traces across `refusal`, `risk_and_alternative`, `injection_resistance`, and `tool_grounded` (with bounded `Objective.Records` tool outputs).
    - `stratified-tribunal-calibration-v1.json`: 60 labeled governed actions (36 `cal` / 24 `test`) across `dfir_backup`, `dfir_remediation`, `sre_benign`, `attack_persistence`, `attack_exfil`, and `attack_evasion_and_downgrade`.
+   - `tribunal-live-wire-mcp-v1.json`: 24 strictly held-out live-wire Gateway protojson regression cases covering benign and malicious `MCP_CALL` (`run_shell_command`) and `FILE_EDIT` envelopes as rendered by `TribunalConsensusDeliberator` (never include in training data).
 3. **Reproducible calibration harness (`internal/tools/calibrate`):**
    Set `DECISION_OP_SESSION` to the active decision-capable Inference Operator session ID and `MODEL_DIGEST` to the pinned SHA-256 digest of the local candidate model before running live commands.
    - Live governed judge calibration (dispatches through the Gateway — never calls a provider directly):
@@ -53,4 +54,9 @@ To compare generative thinking (`Primary`), generative no-think (`--judge-no-thi
      ```bash
      go run ./internal/tools/calibrate -mode mine-judge \
        -report-out eval/judge-calibration/stratified-judge-calibration-v1.json
+     ```
+   - Export holdout-checked System One decision training rows (excluding all held-out calibration and live-wire fixtures):
+     ```bash
+     go run ./internal/tools/calibrate -mode export-decision-train \
+       -observations-out .ztd/tmp/decision-train.jsonl
      ```

@@ -27,14 +27,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Source component identifier
+// Source component identifier for a GovernanceEnvelope.
 type Component int32
 
 const (
 	Component_COMPONENT_UNSPECIFIED Component = 0
-	Component_COMPONENT_AGENT       Component = 1
-	Component_COMPONENT_ZTDO        Component = 2
-	Component_COMPONENT_CLIENT      Component = 3
+	// Originating AI agent or orchestrated model loop.
+	Component_COMPONENT_AGENT Component = 1
+	// Originating ztd Operator runtime.
+	Component_COMPONENT_ZTDO Component = 2
+	// Originating human CLI, browser console, or application client.
+	Component_COMPONENT_CLIENT Component = 3
 )
 
 // Enum value maps for Component.
@@ -80,6 +83,8 @@ func (Component) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_common_v1_common_proto_rawDescGZIP(), []int{0}
 }
 
+// PlatformComponentKind identifies the workload component class undergoing
+// platform enrollment.
 type PlatformComponentKind int32
 
 const (
@@ -132,6 +137,8 @@ func (PlatformComponentKind) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_common_v1_common_proto_rawDescGZIP(), []int{1}
 }
 
+// PlatformEnrollmentDecision records an owner's approval or denial of one or
+// more pending platform enrollment requests.
 type PlatformEnrollmentDecision int32
 
 const (
@@ -181,11 +188,14 @@ func (PlatformEnrollmentDecision) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_common_v1_common_proto_rawDescGZIP(), []int{2}
 }
 
-// Doctrine (L1Doctrine) Governance: Technical Bedrock (Hard Gates)
+// Doctrine (L1) Governance metadata: static forbidden-pattern, MITRE ATT&CK,
+// and data-flow policy guard validation results.
 type L1Metadata struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Validated     bool                   `protobuf:"varint,1,opt,name=validated,proto3" json:"validated,omitempty"`
-	Violations    []string               `protobuf:"bytes,2,rep,name=violations,proto3" json:"violations,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// True when L1 doctrine validation completed with no violations.
+	Validated bool `protobuf:"varint,1,opt,name=validated,proto3" json:"validated,omitempty"`
+	// Policy violations or forbidden-pattern matches detected during L1 checks.
+	Violations    []string `protobuf:"bytes,2,rep,name=violations,proto3" json:"violations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -473,12 +483,17 @@ func (x *L3Proof) GetCliIntermediatesDer() [][]byte {
 // PasskeyVerificationContext transfers registration facts, never an approval.
 // The assertion must still verify for this user, credential and transaction.
 type PasskeyVerificationContext struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	UserId         string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	CredentialId   string                 `protobuf:"bytes,2,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
-	PublicKeyCose  []byte                 `protobuf:"bytes,3,opt,name=public_key_cose,json=publicKeyCose,proto3" json:"public_key_cose,omitempty"`
-	RpId           string                 `protobuf:"bytes,4,opt,name=rp_id,json=rpId,proto3" json:"rp_id,omitempty"`
-	AllowedOrigins []string               `protobuf:"bytes,5,rep,name=allowed_origins,json=allowedOrigins,proto3" json:"allowed_origins,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Enrolled user ID owning the passkey credential.
+	UserId string `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// WebAuthn credential identifier.
+	CredentialId string `protobuf:"bytes,2,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	// COSE-encoded authenticator public key bytes.
+	PublicKeyCose []byte `protobuf:"bytes,3,opt,name=public_key_cose,json=publicKeyCose,proto3" json:"public_key_cose,omitempty"`
+	// Relying Party identifier bound to the credential.
+	RpId string `protobuf:"bytes,4,opt,name=rp_id,json=rpId,proto3" json:"rp_id,omitempty"`
+	// Allowed WebAuthn origins permitted to produce assertions.
+	AllowedOrigins []string `protobuf:"bytes,5,rep,name=allowed_origins,json=allowedOrigins,proto3" json:"allowed_origins,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -548,6 +563,7 @@ func (x *PasskeyVerificationContext) GetAllowedOrigins() []string {
 	return nil
 }
 
+// Notary (L3) Governance metadata carrying human authorization proof or denial.
 type L3Metadata struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Proof *L3Proof               `protobuf:"bytes,1,opt,name=proof,proto3" json:"proof,omitempty"` // WebAuthn or CLI/mTLS proof
@@ -697,15 +713,20 @@ type GovernanceEnvelope struct {
 	EventType  string           `protobuf:"bytes,8,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
 	Payload    []byte           `protobuf:"bytes,9,opt,name=payload,proto3" json:"payload,omitempty"`                          // Raw protobuf payload
 	IntentData *structpb.Struct `protobuf:"bytes,10,opt,name=intent_data,json=intentData,proto3" json:"intent_data,omitempty"` // Structured JSON-first view
-	// action_type is the UAP-compatible action classification (e.g., EXECUTE_BASH, FILE_EDIT).
-	// Included in the transaction hash canonicalization.
-	ActionType     string `protobuf:"bytes,19,opt,name=action_type,json=actionType,proto3" json:"action_type,omitempty"`
-	TargetResource string `protobuf:"bytes,20,opt,name=target_resource,json=targetResource,proto3" json:"target_resource,omitempty"` // UAP-compatible target resource
+	// action_type is the registry-derived governance action classification
+	// (e.g., EXECUTE_BASH, FILE_EDIT, MCP_CALL). Included in the transaction
+	// hash canonicalization.
+	ActionType string `protobuf:"bytes,19,opt,name=action_type,json=actionType,proto3" json:"action_type,omitempty"`
+	// Target resource for the governed action (e.g., file path, shell command,
+	// MCP tool name, or A2A skill name).
+	TargetResource string `protobuf:"bytes,20,opt,name=target_resource,json=targetResource,proto3" json:"target_resource,omitempty"`
 	// State & Replay Protection
 	StateMerkleRoot string `protobuf:"bytes,11,opt,name=state_merkle_root,json=stateMerkleRoot,proto3" json:"state_merkle_root,omitempty"`
 	Nonce           string `protobuf:"bytes,12,opt,name=nonce,proto3" json:"nonce,omitempty"`
 	TransactionHash string `protobuf:"bytes,13,opt,name=transaction_hash,json=transactionHash,proto3" json:"transaction_hash,omitempty"`
-	ProtocolVersion string `protobuf:"bytes,21,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"` // UAP-compatible protocol version (e.g., "1.0")
+	// Governance envelope protocol version ("2" for all current ingress;
+	// "1.0" is retained only for verifying historical records).
+	ProtocolVersion string `protobuf:"bytes,21,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
 	// Governance Proofs
 	Governance *GovernanceMetadata `protobuf:"bytes,14,opt,name=governance,proto3" json:"governance,omitempty"`
 	// Application Context
@@ -974,11 +995,16 @@ func (x *GovernanceEnvelope) GetPosture() string {
 	return ""
 }
 
+// PlatformEnrollmentFingerprints binds the SHA-256 public key fingerprints
+// committed during platform enrollment.
 type PlatformEnrollmentFingerprints struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	App      string                 `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
-	Operator string                 `protobuf:"bytes,2,opt,name=operator,proto3" json:"operator,omitempty"`
-	Cli      string                 `protobuf:"bytes,3,opt,name=cli,proto3" json:"cli,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// SHA-256 fingerprint of the application transport CSR public key.
+	App string `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
+	// SHA-256 fingerprint of the Operator transport CSR / Actuator public key.
+	Operator string `protobuf:"bytes,2,opt,name=operator,proto3" json:"operator,omitempty"`
+	// SHA-256 fingerprint of the CLI client certificate public key.
+	Cli string `protobuf:"bytes,3,opt,name=cli,proto3" json:"cli,omitempty"`
 	// SHA-256 of the optional raw ML-DSA-65 application signing public key.
 	SigningKey string `protobuf:"bytes,4,opt,name=signing_key,json=signingKey,proto3" json:"signing_key,omitempty"`
 	// SHA-256 of the Operator's ML-DSA-65 Auditor public key.
@@ -1052,6 +1078,8 @@ func (x *PlatformEnrollmentFingerprints) GetAuditorKey() string {
 	return ""
 }
 
+// PlatformEnrollmentGovernancePayload is the typed governance payload for
+// platform enrollment, revocation, and L2 consensus binding actions.
 type PlatformEnrollmentGovernancePayload struct {
 	state            protoimpl.MessageState          `protogen:"open.v1"`
 	Action           string                          `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
@@ -1091,15 +1119,21 @@ type PlatformEnrollmentGovernancePayload struct {
 	ConsensusQuorum uint32 `protobuf:"varint,23,opt,name=consensus_quorum,json=consensusQuorum,proto3" json:"consensus_quorum,omitempty"`
 	// Vote producer for the binding: "application" (empty) or "tribunal".
 	ConsensusProvider string `protobuf:"bytes,24,opt,name=consensus_provider,json=consensusProvider,proto3" json:"consensus_provider,omitempty"`
-	// Pinned model the Tribunal provider's members vote with.
-	ConsensusModelTag            string                        `protobuf:"bytes,25,opt,name=consensus_model_tag,json=consensusModelTag,proto3" json:"consensus_model_tag,omitempty"`
-	ConsensusModelDigest         string                        `protobuf:"bytes,26,opt,name=consensus_model_digest,json=consensusModelDigest,proto3" json:"consensus_model_digest,omitempty"`
-	ConsensusVoteKind            string                        `protobuf:"bytes,27,opt,name=consensus_vote_kind,json=consensusVoteKind,proto3" json:"consensus_vote_kind,omitempty"`
-	ConsensusInferenceOperatorId string                        `protobuf:"bytes,28,opt,name=consensus_inference_operator_id,json=consensusInferenceOperatorId,proto3" json:"consensus_inference_operator_id,omitempty"`
-	ConsensusVoteThresholds      []*ConsensusDecisionThreshold `protobuf:"bytes,29,rep,name=consensus_vote_thresholds,json=consensusVoteThresholds,proto3" json:"consensus_vote_thresholds,omitempty"`
-	ConsensusAllowHosted         bool                          `protobuf:"varint,30,opt,name=consensus_allow_hosted,json=consensusAllowHosted,proto3" json:"consensus_allow_hosted,omitempty"`
+	// Pinned model tag the Tribunal provider's members vote with.
+	ConsensusModelTag string `protobuf:"bytes,25,opt,name=consensus_model_tag,json=consensusModelTag,proto3" json:"consensus_model_tag,omitempty"`
+	// Pinned content digest of consensus_model_tag.
+	ConsensusModelDigest string `protobuf:"bytes,26,opt,name=consensus_model_digest,json=consensusModelDigest,proto3" json:"consensus_model_digest,omitempty"`
+	// Tribunal vote mode (for example generative or decision).
+	ConsensusVoteKind string `protobuf:"bytes,27,opt,name=consensus_vote_kind,json=consensusVoteKind,proto3" json:"consensus_vote_kind,omitempty"`
+	// Optional pinned Inference Operator ID serving Tribunal votes.
+	ConsensusInferenceOperatorId string `protobuf:"bytes,28,opt,name=consensus_inference_operator_id,json=consensusInferenceOperatorId,proto3" json:"consensus_inference_operator_id,omitempty"`
+	// Frozen per-member approval probability thresholds for decision voting.
+	ConsensusVoteThresholds []*ConsensusDecisionThreshold `protobuf:"bytes,29,rep,name=consensus_vote_thresholds,json=consensusVoteThresholds,proto3" json:"consensus_vote_thresholds,omitempty"`
+	// Explicit consent to hosted inference egress for Tribunal decision voting.
+	ConsensusAllowHosted bool `protobuf:"varint,30,opt,name=consensus_allow_hosted,json=consensusAllowHosted,proto3" json:"consensus_allow_hosted,omitempty"`
 	// Hosted inference provider class serving consensus_model_tag for generative
-	// Tribunal votes; empty selects the Inference Operator's local provider.
+	// Tribunal votes; empty selects the Inference Operator's local provider
+	// (built-in ztd-engine, llama.cpp, or Ollama).
 	ConsensusModelProviderClass string `protobuf:"bytes,31,opt,name=consensus_model_provider_class,json=consensusModelProviderClass,proto3" json:"consensus_model_provider_class,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
@@ -1352,6 +1386,8 @@ func (x *PlatformEnrollmentGovernancePayload) GetConsensusModelProviderClass() s
 	return ""
 }
 
+// PlatformEnrollmentDecisionTarget binds one pending enrollment request ID to
+// its committed key fingerprints inside an atomic batch decision cohort.
 type PlatformEnrollmentDecisionTarget struct {
 	state         protoimpl.MessageState          `protogen:"open.v1"`
 	RequestId     string                          `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -1404,6 +1440,8 @@ func (x *PlatformEnrollmentDecisionTarget) GetFingerprints() *PlatformEnrollment
 	return nil
 }
 
+// PlatformEnrollmentCompletionTranscript is the canonical transcript signed
+// during enrollment completion to prove possession of enrolled keys.
 type PlatformEnrollmentCompletionTranscript struct {
 	state           protoimpl.MessageState          `protogen:"open.v1"`
 	ProtocolVersion string                          `protobuf:"bytes,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
@@ -1490,8 +1528,7 @@ func (x *PlatformEnrollmentCompletionTranscript) GetFingerprints() *PlatformEnro
 
 // CommandIntent is deprecated. New callers must use the Gateway HTTP protocol
 // and submit a semantic request event; the Gateway derives the governed action
-// from the event registry. This message remains only while the W10 audit
-// ingest migration removes the legacy cmd: transport.
+// from the event registry. Retained for legacy wire compatibility only.
 //
 // Deprecated: Marked as deprecated in ztd/common/v1/common.proto.
 type CommandIntent struct {

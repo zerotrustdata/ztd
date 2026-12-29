@@ -18,17 +18,22 @@ export const file_ztd_common_v1_common: GenFile = /*@__PURE__*/
   fileDesc("Chp6dGQvY29tbW9uL3YxL2NvbW1vbi5wcm90bxINenRkLmNvbW1vbi52MSIzCgpMMU1ldGFkYXRhEhEKCXZhbGlkYXRlZBgBIAEoCBISCgp2aW9sYXRpb25zGAIgAygJIk4KBkwyVm90ZRIVCg1zaWduZXJfa2V5X2lkGAEgASgJEhsKE2NvbnNlbnN1c19zaWduYXR1cmUYAiABKAkSEAoIZGVjaXNpb24YAyABKAgifwoKTDJNZXRhZGF0YRIYChBjb25zZW5zdXNfc2V0X2lkGAEgASgJEiQKBXZvdGVzGAIgAygLMhUuenRkLmNvbW1vbi52MS5MMlZvdGVKBAgDEARKBAgEEAVSDGRlbGliZXJhdGlvblIXcGFyZW50X3RyYW5zYWN0aW9uX2hhc2girwIKB0wzUHJvb2YSKAoQY2xpZW50X2RhdGFfanNvbhgBIAEoCVIOY2xpZW50RGF0YUpTT04SGgoSYXV0aGVudGljYXRvcl9kYXRhGAIgASgJEhEKCXNpZ25hdHVyZRgDIAEoCRIVCg1jcmVkZW50aWFsX2lkGAQgASgJEh0KFW10bHNfY2VydF9maW5nZXJwcmludBgFIAEoCRIVCg1jbGlfc2lnbmF0dXJlGAYgASgJEhsKE2NsaV9jZXJ0aWZpY2F0ZV9kZXIYByABKAwSQgoPcGFzc2tleV9jb250ZXh0GAggASgLMikuenRkLmNvbW1vbi52MS5QYXNza2V5VmVyaWZpY2F0aW9uQ29udGV4dBIdChVjbGlfaW50ZXJtZWRpYXRlc19kZXIYCSADKAwihQEKGlBhc3NrZXlWZXJpZmljYXRpb25Db250ZXh0Eg8KB3VzZXJfaWQYASABKAkSFQoNY3JlZGVudGlhbF9pZBgCIAEoCRIXCg9wdWJsaWNfa2V5X2Nvc2UYAyABKAwSDQoFcnBfaWQYBCABKAkSFwoPYWxsb3dlZF9vcmlnaW5zGAUgAygJIl0KCkwzTWV0YWRhdGESJQoFcHJvb2YYASABKAsyFi56dGQuY29tbW9uLnYxLkwzUHJvb2YSDgoGZGVuaWVkGAIgASgIEhgKEHBlbmRpbmdfZGlzcGF0Y2gYAyABKAgiiQEKEkdvdmVybmFuY2VNZXRhZGF0YRIlCgJsMRgBIAEoCzIZLnp0ZC5jb21tb24udjEuTDFNZXRhZGF0YRIlCgJsMhgCIAEoCzIZLnp0ZC5jb21tb24udjEuTDJNZXRhZGF0YRIlCgJsMxgDIAEoCzIZLnp0ZC5jb21tb24udjEuTDNNZXRhZGF0YSLMBgoSR292ZXJuYW5jZUVudmVsb3BlEgoKAmlkGAEgASgJEi0KCXRpbWVzdGFtcBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMgoQc291cmNlX2NvbXBvbmVudBgEIAEoDjIYLnp0ZC5jb21tb24udjEuQ29tcG9uZW50EhMKC29wZXJhdG9yX2lkGAUgASgJEhsKE29wZXJhdG9yX3Nlc3Npb25faWQYBiABKAkSFgoOd2ViX3Nlc3Npb25faWQYByABKAkSFgoOY2xpX3Nlc3Npb25faWQYFiABKAkSGQoRcmVxdWVzdG9yX3VzZXJfaWQYGSABKAkSFQoNYWN0aW5nX2FwcF9pZBgaIAEoCRISCgpldmVudF90eXBlGAggASgJEg8KB3BheWxvYWQYCSABKAwSLAoLaW50ZW50X2RhdGEYCiABKAsyFy5nb29nbGUucHJvdG9idWYuU3RydWN0EhMKC2FjdGlvbl90eXBlGBMgASgJEhcKD3RhcmdldF9yZXNvdXJjZRgUIAEoCRIZChFzdGF0ZV9tZXJrbGVfcm9vdBgLIAEoCRINCgVub25jZRgMIAEoCRIYChB0cmFuc2FjdGlvbl9oYXNoGA0gASgJEhgKEHByb3RvY29sX3ZlcnNpb24YFSABKAkSNQoKZ292ZXJuYW5jZRgOIAEoCzIhLnp0ZC5jb21tb24udjEuR292ZXJuYW5jZU1ldGFkYXRhEg8KB2Nhc2VfaWQYDyABKAkSGAoQaW52ZXN0aWdhdGlvbl9pZBgQIAEoCRIPCgd0YXNrX2lkGBEgASgJEhoKEnN5c3RlbV9maW5nZXJwcmludBgSIAEoCRIRCgl0ZW5hbnRfaWQYFyABKAkSFwoPYmluZGluZ19wZXJzb25hGBggASgJEhkKEWV2YWx1YXRpb25fcnVuX2lkGBwgASgJEiAKGGV2YWx1YXRpb25fYXNzaWdubWVudF9pZBgdIAEoCRIbChNldmFsdWF0aW9uX3dpdGhoZWxkGB4gASgIEg8KB3Bvc3R1cmUYGyABKAkidgoeUGxhdGZvcm1FbnJvbGxtZW50RmluZ2VycHJpbnRzEgsKA2FwcBgBIAEoCRIQCghvcGVyYXRvchgCIAEoCRILCgNjbGkYAyABKAkSEwoLc2lnbmluZ19rZXkYBCABKAkSEwoLYXVkaXRvcl9rZXkYBSABKAkitwgKI1BsYXRmb3JtRW5yb2xsbWVudEdvdmVybmFuY2VQYXlsb2FkEg4KBmFjdGlvbhgBIAEoCRIOCgZpbnRlbnQYAiABKAkSEgoKcmVxdWVzdF9pZBgDIAEoCRI8Cg5jb21wb25lbnRfa2luZBgEIAEoDjIkLnp0ZC5jb21tb24udjEuUGxhdGZvcm1Db21wb25lbnRLaW5kEhMKC2luc3RhbmNlX2lkGAUgASgJEhUKDWFjdG9yX3VzZXJfaWQYBiABKAkSOwoIZGVjaXNpb24YByABKA4yKS56dGQuY29tbW9uLnYxLlBsYXRmb3JtRW5yb2xsbWVudERlY2lzaW9uEkMKDGZpbmdlcnByaW50cxgIIAEoCzItLnp0ZC5jb21tb24udjEuUGxhdGZvcm1FbnJvbGxtZW50RmluZ2VycHJpbnRzEhkKEXRhcmdldF9jb2xsZWN0aW9uGAkgASgJEhoKEnRhcmdldF9kb2N1bWVudF9pZBgKIAEoCRITCgtvcGVyYXRvcl9pZBgLIAEoCRIbChNvcGVyYXRvcl9zZXNzaW9uX2lkGAwgASgJEhYKDmNsaV9zZXNzaW9uX2lkGA0gASgJEhEKCXBvbGljeV9pZBgOIAEoCRIaChJjZXJ0aWZpY2F0ZV9zZXJpYWwYDyABKAkSHwoXY2VydGlmaWNhdGVfZmluZ2VycHJpbnQYECABKAkSFQoNb3duZXJfdXNlcl9pZBgRIAEoCRIOCgZyZWFzb24YEiABKAkSSQoQZGVjaXNpb25fdGFyZ2V0cxgTIAMoCzIvLnp0ZC5jb21tb24udjEuUGxhdGZvcm1FbnJvbGxtZW50RGVjaXNpb25UYXJnZXQSHAoUaXNzdWFuY2VfbGVhc2Vfb3duZXIYFCABKAkSHgoWY29uc2Vuc3VzX2VuZHBvaW50X3VybBgVIAEoCRIgChhjb25zZW5zdXNfbWVtYmVyX2FwcF9pZHMYFiADKAkSGAoQY29uc2Vuc3VzX3F1b3J1bRgXIAEoDRIaChJjb25zZW5zdXNfcHJvdmlkZXIYGCABKAkSGwoTY29uc2Vuc3VzX21vZGVsX3RhZxgZIAEoCRIeChZjb25zZW5zdXNfbW9kZWxfZGlnZXN0GBogASgJEhsKE2NvbnNlbnN1c192b3RlX2tpbmQYGyABKAkSJwofY29uc2Vuc3VzX2luZmVyZW5jZV9vcGVyYXRvcl9pZBgcIAEoCRJMChljb25zZW5zdXNfdm90ZV90aHJlc2hvbGRzGB0gAygLMikuenRkLmNvbW1vbi52MS5Db25zZW5zdXNEZWNpc2lvblRocmVzaG9sZBIeChZjb25zZW5zdXNfYWxsb3dfaG9zdGVkGB4gASgIEiYKHmNvbnNlbnN1c19tb2RlbF9wcm92aWRlcl9jbGFzcxgfIAEoCSJ7CiBQbGF0Zm9ybUVucm9sbG1lbnREZWNpc2lvblRhcmdldBISCgpyZXF1ZXN0X2lkGAEgASgJEkMKDGZpbmdlcnByaW50cxgCIAEoCzItLnp0ZC5jb21tb24udjEuUGxhdGZvcm1FbnJvbGxtZW50RmluZ2VycHJpbnRzIoICCiZQbGF0Zm9ybUVucm9sbG1lbnRDb21wbGV0aW9uVHJhbnNjcmlwdBIYChBwcm90b2NvbF92ZXJzaW9uGAEgASgJEhIKCnJlcXVlc3RfaWQYAiABKAkSEgoKdG9rZW5faGFzaBgDIAEoCRI8Cg5jb21wb25lbnRfa2luZBgEIAEoDjIkLnp0ZC5jb21tb24udjEuUGxhdGZvcm1Db21wb25lbnRLaW5kEhMKC2luc3RhbmNlX2lkGAUgASgJEkMKDGZpbmdlcnByaW50cxgGIAEoCzItLnp0ZC5jb21tb24udjEuUGxhdGZvcm1FbnJvbGxtZW50RmluZ2VycHJpbnRzIp8CCg1Db21tYW5kSW50ZW50EhMKC29wZXJhdG9yX2lkGAEgASgJEhsKE29wZXJhdG9yX3Nlc3Npb25faWQYAiABKAkSGQoRcmVxdWVzdG9yX3VzZXJfaWQYAyABKAkSEgoKZXZlbnRfdHlwZRgEIAEoCRITCgthY3Rpb25fdHlwZRgFIAEoCRIXCg90YXJnZXRfcmVzb3VyY2UYBiABKAkSDwoHcGF5bG9hZBgHIAEoDBIPCgdjYXNlX2lkGAggASgJEhgKEGludmVzdGlnYXRpb25faWQYCSABKAkSDwoHdGFza19pZBgKIAEoCRIWCg53ZWJfc2Vzc2lvbl9pZBgLIAEoCRIWCg5jbGlfc2Vzc2lvbl9pZBgMIAEoCToCGAEiRgoaQ29uc2Vuc3VzRGVjaXNpb25UaHJlc2hvbGQSFQoNbWVtYmVyX2FwcF9pZBgBIAEoCRIRCgl0aHJlc2hvbGQYAiABKAEqZQoJQ29tcG9uZW50EhkKFUNPTVBPTkVOVF9VTlNQRUNJRklFRBAAEhMKD0NPTVBPTkVOVF9BR0VOVBABEhIKDkNPTVBPTkVOVF9aVERPEAISFAoQQ09NUE9ORU5UX0NMSUVOVBADKt4BChVQbGF0Zm9ybUNvbXBvbmVudEtpbmQSJwojUExBVEZPUk1fQ09NUE9ORU5UX0tJTkRfVU5TUEVDSUZJRUQQABIlCiFQTEFURk9STV9DT01QT05FTlRfS0lORF9EQVNIQk9BUkQQARIkCiBQTEFURk9STV9DT01QT05FTlRfS0lORF9PUEVSQVRPUhADEicKI1BMQVRGT1JNX0NPTVBPTkVOVF9LSU5EX0FQUExJQ0FUSU9OEAQiBAgCEAIqIFBMQVRGT1JNX0NPTVBPTkVOVF9LSU5EX0VOU0VNQkxFKpsBChpQbGF0Zm9ybUVucm9sbG1lbnREZWNpc2lvbhIsCihQTEFURk9STV9FTlJPTExNRU5UX0RFQ0lTSU9OX1VOU1BFQ0lGSUVEEAASKAokUExBVEZPUk1fRU5ST0xMTUVOVF9ERUNJU0lPTl9BUFBST1ZFEAESJQohUExBVEZPUk1fRU5ST0xMTUVOVF9ERUNJU0lPTl9ERU5ZEAI6TgoSZm9yYmlkZGVuX3BhdHRlcm5zEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxjRhgMgASgJUhFmb3JiaWRkZW5QYXR0ZXJuc0JEWkJnaXRodWIuY29tL3plcm90cnVzdGRhdGEvenRkL3Byb3RvY29sL3Byb3RvL3p0ZC9jb21tb24vdjE7Y29tbW9udjFiBnByb3RvMw", [file_google_protobuf_descriptor, file_google_protobuf_timestamp, file_google_protobuf_struct]);
 
 /**
- * Doctrine (L1Doctrine) Governance: Technical Bedrock (Hard Gates)
+ * Doctrine (L1) Governance metadata: static forbidden-pattern, MITRE ATT&CK,
+ * and data-flow policy guard validation results.
  *
  * @generated from message ztd.common.v1.L1Metadata
  */
 export type L1Metadata = Message<"ztd.common.v1.L1Metadata"> & {
   /**
+   * True when L1 doctrine validation completed with no violations.
+   *
    * @generated from field: bool validated = 1;
    */
   validated: boolean;
 
   /**
+   * Policy violations or forbidden-pattern matches detected during L1 checks.
+   *
    * @generated from field: repeated string violations = 2;
    */
   violations: string[];
@@ -193,26 +198,36 @@ export const L3ProofSchema: GenMessage<L3Proof> = /*@__PURE__*/
  */
 export type PasskeyVerificationContext = Message<"ztd.common.v1.PasskeyVerificationContext"> & {
   /**
+   * Enrolled user ID owning the passkey credential.
+   *
    * @generated from field: string user_id = 1;
    */
   userId: string;
 
   /**
+   * WebAuthn credential identifier.
+   *
    * @generated from field: string credential_id = 2;
    */
   credentialId: string;
 
   /**
+   * COSE-encoded authenticator public key bytes.
+   *
    * @generated from field: bytes public_key_cose = 3;
    */
   publicKeyCose: Uint8Array;
 
   /**
+   * Relying Party identifier bound to the credential.
+   *
    * @generated from field: string rp_id = 4;
    */
   rpId: string;
 
   /**
+   * Allowed WebAuthn origins permitted to produce assertions.
+   *
    * @generated from field: repeated string allowed_origins = 5;
    */
   allowedOrigins: string[];
@@ -226,6 +241,8 @@ export const PasskeyVerificationContextSchema: GenMessage<PasskeyVerificationCon
   messageDesc(file_ztd_common_v1_common, 4);
 
 /**
+ * Notary (L3) Governance metadata carrying human authorization proof or denial.
+ *
  * @generated from message ztd.common.v1.L3Metadata
  */
 export type L3Metadata = Message<"ztd.common.v1.L3Metadata"> & {
@@ -379,15 +396,17 @@ export type GovernanceEnvelope = Message<"ztd.common.v1.GovernanceEnvelope"> & {
   intentData?: JsonObject | undefined;
 
   /**
-   * action_type is the UAP-compatible action classification (e.g., EXECUTE_BASH, FILE_EDIT).
-   * Included in the transaction hash canonicalization.
+   * action_type is the registry-derived governance action classification
+   * (e.g., EXECUTE_BASH, FILE_EDIT, MCP_CALL). Included in the transaction
+   * hash canonicalization.
    *
    * @generated from field: string action_type = 19;
    */
   actionType: string;
 
   /**
-   * UAP-compatible target resource
+   * Target resource for the governed action (e.g., file path, shell command,
+   * MCP tool name, or A2A skill name).
    *
    * @generated from field: string target_resource = 20;
    */
@@ -411,7 +430,8 @@ export type GovernanceEnvelope = Message<"ztd.common.v1.GovernanceEnvelope"> & {
   transactionHash: string;
 
   /**
-   * UAP-compatible protocol version (e.g., "1.0")
+   * Governance envelope protocol version ("2" for all current ingress;
+   * "1.0" is retained only for verifying historical records).
    *
    * @generated from field: string protocol_version = 21;
    */
@@ -499,20 +519,29 @@ export const GovernanceEnvelopeSchema: GenMessage<GovernanceEnvelope> = /*@__PUR
   messageDesc(file_ztd_common_v1_common, 7);
 
 /**
+ * PlatformEnrollmentFingerprints binds the SHA-256 public key fingerprints
+ * committed during platform enrollment.
+ *
  * @generated from message ztd.common.v1.PlatformEnrollmentFingerprints
  */
 export type PlatformEnrollmentFingerprints = Message<"ztd.common.v1.PlatformEnrollmentFingerprints"> & {
   /**
+   * SHA-256 fingerprint of the application transport CSR public key.
+   *
    * @generated from field: string app = 1;
    */
   app: string;
 
   /**
+   * SHA-256 fingerprint of the Operator transport CSR / Actuator public key.
+   *
    * @generated from field: string operator = 2;
    */
   operator: string;
 
   /**
+   * SHA-256 fingerprint of the CLI client certificate public key.
+   *
    * @generated from field: string cli = 3;
    */
   cli: string;
@@ -540,6 +569,9 @@ export const PlatformEnrollmentFingerprintsSchema: GenMessage<PlatformEnrollment
   messageDesc(file_ztd_common_v1_common, 8);
 
 /**
+ * PlatformEnrollmentGovernancePayload is the typed governance payload for
+ * platform enrollment, revocation, and L2 consensus binding actions.
+ *
  * @generated from message ztd.common.v1.PlatformEnrollmentGovernancePayload
  */
 export type PlatformEnrollmentGovernancePayload = Message<"ztd.common.v1.PlatformEnrollmentGovernancePayload"> & {
@@ -684,40 +716,51 @@ export type PlatformEnrollmentGovernancePayload = Message<"ztd.common.v1.Platfor
   consensusProvider: string;
 
   /**
-   * Pinned model the Tribunal provider's members vote with.
+   * Pinned model tag the Tribunal provider's members vote with.
    *
    * @generated from field: string consensus_model_tag = 25;
    */
   consensusModelTag: string;
 
   /**
+   * Pinned content digest of consensus_model_tag.
+   *
    * @generated from field: string consensus_model_digest = 26;
    */
   consensusModelDigest: string;
 
   /**
+   * Tribunal vote mode (for example generative or decision).
+   *
    * @generated from field: string consensus_vote_kind = 27;
    */
   consensusVoteKind: string;
 
   /**
+   * Optional pinned Inference Operator ID serving Tribunal votes.
+   *
    * @generated from field: string consensus_inference_operator_id = 28;
    */
   consensusInferenceOperatorId: string;
 
   /**
+   * Frozen per-member approval probability thresholds for decision voting.
+   *
    * @generated from field: repeated ztd.common.v1.ConsensusDecisionThreshold consensus_vote_thresholds = 29;
    */
   consensusVoteThresholds: ConsensusDecisionThreshold[];
 
   /**
+   * Explicit consent to hosted inference egress for Tribunal decision voting.
+   *
    * @generated from field: bool consensus_allow_hosted = 30;
    */
   consensusAllowHosted: boolean;
 
   /**
    * Hosted inference provider class serving consensus_model_tag for generative
-   * Tribunal votes; empty selects the Inference Operator's local provider.
+   * Tribunal votes; empty selects the Inference Operator's local provider
+   * (built-in ztd-engine, llama.cpp, or Ollama).
    *
    * @generated from field: string consensus_model_provider_class = 31;
    */
@@ -732,6 +775,9 @@ export const PlatformEnrollmentGovernancePayloadSchema: GenMessage<PlatformEnrol
   messageDesc(file_ztd_common_v1_common, 9);
 
 /**
+ * PlatformEnrollmentDecisionTarget binds one pending enrollment request ID to
+ * its committed key fingerprints inside an atomic batch decision cohort.
+ *
  * @generated from message ztd.common.v1.PlatformEnrollmentDecisionTarget
  */
 export type PlatformEnrollmentDecisionTarget = Message<"ztd.common.v1.PlatformEnrollmentDecisionTarget"> & {
@@ -754,6 +800,9 @@ export const PlatformEnrollmentDecisionTargetSchema: GenMessage<PlatformEnrollme
   messageDesc(file_ztd_common_v1_common, 10);
 
 /**
+ * PlatformEnrollmentCompletionTranscript is the canonical transcript signed
+ * during enrollment completion to prove possession of enrolled keys.
+ *
  * @generated from message ztd.common.v1.PlatformEnrollmentCompletionTranscript
  */
 export type PlatformEnrollmentCompletionTranscript = Message<"ztd.common.v1.PlatformEnrollmentCompletionTranscript"> & {
@@ -798,8 +847,7 @@ export const PlatformEnrollmentCompletionTranscriptSchema: GenMessage<PlatformEn
 /**
  * CommandIntent is deprecated. New callers must use the Gateway HTTP protocol
  * and submit a semantic request event; the Gateway derives the governed action
- * from the event registry. This message remains only while the W10 audit
- * ingest migration removes the legacy cmd: transport.
+ * from the event registry. Retained for legacy wire compatibility only.
  *
  * @generated from message ztd.common.v1.CommandIntent
  * @deprecated
@@ -907,7 +955,7 @@ export const ConsensusDecisionThresholdSchema: GenMessage<ConsensusDecisionThres
   messageDesc(file_ztd_common_v1_common, 13);
 
 /**
- * Source component identifier
+ * Source component identifier for a GovernanceEnvelope.
  *
  * @generated from enum ztd.common.v1.Component
  */
@@ -918,16 +966,22 @@ export enum Component {
   UNSPECIFIED = 0,
 
   /**
+   * Originating AI agent or orchestrated model loop.
+   *
    * @generated from enum value: COMPONENT_AGENT = 1;
    */
   AGENT = 1,
 
   /**
+   * Originating ztd Operator runtime.
+   *
    * @generated from enum value: COMPONENT_ZTDO = 2;
    */
   ZTDO = 2,
 
   /**
+   * Originating human CLI, browser console, or application client.
+   *
    * @generated from enum value: COMPONENT_CLIENT = 3;
    */
   CLIENT = 3,
@@ -940,6 +994,9 @@ export const ComponentSchema: GenEnum<Component> = /*@__PURE__*/
   enumDesc(file_ztd_common_v1_common, 0);
 
 /**
+ * PlatformComponentKind identifies the workload component class undergoing
+ * platform enrollment.
+ *
  * @generated from enum ztd.common.v1.PlatformComponentKind
  */
 export enum PlatformComponentKind {
@@ -971,6 +1028,9 @@ export const PlatformComponentKindSchema: GenEnum<PlatformComponentKind> = /*@__
   enumDesc(file_ztd_common_v1_common, 1);
 
 /**
+ * PlatformEnrollmentDecision records an owner's approval or denial of one or
+ * more pending platform enrollment requests.
+ *
  * @generated from enum ztd.common.v1.PlatformEnrollmentDecision
  */
 export enum PlatformEnrollmentDecision {

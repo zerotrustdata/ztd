@@ -263,8 +263,10 @@ func (c *DataController) verifyBlobOwnership(r *http.Request, namespace string) 
 // @Description	Retrieves a blob from the data store
 // @Tags			data
 // @Produce		application/octet-stream
-// @Success		200	{file}	file
-// @Router			/api/v1/data/blobs/{namespace}/{id} [get]
+// @Param			namespace	path	string	true	"Blob namespace"
+// @Param			id			path	string	true	"Blob ID"
+// @Success		200			{file}	file
+// @Router			/api/v1/blobs/{namespace}/{id} [get]
 func (c *DataController) handleBlob(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, constants.APIPaths.DataBlobsPrefix)
 	if path == "" {

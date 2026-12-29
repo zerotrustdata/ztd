@@ -23,9 +23,9 @@ import (
 
 func main() {
 	// CLI ML-DSA-65 identity key used for the CLI/mTLS L3 notary proof.
-	opPriv, err := pqcrypto.GenerateKey()
+	cliPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
-		log.Fatalf("Failed to generate operator key: %v", err)
+		log.Fatalf("Failed to generate CLI identity key: %v", err)
 	}
 
 	// L2 consensus signer key. signer_key_id in production maps to a
@@ -129,7 +129,7 @@ func main() {
 
 	// L3 CLI signature is ML-DSA-65 over the domain-separated SHA-256 digest of the transaction hash.
 	cliDigest := sha256.Sum256([]byte("ztd:l3:cli:v1|" + txHash))
-	cliSig, err := pqcrypto.SignHex(opPriv, cliDigest[:])
+	cliSig, err := pqcrypto.SignHex(cliPriv, cliDigest[:])
 	if err != nil {
 		log.Fatalf("Failed to sign L3 CLI approval: %v", err)
 	}

@@ -3,8 +3,8 @@ doc_id: build-gateway
 title: Build Gateway
 audience: developers and operators
 status: current
-version: v1.17.0
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/build_gateway.md
   - Makefile
@@ -155,7 +155,7 @@ Posture, capabilities, provider endpoints, llama.cpp tuning, ports, listen host,
 
 To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local engine or provider: built-in **ZTD Engine** (`--inference-engine` with `--inference-llamacpp-model-root`), or an optional external local provider (`--inference-llamacpp-managed` / `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`); hosted provider classes (`INV-OP-CAP-05`) join when their API keys are present in `.env` or the Gateway environment. Hosted classes are outside the trust boundary and carry no weight provenance; leave every hosted key unset for a local-only Gateway ([Local Models Guide](local_models.md)). See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for ZTD Engine and external local provider startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
 
-Use `./ztd gw start --help` for current startup flags and defaults. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
+Use `./ztd gw start --help` for current startup flags and defaults, including `--policy-guard` (`--policy-guard-profile strict|devops`) for Phase 2 DataFlowPolicyGuard enforcement and `--eval-explorer` / `--public-spectator` for the built-in evaluation feed. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
 
 ---
 
@@ -267,6 +267,19 @@ Stops all Gateway services, archives `.ztd/` to `.ztd-<MMDDHHMM>`, removes ztd r
 ```
 
 Runs the interactive setup wizard for posture, consensus, passkey, CORS, and certificate options. It prints the resolved configuration and does not start the Gateway; start it with `./ztd gw start`.
+
+### Same-Origin UI Apps
+
+Manage zero-friction, same-origin web UI apps served directly by the Gateway under `/apps/<name>/` using the embedded browser SDK at `/.well-known/ztd/client.js`:
+
+```bash
+./ztd gw ui list
+./ztd gw ui prompt my-app
+./ztd gw ui install my-app ./my-app-dir
+./ztd gw ui remove my-app
+```
+
+See [Zero-Friction Same-Origin UI Apps](build_frontend.md#zero-friction-same-origin-ui-apps) and `./ztd gw ui --help` for asset allowlists, CSP headers, and trust boundaries.
 
 ### Security Validation
 

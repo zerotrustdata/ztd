@@ -20,6 +20,12 @@ var (
 	sourceTreeHash string = string(constants.SystemHealthUnknown)
 )
 
+// @title			ztd Gateway API
+// @version		1.19.0
+// @description	Zero-trust execution and evidence platform Gateway HTTPS/mTLS API covering L1-L5 governance, post-quantum ML-DSA-65 / ML-KEM-768 PKI, WebAuthn passkey L3 approvals, Operator control plane, audit receipts, observability, public feed, and evaluation management.
+// @license.name	Apache-2.0
+// @license.url	https://www.apache.org/licenses/LICENSE-2.0
+// @BasePath		/
 func main() {
 	// Intercept sandbox re-exec invocations before Cobra or background goroutines start.
 	if sandbox.MaybeRunHelperMain() {

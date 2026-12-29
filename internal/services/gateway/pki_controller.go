@@ -97,7 +97,7 @@ func (c *PKIController) handlePKICABundle(w http.ResponseWriter, r *http.Request
 // @Tags			pki
 // @Accept			json
 // @Produce		json
-// @Success		200	{object}	map[string]string
+// @Success		200	{object}	models.PKIFingerprintResponse
 // @Router			/.well-known/ztd/pki/fingerprint [get]
 func (c *PKIController) handlePKIFingerprint(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -227,12 +227,12 @@ func (c *PKIController) handlePKICertificatesRevoke(w http.ResponseWriter, r *ht
 }
 
 // @Summary		Get CRL
-// @Description	Returns the certificate revocation list
+// @Description	Returns the DER-encoded X.509 certificate revocation list
 // @Tags			pki
-// @Accept			json
-// @Produce		json
-// @Success		200	{object}	map[string]string
+// @Produce		application/pkix-crl
+// @Success		200	{file}	file
 // @Router			/.well-known/ztd/pki/crl [get]
+// @Router			/api/v1/pki/revocation-bundle [get]
 func (c *PKIController) handlePKIRevocationBundle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
@@ -257,7 +257,8 @@ func (c *PKIController) handlePKIRevocationBundle(w http.ResponseWriter, r *http
 // @Tags			pki
 // @Accept			json
 // @Produce		json
-// @Success		200	{object}	map[string]string
+// @Param			request	body		models.OperatorRegistrationRequest	true	"Device CSR enrollment request"
+// @Success		201		{object}	models.OperatorRegistrationResponse
 // @Router			/api/v1/pki/devices/enroll [post]
 func (c *PKIController) handlePKIDevicesEnroll(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -310,10 +311,11 @@ func (c *PKIController) handlePKIDevicesEnroll(w http.ResponseWriter, r *http.Re
 }
 
 // @Summary		Download ztd binary
-// @Description	Downloads the ztd binary file binary for the current platform (internal endpoint)
+// @Description	Downloads the ztd binary for the current platform (bootstrap endpoint)
 // @Tags			bootstrap
 // @Produce		application/octet-stream
-// @Success		200	{file}	file
+// @Param			filename	path	string	true	"Binary artifact filename"
+// @Success		200			{file}	file
 // @Router			/.well-known/ztd/bin/{filename} [get]
 func (c *PKIController) handleZtdBinaryDownload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {

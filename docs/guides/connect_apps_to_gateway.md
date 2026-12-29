@@ -3,8 +3,8 @@ doc_id: connect_apps_to_gateway
 title: Connect Apps to Gateway
 audience: application developers and system integrators
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/connect_apps_to_gateway.md
   - internal/services/gateway/
@@ -60,7 +60,7 @@ The TLS handshake requests but does not require a client certificate; the auth m
 
 The Gateway exposes a streamable HTTP MCP endpoint at `/mcp`.
 
-MCP clients connect through the stdio bridge, which holds the mTLS session and unseals the identity in process. Print the client configuration with `./ztd mcp agent show <agent>` or add it by hand:
+MCP clients connect through the stdio bridge, which holds the mTLS session and unseals the identity in process. Configure and enroll supported agents (`claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`) with `./ztd mcp agent setup <agent>`, verify lockdown with `./ztd mcp agent verify <agent>`, print the client configuration with `./ztd mcp agent show <agent>`, or add it by hand:
 
 ```json
 {
@@ -107,6 +107,10 @@ Configure downstream MCP servers when starting the Gateway:
 ```
 
 `--mcp-downstream-cmd` and `--mcp-downstream-url` are mutually exclusive. Downstream tool output is scrubbed before it leaves the Gateway, and each downstream call is recorded in the Gateway's Local-First Events Store.
+
+#### Governed SDK Proxy (`ztd harness proxy`)
+
+Unmodified OpenAI and Anthropic SDK agents (LangGraph, CrewAI, AutoGen, custom loops) can connect to a loopback governed proxy started with `./ztd harness proxy` (`--app <name>` with either an upstream provider URL or `--formation` for Gateway-routed formation inference). The proxy intercepts emitted `tool_calls` / `tool_use` blocks and routes each call through Gateway `/mcp` with full L1–L5 governance and optional `--policy-guard`. See [Universal BYOA Agent Harness](../architecture/agents.md#universal-byoa-agent-harness-ztd-harness) and `./ztd harness proxy --help`.
 
 ---
 
@@ -195,7 +199,7 @@ Enroll an application workload using owner-approved platform enrollment:
 ./ztd auth enroll app etl-service
 ```
 
-This generates an ML-DSA-65 private key and CSR locally, then submits an enrollment request to the Gateway. From the Gateway working directory the request trusts the local Gateway CA bundle. A remote workload without that bundle passes `--link-key <key>`, a one-time Device Link Key the owner mints with `./ztd operator link-key` or the Console Deploy panel; the key pins the Gateway Root CA during the TLS 1.3 handshake, and only its Root CA fingerprint (not the secret) is kept for resuming a pending request. A reused key fails with `ErrDeviceLinkKeyConsumed` and clears the pending request; mint a new key and run enrollment again. Under `doctrine` and `consensus`, an authenticated owner approves inline. Under `ratify` and `notary`, approval requires a passkey at the printed URL. Without an owner CLI identity, the command prints the approval command. The platform owner runs it with the request ID that enrollment printed (shown here as `REQUEST_ID`):
+This generates an ML-DSA-65 private key and CSR locally, then submits an enrollment request to the Gateway. From the Gateway working directory the request trusts the local Gateway CA bundle. A remote workload without that bundle passes `--link-key <key>`, a one-time Device Link Key the owner mints with `./ztd auth link-key`, `./ztd operator link-key`, or the Console Deploy panel; the key pins the Gateway Root CA during the TLS 1.3 handshake, and only its Root CA fingerprint (not the secret) is kept for resuming a pending request. A reused key fails with `ErrDeviceLinkKeyConsumed` and clears the pending request; mint a new key and run enrollment again. Under `doctrine` and `consensus`, an authenticated owner approves inline. Under `ratify` and `notary`, approval requires a passkey at the printed URL. Without an owner CLI identity, the command prints the approval command. The platform owner runs it with the request ID that enrollment printed (shown here as `REQUEST_ID`):
 
 ```bash
 ./ztd auth enroll approve "$REQUEST_ID" --yes
@@ -205,17 +209,17 @@ Upon approval, the certificate carrying `spiffe://ztd.local/app/etl-service` is 
 
 ### Consensus Members
 
-A consensus member is an enrolled application bound into the Gateway's K-of-N consensus set. Enroll each member with `./ztd auth enroll app <name> --signing-key`, then bind the set with `./ztd consensus enroll app <primary-app> <https-endpoint>`, repeating `--member-app` for every member, including the primary app. A set with more than one member MUST state `--quorum` explicitly; a single application defaults to 1-of-1. The CLI trims member IDs. The Gateway rejects an empty member list, duplicate members, members without an enabled trusted signer, and a quorum below 1 or above the member count. The provider must be `application` or `tribunal`; an empty provider is rejected. The `application` provider uses this enrolled member set. The alternative is the Gateway-hosted Tribunal panel, bound with `./ztd consensus enroll tribunal --model <tag>`, which takes no application endpoint. Binding an application set is limited to the owner (the first user), and passkey approval is required under `ratify` and `notary`. See [Consensus](../architecture/consensus.md) for the signature model, `./ztd consensus enroll app --help` for application flags, and `./ztd consensus enroll tribunal --help` for Tribunal flags. To clear the bound consensus, run `./ztd consensus unbind`. It is owner-only and goes through governance, and under `ratify` and `notary` it requires passkey approval like binding.
+A consensus member is an enrolled application bound into the Gateway's K-of-N consensus set. Enroll each member with `./ztd auth enroll app <name> --signing-key`, then bind the set with `./ztd consensus enroll app <primary-app> <https-endpoint>` (repeating `--member-app` for every member and passing `--quorum` when there are multiple members), or bind the Gateway-hosted Tribunal panel with `./ztd consensus enroll tribunal --model <tag>`. Clear a bound consensus with `./ztd consensus unbind`. Binding and unbinding are owner-only, traverse governance, and require passkey approval under `ratify` and `notary`. See [Consensus Architecture](../architecture/consensus.md) and `./ztd consensus --help`.
 
 ---
 
 ## Out-of-Band (OOB) Approval Flow
 
-In `ratify` and `notary` postures, operations requiring human authorization without valid L3 proof are suspended for passkey approval:
+In `ratify` and `notary` postures, operations requiring human authorization without valid L3 proof are suspended for human approval:
 
 1. Client submits request; Gateway stores transaction in suspended state.
 2. Gateway returns an approval URL built from its public base URL and `/api/v1/approve/{tx_hash}`. Opening it redirects to the console at `/console/#approve=<tx_hash>`.
-3. User completes WebAuthn passkey assertion.
+3. User completes WebAuthn passkey assertion in the browser, or approves/denies from an enrolled CLI with `./ztd auth approve <tx_hash> --cli` (or `--deny`).
 4. Gateway attaches L3 proof and resumes execution.
 5. The approval response carries the resulting signed `EventReceipt`.
 

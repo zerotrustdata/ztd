@@ -526,7 +526,7 @@ authorized to be executed.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| transaction_id | [string](#string) |  | TransactionID and TransactionHash identify the envelope being committed (these mirror UAPEnvelope.Id / TransactionHash). |
+| transaction_id | [string](#string) |  | TransactionID and TransactionHash identify the envelope being committed (mirroring GovernanceEnvelope.id and transaction_hash). |
 | transaction_hash | [string](#string) |  |  |
 | prior_commitment_hash | [string](#string) |  | PriorCommitmentHash is the Hash of the immediately-preceding CommitmentAttestation in the ledger, or GenesisPriorHash for the first commitment. This is what makes the ledger a chain. |
 | state_root_at_commit | [string](#string) |  | StateRootAtCommit is the Gateway&#39;s state root at the moment the Auditor signed this attestation. It is checked against the envelope.StateMerkleRoot the L2 consensus signed over. |
@@ -1500,7 +1500,7 @@ Empty message - just the event type matters
 <a name="ztd-operator-v1-InferenceChoiceAnswer"></a>
 
 ### InferenceChoiceAnswer
-
+InferenceChoiceAnswer returns the selected label, full label distribution, and confidence.
 
 
 | Field | Type | Label | Description |
@@ -1517,7 +1517,7 @@ Empty message - just the event type matters
 <a name="ztd-operator-v1-InferenceChoiceQuestion"></a>
 
 ### InferenceChoiceQuestion
-
+InferenceChoiceQuestion selects one label from a closed list of criteria.
 
 
 | Field | Type | Label | Description |
@@ -1533,7 +1533,7 @@ Empty message - just the event type matters
 
 ### InferenceCompletion
 InferenceCompletion is the protocol-owned completion publication for a
-governed inference request. The Inference Node publishes it to the
+governed inference request. The Inference Operator publishes it to the
 results channel only after the L5 Actuator has finalized and signed the
 EventReceipt, so the complete result and its verified receipt are a
 single correlated outcome. A failed execution carries the FAILED receipt
@@ -1554,7 +1554,7 @@ instead of at the dispatch deadline.
 <a name="ztd-operator-v1-InferenceDecisionAnswer"></a>
 
 ### InferenceDecisionAnswer
-
+InferenceDecisionAnswer carries the typed answer for one named decision question.
 
 
 | Field | Type | Label | Description |
@@ -1572,7 +1572,7 @@ instead of at the dispatch deadline.
 <a name="ztd-operator-v1-InferenceDecisionCriterion"></a>
 
 ### InferenceDecisionCriterion
-
+InferenceDecisionCriterion pairs a choice label with its rubric description.
 
 
 | Field | Type | Label | Description |
@@ -1588,7 +1588,7 @@ instead of at the dispatch deadline.
 <a name="ztd-operator-v1-InferenceDecisionProbability"></a>
 
 ### InferenceDecisionProbability
-
+InferenceDecisionProbability records the calibrated probability for one candidate label.
 
 
 | Field | Type | Label | Description |
@@ -1604,7 +1604,7 @@ instead of at the dispatch deadline.
 <a name="ztd-operator-v1-InferenceDecisionQuestion"></a>
 
 ### InferenceDecisionQuestion
-
+InferenceDecisionQuestion defines one named System One decision question.
 
 
 | Field | Type | Label | Description |
@@ -1623,14 +1623,15 @@ instead of at the dispatch deadline.
 <a name="ztd-operator-v1-InferenceDecisionRequest"></a>
 
 ### InferenceDecisionRequest
-Payload for ztd.v1.operator.inference.requested. The handler receives an ordered typed conversation, validates and scrubs every data-bearing part, and sends only the normalized request across the provider boundary.
-Decision inference uses named, typed questions; no generated text or tools.
+Payload types for System One decision inference (named, typed noul/choice/score
+questions with no generated text or tools). Served natively by the built-in
+ZTD Engine (ztd-engine) or, when allow_hosted is true, a hosted decision backend.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| state | [string](#string) |  |  |
-| questions | [InferenceDecisionQuestion](#ztd-operator-v1-InferenceDecisionQuestion) | repeated |  |
+| state | [string](#string) |  | Structured context state evaluated against each question. |
+| questions | [InferenceDecisionQuestion](#ztd-operator-v1-InferenceDecisionQuestion) | repeated | Ordered typed decision questions evaluated in one batch. |
 | allow_hosted | [bool](#bool) |  | Explicit consent to hosted egress, committed into the governed envelope. |
 
 
@@ -1641,7 +1642,7 @@ Decision inference uses named, typed questions; no generated text or tools.
 <a name="ztd-operator-v1-InferenceDecisionResult"></a>
 
 ### InferenceDecisionResult
-
+InferenceDecisionResult holds the ordered typed answers to an InferenceDecisionRequest.
 
 
 | Field | Type | Label | Description |
@@ -1687,7 +1688,7 @@ commitments as it does for InferenceDispatchResponse.
 InferenceDispatchRequest is the protocol-owned request body for
 POST /api/v1/inference/dispatch, the mTLS-protected platform-internal
 endpoint app workloads call to dispatch a governed
-inference request to the Inference Node.
+inference request to the Inference Operator.
 
 
 | Field | Type | Label | Description |
@@ -1697,14 +1698,14 @@ inference request to the Inference Node.
 | temperature | [float](#float) |  | Generation temperature override (0 = use backend default). |
 | max_tokens | [int32](#int32) |  | Maximum tokens to generate. 0 states no limit: the generation runs until the model stops or fills the context window it is loaded with. |
 | keep_alive | [string](#string) |  | Ollama keep-alive duration override (empty = use config default). |
-| target_operator_session_id | [string](#string) |  | Explicit Inference Node target. When empty, the gateway requires exactly one enrolled inference-capable operator for the requestor; zero or multiple matches are rejected. |
+| target_operator_session_id | [string](#string) |  | Explicit Inference Operator target. When empty, the gateway requires exactly one enrolled inference-capable operator for the requestor; zero or multiple matches are rejected. |
 | acting_app_id | [string](#string) |  | Application that initiated the inference request. |
 | case_id | [string](#string) |  | Application context propagated from the chat turn. |
 | investigation_id | [string](#string) |  |  |
 | task_id | [string](#string) |  |  |
 | web_session_id | [string](#string) |  |  |
 | cli_session_id | [string](#string) |  |  |
-| messages | [InferenceMessage](#ztd-operator-v1-InferenceMessage) | repeated | Ordered conversation turns sent to the Inference Node. The node validates and re-scrubs every data-bearing part before crossing the provider boundary. |
+| messages | [InferenceMessage](#ztd-operator-v1-InferenceMessage) | repeated | Ordered conversation turns sent to the Inference Operator. The Operator validates and re-scrubs every data-bearing part before crossing the provider boundary. |
 | tools | [InferenceToolDeclaration](#ztd-operator-v1-InferenceToolDeclaration) | repeated | Ordered callable function declarations available to the model. |
 | top_p | [float](#float) | optional |  |
 | top_k | [int32](#int32) | optional |  |
@@ -1881,7 +1882,7 @@ InferenceMessagePart carries exactly one typed part of a conversation turn.
 <a name="ztd-operator-v1-InferenceNoulQuestion"></a>
 
 ### InferenceNoulQuestion
-
+InferenceNoulQuestion asks a binary probability question between true_label and false_label.
 
 
 | Field | Type | Label | Description |
@@ -1968,13 +1969,14 @@ covers it.
 <a name="ztd-operator-v1-InferenceRequested"></a>
 
 ### InferenceRequested
-
+Payload for ztd.v1.operator.inference.requested. The Inference Operator
+validates and scrubs every data-bearing part before crossing the provider boundary.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | role | [ModelRole](#ztd-operator-v1-ModelRole) |  | Chat-tier role for this request (primary, assistant, lite). |
-| model | [string](#string) |  | Ollama model name (e.g., &#34;gemma3:4b&#34;). Encodes the role; Ollama routes by model name in the API call. |
+| model | [string](#string) |  | Model identifier routed by the Inference Operator&#39;s local provider (built-in ztd-engine, llama.cpp, or Ollama) or hosted provider class. |
 | temperature | [float](#float) |  | Generation temperature override (0 = use backend default). |
 | max_tokens | [int32](#int32) |  | Maximum tokens to generate. 0 states no limit: the generation runs until the model stops or fills the context window it is loaded with. |
 | keep_alive | [string](#string) |  | Ollama keep-alive duration override (empty = use config default). |
@@ -1998,11 +2000,11 @@ covers it.
 | scenario_id | [string](#string) |  |  |
 | model_registry | [InferenceModelVariant](#ztd-operator-v1-InferenceModelVariant) | repeated |  |
 | model_registry_digest | [string](#string) |  |  |
-| stream | [bool](#bool) |  | When true, the Inference Node publishes bounded InferenceProgressEvent telemetry on the results channel while the provider stream is active. Progress events are delivery telemetry only; the signed InferenceCompletion remains the sole authoritative terminal outcome. |
+| stream | [bool](#bool) |  | When true, the Inference Operator publishes bounded InferenceProgressEvent telemetry on the results channel while the provider stream is active. Progress events are delivery telemetry only; the signed InferenceCompletion remains the sole authoritative terminal outcome. |
 | retry_count | [uint32](#uint32) |  | Zero-based retry ordinal for this provider attempt. Each retry uses a distinct provider_attempt_id and is durably retained. |
 | seed | [int32](#int32) | optional | Optional deterministic generation seed forwarded to the provider when supported. Absent means use the provider default. |
 | decision | [InferenceDecisionRequest](#ztd-operator-v1-InferenceDecisionRequest) |  | Exclusive with messages, tools, streaming and generation controls. |
-| provider_class | [string](#string) |  | Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty selects the Operator&#39;s local provider (Ollama or llama.cpp). A hosted class is the envelope&#39;s explicit consent to hosted egress: the Operator serves it only when its runtime config lists that class, discovered from the class&#39;s API key when the Operator started. |
+| provider_class | [string](#string) |  | Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty selects the Operator&#39;s local provider (built-in ztd-engine, llama.cpp, or Ollama). A hosted class is the envelope&#39;s explicit consent to hosted egress: the Operator serves it only when its runtime config lists that class, discovered from the class&#39;s API key when the Operator started. |
 
 
 
@@ -2056,7 +2058,7 @@ InferenceResult carries ordered response parts, usage metadata, and the finish r
 | total_tokens | [int32](#int32) |  | Total tokens (prompt &#43; completion). |
 | finish_reason | [string](#string) |  | Finish reason (e.g., &#34;stop&#34;, &#34;length&#34;, &#34;repetition&#34;). |
 | model | [string](#string) |  | Model that produced the result (echoed from the request or resolved by the backend). |
-| result_digest | [string](#string) |  | Canonical digest of the complete result: lowercase hex SHA-256 over the deterministic protobuf serialization of this message with result_digest cleared. The Inference Node computes it at execution time; the signed EventReceipt&#39;s result_summary binds it, and the User Gateway verifies digest equality before returning success to the caller. |
+| result_digest | [string](#string) |  | Canonical digest of the complete result: lowercase hex SHA-256 over the deterministic protobuf serialization of this message with result_digest cleared. The Inference Operator computes it at execution time; the signed EventReceipt&#39;s result_summary binds it, and the Gateway verifies digest equality before returning success to the caller. |
 | parts | [InferenceResponsePart](#ztd-operator-v1-InferenceResponsePart) | repeated | Ordered model response parts covered by result_digest. |
 | usage_reported | [bool](#bool) |  |  |
 | thinking_tokens | [int32](#int32) | optional |  |
@@ -2094,7 +2096,7 @@ InferenceResult carries ordered response parts, usage metadata, and the finish r
 <a name="ztd-operator-v1-InferenceScoreAnswer"></a>
 
 ### InferenceScoreAnswer
-
+InferenceScoreAnswer returns the numeric score, class distribution, and confidence.
 
 
 | Field | Type | Label | Description |
@@ -2111,7 +2113,7 @@ InferenceResult carries ordered response parts, usage metadata, and the finish r
 <a name="ztd-operator-v1-InferenceScoreQuestion"></a>
 
 ### InferenceScoreQuestion
-
+InferenceScoreQuestion scores an input against ordered numeric rubric criteria.
 
 
 | Field | Type | Label | Description |
@@ -2875,7 +2877,7 @@ OperatorDocument.runtime_config.
 | cloud_mode | [bool](#bool) |  |  |
 | cloud_provider | [string](#string) |  |  |
 | log_level | [string](#string) |  |  |
-| capabilities | [string](#string) | repeated | Enabled capabilities (data, inference, provenance, observer). Deployment shape is OperatorDocument.operator_type, never a capability. |
+| capabilities | [string](#string) | repeated | Enabled capabilities (data, inference, provenance, observer, web). Deployment shape is OperatorDocument.operator_type, never a capability. |
 | local_dir | [string](#string) |  |  |
 | account | [string](#string) |  |  |
 | inference_ollama_endpoint | [string](#string) |  | Approved remote Ollama provider URL (--inference-ollama-endpoint). |
@@ -2894,7 +2896,7 @@ OperatorDocument.runtime_config.
 | provenance_operator_model_storage_format | [string](#string) |  | Model store layout under provenance_operator_model_storage_root (--model-storage-format: ollama or llamacpp). |
 | inference_hosted_providers | [string](#string) | repeated | Hosted inference provider classes this Operator serves, discovered from the provider API keys set when it starts and bound at enrollment. |
 | inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
-| inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag is set. |
+| inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | llama.cpp tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device, -models-max) passed to a managed llama-server router or the built-in in-process ZTD Engine (--inference-engine). Unset when no tuning flag is set. |
 | execution_profile | [OperatorExecutionProfile](#ztd-operator-v1-OperatorExecutionProfile) |  | Execution boundary profile for data-capable Operators. Unspecified defaults to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY. |
 | inference_engine | [bool](#bool) |  | The Operator runs ztd&#39;s built-in in-process llama.cpp inference engine (--inference-engine) over inference_llamacpp_model_root, with no external llama-server process or loopback port. |
 

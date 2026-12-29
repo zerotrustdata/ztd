@@ -19,7 +19,7 @@ Run the Go examples from the repository root: the governance envelope example im
 
 The governance envelope example demonstrates these operations:
 
-1. Generates ephemeral ML-DSA-65 keys for an L2 consensus signer and an operator, then derives a mock CLI certificate fingerprint.
+1. Generates ephemeral ML-DSA-65 keys for an L2 consensus signer and a CLI identity, then derives a mock CLI certificate fingerprint.
 2. Constructs a representative `GovernanceEnvelope` with identity, intent, state, application context, L1 metadata, one L2 vote, and a CLI/mTLS L3 proof.
 3. Marshals a `CommandRequested` protobuf message into the envelope's `payload` bytes.
 4. Computes the transaction hash from the hash-bound envelope fields with `governance.GenerateMessageID`.
@@ -35,11 +35,11 @@ The `mcp-client-configs/` directory contains two templates:
 | File | Transport | Use case |
 | --- | --- | --- |
 | `ztd_stdio_mcp_config.json` | Stdio subprocess | Start `ztd mcp stdio`, which proxies requests to a running gateway over mTLS and applies L1 through L5 governance |
-| `ztd_agent_mcp_config.json` | Stdio subprocess plus native-tool exclusions | Show the temporary JSON shape used when `ztd mcp agent run` launches Claude or Codex, where `--app claude` selects the agent's owner-approved application identity; the command also applies strict MCP and native-tool-disabling launch flags |
+| `ztd_agent_mcp_config.json` | Stdio subprocess plus native-tool exclusions | Show the illustrative JSON shape used when `ztd mcp agent run claude` launches Claude Code, where `--app claude` selects the agent's owner-approved application identity; the launcher writes the full `nativeToolsToDisable` list from `internal/cli/agent/config.go` and applies strict MCP and native-tool-disabling flags |
 
-The Go types that produce the stdio configuration are in `internal/services/mcp/config.go`. Agent-specific configuration writers and launch arguments are in `internal/cli/cmd/mcp/`; Goose, Gemini, and Devin use different configuration formats or tool-disabling mechanisms from the agent JSON template.
+The Go types that produce the generic stdio configuration are in `internal/services/mcp/config.go`. The first-class agent registry, native config formatters, and verification hooks live in `internal/cli/agent/` (wired from `internal/cli/cmd/mcp/`): Claude, Cline, Cursor, Devin, Gemini, OpenClaw, OpenCode, and VS Code use agent-specific JSON shapes, Goose and Hermes use YAML, and Codex uses TOML (`[mcp_servers.ztd]`).
 
-Use `ztd mcp agent list` to list supported agents. `ztd mcp agent show <agent>` validates a supported agent name and prints the stdio configuration. CLI and application identity keys are isolated from the Gateway/Operator runtime master key (using the `ztd-cli-identity` OS keyring, `ztd auth key-agent`, or the isolated client-identity keystore), so no template carries key paths; `ztd mcp stdio` loads the active CLI or `--app` identity in process. `ztd mcp agent run <agent>` starts the gateway when necessary, enrolls the CLI and agent identities, configures the agent to use `ztd mcp stdio`, and launches the agent with L1 through L5 governance. Third-party MCP servers are governed through Gateway downstream egress.
+Use `./ztd mcp agent list` to list all 11 supported agents (`claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`). `./ztd mcp agent show <agent>` validates a supported agent name and prints its native configuration snippet (JSON, YAML, or TOML). `./ztd mcp agent setup <agent>` writes the native configuration and enrolls its application identity without launching the agent (ideal for IDEs such as Cursor and VS Code), and `./ztd mcp agent verify <agent>` validates the launcher config and tool lockdown without starting it. CLI and application identity keys are isolated from the Gateway/Operator runtime master key (using the `ztd-cli-identity` OS keyring, `ztd auth key-agent`, or the isolated client-identity keystore), so no template carries key paths; `ztd mcp stdio` loads the active CLI or `--app` identity in process. `./ztd mcp agent run <agent>` starts the gateway when necessary, enrolls the CLI and agent identities, configures the agent to use `ztd mcp stdio`, and launches the agent with L1 through L5 governance. Third-party MCP servers are governed through Gateway downstream egress.
 
 See the [MCP protocol documentation](../protocol/docs/mcp.md) for transport behavior, authentication, and governance details.
 

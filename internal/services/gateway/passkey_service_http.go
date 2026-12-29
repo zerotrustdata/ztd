@@ -93,13 +93,15 @@ func (h *PasskeyHandler) enforceFirstCred(ctx context.Context, userID string) (f
 
 // @Summary		Generate WebAuthn registration challenge
 // @Description	Generates a WebAuthn registration challenge. Config-driven trust posture:
-// @Description	mTLS (session-user binding), JIT (first-credential-only), CLI bootstrap (public), console (public, may auto-create user),
-// @Description	or enrollment-token (public, token-gated — the CLI enrollment flow).
+// @Description	console (public, may auto-create first user), enrollment-token (public, token-gated — the CLI enrollment flow),
+// @Description	or JIT (JWT-authenticated, first-credential-only when JWKS is configured).
 // @Tags			passkey
 // @Accept			json
 // @Produce		json
 // @Success		200			{object}	models.PasskeyRegisterChallengeResponse
-// @Router			/api/v1/auth/passkeys/register/challenge [post]
+// @Router			/api/v1/auth/passkeys/console/register/challenge [post]
+// @Router			/api/v1/auth/passkeys/enrollment/register/challenge [post]
+// @Router			/api/v1/auth/passkeys/jit-register/challenge [post]
 func (h *PasskeyHandler) RegisterChallenge(cfg passkeyHandlerConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -253,13 +255,15 @@ func (h *PasskeyHandler) RegisterChallenge(cfg passkeyHandlerConfig) http.Handle
 
 // @Summary		Verify WebAuthn registration
 // @Description	Verifies a WebAuthn attestation response and stores the credential. Config-driven trust posture:
-// @Description	mTLS (session-user binding), JIT (first-credential-only), CLI bootstrap (public), console (public, may mint web session + cookie),
-// @Description	or enrollment-token (public, token-gated — the CLI enrollment flow).
+// @Description	console (public, may mint web session + cookie), enrollment-token (public, token-gated — the CLI enrollment flow),
+// @Description	or JIT (JWT-authenticated, first-credential-only when JWKS is configured).
 // @Tags			passkey
 // @Accept			json
 // @Produce		json
 // @Success		200			{object}	models.PasskeyVerifyResponse
-// @Router			/api/v1/auth/passkeys/register/verify [post]
+// @Router			/api/v1/auth/passkeys/console/register/verify [post]
+// @Router			/api/v1/auth/passkeys/enrollment/register/verify [post]
+// @Router			/api/v1/auth/passkeys/jit-register/verify [post]
 func (h *PasskeyHandler) RegisterVerify(cfg passkeyHandlerConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -417,13 +421,12 @@ type passkeyRegisteredEvent struct {
 }
 
 // @Summary		Generate WebAuthn authentication challenge
-// @Description	Generates a WebAuthn authentication challenge. Config-driven trust posture:
-// @Description	mTLS (session-user binding), CLI bootstrap (public), or console (public).
+// @Description	Generates a WebAuthn authentication challenge for Console passkey sign-in.
 // @Tags			passkey
 // @Accept			json
 // @Produce		json
 // @Success		200			{object}	models.PasskeyChallengeResponse
-// @Router			/api/v1/auth/passkeys/authenticate/challenge [post]
+// @Router			/api/v1/auth/passkeys/console/authenticate/challenge [post]
 func (h *PasskeyHandler) AuthenticateChallenge(cfg passkeyHandlerConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -480,13 +483,12 @@ func (h *PasskeyHandler) AuthenticateChallenge(cfg passkeyHandlerConfig) http.Ha
 }
 
 // @Summary		Verify WebAuthn authentication
-// @Description	Verifies a WebAuthn assertion response. Config-driven trust posture:
-// @Description	mTLS (session-user binding, may mint web session in body), CLI bootstrap (public), or console (public, may mint web session + cookie).
+// @Description	Verifies a WebAuthn assertion response for Console passkey sign-in and sets the HttpOnly web session cookie.
 // @Tags			passkey
 // @Accept			json
 // @Produce		json
 // @Success		200			{object}	models.PasskeyAuthVerifyResponse
-// @Router			/api/v1/auth/passkeys/authenticate/verify [post]
+// @Router			/api/v1/auth/passkeys/console/authenticate/verify [post]
 func (h *PasskeyHandler) AuthenticateVerify(cfg passkeyHandlerConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

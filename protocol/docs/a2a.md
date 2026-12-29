@@ -1,7 +1,7 @@
 # Agent-to-Agent (A2A) Protocol Specification
 
-Last Updated: 2026-10-23
-Version: v1.18.4
+Last Updated: 2026-12-29
+Version: v1.19.0
 
 The **Agent-to-Agent (A2A)** protocol defines a cryptographically governed mechanism for autonomous AI agents to discover, invoke, and delegate tasks to peer agent capabilities. The ztd Gateway terminates inbound A2A requests, translates them into the canonical `GovernanceEnvelope` wire format, executes the 5-layer governance sequence (L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, L5 Actuator), and securely dispatches verified skill payloads to configured downstream agent executors.
 
@@ -91,8 +91,8 @@ Requests use standard JSON-RPC 2.0 framing:
 
 Upon receipt, the Gateway translates the A2A call into a canonical `GovernanceEnvelope` with action type `A2A_CALL`.
 
-### 3.1 Protobuf Contract (`operatorv1.A2aCallRequested`)
-The typed payload message is defined in [`protocol/proto/ztd/operator/v1/operator.proto`](../proto/ztd/operator/v1/operator.proto) (`message A2aCallRequested`). It has three fields:
+### 3.1 Protobuf Contract (`ztd.operator.v1.A2aCallRequested`)
+The typed payload message is defined in [`protocol/proto/ztd/operator/v1/operator.proto`](../proto/ztd/operator/v1/operator.proto) (`message A2aCallRequested`, generated in Go as `operatorv1.A2ACallRequested`). The companion file [`a2a.proto`](a2a.proto) is the upstream Linux Foundation `lf.a2a.v1` reference contract; ztd's governed A2A wire contract uses `ztd.operator.v1.A2aCallRequested` over JSON-RPC 2.0 (`a2a/call`). It has three fields:
 - `skill_name` (string, field 1): target skill or capability name. The `(ztd.common.v1.forbidden_patterns)` option blocks `sudo` and `su` (case-insensitive).
 - `payload_json` (string, field 2): JSON-encoded A2A task payload.
 - `execution_id` (string, field 3): client-supplied or Gateway-minted invocation identifier.
@@ -121,6 +121,7 @@ The typed payload message is defined in [`protocol/proto/ztd/operator/v1/operato
 ### 4.1 Layer 1: Doctrine
 - **Forbidden Pattern Regex**: The protobuf field option `(ztd.common.v1.forbidden_patterns)` on `skill_name` enforces an immediate block on privilege escalation identifiers (`(?i)^(sudo|su)$`).
 - **Threat Indicator Analysis**: The `payload_json` content is scanned via `AnalyzeMCPArguments` (`internal/services/governance/l1_doctrine.go`) before deliberation. The active pattern set is defined by the doctrine rules, not by this document.
+- **Data-Flow Policy Guard**: When a `DataFlowPolicyGuard` is attached to `L1Doctrine` (`internal/services/governance/policy_guard.go`), L1 also evaluates taint, capability scope, opaque secret handles, and CEL policy rules over the A2A skill name and payload before dispatch.
 
 ### 4.2 Layer 2: Consensus
 - Under postures that require L2 (`consensus`, `notary`; `RequiresL2` in `internal/constants/posture.go`), the L2 vote round applies only when the action is a state change. `governance.L2Enforced` decides this for each envelope. A2A skill calls are state-changing (`ChangesState`), so they are voted on. See [Consensus Architecture](../../docs/architecture/consensus.md).
@@ -273,7 +274,7 @@ The example is abridged. `l2_status` and `l3_status` depend on posture; their va
 
 ## 8. Protocol Error Codes
 
-A2A errors conform to JSON-RPC 2.0 error objects. Verification codes are defined in `internal/constants/rpc_errors.go`. The standard codes `-32600`, `-32601`, and `-32603` are emitted as literals in `internal/services/mcp/`; `-32700` is `JSONRPCErrorCodeParseError` and `-32603` is `JSONRPCErrorCodeInternal` in `internal/constants/auth.go`.
+A2A errors conform to JSON-RPC 2.0 error objects carrying typed canonical protojson `error.data`: a `GovernanceRejection` (with the executing Operator's signed `FAILED` receipt) for L4 rejections, or an `IngressRefusal` for pre-envelope refusals (`internal/services/mcp/gateway.go`). Non-POST requests to `POST /api/v1/a2a/call` return HTTP `405 Method Not Allowed` with a canonical protojson `IngressRefusal`. Verification codes are defined in `internal/constants/rpc_errors.go`. The standard codes `-32600`, `-32601`, and `-32603` are emitted as literals in `internal/services/mcp/`; `-32700` is `JSONRPCErrorCodeParseError` and `-32603` is `JSONRPCErrorCodeInternal` in `internal/constants/auth.go`.
 
 Governance errors reach the wire through `mapGatewayError` (`internal/services/mcp/gateway.go`). Any error without a mapping returns `-32603`.
 

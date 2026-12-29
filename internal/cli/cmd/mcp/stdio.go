@@ -41,14 +41,16 @@ func mcpStdioCmd() *cobra.Command {
 	return McpStdioCmdWithConfig(shared.NewFileSvc)
 }
 
+// McpStdioCmdWithConfig builds the `ztd mcp stdio` subcommand using the
+// provided RuntimeFileService factory.
 func McpStdioCmdWithConfig(fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error)) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stdio",
 		Short: "Run MCP stdio server with full L1-L5 governance (proxies to gateway)",
 		Long: `Run as an MCP stdio server that proxies all requests to the running gateway over
 mTLS with a bound CLI session. Every tool call passes through the L1-L5 governance
-pipeline. HTTP is never used for proxy traffic — it is reserved for CA bundle
-discovery and health checks only.
+pipeline. Plaintext HTTP is never used — all MCP proxy traffic, CA bundle
+discovery, and health checks run over HTTPS/mTLS.
 
 This command is launched automatically by ztd mcp agent run. When invoked
 directly (e.g. from an IDE MCP config), credentials resolve in order:

@@ -3,8 +3,8 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/getting_started.md
   - Makefile
@@ -110,8 +110,9 @@ Every step reuses existing state, so `make quickstart` is idempotent and safe to
 | Watch governance live in the terminal | `./ztd tui` |
 | Use the browser console | `./ztd login web`, then open `https://localhost:8443/console/` |
 | Inspect the evidence for what ran | `./ztd gw data audit list --operator-session-id <id>` |
-| Govern an AI agent | `./ztd mcp agent run claude` |
-| Run local models and a first model evaluation | [Local Models Guide](local_models.md) (built-in ZTD Engine or another local provider, then `./ztd eval quickstart`) |
+| Configure an IDE or desktop AI agent without launching it | `./ztd mcp agent setup cursor` (or `vscode`, `cline`, `codex`, `claude`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `devin`) |
+| Launch a governed CLI AI agent | `./ztd mcp agent run claude` |
+| Run local models and a first model evaluation | Follow `docs/guides/local_models.md`, then run `./ztd eval quickstart` |
 | Stop the platform (state in `.ztd/` is kept) | `make down` (`./ztd gw stop` from the ztd directory) |
 
 The headless identity drives the CLI and the TUI. The browser console uses passkey authentication, which `./ztd login web` registers; it also installs the Gateway root CA in the OS trust store.
@@ -131,8 +132,10 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 | Key | Set it when |
 | :--- | :--- |
 | `ZTD_OLLAMA_ENDPOINT` | Optional: only when using an external Ollama local provider that is not on this host (default `http://127.0.0.1:11434`). Ignored when `--inference-engine` (ZTD Engine) or a llama.cpp flag is set. |
-| `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` ([Cloudflare Tunnel](cloudflare_tunnel.md)). |
-| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance ([Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary)). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
+| `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` (see `docs/guides/cloudflare_tunnel.md`). |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance (see `docs/guides/local_models.md`). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
+
+For Cloudflare Tunnel setup see [Cloudflare Tunnel](cloudflare_tunnel.md); for the hosted provider trust boundary see [Hosted providers are a separate trust boundary](local_models.md#hosted-providers-are-a-separate-trust-boundary).
 
 ```bash
 $EDITOR .env
@@ -156,11 +159,13 @@ make build
 
 ### Gateway and Operators track
 
-To run local Operators alongside the Gateway, start the Gateway first, then start each Operator in the foreground with its own working directory. `./ztd operator start` refuses a working directory that holds a Gateway runtime, so pass `--working-dir` when starting from the repo root:
+To run local Operators alongside the Gateway, start the Gateway, sign in as the owner, mint a one-time Device Link Key, and start each Operator in the foreground with its own working directory. `./ztd operator start` refuses a working directory that holds a Gateway runtime, so pass `--working-dir` when starting from the repo root:
 
 ```bash
 make up
-make operator OPERATOR_ARGS='--endpoint localhost --capabilities inference --working-dir ~/.ztd-inference'
+./ztd login
+LINK_KEY=$(./ztd operator link-key -q)
+make operator OPERATOR_ARGS="--endpoint localhost --link-key $LINK_KEY --capabilities inference --working-dir ~/.ztd-inference"
 ```
 
 ### Approve workload enrollments
@@ -273,7 +278,7 @@ The download route does not verify signatures. For production use, verify a rele
 
 ### Verify a release binary
 
-Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.11.1`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
+Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.19.0`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
 
 Run the checksum check on Linux:
 
@@ -300,7 +305,7 @@ Then verify the signer identity with `cosign`. On macOS the binary name is `ztd-
 ```bash
 cosign verify-blob \
   --bundle ztd-linux-amd64.sigstore.json \
-  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.11.1' \
+  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.19.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ztd-linux-amd64
 ```
@@ -434,7 +439,9 @@ All runtime state is written to `.ztd/` in the working directory:
 | `.ztd/secrets/` | Bootstrap secrets and vault key |
 | `.ztd/data/` | SQLite databases and blobs |
 | `.ztd/vault/` | Encrypted audit vault |
-| `.ztd/logs/` | Component logs (identifiers and metadata only, never command lines, output, or paths). The Gateway log `ztd.log` rotates by size; see [Troubleshooting](../devs/troubleshooting.md#gateway-process-diagnosis). |
+| `.ztd/logs/` | Component logs (identifiers and metadata only, never command lines, output, or paths). The Gateway log `ztd.log` rotates by size; see `docs/devs/troubleshooting.md`. |
+
+For Gateway log rotation and process diagnostics, see [Troubleshooting](../devs/troubleshooting.md#gateway-process-diagnosis).
 
 ### Stop the Gateway
 
@@ -449,7 +456,7 @@ make down
 To import the ztd wire protocol, constants, or protobuf definitions into custom clients or services, add the module from inside your own Go module (`go mod init` first if you have none):
 
 ```bash
-go get github.com/zerotrustdata/ztd@v1.11.1
+go get github.com/zerotrustdata/ztd@v1.19.0
 ```
 
 Import in Go code, then run `go mod tidy` to record the protobuf runtime dependencies:
@@ -478,22 +485,34 @@ The headless identity cannot authenticate to the Console; `./ztd login web` regi
 
 ### Start a remote operator
 
-To connect an Operator on a remote host to the Gateway, start the Gateway with `make up-public` or `make gw-public` (a Gateway started with `make up` or `make gw` listens only on `127.0.0.1`), then run `./ztd operator start -e <gateway-hostname>` on the remote host, replacing `<gateway-hostname>` with the Gateway's hostname.
+To connect an Operator on a remote host to the Gateway:
 
-The Operator initiates platform enrollment automatically. The Gateway holds the request in `pending_approval` until an enrolled owner approves it with `./ztd auth enroll approve <request-id> --yes`.
+1. Start the Gateway with `make up-public` or `make gw-public` (a Gateway started with `make up` or `make gw` listens only on `127.0.0.1`).
+2. Mint a one-time Device Link Key on the Gateway host with `./ztd operator link-key`.
+3. On the remote host, set `GATEWAY_HOST` and `LINK_KEY` and start the Operator:
+
+```bash
+./ztd operator start --endpoint "$GATEWAY_HOST" --link-key "$LINK_KEY"
+```
+
+The Operator pins the Gateway Root CA during the TLS 1.3 handshake and initiates platform enrollment automatically. The Gateway holds the request in `pending_approval` until an enrolled owner approves it with `./ztd auth enroll approve <request-id> --yes`. See [Connect Operator to Gateway](connect_operator_to_gateway.md) for full enrollment and deployment options.
 
 ---
 
 ## MCP Agent Integration
 
-ztd integrates with AI agent binaries to provide governed MCP tool access.
+ztd integrates with 11 AI coding agents and IDEs (`claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`) to provide governed MCP tool access. Run `./ztd mcp agent --help` for the full command set:
 
 ```bash
 ./ztd mcp agent list
 ./ztd mcp agent show claude
-./ztd mcp agent run claude
+./ztd mcp agent setup cursor     # write native MCP config + enroll app identity without launching (ideal for IDEs)
+./ztd mcp agent verify claude    # verify launcher config and tool lockdown without launching (CI-safe)
+./ztd mcp agent run claude       # enroll, lock down, and launch a CLI agent
 ./ztd mcp agent run goose
 ```
+
+`ztd mcp agent setup <agent>` backs up existing user configuration to `.bak`, merges ztd's stdio MCP entry while preserving other settings, verifies tool-interception rules, and enrolls `spiffe://ztd.local/app/<agent>` without starting the agent binary (pass `--config-only` to write and verify the local config file offline). `claude`, `gemini`, and `goose` enforce strict native tool lockdown; the remaining agents enforce partial lockdown and accept `--sandbox` on `ztd mcp agent run` for OS kernel confinement (see [AI Agents and the ztd Governance Boundary](../architecture/agents.md)).
 
 `ztd mcp agent run goose` launches an interactive Goose session. A one-shot task is forwarded with `-t` (or `-i` / `--recipe`); the launcher starts `goose run` for those flags because `goose session` does not accept them. Goose can run locally against standalone `ztd engine serve` (OpenAI-compatible loopback API) or an external local provider such as Ollama with no vendor account:
 

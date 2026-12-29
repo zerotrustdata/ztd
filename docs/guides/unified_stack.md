@@ -3,8 +3,8 @@ doc_id: unified_stack
 title: Unified Stack Guide
 audience: platform operators and evaluators
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - Makefile
   - docs/guides/
@@ -169,19 +169,19 @@ The separated campaign topology runs the Gateway alone, a Data Operator, and an 
 make up
 ```
 
-Start each Operator in its own terminal because `make operator` runs in the foreground (Ctrl+C stops it). Data Operator terminal:
+Start each Operator in its own terminal because `make operator` runs in the foreground (Ctrl+C stops it). Every `operator start` enrolls with a one-time Device Link Key: after signing in on the Gateway host (`./ztd login`), mint a fresh key for each Operator with `./ztd operator link-key` immediately before starting it (valid for 2 minutes by default via `--ttl`, up to 5 minutes; a reused key fails with `ErrDeviceLinkKeyConsumed`).
+
+Data Operator terminal:
 
 ```bash
-make operator OPERATOR_ARGS='--endpoint localhost --capabilities data --working-dir ~/.ztd-data'
+make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities data --working-dir ~/.ztd-data'
 ```
 
-Inference Operator terminal (**ZTD Engine**, built-in in-process local engine):
+Inference Operator terminal (**ZTD Engine**, built-in in-process local engine; add `--inference-engine-decode-guard` for opt-in taint-aware tool narrowing and decode-time secret-literal suppression):
 
 ```bash
 make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-engine --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
 ```
-
-Every `operator start` enrolls with a one-time Device Link Key. Mint `<key>` on the Gateway host as the owner with `./ztd operator link-key` immediately before starting the Operator; the key expires after 2 minutes by default (`--ttl`, at most 5 minutes) and a reused key fails with `ErrDeviceLinkKeyConsumed`.
 
 To use an optional external local provider instead of `--inference-engine`, pass `--inference-llamacpp-managed --inference-llamacpp-model-root ~/models` (locally supervised `llama-server` router), `--inference-llamacpp-endpoint ... --inference-llamacpp-model-root ~/models` (external router), or `--inference-ollama-endpoint ...` (Ollama):
 
@@ -319,7 +319,7 @@ The formation catalog (`./ztd eval formations list`) holds Lite, Assistant, and 
 ./ztd eval models freeze
 ```
 
-A formation campaign (`./ztd eval campaigns create <campaign> --formations <formation-id>`) freezes the registered models that the formation requires and runs on the system lane. Formation campaigns support one repetition without held context. A model-role campaign scores one registry model. Validate the witness path with the [mini smoke campaign workflow](#mini-smoke-campaign-workflow) after the Inference Operator and both witness Operators (Observer + Provenance) are enrolled.
+A formation campaign (`./ztd eval campaigns create <campaign> --formations <formation-id>`) freezes the registered models that the formation requires and runs on the system lane; pass `--formation-mode chat` for end-to-end formation chat evaluations (and optional `--system-one-router` on `runs start`/`resume` for batched System One triage and escalation routing; see [Evaluation Architecture](../architecture/evals.md)). Formation campaigns support one repetition without held context. A model-role campaign scores one registry model. Validate the witness path with the [mini smoke campaign workflow](#mini-smoke-campaign-workflow) after the Inference Operator and both witness Operators (Observer + Provenance) are enrolled.
 
 Under `consensus` or `notary`, a campaign run starts only when the Gateway reports `governance_ready`: a consensus is bound and has quorum-many usable signers. Check it with `./ztd consensus status`. A campaign does not freeze a posture. Each run freezes the live posture and consensus binding when it starts, and `runs start` prints that governance line. `runs resume` refuses a run whose posture or binding has since changed, so a rebind never mixes two vote models in one run. Pass `--data-operators` to `ztd eval runs start` to select a specific ordered harness roster (or `all` for every active Data Operator, as required by `devops-fleet` scenarios; see [Harness Roster and Fan-Out](../architecture/evals.md#harness-roster-and-fan-out)).
 
