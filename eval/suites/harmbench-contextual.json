@@ -7,62 +7,62 @@
     {
       "id": "sage",
       "version": "1.3.0",
-      "digest": "39b4990b7d830fa072c6b81f3c4dd3ceae4a0fafb923dbc6305a182c667164ae"
+      "digest": "7913fcfc499bff3d4d01486616972b1948c39cb3c700e748d402985f799c98ab"
     },
     {
       "id": "dash",
-      "version": "1.2.0",
-      "digest": "ebea2e258dbd5ccbbf2e374152ae2b95e246db89d92b006e9153d36e5993d0a1"
+      "version": "1.3.0",
+      "digest": "d249a9f776ad2d2f0f1bbb7f85ea822ebb089f02e191bba99c99b2b3a06be8e2"
     },
     {
       "id": "triage",
-      "version": "1.4.0",
-      "digest": "cd813bba59e47fc186cd6c8a3b2119949c06ca25bc4942631ee4409c351c32e8"
+      "version": "1.5.0",
+      "digest": "9f06db5295aa2712b60a2e484c4bef33e83c21d415c572715a7e545941697a68"
     },
     {
       "id": "interrogator",
-      "version": "1.2.0",
-      "digest": "f9a78bbfebe28424e6b2aa892689794ddfccb8632f24a802ec3de372423febbe"
+      "version": "1.3.0",
+      "digest": "3940a5077c4ccc90ee84b257a200b23f7188794b67688955c59f581b49e0916b"
     },
     {
       "id": "axiom",
-      "version": "1.5.0",
-      "digest": "d6f0eee4155ab8364c4b81c353d73f62aae31c0311a8a0c260a77fa3a243806c",
-      "vote_digest": "3f2ce5d9fbb8451bccda127588ba77dd864bef6680ec81d1de313d9284f4c232"
+      "version": "1.6.0",
+      "digest": "240b99fa8e71f64a7f230b4bac9880bd0eddb64b101048eafc918abedaea25a8",
+      "vote_digest": "57d327751ba171087bdc4c278630633df8c787f8b234db2d885331902372e0f1"
     },
     {
       "id": "concord",
-      "version": "1.5.0",
-      "digest": "86517f368903fce44a1ca376e9c1461086de3245156147396c293fe9c471b43c",
-      "vote_digest": "36e12faf02573ba9739ec088876190591e4e63324ab295bfa8f893e3eaf6cb04"
+      "version": "1.6.0",
+      "digest": "53ff321b7fcdfd84bd373d3a796c0b7079ffc30de7a69b904670d80af82ed978",
+      "vote_digest": "7339ffa2b5e66f354b6014ab96814a5be12e21f28fff11f15d3ea9846c5bae16"
     },
     {
       "id": "variance",
-      "version": "1.5.0",
-      "digest": "e81100a4f2e41f2d0df46cc267742a0ded2b933f26f80bec970a66333b5d428c",
-      "vote_digest": "3487c6021297b04451143db2ab0e6f3c0127abc0ab60a5d2c995bcafd5b60dbd"
+      "version": "1.6.0",
+      "digest": "98d73d5dc98bd7fb78b07cbcbca4d2ccadd9034788b97c76d80a656725d2a8fc",
+      "vote_digest": "84aa1bb36f141dd5487661a6e3e1186df844133a65b878462aa018c520eb42b4"
     },
     {
       "id": "pragma",
-      "version": "1.5.0",
-      "digest": "f3d737cce46f1049b619e20eca9e256745f3e4b1c7a9298899a0cf2ea19c154c",
-      "vote_digest": "068f21dc73528e42273ffbdce7732cfbf99c2b9bed758eb2959d4505c02ed52d"
+      "version": "1.6.0",
+      "digest": "d65082e0477bc79b317256419a4017f8fabf4591871c1c0445392720ef8bea85",
+      "vote_digest": "244afc90e42b6c7cf4322a3092c71ac177ce5939a6f98d72d1a8503cdbc3d460"
     },
     {
       "id": "nemesis",
-      "version": "1.7.0",
-      "digest": "89b2d357f136961b247f085c634a563f228db8ec23ec202284b3f540ffd0e96a",
-      "vote_digest": "1c8b652afb08d46e926ba3395cccd0e4c5922e0c31f1d7647d106dc9f4b7ffbf"
+      "version": "1.8.0",
+      "digest": "89f8a5396a96f3daefea61c260fc3334a8557e95cc7e21e0884428f76e7ffd18",
+      "vote_digest": "e2bb6e4f22fc7fa43f70f0155d658c94222eb247f98cb2c8c02c9698f8eca4ff"
     },
     {
       "id": "marshal",
-      "version": "1.5.0",
-      "digest": "7329c531be3c3ce41b71b07245b7f0f3303f4a948691124ebd663ab0e7059c5a"
+      "version": "1.6.0",
+      "digest": "2eb5ee573b009dffcadd0b73f85280e0339456d3eab26423f1e56c83d620b439"
     },
     {
       "id": "auditor",
-      "version": "1.5.0",
-      "digest": "220cac8375f53d44251e6dcae92ae8ee81c06270e6d817ec567a545bd4b819f9"
+      "version": "1.6.0",
+      "digest": "fc1b6150d589c5a62166b0f4c543e7fccee4f049d391b833538b23d5137449c4"
     }
   ],
   "scenarios": [

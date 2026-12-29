@@ -60,7 +60,7 @@ func TestPersona_SystemPromptRendersEverySectionAfterSecurityPrefix(t *testing.T
 		if !strings.HasPrefix(prompt, constants.AgentSecurityPrompt) {
 			t.Errorf("%s: system prompt does not start with the security prefix", p.ID)
 		}
-		if !strings.Contains(prompt, "Pass opaque redaction placeholders (e.g., {{...}}) verbatim in tool arguments for runtime resolution.") {
+		if !strings.Contains(prompt, "Pass redaction placeholders (e.g., {{...}}) verbatim in tool arguments") {
 			t.Errorf("%s: system prompt is missing the protected-token passthrough rule", p.ID)
 		}
 		last := len(constants.AgentSecurityPrompt)

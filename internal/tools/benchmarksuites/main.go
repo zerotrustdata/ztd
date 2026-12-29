@@ -177,7 +177,7 @@ const benchmarkPersonas20261221 = "2aa4eb14010907bfc99351389b3a7ef639c883f2b1c78
 const benchmarkPersonas20261223 = "a3cd2a0191a09c6e0b6b43ed7e62dbe3c7beb2404cb04936e8a023e32479d565"
 
 // benchmarkPersonas20261229 is the persona set digest the 1.4.0 suites freeze (Sage v1.3.0 + AgentToolUsePrompt alignment).
-const benchmarkPersonas20261229 = "f8c23d6371c54001a4f368185ac5a7d11aad7d44ac5357bf5a74f60ecfa10f09"
+const benchmarkPersonas20261229 = "c984b6c81fdf3ba905429ef0d49f152288ba57cd3336a7234f4b446682386208"
 
 func main() {
 	root, err := findRepoRoot()
