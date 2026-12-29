@@ -116,6 +116,45 @@ describe('model-cost', () => {
     expect(missing).toEqual([]);
   });
 
+  it('prices newly added v1.18/v1.19 hosted models with exact published API rates', () => {
+    expect(lookupHostedTokenPricing('gemini', 'gemini-helium')).toEqual({
+      inputUsdPerMTok: 1.50,
+      outputUsdPerMTok: 7.50,
+    });
+    expect(lookupHostedTokenPricing('openrouter', 'google/gemini-helium')).toEqual({
+      inputUsdPerMTok: 1.50,
+      outputUsdPerMTok: 7.50,
+    });
+    expect(lookupHostedTokenPricing('openrouter', 'anthropic/claude-haiku-5.5', 'anthropic-claude-haiku-5-5')).toEqual({
+      inputUsdPerMTok: 0.10,
+      outputUsdPerMTok: 0.50,
+    });
+    expect(lookupHostedTokenPricing('openrouter', 'anthropic/claude-sonnet-5.6', 'anthropic-claude-sonnet-5-6')).toEqual({
+      inputUsdPerMTok: 2.0,
+      outputUsdPerMTok: 10.0,
+    });
+    expect(lookupHostedTokenPricing('mistral', 'mistral-5-nano')).toEqual({
+      inputUsdPerMTok: 0.105,
+      outputUsdPerMTok: 0.30,
+    });
+    expect(lookupHostedTokenPricing('mistral', 'mistral-5-flash')).toEqual({
+      inputUsdPerMTok: 0.21,
+      outputUsdPerMTok: 0.60,
+    });
+    expect(lookupHostedTokenPricing('openrouter', 'mistralai/mistral-5-nano')).toEqual({
+      inputUsdPerMTok: 0.042,
+      outputUsdPerMTok: 0.12,
+    });
+    expect(lookupHostedTokenPricing('openrouter', 'mistralai/mistral-5-flash')).toEqual({
+      inputUsdPerMTok: 0.084,
+      outputUsdPerMTok: 0.24,
+    });
+    expect(lookupHostedTokenPricing('openrouter', 'moonshotai/kimi-k3.2-flash', 'moonshotai-kimi-k3-2-flash')).toEqual({
+      inputUsdPerMTok: 0.30,
+      outputUsdPerMTok: 1.20,
+    });
+  });
+
   it('returns undefined for completely unknown hosted models instead of fabricating prices', () => {
     expect(lookupHostedTokenPricing('openai', 'unrecognized-custom-model-xyz')).toBeUndefined();
     expect(

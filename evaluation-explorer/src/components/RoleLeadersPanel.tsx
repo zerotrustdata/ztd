@@ -361,19 +361,25 @@ export function RoleLeadersPanel({
   maxArtifactGiB = 0,
   coverage: suiteCoverage,
   scoreExplainer,
+  scopeKey,
 }: {
   maxArtifactGiB?: number;
   /** What the whole suite measures. Pass it when `models` or `evaluations` are already filtered. */
   coverage?: LeaderboardCoverage;
   /** How the score is computed, shown below the visual summary and above the table. */
   scoreExplainer?: ReactNode;
+  /** Scope identifier (such as the active release series); changing it clears in-session empty-tab overrides. */
+  scopeKey?: string;
   models: ModelSummary[];
   evaluations: EvaluationSummary[];
   /** Inventory counts rendered below the visual summary. */
   stats?: { label: string; value: number }[];
 }) {
-  // Only an explicit click is stored; with no stored choice the default is derived from the release's results.
+  // Only an explicit click is stored; when a stored choice from another release has zero rows
+  // in the active scope while the derived default has data, fall back rather than stranding
+  // the view on an empty table. An in-session click still lets the user inspect any empty tab.
   const [storedCategory, setStoredCategory] = useUserPref<LeaderboardCategory | null>(PREF.leaderboardCategory, null);
+  const [sessionChoice, setSessionChoice] = useState<{ scope?: string; category: LeaderboardCategory } | null>(null);
   const [sortField, setSortField] = useState<LeaderboardSortField>('score');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [formationCompositionFilter, setFormationCompositionFilter] = useState<'all' | FormationComposition>('all');
@@ -422,8 +428,30 @@ export function RoleLeadersPanel({
     return { primary: forRole('primary'), assistant: forRole('assistant'), lite: forRole('lite') };
   }, [qualifiedRows]);
   const evaluatedRoles = MODEL_ROLE_WIRE_ORDER.filter((role) => rowsByRole[role].length > 0);
+  const categoryCount = (cat: LeaderboardCategory): number => {
+    switch (cat) {
+      case 'all': return overallRows.length;
+      case 'self-hosted': return selfHostedRows.length;
+      case 'remote-hosted': return remoteHostedRows.length;
+      case 'formations-overall': return overallFormationRows.length;
+      case 'formations': return formationRows.length;
+      case 'formations-remote-hosted': return remoteFormationRows.length;
+      case 'primary': return rowsByRole.primary.length;
+      case 'assistant': return rowsByRole.assistant.length;
+      case 'lite': return rowsByRole.lite.length;
+    }
+  };
+  const derivedDefaultCategory: LeaderboardCategory =
+    qualifiedRows.length === 0 && overallFormationRows.length > 0 ? 'formations-overall' : 'all';
+  const activeSessionCategory =
+    sessionChoice && sessionChoice.scope === scopeKey ? sessionChoice.category : null;
   const resolvedStoredCategory = storedCategory && VALID_CATEGORIES.has(storedCategory) ? storedCategory : null;
-  const category: LeaderboardCategory = resolvedStoredCategory ?? (qualifiedRows.length === 0 && overallFormationRows.length > 0 ? 'formations-overall' : 'all');
+  const usableStoredCategory =
+    resolvedStoredCategory &&
+    (categoryCount(resolvedStoredCategory) > 0 || categoryCount(derivedDefaultCategory) === 0)
+      ? resolvedStoredCategory
+      : null;
+  const category: LeaderboardCategory = activeSessionCategory ?? usableStoredCategory ?? derivedDefaultCategory;
   const isOverallScope = category === 'all' || category === 'self-hosted' || category === 'remote-hosted';
   const formationCategoryRows: FormationLeaderboardRow[] = category === 'formations-overall' ? overallFormationRows
     : category === 'formations-remote-hosted' ? remoteFormationRows
@@ -573,6 +601,7 @@ export function RoleLeadersPanel({
   };
 
   const handleCategoryChange = (next: LeaderboardCategory) => {
+    setSessionChoice({ scope: scopeKey, category: next });
     setStoredCategory(next);
     setSortField('score');
     setSortDirection('desc');

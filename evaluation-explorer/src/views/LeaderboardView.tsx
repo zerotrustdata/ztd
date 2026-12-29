@@ -313,6 +313,7 @@ export function LeaderboardView() {
         maxArtifactGiB={artifactBudgetGiB}
         coverage={coverage}
         scoreExplainer={scoreExplainer}
+        scopeKey={release}
       />
     </div>
   );

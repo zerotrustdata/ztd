@@ -591,18 +591,35 @@ describe('LeaderboardView', () => {
     expect(panel.getByText(/3 of 3 roles qualified/)).toBeInTheDocument();
   });
 
-  it('keeps an explicit category choice across a reload instead of the derived default', () => {
+  it('keeps a non-empty explicit category choice across a reload instead of the derived default', () => {
     evalStore.loadFixtures([formationRun], []);
     const first = render(<MemoryRouter initialEntries={['/leaderboard?release=all']}><LeaderboardView /></MemoryRouter>);
-    fireEvent.click(within(screen.getByRole('region', { name: 'Leaderboard' })).getByRole('button', { name: 'Overall 0' }));
-    expect(localStorage.getItem(PREF.leaderboardCategory)).not.toBeNull();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Leaderboard' })).getByRole('button', { name: 'Formations self-hosted 1' }));
+    expect(localStorage.getItem(PREF.leaderboardCategory)).toBe('"formations"');
     first.unmount();
 
     render(<MemoryRouter initialEntries={['/leaderboard?release=all']}><LeaderboardView /></MemoryRouter>);
     const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+    expect(panel.getByRole('button', { name: 'Formations self-hosted 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(panel.getByRole('button', { name: 'Formations overall 1' })).toHaveAttribute('aria-pressed', 'false');
+    expect(panel.getByRole('region', { name: 'Formation suite formation-suite' })).toBeInTheDocument();
+  });
+
+  it('falls back to Formations overall on reload when stored Overall has zero rows in the active release, while allowing an in-session click on Overall', () => {
+    evalStore.loadFixtures([formationRun], []);
+    localStorage.setItem(PREF.leaderboardCategory, JSON.stringify('all'));
+
+    const view = render(<MemoryRouter initialEntries={['/leaderboard?release=all']}><LeaderboardView /></MemoryRouter>);
+    const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+    expect(panel.getByRole('button', { name: 'Formations overall 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(panel.getByRole('button', { name: 'Overall 0' })).toHaveAttribute('aria-pressed', 'false');
+    expect(panel.getByRole('region', { name: 'Formation suite formation-suite' })).toBeInTheDocument();
+
+    // Explicitly clicking Overall during the session still lets the user inspect the empty state.
+    fireEvent.click(panel.getByRole('button', { name: 'Overall 0' }));
     expect(panel.getByRole('button', { name: 'Overall 0' })).toHaveAttribute('aria-pressed', 'true');
-    expect(panel.getByRole('button', { name: 'Formations self-hosted 1' })).toHaveAttribute('aria-pressed', 'false');
     expect(panel.getByText('No fully evaluated, verified models across datasets.')).toBeInTheDocument();
+    view.unmount();
   });
 
   describe('judge filter', () => {
