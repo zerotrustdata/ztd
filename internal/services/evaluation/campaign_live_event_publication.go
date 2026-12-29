@@ -668,19 +668,29 @@ func buildDeterministicGradingPublishRequest(assignment *evalv1.EvaluationAssign
 }
 
 // agentActivityRequest projects, encodes, and validates one mid-assignment
-// agent_activity event.
-func (r gradingActivityRow) agentActivityRequest(seq uint64, activity *evalv1.PublicLiveAgentActivity, observedAt string) (campaignFeedPublishRequest, error) {
+// agent_activity event. When actor names a specific formation model and role,
+// the event carries that acting model rather than the assignment's designated
+// default.
+func (r gradingActivityRow) agentActivityRequest(seq uint64, actor AgentActivityActor, activity *evalv1.PublicLiveAgentActivity, observedAt string) (campaignFeedPublishRequest, error) {
 	if activity == nil {
 		return campaignFeedPublishRequest{}, fmt.Errorf("evaluation: agent activity request: %w", constants.ErrMissingRequiredField)
 	}
 	runID, assignmentID := r.assignment.GetRunId(), r.assignment.GetAssignmentId()
 	key := AgentActivityIdempotencyKey(runID, assignmentID, seq)
+	variantID := r.variantID
+	if actor.VariantID != "" {
+		variantID = actor.VariantID
+	}
+	role := r.role
+	if actor.Role != "" {
+		role = actor.Role
+	}
 	event, err := ProjectAgentActivityEvent(PublicAgentActivitySignal{
 		Release:      r.release,
 		RunID:        runID,
 		AssignmentID: assignmentID,
-		VariantID:    r.variantID,
-		Role:         r.role,
+		VariantID:    variantID,
+		Role:         role,
 		TaskID:       r.assignment.GetScenarioId(),
 		ObservedAt:   observedAt,
 		EventID:      key + ":event",
@@ -741,7 +751,7 @@ func (c *CampaignPublicationCoordinator) NewGradingActivityPublisher(ctx context
 // sequence allocation is serialized under p.mu while network export runs outside
 // p.mu, caller cancellation is respected, and failures trip only the isolated
 // agentErr circuit breaker without disrupting deterministic or judge activity.
-func (p *GradingActivityPublisher) AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity) {
+func (p *GradingActivityPublisher) AgentActivity(ctx context.Context, actor AgentActivityActor, activity *evalv1.PublicLiveAgentActivity) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -755,7 +765,7 @@ func (p *GradingActivityPublisher) AgentActivity(ctx context.Context, activity *
 	observedAt := p.now().UTC().Format(time.RFC3339Nano)
 	p.mu.Unlock()
 
-	request, err := p.row.agentActivityRequest(seq, activity, observedAt)
+	request, err := p.row.agentActivityRequest(seq, actor, activity, observedAt)
 	if err == nil {
 		publishCtx, cancel := context.WithTimeout(ctx, agentActivityPublishTimeout)
 		_, err = p.publication.exportFeedRecords(publishCtx, p.row.assignment.GetRunId(), []campaignFeedPublishRequest{request})

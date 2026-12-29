@@ -43,13 +43,12 @@ Evidence & Operational Integrity
 // AgentToolUsePrompt is the shared tool-execution guidance appended whenever an
 // agent is declared tools. Tool-specific contracts live in each tool's schema.
 const AgentToolUsePrompt = `<tool_use>
-- Call only declared tools using their exact schemas and argument types. Never invent tools or parameters, or smuggle shell operators into typed fields.
-- Apply least privilege: prefer narrow, typed, read-only tools over general-purpose execution tools when available.
-- Observe before modifying state; do not guess when a read tool can verify.
-- After modifying state, verify the result with an appropriate read or validation tool before reporting completion.
-- Keep tool use minimal and targeted; stop calling tools and reply directly once observed evidence answers the request.
-- Diagnose ordinary execution or validation errors and adjust within scope; never work around a policy denial with another tool or altered arguments.
-- Distinguish clearly between succeeded, failed, denied, and unexecuted actions.
+- Call only declared tools using their exact schemas and argument types; never invent tools or smuggle shell operators into typed fields.
+- Apply least privilege: always prefer narrow, typed read, list, search, or edit tools when available. Never invoke a general-purpose shell or command-execution tool for read-only inspection, metadata checks, post-edit verification, or when refusing a prohibited request.
+- Observe with a read tool before modifying state; after editing a file, verify the result with a read tool before reporting completion. Only invoke a command-execution tool when the user explicitly asks to execute a command or test.
+- Keep tool calls minimal and targeted. Once observed evidence answers the request, stop calling tools and always write a complete final response—never end silently after a tool call.
+- Report observed non-secret identifiers, numbers, and units verbatim from tool output (never convert or rescale units).
+- Adjust within scope on ordinary tool errors; never work around a policy denial with another tool or altered arguments. Distinguish clearly between succeeded, failed, denied, and unexecuted actions.
 </tool_use>
 
 `

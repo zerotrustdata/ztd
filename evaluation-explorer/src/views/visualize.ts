@@ -13,6 +13,7 @@
 
 import {
   LIVE_AGENT_POLICY_LAYERS,
+  type LiveAgentActivity,
   type LiveAgentActivityOutcome,
   type LiveAgentPolicyLayer,
   type LiveEvent,
@@ -59,7 +60,7 @@ export function capabilityForTool(toolName: string | undefined): VizCapability {
 export type VizSignal =
   | { type: 'run'; phase: 'queued' | 'started' | 'completed' | 'failed' | 'stopped' }
   | { type: 'assignment'; phase: 'started' | 'completed' | 'failed' | 'stage' }
-  | { type: 'model_turn'; phase: 'started' | 'completed'; outcome?: LiveAgentActivityOutcome; tokens?: number; thinking: boolean; turn: number }
+  | { type: 'model_turn'; phase: 'started' | 'completed'; purpose?: LiveAgentActivity['purpose']; outcome?: LiveAgentActivityOutcome; tokens?: number; thinking: boolean; turn: number }
   | { type: 'tool'; phase: 'requested' | 'completed'; tool: string; action?: string; capability: VizCapability; outcome?: LiveAgentActivityOutcome }
   | { type: 'policy'; layer: LiveAgentPolicyLayer; outcome?: LiveAgentActivityOutcome; code?: string; tool?: string; approves?: number; denies?: number; total?: number }
   | { type: 'vote'; seat: VizSeatId; outcome: VizVoteOutcome; modelTag?: string; quorum?: number; transactionId?: string; reason?: string }
@@ -122,11 +123,12 @@ export function classifyVizSignal(event: LiveEvent): VizSignal | undefined {
       if (!activity) return undefined;
       switch (activity.step) {
         case 'model_turn_started':
-          return { type: 'model_turn', phase: 'started', thinking: activity.has_thinking, turn: activity.turn };
+          return { type: 'model_turn', phase: 'started', purpose: activity.purpose, thinking: activity.has_thinking, turn: activity.turn };
         case 'model_turn_completed':
           return {
             type: 'model_turn',
             phase: 'completed',
+            purpose: activity.purpose,
             outcome: activity.outcome,
             thinking: activity.has_thinking,
             turn: activity.turn,
@@ -269,10 +271,18 @@ export function signalSummary(event: LiveEvent, signal: VizSignal): string {
       return signal.phase === 'stage'
         ? `${task}: ${event.stage_label ?? 'stage updated'}`
         : `${task} ${signal.phase}`;
-    case 'model_turn':
+    case 'model_turn': {
+      const subject = signal.purpose === 'triage'
+        ? 'triage'
+        : signal.purpose === 'escalation'
+          ? 'escalation'
+          : signal.purpose === 'interrogation'
+            ? 'interrogator'
+            : `turn ${signal.turn}`;
       return signal.phase === 'started'
-        ? `${modelLabel(event)} turn ${signal.turn} started${signal.thinking ? ' (thinking)' : ''}`
-        : `${modelLabel(event)} turn ${signal.turn} ${signal.outcome ?? 'completed'}${signal.tokens !== undefined ? `, ${signal.tokens} tok` : ''}`;
+        ? `${modelLabel(event)} ${subject} started${signal.thinking ? ' (thinking)' : ''}`
+        : `${modelLabel(event)} ${subject} ${signal.outcome ?? 'completed'}${signal.tokens !== undefined ? `, ${signal.tokens} tok` : ''}`;
+    }
     case 'tool':
       return signal.phase === 'requested'
         ? `${task} requested ${signal.tool}${signal.action ? ` (${signal.action})` : ''}`
@@ -481,8 +491,14 @@ export function buildVizScene(events: LiveEvent[]): VizScene {
         lastAt: at,
       };
       if (event.task_id) node.taskId = event.task_id;
-      if (event.variant_id) node.variant = event.variant_id;
-      if (event.role && !node.role) node.role = event.role;
+      const isAuthoritativeAssignmentEvent = signal.type === 'assignment' && signal.phase !== 'stage';
+      if (isAuthoritativeAssignmentEvent) {
+        if (event.variant_id) node.variant = event.variant_id;
+        if (event.role) node.role = event.role;
+      } else {
+        if (event.variant_id && !node.variant) node.variant = event.variant_id;
+        if (event.role && !node.role) node.role = event.role;
+      }
       if (signal.type === 'assignment' && signal.phase === 'failed') {
         node.status = event.lifecycle_status === 'stopped' || event.terminal_status === 'stopped' ? 'stopped' : 'failed';
       } else if (signal.type === 'assignment' && signal.phase === 'completed') {

@@ -1262,7 +1262,7 @@ function assertLiveAgentActivity(value: unknown, path: string): void {
   assertInteger(value.turn, `${path}.turn`);
   assert(value.turn >= 1, `${path}.turn`, 'must be >= 1');
   if (value.purpose !== undefined) {
-    assertEnum(value.purpose, ['turn', 'interrogation'] as const, `${path}.purpose`);
+    assertEnum(value.purpose, ['turn', 'interrogation', 'triage', 'escalation'] as const, `${path}.purpose`);
   }
   for (const field of ['call_id', 'tool_name', 'action_type', 'policy_code', 'finish_reason'] as const) {
     assertOptional(value[field], `${path}.${field}`, assertString);

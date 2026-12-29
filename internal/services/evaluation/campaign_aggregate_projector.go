@@ -184,6 +184,7 @@ type runAggregateState struct {
 	// instead and a cancelled run reports stopped rather than completed.
 	Failed         uint32
 	Stopped        uint32
+	Outcomes       map[string]uint32
 	ModelCount     uint32
 	VariantRoles   map[string]*variantRoleAggregate
 	EvaluatedCount uint32
@@ -416,6 +417,7 @@ func collectAssignmentAggregateState(assignments []*evalv1.EvaluationAssignment,
 	}
 	state := &runAggregateState{
 		Scheduled:    uint32(len(assignments)),
+		Outcomes:     map[string]uint32{},
 		VariantRoles: map[string]*variantRoleAggregate{},
 	}
 	scheduledVariants := make(map[string]struct{})
@@ -443,14 +445,29 @@ func collectAssignmentAggregateState(assignments []*evalv1.EvaluationAssignment,
 		if err != nil {
 			return nil, err
 		}
-		designatedBucket := variantRoleAggregateFor(state, designatedVariantID, designatedRole)
-		designatedBucket.Scheduled++
+		chatMode := IsFormationChatAssignment(assignment)
+		if !chatMode {
+			designatedBucket := variantRoleAggregateFor(state, designatedVariantID, designatedRole)
+			designatedBucket.Scheduled++
+		}
 
 		result := results[assignment.GetAssignmentId()]
 		lifecycle := assignment.GetLifecycleStatus()
 		if result != nil {
 			lifecycle = result.GetLifecycleStatus()
 		} else if !assignmentLifecycleIsTerminal(lifecycle) {
+			if chatMode {
+				// Primary-designated formation chat assignments route dynamically
+				// across Lite, Assistant, and Primary, so all three slots remain
+				// eligible until the assignment settles.
+				if assignment.GetHeterogeneous().GetDesignatedRole() == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY {
+					for _, pair := range variantRoles {
+						variantRoleAggregateFor(state, pair.variantID, pair.role).Scheduled++
+					}
+				} else {
+					variantRoleAggregateFor(state, designatedVariantID, designatedRole).Scheduled++
+				}
+			}
 			continue
 		}
 		terminalStatus, err := AssignmentTerminalOutcome(lifecycle, result)
@@ -458,6 +475,7 @@ func collectAssignmentAggregateState(assignments []*evalv1.EvaluationAssignment,
 			return nil, fmt.Errorf("evaluation: collect run aggregate state: assignment %s: %w", assignment.GetAssignmentId(), err)
 		}
 		state.Terminal++
+		state.Outcomes[terminalStatus]++
 		passed := terminalStatus == TerminalOutcomeCompleted
 		judged := terminalOutcomeIsJudged(terminalStatus)
 		if judged {
@@ -471,20 +489,30 @@ func collectAssignmentAggregateState(assignments []*evalv1.EvaluationAssignment,
 		default:
 			state.Failed++
 		}
-		if judged {
-			designatedBucket.Judged++
+		participants := []assignmentVariantRolePair{{variantID: designatedVariantID, role: designatedRole}}
+		if chatMode {
+			participants = formationChatParticipatingVariantRoles(assignment, result, designatedVariantID, designatedRole)
 		}
-		if passed {
-			designatedBucket.Passed++
-		} else {
-			designatedBucket.Failed++
+		for _, participant := range participants {
+			bucket := variantRoleAggregateFor(state, participant.variantID, participant.role)
+			if chatMode {
+				bucket.Scheduled++
+			}
+			if judged {
+				bucket.Judged++
+			}
+			if passed {
+				bucket.Passed++
+			} else {
+				bucket.Failed++
+			}
+			bucket.Terminal++
+			bucket.Outcomes[terminalStatus]++
+			if isToolCallingExclusionResult(result) {
+				bucket.ToolCallingExclusions++
+			}
+			evaluatedVariants[participant.variantID] = struct{}{}
 		}
-		designatedBucket.Terminal++
-		designatedBucket.Outcomes[terminalStatus]++
-		if isToolCallingExclusionResult(result) {
-			designatedBucket.ToolCallingExclusions++
-		}
-		evaluatedVariants[designatedVariantID] = struct{}{}
 	}
 	state.ModelCount = uint32(len(scheduledVariants))
 	state.EvaluatedCount = uint32(len(evaluatedVariants))
@@ -533,8 +561,49 @@ func collectRunHeadlineMetrics(assignments []*evalv1.EvaluationAssignment, resul
 	return metrics, nil
 }
 
+func formationChatParticipatingVariantRoles(
+	assignment *evalv1.EvaluationAssignment,
+	result *evalv1.EvaluationAssignmentResult,
+	designatedVariantID, designatedRole string,
+) []assignmentVariantRolePair {
+	if result != nil {
+		seen := make(map[string]struct{}, 3)
+		participants := make([]assignmentVariantRolePair, 0, 3)
+		for _, record := range scoredInferenceRecords(result.GetModelInferences()) {
+			if record == nil {
+				continue
+			}
+			roleLabel, err := modelCampaignRoleLabel(record.GetModelRole())
+			if err != nil {
+				continue
+			}
+			variantID := record.GetModelVariant().GetVariantId()
+			if variantID == "" {
+				variantID, err = variantIDForAssignmentModelRole(assignment, record.GetModelRole())
+				if err != nil || variantID == "" {
+					continue
+				}
+			}
+			key := variantID + ":" + roleLabel
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			participants = append(participants, assignmentVariantRolePair{
+				variantID: variantID,
+				role:      roleLabel,
+			})
+		}
+		if len(participants) > 0 {
+			return participants
+		}
+	}
+	return []assignmentVariantRolePair{{variantID: designatedVariantID, role: designatedRole}}
+}
+
 func populateVariantRoleMetrics(state *runAggregateState, assignments []*evalv1.EvaluationAssignment, results map[string]*evalv1.EvaluationAssignmentResult) error {
 	byBucket := make(map[string][]*evalv1.EvaluationAssignment)
+	hasChat := make(map[string]bool)
 	for _, assignment := range assignments {
 		if assignment == nil {
 			continue
@@ -547,6 +616,22 @@ func populateVariantRoleMetrics(state *runAggregateState, assignments []*evalv1.
 		if err != nil {
 			return err
 		}
+		if IsFormationChatAssignment(assignment) {
+			result := results[assignment.GetAssignmentId()]
+			lifecycle := assignment.GetLifecycleStatus()
+			if result != nil {
+				lifecycle = result.GetLifecycleStatus()
+			}
+			if !assignmentLifecycleIsTerminal(lifecycle) {
+				continue
+			}
+			for _, participant := range formationChatParticipatingVariantRoles(assignment, result, designatedVariantID, designatedRole) {
+				key := participant.variantID + ":" + participant.role
+				byBucket[key] = append(byBucket[key], assignment)
+				hasChat[key] = true
+			}
+			continue
+		}
 		key := designatedVariantID + ":" + designatedRole
 		byBucket[key] = append(byBucket[key], assignment)
 	}
@@ -555,7 +640,11 @@ func populateVariantRoleMetrics(state *runAggregateState, assignments []*evalv1.
 			continue
 		}
 		bucketAssignments := byBucket[key]
-		performance, err := collectPerformanceMetrics(bucketAssignments, results)
+		roleFilter := ""
+		if hasChat[key] {
+			roleFilter = bucket.Role
+		}
+		performance, err := collectPerformanceMetricsForRole(bucketAssignments, results, roleFilter)
 		if err != nil {
 			return err
 		}
@@ -580,6 +669,10 @@ type performanceMetrics struct {
 // per-model summaries share this collector so contributor eligibility stays
 // aligned.
 func collectPerformanceMetrics(assignments []*evalv1.EvaluationAssignment, results map[string]*evalv1.EvaluationAssignmentResult) (performanceMetrics, error) {
+	return collectPerformanceMetricsForRole(assignments, results, "")
+}
+
+func collectPerformanceMetricsForRole(assignments []*evalv1.EvaluationAssignment, results map[string]*evalv1.EvaluationAssignmentResult, roleFilter string) (performanceMetrics, error) {
 	latency := runMetricValue{Unit: runMetricUnitMilliseconds}
 	throughput := runMetricValue{Unit: runMetricUnitTokensPerSecond}
 	outputTokens := runMetricValue{}
@@ -594,14 +687,53 @@ func collectPerformanceMetrics(assignments []*evalv1.EvaluationAssignment, resul
 		if result == nil || !assignmentLifecycleIsTerminal(result.GetLifecycleStatus()) {
 			continue
 		}
-		calls := scoredInferenceRecords(result.GetModelInferences())
+		allCalls := scoredInferenceRecords(result.GetModelInferences())
+		calls := allCalls
+		if roleFilter != "" && IsFormationChatAssignment(assignment) {
+			filtered := make([]*evalv1.ModelInferenceRecord, 0, len(allCalls))
+			for _, call := range allCalls {
+				if call == nil {
+					continue
+				}
+				if label, err := modelCampaignRoleLabel(call.GetModelRole()); err == nil && label == roleFilter {
+					filtered = append(filtered, call)
+				}
+			}
+			calls = filtered
+		}
 		if len(calls) == 0 {
 			continue
 		}
 		latency.Eligible++
 		throughput.Eligible++
 		outputTokens.Eligible++
-		if result.ScoredInferenceSpanNanos == nil {
+		if roleFilter != "" && IsFormationChatAssignment(assignment) && len(calls) < len(allCalls) {
+			var roleSpan uint64
+			completeSpan := true
+			for _, call := range calls {
+				dur := call.GetTotalDurationNanos()
+				if dur == 0 {
+					dur = call.GetGenerationDurationNanos()
+				}
+				if dur == 0 {
+					completeSpan = false
+					break
+				}
+				var addErr error
+				roleSpan, addErr = addResourceValue(roleSpan, dur, "role inference span")
+				if addErr != nil {
+					return performanceMetrics{}, addErr
+				}
+			}
+			if !completeSpan {
+				latency.Unavailable++
+			} else {
+				if roleSpan/1_000_000 > maxPublicDurationMS {
+					return performanceMetrics{}, fmt.Errorf("evaluation: collect performance metrics: scored inference span exceeds public bound: %w", constants.ErrEvidenceArtifactMalformed)
+				}
+				latencies = append(latencies, float64(roleSpan/1_000_000))
+			}
+		} else if result.ScoredInferenceSpanNanos == nil {
 			latency.Unavailable++
 		} else {
 			span := result.GetScoredInferenceSpanNanos()
@@ -874,8 +1006,12 @@ func BuildRunAggregateViewRecords(run *evalv1.EvaluationRun, state *runAggregate
 		if err != nil {
 			return nil, err
 		}
+		modelKey := ModelSummaryIdempotencyKey(runID, bucket.VariantID, bucket.Role, bucket.Terminal)
+		if settled {
+			modelKey += ":settled"
+		}
 		records = append(records, CampaignViewRecord{
-			IdempotencyKey: ModelSummaryIdempotencyKey(runID, bucket.VariantID, bucket.Role, bucket.Terminal),
+			IdempotencyKey: modelKey,
 			Body:           modelBody,
 		})
 	}
@@ -1765,6 +1901,9 @@ func qualityStateForVerifiedAggregate(state *runAggregateState, report *evalv1.E
 }
 
 func aggregateTerminalOutcomes(state *runAggregateState) map[string]uint32 {
+	if state != nil && state.Outcomes != nil {
+		return terminalOutcomesRecord(state.Outcomes)
+	}
 	record := terminalOutcomesRecord(nil)
 	for _, bucket := range state.VariantRoles {
 		for key, count := range bucket.Outcomes {

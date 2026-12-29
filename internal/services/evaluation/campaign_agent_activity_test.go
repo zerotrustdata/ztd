@@ -143,7 +143,7 @@ func TestGradingActivityPublisher_AgentActivityConcurrentAndSequential(t *testin
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			publisher.AgentActivity(ctx, &evalv1.PublicLiveAgentActivity{
+			publisher.AgentActivity(ctx, AgentActivityActor{}, &evalv1.PublicLiveAgentActivity{
 				Step:        evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED,
 				Turn:        uint32(idx + 1),
 				CallId:      "tool-call",
@@ -173,14 +173,14 @@ func TestGradingActivityPublisher_AgentActivityStopsAfterFirstFailureWithoutBloc
 
 	// Invalid activity (missing tool_name on tool_call_requested) trips only the
 	// isolated agentErr circuit breaker, never blocking deterministic/judge grading.
-	publisher.AgentActivity(ctx, &evalv1.PublicLiveAgentActivity{
+	publisher.AgentActivity(ctx, AgentActivityActor{}, &evalv1.PublicLiveAgentActivity{
 		Step: evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED,
 		Turn: 1,
 	})
 	require.ErrorIs(t, publisher.AgentActivityErr(), constants.ErrEvaluationPublicationFailed)
 	require.NoError(t, publisher.Err())
 
-	publisher.AgentActivity(ctx, &evalv1.PublicLiveAgentActivity{
+	publisher.AgentActivity(ctx, AgentActivityActor{}, &evalv1.PublicLiveAgentActivity{
 		Step: evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED,
 		Turn: 1,
 	})
@@ -230,10 +230,12 @@ func TestAgentActivityHelpers_PolicyClassificationAndTribunalTally(t *testing.T)
 }
 
 type recordingAgentActivitySink struct {
+	actors []AgentActivityActor
 	events []*evalv1.PublicLiveAgentActivity
 }
 
-func (s *recordingAgentActivitySink) AgentActivity(_ context.Context, activity *evalv1.PublicLiveAgentActivity) {
+func (s *recordingAgentActivitySink) AgentActivity(_ context.Context, actor AgentActivityActor, activity *evalv1.PublicLiveAgentActivity) {
+	s.actors = append(s.actors, actor)
 	s.events = append(s.events, proto.Clone(activity).(*evalv1.PublicLiveAgentActivity))
 }
 

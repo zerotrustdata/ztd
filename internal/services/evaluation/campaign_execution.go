@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/judge"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -161,10 +162,18 @@ type AssignmentExecutionRequest struct {
 	AgentActivity AgentActivitySink
 }
 
+// AgentActivityActor identifies the frozen model variant and role that executed
+// a mid-assignment activity step. When zero-valued, the publisher defaults to
+// the assignment's designated variant and role.
+type AgentActivityActor struct {
+	VariantID string
+	Role      models.ModelRole
+}
+
 // AgentActivitySink receives live mid-assignment milestones while an assignment
 // executes. It never changes a verdict or trace.
 type AgentActivitySink interface {
-	AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity)
+	AgentActivity(ctx context.Context, actor AgentActivityActor, activity *evalv1.PublicLiveAgentActivity)
 }
 
 // JudgeActivity is one pinned-judge inference on an assignment: started, with

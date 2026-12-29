@@ -183,15 +183,22 @@ function handleNodeKeyDown(event: KeyboardEvent, onActivate: () => void): void {
 }
 
 function resolveCounterModelName(node: VizCounterNode, scene: VizScene, models: Map<string, ModelSummary>): string {
-  const variant = node.id.slice('model:'.length).split('|')[0] ?? node.label;
+  const [variant = node.label, role = ''] = node.id.slice('model:'.length).split('|');
   if (node.datasetId) {
+    if (role) {
+      const exact = resolveModelSummary(models, node.datasetId, `${variant}:${role}`);
+      if (exact?.served_model_tag) return exact.served_model_tag;
+      if (exact?.display_name) return exact.display_name;
+    }
     const direct = resolveModelSummary(models, node.datasetId, variant);
     if (direct?.served_model_tag) return direct.served_model_tag;
+    if (direct?.display_name) return direct.display_name;
   }
   for (const assignment of scene.assignments) {
     if (assignment.variant === variant) {
       const summary = resolveModelSummary(models, assignment.datasetId, variant);
       if (summary?.served_model_tag) return summary.served_model_tag;
+      if (summary?.display_name) return summary.display_name;
     }
   }
   return node.label;

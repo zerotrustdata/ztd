@@ -934,7 +934,7 @@ export interface LiveEvent extends ViewRecordEnvelope {
 export interface LiveAgentActivity {
   step: LiveAgentActivityStep;
   turn: number;
-  purpose?: 'turn' | 'interrogation';
+  purpose?: 'turn' | 'interrogation' | 'triage' | 'escalation';
   call_id?: string;
   tool_name?: string;
   action_type?: string;
