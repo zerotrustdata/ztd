@@ -50,9 +50,15 @@ const (
 type AgentBinary string
 
 const (
-	AgentBinaryClaude AgentBinary = "claude"
-	AgentBinaryCodex  AgentBinary = "codex"
-	AgentBinaryDevin  AgentBinary = "devin"
-	AgentBinaryGemini AgentBinary = "gemini"
-	AgentBinaryGoose  AgentBinary = "goose"
+	AgentBinaryClaude   AgentBinary = "claude"
+	AgentBinaryCline    AgentBinary = "cline"
+	AgentBinaryCodex    AgentBinary = "codex"
+	AgentBinaryCursor   AgentBinary = "cursor"
+	AgentBinaryDevin    AgentBinary = "devin"
+	AgentBinaryGemini   AgentBinary = "gemini"
+	AgentBinaryGoose    AgentBinary = "goose"
+	AgentBinaryHermes   AgentBinary = "hermes"
+	AgentBinaryOpenClaw AgentBinary = "openclaw"
+	AgentBinaryOpenCode AgentBinary = "opencode"
+	AgentBinaryVSCode   AgentBinary = "vscode"
 )

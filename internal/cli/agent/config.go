@@ -13,17 +13,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/paths"
-	"github.com/zerotrustdata/ztd/internal/pathutil"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
-// nativeToolsToDisable lists built-in tools that Claude Code and Codex must
-// disable via --disallowed-tools to force all I/O through ztd's MCP gateway.
-// Other agents use different mechanisms (see their Integration entries).
+// nativeToolsToDisable lists built-in tools that Claude Code must disable via
+// --disallowed-tools to force all I/O through ztd's MCP gateway. Other agents
+// use different mechanisms (see their Integration entries).
 //
 // The list covers every built-in that can execute commands, touch files, reach
 // the network, spawn sub-agents, or schedule work outside the governed path.
@@ -44,52 +41,6 @@ var nativeToolsToDisable = []string{
 	// Sub-agents, skills, and deferred or remote execution.
 	"Agent", "Skill", "ListAgents", "SendMessage",
 	"CronCreate", "CronDelete", "CronList", "ScheduleWakeup",
-}
-
-// mcpConfig is the mcpServers JSON structure shared by Claude, Codex, and Devin.
-type mcpConfig struct {
-	MCPServers   map[string]mcpServer `json:"mcpServers"`
-	ExcludeTools []string             `json:"excludeTools,omitempty"`
-}
-
-// mcpServer is a single stdio MCP server entry.
-type mcpServer struct {
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
-}
-
-// geminiSettings is the Gemini settings.json structure.
-type geminiSettings struct {
-	MCPServers map[string]mcpServer `json:"mcpServers,omitempty"`
-	Tools      *geminiToolsConfig   `json:"tools,omitempty"`
-}
-
-// geminiToolsConfig controls Gemini's built-in tool enablement. When
-// tools.core is set to any value only the listed tools are enabled; an empty
-// array means zero built-in tools, so every action must go through MCP.
-type geminiToolsConfig struct {
-	Core    []string `json:"core"`
-	Exclude []string `json:"exclude,omitempty"`
-}
-
-// gooseConfig is the Goose config.yaml structure (an extensions map).
-type gooseConfig struct {
-	Extensions map[string]gooseExtension `yaml:"extensions"`
-}
-
-type gooseExtension struct {
-	Enabled bool           `yaml:"enabled"`
-	Config  gooseExtConfig `yaml:"config"`
-}
-
-// gooseExtConfig holds the stdio transport configuration for a Goose extension.
-type gooseExtConfig struct {
-	Type        string   `yaml:"type"`
-	Name        string   `yaml:"name"`
-	Cmd         string   `yaml:"cmd"`
-	Args        []string `yaml:"args"`
-	Description string   `yaml:"description"`
-	Timeout     int      `yaml:"timeout"`
 }
 
 // StdioServerArgs returns the argv that makes an agent launch the stdio bridge
@@ -114,36 +65,78 @@ func ResolveHomeDir() (string, error) {
 }
 
 // WriteConfig writes the agent's MCP configuration beneath homeDir so that the
-// ztd stdio bridge (binaryPath, running as application appName) is the agent's
-// MCP server. It returns the config path and a cleanup func (nil unless the
-// config is a throwaway file in a runtime scratch directory owned by files).
+// ztd stdio bridge (binaryPath, running as application appName) is configured
+// as the agent's MCP server. It returns the config path and a cleanup func
+// (nil unless the config is a throwaway file in a runtime scratch directory
+// owned by files). Persistent configs are backed up with a .bak copy before
+// being overwritten and existing user settings outside the ztd entry are
+// preserved where supported.
 func (i Integration) WriteConfig(ctx context.Context, files fs.RuntimeFileService, homeDir, binaryPath, appName string) (string, func(), error) {
 	server := mcpServer{Command: binaryPath, Args: StdioServerArgs(appName)}
 	agentPaths := paths.GetAgentConfigPaths(homeDir)
 
 	switch i.ConfigStrategy {
+	case ConfigTempJSON:
+		return writeTempMCPConfig(ctx, files, server)
+
+	case ConfigClineJSON:
+		return mergeAndWriteConfig(ctx, files, agentPaths.ClineConfigDir, agentPaths.ClineConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeClineJSON(existing, binaryPath, appName)
+		})
+
+	case ConfigCodexTOML:
+		return mergeAndWriteConfig(ctx, files, agentPaths.CodexConfigDir, agentPaths.CodexConfigPath, func(existing []byte) ([]byte, error) {
+			return upsertTOMLMCPServer(existing, constants.MCPServerNameZTD, binaryPath, StdioServerArgs(appName)), nil
+		})
+
+	case ConfigCursorJSON:
+		return mergeAndWriteConfig(ctx, files, agentPaths.CursorConfigDir, agentPaths.CursorConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeCursorJSON(existing, server)
+		})
+
 	case ConfigDevinJSON:
-		configJSON, err := json.Marshal(mcpConfig{MCPServers: map[string]mcpServer{constants.MCPServerNameZTD: server}})
+		configJSON, err := json.MarshalIndent(mcpConfig{MCPServers: map[string]mcpServer{constants.MCPServerNameZTD: server}}, "", "  ")
 		if err != nil {
 			return "", nil, fmt.Errorf("agent: marshal %s config: %w", i.ID, err)
 		}
-		return writeConfigWithBackup(ctx, files, agentPaths.DevinConfigDir, agentPaths.DevinConfigPath, configJSON)
+		return writeConfigWithBackup(ctx, files, agentPaths.DevinConfigDir, agentPaths.DevinConfigPath, append(configJSON, '\n'))
 
 	case ConfigGeminiSettings:
-		return writeGeminiSettings(ctx, files, agentPaths, server)
+		return mergeAndWriteConfig(ctx, files, agentPaths.GeminiConfigDir, agentPaths.GeminiConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeGeminiJSON(existing, server)
+		})
 
 	case ConfigGooseYAML:
-		return writeGooseConfig(ctx, files, agentPaths, binaryPath, appName)
+		return mergeAndWriteConfig(ctx, files, agentPaths.GooseYAMLConfigDir, agentPaths.GooseYAMLConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeGooseYAML(existing, binaryPath, appName)
+		})
 
-	case ConfigTempJSON:
-		return writeTempMCPConfig(ctx, files, server)
+	case ConfigHermesYAML:
+		return mergeAndWriteConfig(ctx, files, agentPaths.HermesConfigDir, agentPaths.HermesConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeHermesYAML(existing, binaryPath, appName)
+		})
+
+	case ConfigOpenClawJSON:
+		return mergeAndWriteConfig(ctx, files, agentPaths.OpenClawConfigDir, agentPaths.OpenClawConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeOpenClawJSON(existing, server)
+		})
+
+	case ConfigOpenCodeJSON:
+		return mergeAndWriteConfig(ctx, files, agentPaths.OpenCodeConfigDir, agentPaths.OpenCodeConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeOpenCodeJSON(existing, binaryPath, appName)
+		})
+
+	case ConfigVSCodeJSON:
+		return mergeAndWriteConfig(ctx, files, agentPaths.VSCodeConfigDir, agentPaths.VSCodeConfigPath, func(existing []byte) ([]byte, error) {
+			return mergeVSCodeJSON(existing, binaryPath, appName)
+		})
 
 	default:
 		return "", nil, fmt.Errorf("%w: agent %q has unknown config strategy %q", constants.ErrAgentNotSupported, i.ID, i.ConfigStrategy)
 	}
 }
 
-// writeTempMCPConfig writes the mcpServers file passed to Claude/Codex via
+// writeTempMCPConfig writes the mcpServers file passed to Claude Code via
 // --mcp-config, with the native tools listed for exclusion, into a runtime
 // scratch directory that the returned cleanup removes.
 func writeTempMCPConfig(ctx context.Context, files fs.RuntimeFileService, server mcpServer) (string, func(), error) {
@@ -178,137 +171,69 @@ func removeScratch(files fs.RuntimeFileService, relDir string) {
 	}
 }
 
-// writeGeminiSettings merges the ztd server into Gemini's settings.json and
-// disables all built-in tools by setting tools.core to an empty array.
-func writeGeminiSettings(ctx context.Context, files fs.RuntimeFileService, agentPaths paths.AgentConfigPaths, server mcpServer) (string, func(), error) {
-	runtimeDir, runtime, err := runtimePath(files, agentPaths.GeminiConfigPath)
+// mergeAndWriteConfig reads any existing config at configPath, transforms it
+// with transform, backs up the prior file if present, and writes the result.
+func mergeAndWriteConfig(
+	ctx context.Context,
+	files fs.RuntimeFileService,
+	configDir, configPath string,
+	transform func(existing []byte) ([]byte, error),
+) (string, func(), error) {
+	existing, err := readExistingConfig(ctx, files, configPath)
 	if err != nil {
 		return "", nil, err
 	}
-	if runtime {
-		if err := files.MkdirAll(ctx, filepath.Dir(runtimeDir), constants.PermDirStandard); err != nil {
-			return "", nil, fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
-		}
-	} else if err := os.MkdirAll(agentPaths.GeminiConfigDir, constants.PermDirStandard); err != nil {
-		return "", nil, fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
-	}
-
-	var settings geminiSettings
-	var existingData []byte
-	if runtime {
-		existingData, err = files.ReadFile(ctx, runtimeDir)
-	} else {
-		existingData, err = os.ReadFile(agentPaths.GeminiConfigPath)
-	}
-	if err == nil {
-		if err := json.Unmarshal(existingData, &settings); err != nil {
-			return "", nil, fmt.Errorf("%w: %w", constants.ErrInvalidJSONResponse, err)
-		}
-	} else if (runtime && !errors.Is(err, constants.ErrNotFound)) || (!runtime && !os.IsNotExist(err)) {
-		return "", nil, fmt.Errorf("agent: read gemini settings: %w", err)
-	}
-	if settings.MCPServers == nil {
-		settings.MCPServers = make(map[string]mcpServer)
-	}
-	settings.MCPServers[constants.MCPServerNameZTD] = server
-	settings.Tools = &geminiToolsConfig{Core: []string{}}
-
-	configJSON, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return "", nil, fmt.Errorf("agent: marshal gemini settings: %w", err)
-	}
-
-	fmt.Fprintf(os.Stderr, "[ztd] Writing MCP config to %s with native tools disabled\n", pathutil.ToSlash(agentPaths.GeminiConfigPath))
-	if runtime {
-		err = files.WriteFile(ctx, runtimeDir, configJSON, constants.PermFilePublic)
-	} else {
-		err = os.WriteFile(agentPaths.GeminiConfigPath, configJSON, constants.PermFilePublic)
-	}
-	if err != nil {
-		return "", nil, fmt.Errorf("%w: %w", constants.ErrFileWriteFailed, err)
-	}
-	return agentPaths.GeminiConfigPath, nil, nil
-}
-
-// writeGooseConfig merges the ztd extension into Goose's config.yaml,
-// preserving provider and other settings. The --no-profile launch flag skips
-// every profile extension (including the developer extension that provides
-// shell/file tools); --with-extension loads ztd as the sole MCP server.
-func writeGooseConfig(ctx context.Context, files fs.RuntimeFileService, agentPaths paths.AgentConfigPaths, binaryPath, appName string) (string, func(), error) {
-	ztdExt := gooseExtension{
-		Enabled: true,
-		Config: gooseExtConfig{
-			Type:        constants.MCPTransportStdio,
-			Name:        constants.MCPServerNameZTD,
-			Cmd:         binaryPath,
-			Args:        StdioServerArgs(appName),
-			Description: constants.MCPZTDDescription,
-			Timeout:     constants.GooseExtTimeout,
-		},
-	}
-
-	// rawConfig preserves all unknown Goose config fields (provider, etc.)
-	// during the read-modify-write cycle. gooseConfig only models the
-	// extensions map, so schema-less passthrough is required to avoid
-	// dropping fields on re-marshal.
-	var rawConfig map[string]any
-	runtimePath, runtime, err := runtimePath(files, agentPaths.GooseYAMLConfigPath)
+	updated, err := transform(existing)
 	if err != nil {
 		return "", nil, err
 	}
-	var existingData []byte
-	if runtime {
-		existingData, err = files.ReadFile(ctx, runtimePath)
-	} else {
-		existingData, err = os.ReadFile(agentPaths.GooseYAMLConfigPath)
-	}
-	if err == nil {
-		if err := yaml.Unmarshal(existingData, &rawConfig); err != nil {
-			return "", nil, fmt.Errorf("%w: %w", constants.ErrInvalidJSONResponse, err)
-		}
-	} else if (runtime && !errors.Is(err, constants.ErrNotFound)) || (!runtime && !os.IsNotExist(err)) {
-		return "", nil, fmt.Errorf("agent: read goose config: %w", err)
-	}
-	if rawConfig == nil {
-		rawConfig = make(map[string]any)
-	}
-
-	// extMap stays map[string]any to preserve extension entries from other tools.
-	extMap, _ := rawConfig["extensions"].(map[string]any)
-	if extMap == nil {
-		extMap = make(map[string]any)
-	}
-	extMap[constants.MCPServerNameZTD] = ztdExt
-	rawConfig["extensions"] = extMap
-
-	configYAML, err := yaml.Marshal(rawConfig)
-	if err != nil {
-		return "", nil, fmt.Errorf("agent: marshal goose config: %w", err)
-	}
-	return writeConfigWithBackup(ctx, files, agentPaths.GooseYAMLConfigDir, agentPaths.GooseYAMLConfigPath, configYAML)
+	return writeConfigWithBackup(ctx, files, configDir, configPath, updated)
 }
 
-// writeConfigWithBackup creates the config dir, backs up an existing config,
-// and writes the new config.
+func readExistingConfig(ctx context.Context, files fs.RuntimeFileService, configPath string) ([]byte, error) {
+	relPath, inRuntime, err := runtimePath(files, configPath)
+	if err != nil {
+		return nil, err
+	}
+	if inRuntime {
+		data, err := files.ReadFile(ctx, relPath)
+		if err != nil {
+			if errors.Is(err, constants.ErrNotFound) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("agent: read config %q: %w", configPath, err)
+		}
+		return data, nil
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("agent: read config %q: %w", configPath, err)
+	}
+	return data, nil
+}
+
+// writeConfigWithBackup creates the config dir, backs up an existing config
+// beside it with constants.AgentConfigBackupExtension, and writes the new config.
 func writeConfigWithBackup(ctx context.Context, files fs.RuntimeFileService, configDir, configPath string, content []byte) (string, func(), error) {
-	runtimeConfigPath, runtime, err := runtimePath(files, configPath)
+	runtimeConfigPath, inRuntime, err := runtimePath(files, configPath)
 	if err != nil {
 		return "", nil, err
 	}
-	if runtime {
+	if inRuntime {
 		if err := files.MkdirAll(ctx, filepath.Dir(runtimeConfigPath), constants.PermDirStandard); err != nil {
 			return "", nil, fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
 		}
 		existing, err := files.ReadFile(ctx, runtimeConfigPath)
 		if err == nil {
-			if err := files.WriteFile(ctx, runtimeConfigPath+".bak", existing, constants.PermFilePublic); err != nil {
+			if err := files.WriteFile(ctx, runtimeConfigPath+constants.AgentConfigBackupExtension, existing, constants.PermFilePublic); err != nil {
 				return "", nil, fmt.Errorf("%w: %w", constants.ErrFileWriteFailed, err)
 			}
-			fmt.Fprintf(os.Stderr, "[ztd] Backing up existing config to %s\n", pathutil.ToSlash(configPath+".bak"))
 		} else if !errors.Is(err, constants.ErrNotFound) {
 			return "", nil, fmt.Errorf("agent: read config backup source: %w", err)
 		}
-		fmt.Fprintf(os.Stderr, "[ztd] Writing MCP config to %s (ztd as only MCP server for governance)\n", pathutil.ToSlash(configPath))
 		if err := files.WriteFile(ctx, runtimeConfigPath, content, constants.PermFilePublic); err != nil {
 			return "", nil, fmt.Errorf("%w: %w", constants.ErrFileWriteFailed, err)
 		}
@@ -318,12 +243,12 @@ func writeConfigWithBackup(ctx context.Context, files fs.RuntimeFileService, con
 		return "", nil, fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
 	}
 	if existing, err := os.ReadFile(configPath); err == nil {
-		if err := os.WriteFile(configPath+".bak", existing, constants.PermFilePublic); err != nil {
+		if err := os.WriteFile(configPath+constants.AgentConfigBackupExtension, existing, constants.PermFilePublic); err != nil {
 			return "", nil, fmt.Errorf("%w: %w", constants.ErrFileWriteFailed, err)
 		}
-		fmt.Fprintf(os.Stderr, "[ztd] Backing up existing config to %s\n", pathutil.ToSlash(configPath+".bak"))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", nil, fmt.Errorf("agent: read config backup source: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "[ztd] Writing MCP config to %s (ztd as only MCP server for governance)\n", pathutil.ToSlash(configPath))
 	if err := os.WriteFile(configPath, content, constants.PermFilePublic); err != nil {
 		return "", nil, fmt.Errorf("%w: %w", constants.ErrFileWriteFailed, err)
 	}
@@ -345,8 +270,8 @@ func runtimePath(files fs.RuntimeFileService, absPath string) (string, bool, err
 }
 
 // LaunchArgs returns the argv to pass to the agent binary for a governed
-// session. Governance is enforced by making ztd the only MCP server in the
-// agent's config; agents that can disable native tools by flag get those too.
+// session. Governance is enforced by making ztd the configured MCP server;
+// agents that can disable native tools by flag get those too.
 func (i Integration) LaunchArgs(configPath, binaryPath, appName string) ([]string, error) {
 	switch i.LaunchStrategy {
 	case LaunchMCPConfigFlags:

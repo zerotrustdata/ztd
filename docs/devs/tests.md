@@ -384,4 +384,4 @@ Golden files belong in a package `testdata/` directory when the assertion is a s
 - [Documentation Guide](docs.md): documentation audit, catalog, and formatting standards.
 - [Release Process](release_process.md): native evaluation acceptance and release verification.
 - [Troubleshooting Guide](troubleshooting.md): diagnostics and recovery procedures.
-- [Console Architecture & Development](../architecture/console.md#running-tests): Vitest, typecheck, ESLint, and embed checks.
+- [Console Architecture & Development](../architecture/console.md#running-tests): Vitest, typecheck, Oxlint, and embed checks.

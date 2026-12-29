@@ -16,13 +16,13 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
-// EnsureAppIdentity enrolls the application identity a governed agent's stdio
-// bridge runs as, unless it already holds a valid one. The authenticated owner
-// CLI approves the enrollment in-line: under postures without L3 (doctrine,
-// consensus) that needs no passkey, and under ratify and notary the owner
-// decision suspends at L3 and prints the passkey approval URL while it waits.
-// reason is recorded on the owner decision.
-func EnsureAppIdentity(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appName, reason string, out io.Writer) error {
+// EnrollAppIdentity enrolls the application identity a governed agent's stdio
+// bridge runs as when no valid identity is already present. The authenticated
+// owner CLI approves the enrollment in-line: under postures without L3
+// (doctrine, consensus) that needs no passkey, and under ratify and notary the
+// owner decision suspends at L3 and prints the passkey approval URL while it
+// waits. reason is recorded on the owner decision.
+func EnrollAppIdentity(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appName, reason string, out io.Writer) error {
 	ownerClient, err := api.NewClient(fileSvc, cfg)
 	if err != nil {
 		return fmt.Errorf("%w: owner API client: %w", constants.ErrEnrollmentFailed, err)

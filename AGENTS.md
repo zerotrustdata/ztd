@@ -52,7 +52,7 @@ make build
 # Console (React/TS) — run from console/ or via root makefile
 cd console && npm test             # Run Vitest once
 make console-test                  # Run Vitest suite from repo root
-make console-lint                  # Typecheck (tsc --noEmit) + ESLint
+make console-lint                  # Typecheck (tsc --noEmit) + Oxlint
 make console-embed   # Rebuild console and refresh Gateway embedded assets (commit static/)
 make console-embed-check           # Fails if committed embedded assets are stale relative to console/
 

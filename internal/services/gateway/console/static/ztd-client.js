@@ -12,58 +12,53 @@ function n(e) {
 	return t.add(e), () => t.delete(e);
 }
 var r = "";
-function i() {
-	return r;
-}
-function a(e, t = r) {
+function i(e, t = r) {
 	return t ? `${t.replace(/\/+$/, "")}${e.startsWith("/") ? e : `/${e}`}` : e;
 }
-function o(e, t) {
-	if (e && typeof e == "object") {
-		let t = e;
-		if (typeof t.error == "string" && t.error) return t.error;
-		if (typeof t.message == "string" && t.message) return t.message;
-		if (typeof t.detail == "string" && t.detail) return t.detail;
-	}
-	return t;
-}
-async function s(n, i = {}) {
-	let { method: s = "GET", body: c, sessionBound: l = !0, signal: u, baseUrl: d } = i, f = {
-		method: s,
+async function a(n, a = {}) {
+	let { method: o = "GET", body: s, sessionBound: c = !0, signal: l, baseUrl: u } = a, d = {
+		method: o,
 		credentials: "include",
-		signal: u
+		signal: l
 	};
-	c !== void 0 && (f.headers = { "Content-Type": "application/json" }, f.body = JSON.stringify(c));
-	let p = await fetch(a(n, d ?? r), f), m = await p.text(), h;
-	if (m) try {
-		h = JSON.parse(m);
+	s !== void 0 && (d.headers = { "Content-Type": "application/json" }, d.body = JSON.stringify(s));
+	let f = await fetch(i(n, u ?? r), d), p = await f.text(), m;
+	if (p) try {
+		m = JSON.parse(p);
 	} catch {
-		h = m;
+		m = p;
 	}
-	if (!p.ok) throw p.status === 401 && l && t.forEach((e) => {
+	if (!f.ok) throw f.status === 401 && c && t.forEach((e) => {
 		try {
 			e();
 		} catch {}
-	}), new e(p.status, o(h, `HTTP ${p.status}`), h);
-	return h;
+	}), new e(f.status, function(e, t) {
+		if (e && typeof e == "object") {
+			if (typeof e.error == "string" && e.error) return e.error;
+			if (typeof e.message == "string" && e.message) return e.message;
+			if (typeof e.detail == "string" && e.detail) return e.detail;
+		}
+		return t;
+	}(m, `HTTP ${f.status}`), m);
+	return m;
 }
-var c = {
-	get: (e, t) => s(e, {
+var o = {
+	get: (e, t) => a(e, {
 		...t,
 		method: "GET"
 	}),
-	post: (e, t, n) => s(e, {
+	post: (e, t, n) => a(e, {
 		...n,
 		method: "POST",
 		body: t ?? {}
 	}),
-	del: (e, t) => s(e, {
+	del: (e, t) => a(e, {
 		...t,
 		method: "DELETE"
 	})
 };
 // src/lib/liveness.ts
-function l(e) {
+function s(e) {
 	let { operator_id: t, last_heartbeat_at: n, stale_at: r } = e;
 	return typeof t != "string" || typeof n != "string" ? null : {
 		operator_id: t,
@@ -71,17 +66,17 @@ function l(e) {
 		stale_at: typeof r == "string" ? r : void 0
 	};
 }
-function u(e, t) {
+function c(e, t) {
 	return e.stale_at ? t > Date.parse(e.stale_at) ? "stale" : "active" : e.status;
 }
-function d(e, t) {
+function l(e, t) {
 	return e.map((e) => e.id === t.operator_id ? {
 		...e,
 		last_heartbeat_at: t.last_heartbeat_at,
 		stale_at: t.stale_at
 	} : e);
 }
-function f(e, t) {
+function u(e, t) {
 	let n = null;
 	for (let r of e) {
 		if (!r.stale_at) continue;
@@ -91,14 +86,14 @@ function f(e, t) {
 	return n;
 }
 // src/lib/paths.ts
-var p = encodeURIComponent, m = {
+var d = encodeURIComponent, f = {
 	health: "/api/v1/health",
 	bootstrapStatus: "/api/v1/auth/bootstrap/status",
 	logout: "/api/v1/auth/logout",
 	usersMe: "/api/v1/users/me",
 	sessionsMe: "/api/v1/auth/sessions/me",
 	passkeys: "/api/v1/auth/passkeys",
-	passkey: (e) => `/api/v1/auth/passkeys/${p(e)}`,
+	passkey: (e) => `/api/v1/auth/passkeys/${d(e)}`,
 	consoleRegisterChallenge: "/api/v1/auth/passkeys/console/register/challenge",
 	consoleRegisterVerify: "/api/v1/auth/passkeys/console/register/verify",
 	consoleAuthenticateChallenge: "/api/v1/auth/passkeys/console/authenticate/challenge",
@@ -106,18 +101,18 @@ var p = encodeURIComponent, m = {
 	enrollmentRegisterChallenge: "/api/v1/auth/passkeys/enrollment/register/challenge",
 	enrollmentRegisterVerify: "/api/v1/auth/passkeys/enrollment/register/verify",
 	approvals: "/api/v1/approvals",
-	approvalChallenge: (e) => `/api/v1/approvals/${p(e)}/challenge`,
-	approvalVerify: (e) => `/api/v1/approvals/${p(e)}/verify`,
+	approvalChallenge: (e) => `/api/v1/approvals/${d(e)}/challenge`,
+	approvalVerify: (e) => `/api/v1/approvals/${d(e)}/verify`,
 	approvalsRespond: "/api/v1/approvals/respond",
-	cliRecoveryStatus: (e) => `/api/v1/auth/cli/recovery/status?token=${p(e)}`,
+	cliRecoveryStatus: (e) => `/api/v1/auth/cli/recovery/status?token=${d(e)}`,
 	cliRecoveryApprove: "/api/v1/auth/cli/recovery/approve",
 	platformEnrollmentsPending: "/api/v1/auth/platform-enrollments/pending",
 	platformEnrollmentDecision: "/api/v1/auth/platform-enrollments/decision",
 	platformEnrollmentsEnrolled: "/api/v1/auth/platform-enrollments/enrolled",
-	platformEnrollmentReceipts: (e) => `/api/v1/auth/platform-enrollments/receipts?request_id=${p(e)}`,
+	platformEnrollmentReceipts: (e) => `/api/v1/auth/platform-enrollments/receipts?request_id=${d(e)}`,
 	operators: "/api/v1/operators",
-	operator: (e) => `/api/v1/operators/${p(e)}`,
-	operatorStop: (e) => `/api/v1/operators/${p(e)}/stop`,
+	operator: (e) => `/api/v1/operators/${d(e)}`,
+	operatorStop: (e) => `/api/v1/operators/${d(e)}/stop`,
 	operatorsBind: "/api/v1/operators/bind",
 	operatorsUnbind: "/api/v1/operators/unbind",
 	sseStream: "/api/v1/sse/stream",
@@ -131,9 +126,11 @@ var p = encodeURIComponent, m = {
 	evalCatalog: "/api/v1/eval/manage/catalog",
 	evalExec: "/api/v1/eval/manage/exec",
 	evalTasks: "/api/v1/eval/manage/tasks",
-	evalTask: (e) => `/api/v1/eval/manage/tasks/${p(e)}`,
-	evalTaskCancel: (e) => `/api/v1/eval/manage/tasks/${p(e)}/cancel`
-}, h = Object.freeze({
+	evalTask: (e) => `/api/v1/eval/manage/tasks/${d(e)}`,
+	evalTaskCancel: (e) => `/api/v1/eval/manage/tasks/${d(e)}/cancel`
+}, 
+// src/generated/events.ts
+p = Object.freeze({
 	AI_EVAL_ASSIGNMENT_COMPLETED: "ztd.v1.ai.eval.assignment.completed",
 	AI_EVAL_ASSIGNMENT_STARTED: "ztd.v1.ai.eval.assignment.started",
 	AI_EVAL_CYCLE_COMPLETED: "ztd.v1.ai.eval.cycle.completed",
@@ -376,7 +373,7 @@ var p = encodeURIComponent, m = {
 	PUBLIC_FEED_BATCH_EXPORTED: "ztd.v1.public.feed.batch.exported",
 	PUBLIC_FEED_KEY_ROTATED: "ztd.v1.public.feed.key.rotated",
 	PUBLIC_FEED_PROOF_PUBLISHED: "ztd.v1.public.feed.proof.published"
-}), g = Object.freeze({
+}), m = Object.freeze({
 	AI_EVAL_ASSIGNMENT_COMPLETED: Object.freeze({
 		kind: "outcome",
 		transport: ["sse"],
@@ -2038,32 +2035,34 @@ var p = encodeURIComponent, m = {
 		persistence: "gateway.audit_log",
 		reserved: !0
 	})
-}), _ = new Set(Object.keys(g).filter((e) => g[e].persistence === "ephemeral").map((e) => h[e]));
-function v(e) {
+}), 
+// src/lib/sse.ts
+h = new Set(Object.keys(m).filter((e) => m[e].persistence === "ephemeral").map((e) => p[e]));
+function g(e) {
 	return e && typeof e == "object" && !Array.isArray(e) ? e : null;
 }
-function y(e, t = "") {
+function _(e, t = "") {
 	let n;
 	try {
-		n = v(JSON.parse(e));
+		n = g(JSON.parse(e));
 	} catch {
 		return null;
 	}
 	if (!n) return null;
 	let r = n;
 	if (typeof n.event == "string") try {
-		r = v(JSON.parse(n.event));
+		r = g(JSON.parse(n.event));
 	} catch {
 		return null;
 	}
-	else v(n.event) && (r = v(n.event));
+	else g(n.event) && (r = g(n.event));
 	if (!r || typeof r.type != "string" || !r.type) return null;
 	let i = 0;
-	if (!_.has(r.type)) {
+	if (!h.has(r.type)) {
 		let e = parseInt(t, 10);
 		Number.isNaN(e) ? typeof n.id == "number" && (i = n.id) : i = e;
 	}
-	let a = v(r.data) ?? {}, o = typeof r.timestamp == "string" ? r.timestamp : typeof a.timestamp == "string" ? a.timestamp : (/* @__PURE__ */ new Date()).toISOString();
+	let a = g(r.data) ?? {}, o = typeof r.timestamp == "string" ? r.timestamp : typeof a.timestamp == "string" ? a.timestamp : (/* @__PURE__ */ new Date()).toISOString();
 	return {
 		id: i,
 		type: r.type,
@@ -2071,11 +2070,11 @@ function y(e, t = "") {
 		data: a
 	};
 }
-var b = 1e4, x = 3e4, S = 1e3;
-function C(e, t = Math.random()) {
-	return Math.min(x, 1e3 * 2 ** e) + t * 500;
+var v = 1e4, y = 3e4, b = 1e3;
+function x(e, t = Math.random()) {
+	return Math.min(y, 1e3 * 2 ** e) + t * 500;
 }
-var w = class {
+var S = class {
 	source = null;
 	attempt = 0;
 	lastId = 0;
@@ -2102,8 +2101,8 @@ var w = class {
 	connect() {
 		if (this.stopped || this.source) return;
 		this.opts.onState("connecting");
-		let e = a(`${m.sseStream}?since_id=${this.lastId}`, this.opts.baseUrl ?? i()), t = (this.opts.createSource ?? ((e) => new EventSource(e, { withCredentials: !0 })))(e);
-		this.source = t, this.openTimer = setTimeout(() => this.fail(), b), t.onopen = () => {
+		let e = i(`${f.sseStream}?since_id=${this.lastId}`, this.opts.baseUrl ?? r), t = (this.opts.createSource ?? ((e) => new EventSource(e, { withCredentials: !0 })))(e);
+		this.source = t, this.openTimer = setTimeout(() => this.fail(), v), t.onopen = () => {
 			this.openTimer && clearTimeout(this.openTimer), this.openTimer = null, this.attempt = 0, this.opts.onState("open");
 		}, t.onerror = () => this.fail(), t.onmessage = (e) => this.handle(e.data, e.lastEventId);
 	}
@@ -2112,17 +2111,17 @@ var w = class {
 		let e = this.source;
 		if (this.source = null, e && (e.onopen = null, e.onerror = null, e.onmessage = null, e.close()), this.stopped) return;
 		this.opts.onState("closed");
-		let t = C(this.attempt);
+		let t = x(this.attempt);
 		this.attempt++, this.retryTimer = setTimeout(() => {
 			this.retryTimer = null, this.connect();
 		}, t);
 	}
 	handle(e, t) {
-		let n = y(e, t);
+		let n = _(e, t);
 		if (n) {
 			if (n.id) {
 				if (this.seen.has(n.id)) return;
-				if (this.seen.add(n.id), this.seen.size > S) {
+				if (this.seen.add(n.id), this.seen.size > b) {
 					let e = this.seen.values().next().value;
 					e !== void 0 && this.seen.delete(e);
 				}
@@ -2133,81 +2132,81 @@ var w = class {
 	}
 };
 // src/lib/webauthn.ts
-function T(e) {
+function C(e) {
 	let t = e.replace(/-/g, "+").replace(/_/g, "/"), n = t.length % 4 == 0 ? "" : "=".repeat(4 - t.length % 4), r = atob(t + n), i = new Uint8Array(r.length);
 	for (let e = 0; e < r.length; e++) i[e] = r.charCodeAt(e);
 	return i.buffer;
 }
-function E(e) {
+function w(e) {
 	let t = new Uint8Array(e), n = "";
 	for (let e = 0; e < t.length; e++) n += String.fromCharCode(t[e]);
 	return btoa(n).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function D(e) {
+function T(e) {
 	return e?.map((e) => ({
 		...e,
-		id: T(e.id)
+		id: C(e.id)
 	}));
 }
-function O(e) {
+function E(e) {
 	return {
 		...e,
-		challenge: T(e.challenge),
+		challenge: C(e.challenge),
 		user: {
 			...e.user,
-			id: T(e.user.id)
+			id: C(e.user.id)
 		},
-		excludeCredentials: D(e.excludeCredentials)
+		excludeCredentials: T(e.excludeCredentials)
 	};
 }
-function k(e) {
+function D(e) {
 	return {
 		...e,
-		challenge: T(e.challenge),
-		allowCredentials: D(e.allowCredentials)
+		challenge: C(e.challenge),
+		allowCredentials: T(e.allowCredentials)
 	};
 }
-function A(e) {
+function O(e) {
 	let t = e.response;
 	return {
 		id: e.id,
-		rawId: E(e.rawId),
-		clientDataJSON: E(t.clientDataJSON),
-		attestationObject: E(t.attestationObject),
+		rawId: w(e.rawId),
+		clientDataJSON: w(t.clientDataJSON),
+		attestationObject: w(t.attestationObject),
 		transports: typeof t.getTransports == "function" ? t.getTransports() : []
 	};
 }
-function j(e) {
+function k(e) {
 	let t = e.response;
 	return {
 		id: e.id,
-		rawId: E(e.rawId),
-		clientDataJSON: E(t.clientDataJSON),
-		authenticatorData: E(t.authenticatorData),
-		signature: E(t.signature),
-		userHandle: t.userHandle ? E(t.userHandle) : null
+		rawId: w(e.rawId),
+		clientDataJSON: w(t.clientDataJSON),
+		authenticatorData: w(t.authenticatorData),
+		signature: w(t.signature),
+		userHandle: t.userHandle ? w(t.userHandle) : null
 	};
 }
-function M() {
+function A() {
 	return typeof window < "u" && !!window.PublicKeyCredential && !!navigator.credentials;
 }
-async function N(e) {
+async function j(e) {
 	let t = await navigator.credentials.create({ publicKey: e });
 	if (!t) throw Error("Passkey creation was cancelled.");
 	return t;
 }
-async function P(e) {
+async function M(e) {
 	let t = await navigator.credentials.get({ publicKey: e });
 	if (!t) throw Error("Passkey prompt was cancelled.");
 	return t;
 }
-var F = class extends Error {
+var N = class extends Error {
 	constructor() {
 		super("No passkey is registered for this user ID. Enroll one from the CLI with `ztd auth enroll user`."), this.name = "NeedsSetupError";
 	}
 };
-async function I(e, t) {
-	let n = await c.post(m.consoleRegisterChallenge, {
+async function P(e, t) {
+	let n = await o.post(f.consoleRegisterChallenge, {
 		user_name: e,
 		cli_session_id: "browser"
 	}, {
@@ -2215,59 +2214,59 @@ async function I(e, t) {
 		baseUrl: t
 	});
 	if (!n.success || !n.user_id) throw Error(n.error || "Registration challenge failed.");
-	let r = await N(O(n.options.publicKey)), i = await c.post(m.consoleRegisterVerify, {
+	let r = await j(E(n.options.publicKey)), i = await o.post(f.consoleRegisterVerify, {
 		user_id: n.user_id,
 		cli_session_id: "browser",
-		attestation_response: A(r)
+		attestation_response: O(r)
 	}, {
 		sessionBound: !1,
 		baseUrl: t
 	});
 	if (!i.success) throw Error(i.error || "Registration failed.");
 }
-async function L(e, t) {
-	let n = await c.post(m.consoleAuthenticateChallenge, { user_id: e }, {
+async function F(e, t) {
+	let n = await o.post(f.consoleAuthenticateChallenge, { user_id: e }, {
 		sessionBound: !1,
 		baseUrl: t
 	});
-	if (!n.success) throw n.needs_setup ? new F() : Error(n.error || "Sign-in challenge failed.");
-	let r = await P(k(n.options.publicKey)), i = await c.post(m.consoleAuthenticateVerify, {
+	if (!n.success) throw n.needs_setup ? new N() : Error(n.error || "Sign-in challenge failed.");
+	let r = await M(D(n.options.publicKey)), i = await o.post(f.consoleAuthenticateVerify, {
 		user_id: e,
-		assertion_response: j(r)
+		assertion_response: k(r)
 	}, {
 		sessionBound: !1,
 		baseUrl: t
 	});
 	if (!i.success) throw Error(i.error || "Sign-in failed.");
 }
-function R(t) {
+function I(t) {
 	return t instanceof e ? t.status === 410 ? "This enrollment link has expired. Generate a new one with `ztd auth enroll user`." : t.status === 409 ? "This enrollment link has already been used." : t.status === 401 ? "This enrollment link is invalid." : null : null;
 }
-async function z(e, t) {
+async function L(e, t) {
 	try {
-		let n = await c.post(m.enrollmentRegisterChallenge, { enrollment_token: e }, {
+		let n = await o.post(f.enrollmentRegisterChallenge, { enrollment_token: e }, {
 			sessionBound: !1,
 			baseUrl: t
 		});
 		if (!n.success) throw Error(n.error || "Enrollment challenge failed.");
-		let r = await N(O(n.options.publicKey)), i = await c.post(m.enrollmentRegisterVerify, {
+		let r = await j(E(n.options.publicKey)), i = await o.post(f.enrollmentRegisterVerify, {
 			enrollment_token: e,
-			attestation_response: A(r)
+			attestation_response: O(r)
 		}, {
 			sessionBound: !1,
 			baseUrl: t
 		});
 		if (!i.success) throw Error(i.error || "Enrollment failed.");
 	} catch (e) {
-		let t = R(e);
+		let t = I(e);
 		throw t ? Error(t, { cause: e }) : e;
 	}
 }
-async function B(t, n, r) {
-	let i = await P(k((await c.get(m.approvalChallenge(t), { baseUrl: r })).publicKey));
+async function R(t, n, r) {
+	let i = await M(D((await o.get(f.approvalChallenge(t), { baseUrl: r })).publicKey));
 	n?.();
 	try {
-		return await c.post(m.approvalVerify(t), j(i), { baseUrl: r }), {
+		return await o.post(f.approvalVerify(t), k(i), { baseUrl: r }), {
 			ok: !0,
 			status: 200,
 			message: "Transaction approved. Execution resumed."
@@ -2284,38 +2283,28 @@ async function B(t, n, r) {
 		throw t;
 	}
 }
-// src/sdk/client.ts
-function V(e) {
-	let t = (e ?? "").trim().replace(/\/+$/, "");
-	if (!t) return "";
-	let n;
-	try {
-		n = new URL(t);
-	} catch {
-		throw Error(`Invalid ztd Gateway baseUrl: ${t}`);
-	}
-	if (n.protocol !== "https:" && n.protocol !== "http:") throw Error(`Gateway baseUrl must use https or http: ${t}`);
-	if (n.username || n.password) throw Error("Gateway baseUrl must not include credentials");
-	return n.origin;
-}
-function H(t = {}) {
-	let r = V(t.baseUrl), i = { baseUrl: r }, a = {
+function z(t = {}) {
+	let r = (
+	// src/sdk/client.ts
+	function(e) {
+		let t = (e ?? "").trim().replace(/\/+$/, ""), n;
+		if (!t) return "";
+		try {
+			n = new URL(t);
+		} catch {
+			throw Error(`Invalid ztd Gateway baseUrl: ${t}`);
+		}
+		if (n.protocol !== "https:" && n.protocol !== "http:") throw Error(`Gateway baseUrl must use https or http: ${t}`);
+		if (n.username || n.password) throw Error("Gateway baseUrl must not include credentials");
+		return n.origin;
+	})(t.baseUrl), i = { baseUrl: r }, a = {
 		baseUrl: r,
 		sessionBound: !1
 	};
-	async function o() {
-		try {
-			let e = await c.get(m.usersMe, a);
-			return e && typeof e == "object" && "user" in e && e.user ? e.user : e ?? null;
-		} catch (t) {
-			if (t instanceof e && t.status === 401) return null;
-			throw t;
-		}
-	}
 	async function s() {
 		try {
-			let e = await c.get(m.sessionsMe, a);
-			return e && typeof e == "object" && "session" in e && e.session ? e.session : e ?? null;
+			let e = await o.get(f.usersMe, a);
+			return e && typeof e == "object" && "user" in e && e.user ? e.user : e ?? null;
 		} catch (t) {
 			if (t instanceof e && t.status === 401) return null;
 			throw t;
@@ -2323,62 +2312,70 @@ function H(t = {}) {
 	}
 	return {
 		baseUrl: r,
-		webAuthnSupported: M(),
+		webAuthnSupported: A(),
 		onUnauthorized: n,
-		health: () => c.get(m.health, a),
-		bootstrapStatus: () => c.get(m.bootstrapStatus, a),
-		me: o,
-		session: s,
+		health: () => o.get(f.health, a),
+		bootstrapStatus: () => o.get(f.bootstrapStatus, a),
+		me: s,
+		session: async function() {
+			try {
+				let e = await o.get(f.sessionsMe, a);
+				return e && typeof e == "object" && "session" in e && e.session ? e.session : e ?? null;
+			} catch (t) {
+				if (t instanceof e && t.status === 401) return null;
+				throw t;
+			}
+		},
 		async registerBootstrap(e) {
-			return await I(e, r), o();
+			return await P(e, r), s();
 		},
 		async signIn(e) {
-			return await L(e, r), o();
+			return await F(e, r), s();
 		},
 		async enroll(e) {
-			return await z(e, r), o();
+			return await L(e, r), s();
 		},
 		async logout() {
-			await c.post(m.logout, {}, a);
+			await o.post(f.logout, {}, a);
 		},
 		async operators() {
-			let e = await c.get(m.operators, i);
+			let e = await o.get(f.operators, i);
 			return Array.isArray(e) ? e : Array.isArray(e?.operators) ? e.operators : [];
 		},
 		async bindOperators(e) {
-			await c.post(m.operatorsBind, { operator_ids: e }, i);
+			await o.post(f.operatorsBind, { operator_ids: e }, i);
 		},
 		async unbindOperators(e) {
-			await c.post(m.operatorsUnbind, { operator_ids: e }, i);
+			await o.post(f.operatorsUnbind, { operator_ids: e }, i);
 		},
 		async approvals() {
-			let e = await c.get(m.approvals, i);
+			let e = await o.get(f.approvals, i);
 			return Array.isArray(e) ? e : Array.isArray(e?.transactions) ? e.transactions : Array.isArray(e?.pending) ? e.pending : Array.isArray(e?.approvals) ? e.approvals : [];
 		},
-		approve: (e, t) => B(e, t, r),
+		approve: (e, t) => R(e, t, r),
 		async deny(e) {
-			await c.post(m.approvalsRespond, {
+			await o.post(f.approvalsRespond, {
 				approval_id: e,
 				approved: !1
 			}, i);
 		},
-		auditSummary: () => c.get(m.auditSummary, i),
+		auditSummary: () => o.get(f.auditSummary, i),
 		auditEvents(e = {}) {
 			let t = new URLSearchParams();
 			e.limit !== void 0 && t.set("limit", String(e.limit)), e.offset !== void 0 && t.set("offset", String(e.offset)), e.operatorSessionId && t.set("operator_session_id", e.operatorSessionId), e.actingAppId && t.set("acting_app_id", e.actingAppId);
 			let n = t.toString();
-			return c.get(n ? `${m.auditEvents}?${n}` : m.auditEvents, i);
+			return o.get(n ? `${f.auditEvents}?${n}` : f.auditEvents, i);
 		},
 		auditConsensusVotes(e) {
 			let t = e.trim();
-			return t ? c.get(`${m.auditConsensusVotes}?tx_id=${encodeURIComponent(t)}`, i) : Promise.reject(/* @__PURE__ */ Error("txId is required for auditConsensusVotes"));
+			return t ? o.get(`${f.auditConsensusVotes}?tx_id=${encodeURIComponent(t)}`, i) : Promise.reject(/* @__PURE__ */ Error("txId is required for auditConsensusVotes"));
 		},
 		auditVerify(e) {
 			let t = e === void 0 ? "" : `?from_seq=${encodeURIComponent(String(e))}`;
-			return c.get(`${m.auditVerify}${t}`, i);
+			return o.get(`${f.auditVerify}${t}`, i);
 		},
 		stream(e, t) {
-			let n = new w({
+			let n = new S({
 				baseUrl: r,
 				onEvent: e,
 				onState: t ?? (() => {})
@@ -2387,4 +2384,4 @@ function H(t = {}) {
 		}
 	};
 }
-export { e as ApiError, w as GatewayStream, d as applyOperatorHeartbeat, H as createZtdClient, f as nextStaleAt, u as operatorStatusAt, l as parseOperatorHeartbeat, M as webAuthnAvailable };
+export { e as ApiError, S as GatewayStream, l as applyOperatorHeartbeat, z as createZtdClient, u as nextStaleAt, c as operatorStatusAt, s as parseOperatorHeartbeat, A as webAuthnAvailable };
