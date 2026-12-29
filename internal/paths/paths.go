@@ -10,6 +10,7 @@ package paths
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -203,24 +204,66 @@ func InitWithBase(baseDir string) error {
 // AgentConfigPaths holds precomputed agent configuration paths for a given home directory.
 // Call once per command with the user's home directory to avoid repeated filepath.Join calls.
 type AgentConfigPaths struct {
+	ClineConfigDir      string
+	ClineConfigPath     string
+	CodexConfigDir      string
+	CodexConfigPath     string
+	CursorConfigDir     string
+	CursorConfigPath    string
 	DevinConfigDir      string
 	DevinConfigPath     string
 	GeminiConfigDir     string
 	GeminiConfigPath    string
 	GooseYAMLConfigDir  string
 	GooseYAMLConfigPath string
+	HermesConfigDir     string
+	HermesConfigPath    string
+	OpenClawConfigDir   string
+	OpenClawConfigPath  string
+	OpenCodeConfigDir   string
+	OpenCodeConfigPath  string
+	VSCodeConfigDir     string
+	VSCodeConfigPath    string
+}
+
+// VSCodeConfigDirForOS returns the home-relative VS Code user configuration
+// directory for the given GOOS value.
+func VSCodeConfigDirForOS(goos string) string {
+	switch goos {
+	case "darwin":
+		return constants.AgentConfigDirVSCodeDarwin
+	case "windows":
+		return constants.AgentConfigDirVSCodeWindows
+	default:
+		return constants.AgentConfigDirVSCodeLinux
+	}
 }
 
 // GetAgentConfigPaths precomputes all agent configuration paths from the given home directory.
 // Used by CLI commands that write agent MCP configurations.
 func GetAgentConfigPaths(homeDir string) AgentConfigPaths {
+	vscodeDir := VSCodeConfigDirForOS(runtime.GOOS)
 	return AgentConfigPaths{
+		ClineConfigDir:      pathutil.SafeJoin(homeDir, constants.AgentConfigDirCline),
+		ClineConfigPath:     pathutil.SafeJoin(homeDir, constants.AgentConfigDirCline, constants.AgentConfigFileMCPCline),
+		CodexConfigDir:      pathutil.SafeJoin(homeDir, constants.AgentConfigDirCodex),
+		CodexConfigPath:     pathutil.SafeJoin(homeDir, constants.AgentConfigDirCodex, constants.AgentConfigFileCodexTOML),
+		CursorConfigDir:     pathutil.SafeJoin(homeDir, constants.AgentConfigDirCursor),
+		CursorConfigPath:    pathutil.SafeJoin(homeDir, constants.AgentConfigDirCursor, constants.AgentConfigFileMCPCursor),
 		DevinConfigDir:      pathutil.SafeJoin(homeDir, constants.AgentConfigDirDevin),
 		DevinConfigPath:     pathutil.SafeJoin(homeDir, constants.AgentConfigDirDevin, constants.AgentConfigFileMCPDevin),
 		GeminiConfigDir:     pathutil.SafeJoin(homeDir, constants.AgentConfigDirGemini),
 		GeminiConfigPath:    pathutil.SafeJoin(homeDir, constants.AgentConfigDirGemini, constants.AgentConfigFileSettings),
 		GooseYAMLConfigDir:  pathutil.SafeJoin(homeDir, constants.AgentConfigDirGoose),
 		GooseYAMLConfigPath: pathutil.SafeJoin(homeDir, constants.AgentConfigDirGoose, constants.AgentConfigFileGooseYAML),
+		HermesConfigDir:     pathutil.SafeJoin(homeDir, constants.AgentConfigDirHermes),
+		HermesConfigPath:    pathutil.SafeJoin(homeDir, constants.AgentConfigDirHermes, constants.AgentConfigFileHermesYAML),
+		OpenClawConfigDir:   pathutil.SafeJoin(homeDir, constants.AgentConfigDirOpenClaw),
+		OpenClawConfigPath:  pathutil.SafeJoin(homeDir, constants.AgentConfigDirOpenClaw, constants.AgentConfigFileOpenClaw),
+		OpenCodeConfigDir:   pathutil.SafeJoin(homeDir, constants.AgentConfigDirOpenCode),
+		OpenCodeConfigPath:  pathutil.SafeJoin(homeDir, constants.AgentConfigDirOpenCode, constants.AgentConfigFileOpenCode),
+		VSCodeConfigDir:     pathutil.SafeJoin(homeDir, vscodeDir),
+		VSCodeConfigPath:    pathutil.SafeJoin(homeDir, vscodeDir, constants.AgentConfigFileMCPVSCode),
 	}
 }
 

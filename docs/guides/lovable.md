@@ -3,8 +3,8 @@ doc_id: lovable
 title: Connect a Lovable App to the Gateway
 audience: frontend builders and developers
 status: current
-version: v1.3.0
-last_updated: 2026-10-23
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/lovable.md
   - internal/cli/cmd/gw/gateway_connect.go
@@ -132,7 +132,7 @@ For a read-only observe dashboard (lifecycle projections, evaluation summaries, 
 
 - **Local Network Access**: Browsers may request permission to contact local loopback devices. Select **Allow**.
 - **Top-Level Context**: Run the app in a standalone top-level tab. Embedded editor previews are not a supported origin (`INV-LOVABLE-03`).
-- **Third-Party Cookies**: Hosted origins (e.g. `https://your-app.lovable.app`) calling `https://localhost:8443` are cross-site. When the Gateway has CORS origins configured, as `gw connect` configures them, it sets the web session cookie with `SameSite=None` (`internal/services/gateway/passkey_service_http.go`). Browsers that block third-party cookies reject that cookie, and web-session routes return `401` without it (`internal/services/gateway/gateway_auth.go`). Deploy frontend and Gateway under the same site or use a tunnel if third-party cookies are blocked.
+- **Third-Party Cookies**: Hosted origins (e.g. `https://your-app.lovable.app`) calling `https://localhost:8443` are cross-site. When the Gateway has CORS origins configured, as `gw connect` configures them, it sets the web session cookie with `SameSite=None` (`internal/services/gateway/passkey_service_http.go`). Browsers that block third-party cookies reject that cookie, and web-session routes return `401` without it (`internal/services/gateway/gateway_auth.go`). To eliminate cross-site cookie and CORS restrictions locally, export static build assets and host them same-origin on the Gateway at `/apps/<name>/` via `./ztd gw ui install <name> <dir>` (importing `/.well-known/ztd/client.js`; see [Zero-Friction Same-Origin UI Apps](build_frontend.md#zero-friction-same-origin-ui-apps)), or deploy frontend and Gateway under the same site or behind a Cloudflare Tunnel.
 - **Certificate Trust**: The Gateway's local HTTPS certificate must be trusted by the OS or browser.
 
 ### Troubleshooting

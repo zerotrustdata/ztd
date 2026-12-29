@@ -51,7 +51,7 @@ resource "google_compute_instance" "gateway_vm" {
     initialize_params {
       image = "debian-cloud/debian-12"
       size  = var.boot_disk_size_gb
-      type  = "pd-standard"
+      type  = var.boot_disk_type
     }
   }
 
@@ -63,10 +63,12 @@ resource "google_compute_instance" "gateway_vm" {
   }
 
   metadata = {
-    enable-oslogin       = "TRUE"
-    ztd-public-hostname  = var.public_hostname
-    ztd-gateway-posture  = var.gateway_posture
-    ztd-public-spectator = var.enable_public_spectator ? "true" : "false"
+    enable-oslogin           = "TRUE"
+    ztd-public-hostname      = var.public_hostname
+    ztd-gateway-posture      = var.gateway_posture
+    ztd-policy-guard         = var.enable_policy_guard ? "true" : "false"
+    ztd-policy-guard-profile = var.policy_guard_profile
+    ztd-public-spectator     = var.enable_public_spectator ? "true" : "false"
   }
 
   metadata_startup_script = file("${path.module}/startup.sh")

@@ -52,7 +52,7 @@ make build
 # Console (React/TS) — run from console/ or via root makefile
 cd console && npm test             # Run Vitest once
 make console-test                  # Run Vitest suite from repo root
-make console-lint                  # Typecheck (tsc --noEmit) + ESLint
+make console-lint                  # Typecheck (tsc --noEmit) + Oxlint
 make console-embed   # Rebuild console and refresh Gateway embedded assets (commit static/)
 make console-embed-check           # Fails if committed embedded assets are stale relative to console/
 
@@ -119,7 +119,12 @@ console/              Browser console (React + TypeScript + Vite), embedded in G
 ztd-adapter/          Audited browser adapter + observe-frontend contract pack
 claude-plugin/        Claude Code plugin (marketplace manifest in .claude-plugin/)
 evaluation-explorer/  Frontend SPA for live model-campaign inspection
+mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
+posttrain-kit/        Local SFT, preference, GRPO, System One decider, and Phase-0 eval gate toolkit
 eval/                 Evaluation fixtures, campaign schemas, benchmark datasets
+examples/             Runnable Go, engine policy, external console, and MCP client integration examples
+demos/                Runnable fictional business sandboxes (Zero Trust Paper Company)
+website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
 docs/                 Full platform documentation and developer invariant specifications
 ```
 

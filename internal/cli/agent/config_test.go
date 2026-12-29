@@ -65,18 +65,27 @@ func TestWriteConfig_Goose_MergesExtensionAndPreservesExistingConfig(t *testing.
 	assert.Equal(t, "openai", provider["name"])
 }
 
-func TestWriteConfig_Gemini_DisablesBuiltinToolsAndMergesExistingServers(t *testing.T) {
+func TestWriteConfig_Gemini_DisablesBuiltinToolsPreservesUserSettingsAndBacksUp(t *testing.T) {
 	home := testutil.TempDir(t)
 	geminiDir := filepath.Join(home, ".gemini")
 	require.NoError(t, os.MkdirAll(geminiDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(geminiDir, "settings.json"),
-		[]byte(`{"mcpServers":{"other":{"command":"other-cmd","args":[]}}}`), 0o644))
+	existing := []byte(`{"theme":"dark","selectedAuthType":"oauth","mcpServers":{"other":{"command":"other-cmd","args":[]}}}`)
+	require.NoError(t, os.WriteFile(filepath.Join(geminiDir, "settings.json"), existing, 0o644))
 
 	configPath, _, err := mustLookup(t, constants.AgentBinaryGemini).WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", "gemini")
 	require.NoError(t, err)
 
+	backup, err := os.ReadFile(configPath + ".bak")
+	require.NoError(t, err)
+	assert.Equal(t, existing, backup)
+
 	data, err := os.ReadFile(configPath)
 	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &raw))
+	assert.Equal(t, `"dark"`, string(raw["theme"]), "unknown user settings must survive merge")
+	assert.Equal(t, `"oauth"`, string(raw["selectedAuthType"]))
+
 	var settings geminiSettings
 	require.NoError(t, json.Unmarshal(data, &settings))
 	assert.Contains(t, settings.MCPServers, "other")
@@ -95,6 +104,172 @@ func TestWriteConfig_Gemini_RejectsCorruptExistingSettings(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrInvalidJSONResponse)
 }
 
+func TestWriteConfig_Codex_UpsertsTOMLSectionAndPreservesExistingConfig(t *testing.T) {
+	home := testutil.TempDir(t)
+	codexDir := filepath.Join(home, ".codex")
+	require.NoError(t, os.MkdirAll(codexDir, 0o755))
+	existing := []byte("# user comment\nmodel = \"gpt-5.2-codex\"\n\n[mcp_servers.other]\ncommand = \"npx\"\nargs = [\"-y\", \"other\"]\n\n[mcp_servers.ztd]\ncommand = \"/old/ztd\"\nargs = [\"old\"]\n\n[mcp_servers.ztd.env]\nFOO = \"bar\"\n\n[profiles.fast]\nmodel = \"gpt-5-mini\"\n")
+	require.NoError(t, os.WriteFile(filepath.Join(codexDir, "config.toml"), existing, 0o644))
+
+	configPath, cleanup, err := mustLookup(t, constants.AgentBinaryCodex).WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", "codex")
+	require.NoError(t, err)
+	assert.Nil(t, cleanup)
+
+	backup, err := os.ReadFile(configPath + ".bak")
+	require.NoError(t, err)
+	assert.Equal(t, existing, backup)
+
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	content := string(data)
+	assert.Contains(t, content, "# user comment")
+	assert.Contains(t, content, `model = "gpt-5.2-codex"`)
+	assert.Contains(t, content, "[mcp_servers.other]")
+	assert.Contains(t, content, "[profiles.fast]")
+	assert.NotContains(t, content, "/old/ztd")
+	assert.NotContains(t, content, "[mcp_servers.ztd.env]")
+
+	cmd, args, found, err := parseTOMLMCPServer(data, constants.MCPServerNameZTD)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "/fake/ztd", cmd)
+	assert.Equal(t, []string{"mcp", "stdio", "--app", "codex"}, args)
+}
+
+func TestWriteConfig_CursorAndCline_MergeExistingServers(t *testing.T) {
+	for _, id := range []constants.AgentBinary{constants.AgentBinaryCursor, constants.AgentBinaryCline} {
+		t.Run(string(id), func(t *testing.T) {
+			home := testutil.TempDir(t)
+			integration := mustLookup(t, id)
+			targetPath := integration.TargetConfigPath(home)
+			require.NoError(t, os.MkdirAll(filepath.Dir(targetPath), 0o755))
+			require.NoError(t, os.WriteFile(targetPath, []byte(`{"mcpServers":{"other":{"command":"other","args":[]}}}`), 0o644))
+
+			configPath, cleanup, err := integration.WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", string(id))
+			require.NoError(t, err)
+			assert.Nil(t, cleanup)
+			assert.Equal(t, targetPath, configPath)
+			assert.FileExists(t, configPath+".bak")
+
+			data, err := os.ReadFile(configPath)
+			require.NoError(t, err)
+			var cfg mcpConfig
+			require.NoError(t, json.Unmarshal(data, &cfg))
+			assert.Contains(t, cfg.MCPServers, "other")
+			assert.Equal(t, "/fake/ztd", cfg.MCPServers[constants.MCPServerNameZTD].Command)
+			assert.Equal(t, StdioServerArgs(string(id)), cfg.MCPServers[constants.MCPServerNameZTD].Args)
+		})
+	}
+}
+
+func TestWriteConfig_VSCode_WritesStdioServerAndPreservesOtherServers(t *testing.T) {
+	home := testutil.TempDir(t)
+	integration := mustLookup(t, constants.AgentBinaryVSCode)
+	targetPath := integration.TargetConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(targetPath), 0o755))
+	require.NoError(t, os.WriteFile(targetPath, []byte(`{"inputs":[],"servers":{"other":{"type":"stdio","command":"npx","args":[]}}}`), 0o644))
+
+	configPath, cleanup, err := integration.WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", "vscode")
+	require.NoError(t, err)
+	assert.Nil(t, cleanup)
+	assert.Equal(t, targetPath, configPath)
+
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &raw))
+	assert.Contains(t, raw, "inputs", "VS Code inputs array must survive merge")
+
+	var cfg vsCodeConfig
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	assert.Contains(t, cfg.Servers, "other")
+	ztd := cfg.Servers[constants.MCPServerNameZTD]
+	assert.Equal(t, constants.MCPTransportStdio, ztd.Type)
+	assert.Equal(t, "/fake/ztd", ztd.Command)
+	assert.Equal(t, []string{"mcp", "stdio", "--app", "vscode"}, ztd.Args)
+}
+
+func TestWriteConfig_OpenCode_WritesLocalServerAndDeniesBuiltinPermissions(t *testing.T) {
+	home := testutil.TempDir(t)
+	integration := mustLookup(t, constants.AgentBinaryOpenCode)
+	targetPath := integration.TargetConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(targetPath), 0o755))
+	require.NoError(t, os.WriteFile(targetPath, []byte(`{"model":"anthropic/claude-sonnet-4-5","mcp":{"servers":{"other":{"type":"local","command":["other"]}}}}`), 0o644))
+
+	configPath, cleanup, err := integration.WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", "opencode")
+	require.NoError(t, err)
+	assert.Nil(t, cleanup)
+
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &raw))
+	assert.Equal(t, `"anthropic/claude-sonnet-4-5"`, string(raw["model"]))
+
+	var cfg openCodeConfig
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	assert.Equal(t, openCodeSchemaURL, cfg.Schema)
+	require.NotNil(t, cfg.MCP)
+	assert.Contains(t, cfg.MCP.Servers, "other")
+	ztd := cfg.MCP.Servers[constants.MCPServerNameZTD]
+	assert.Equal(t, "local", ztd.Type)
+	assert.Equal(t, []string{"/fake/ztd", "mcp", "stdio", "--app", "opencode"}, ztd.Command)
+	assert.False(t, ztd.Disabled)
+	for _, tool := range openCodeDeniedPermissions {
+		assert.Equal(t, "deny", cfg.Permission[tool])
+	}
+}
+
+func TestWriteConfig_OpenClaw_WritesServerAndMergesToolGroupDenies(t *testing.T) {
+	home := testutil.TempDir(t)
+	integration := mustLookup(t, constants.AgentBinaryOpenClaw)
+	targetPath := integration.TargetConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(targetPath), 0o755))
+	require.NoError(t, os.WriteFile(targetPath, []byte(`{"gateway":{"port":18789},"tools":{"deny":["browser","group:fs"]}}`), 0o644))
+
+	configPath, cleanup, err := integration.WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", "openclaw")
+	require.NoError(t, err)
+	assert.Nil(t, cleanup)
+
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(data, &raw))
+	assert.Contains(t, raw, "gateway", "gateway config must survive merge")
+
+	var cfg openClawConfig
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	require.NotNil(t, cfg.MCP)
+	assert.Equal(t, "/fake/ztd", cfg.MCP.Servers[constants.MCPServerNameZTD].Command)
+	assert.Equal(t, []string{"mcp", "stdio", "--app", "openclaw"}, cfg.MCP.Servers[constants.MCPServerNameZTD].Args)
+	require.NotNil(t, cfg.Tools)
+	assert.Equal(t, []string{"browser", "group:fs", "group:runtime", "group:web"}, cfg.Tools.Deny)
+}
+
+func TestWriteConfig_Hermes_MergesYAMLAndDisablesBuiltinToolsets(t *testing.T) {
+	home := testutil.TempDir(t)
+	integration := mustLookup(t, constants.AgentBinaryHermes)
+	targetPath := integration.TargetConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(targetPath), 0o755))
+	existing := []byte("model:\n  default: hermes-4\nagent:\n  disabled_toolsets:\n    - memory\n    - web\nmcp_servers:\n  other:\n    command: other-cmd\n")
+	require.NoError(t, os.WriteFile(targetPath, existing, 0o644))
+
+	configPath, cleanup, err := integration.WriteConfig(context.Background(), newScratchFiles(t), home, "/fake/ztd", "hermes")
+	require.NoError(t, err)
+	assert.Nil(t, cleanup)
+	assert.FileExists(t, configPath+".bak")
+
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	var cfg hermesConfig
+	require.NoError(t, yaml.Unmarshal(data, &cfg))
+	assert.Contains(t, cfg.MCPServers, "other")
+	assert.Equal(t, "/fake/ztd", cfg.MCPServers[constants.MCPServerNameZTD].Command)
+	assert.Equal(t, []string{"mcp", "stdio", "--app", "hermes"}, cfg.MCPServers[constants.MCPServerNameZTD].Args)
+	require.NotNil(t, cfg.Agent)
+	assert.Equal(t, []string{"memory", "web", "terminal", "file", "browser"}, cfg.Agent.DisabledToolsets)
+}
+
 func TestWriteConfig_Devin_WritesOnlyTheZTDServer(t *testing.T) {
 	home := testutil.TempDir(t)
 
@@ -111,35 +286,49 @@ func TestWriteConfig_Devin_WritesOnlyTheZTDServer(t *testing.T) {
 }
 
 func TestWriteConfig_TempJSON_ListsNativeToolsAndCleansUp(t *testing.T) {
-	for _, id := range []constants.AgentBinary{constants.AgentBinaryClaude, constants.AgentBinaryCodex} {
-		t.Run(string(id), func(t *testing.T) {
-			files := newScratchFiles(t)
-			configPath, cleanup, err := mustLookup(t, id).WriteConfig(context.Background(), files, testutil.TempDir(t), "/fake/ztd", string(id))
-			require.NoError(t, err)
-			require.NotNil(t, cleanup)
-			_, err = files.Rel(configPath)
-			require.NoError(t, err, "the throwaway config must live under the runtime dir")
+	files := newScratchFiles(t)
+	configPath, cleanup, err := mustLookup(t, constants.AgentBinaryClaude).WriteConfig(context.Background(), files, testutil.TempDir(t), "/fake/ztd", "claude")
+	require.NoError(t, err)
+	require.NotNil(t, cleanup)
+	_, err = files.Rel(configPath)
+	require.NoError(t, err, "the throwaway config must live under the runtime dir")
 
-			data, err := os.ReadFile(configPath)
-			require.NoError(t, err)
-			var cfg mcpConfig
-			require.NoError(t, json.Unmarshal(data, &cfg))
-			assert.Equal(t, nativeToolsToDisable, cfg.ExcludeTools)
-			assert.Contains(t, cfg.MCPServers, constants.MCPServerNameZTD)
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	var cfg mcpConfig
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	assert.Equal(t, nativeToolsToDisable, cfg.ExcludeTools)
+	assert.Contains(t, cfg.MCPServers, constants.MCPServerNameZTD)
 
-			cleanup()
-			_, err = os.Stat(configPath)
-			require.ErrorIs(t, err, os.ErrNotExist)
-			scratch, err := files.ReadDir(context.Background(), constants.TmpDirname)
-			require.NoError(t, err)
-			assert.Empty(t, scratch, "cleanup must remove the scratch directory")
-		})
-	}
+	cleanup()
+	_, err = os.Stat(configPath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	scratch, err := files.ReadDir(context.Background(), constants.TmpDirname)
+	require.NoError(t, err)
+	assert.Empty(t, scratch, "cleanup must remove the scratch directory")
 }
 
 func TestWriteConfig_UnknownStrategyFailsClosed(t *testing.T) {
 	_, _, err := Integration{ID: "bogus", ConfigStrategy: "bogus"}.WriteConfig(context.Background(), newScratchFiles(t), testutil.TempDir(t), "/fake/ztd", "bogus")
 	require.ErrorIs(t, err, constants.ErrAgentNotSupported)
+}
+
+func TestRenderConfig_EveryRegisteredAgentProducesNativeSnippet(t *testing.T) {
+	for _, integration := range All() {
+		t.Run(string(integration.ID), func(t *testing.T) {
+			rendered, err := integration.RenderConfig("/home/user", "/fake/ztd", string(integration.ID))
+			require.NoError(t, err)
+			assert.Equal(t, integration.ConfigFormat, rendered.Format)
+			assert.Contains(t, rendered.Snippet, "/fake/ztd")
+			assert.Contains(t, rendered.Snippet, string(integration.ID))
+			assert.Contains(t, rendered.Snippet, "stdio")
+			if integration.IsEphemeralConfig() {
+				assert.Empty(t, rendered.Path)
+			} else {
+				assert.NotEmpty(t, rendered.Path)
+			}
+		})
+	}
 }
 
 func TestLaunchArgs(t *testing.T) {
@@ -148,10 +337,16 @@ func TestLaunchArgs(t *testing.T) {
 		want []string
 	}{
 		{constants.AgentBinaryClaude, []string{"--mcp-config", "/tmp/cfg.json", "--strict-mcp-config", "--disallowed-tools", strings.Join(nativeToolsToDisable, ",")}},
-		{constants.AgentBinaryCodex, []string{"--mcp-config", "/tmp/cfg.json", "--strict-mcp-config", "--disallowed-tools", strings.Join(nativeToolsToDisable, ",")}},
-		{constants.AgentBinaryGoose, []string{"session", "--no-profile", "--with-extension", "/fake/ztd mcp stdio --app goose"}},
-		{constants.AgentBinaryGemini, []string{}},
+		{constants.AgentBinaryCline, []string{}},
+		{constants.AgentBinaryCodex, []string{}},
+		{constants.AgentBinaryCursor, []string{}},
 		{constants.AgentBinaryDevin, []string{}},
+		{constants.AgentBinaryGemini, []string{}},
+		{constants.AgentBinaryGoose, []string{"session", "--no-profile", "--with-extension", "/fake/ztd mcp stdio --app goose"}},
+		{constants.AgentBinaryHermes, []string{}},
+		{constants.AgentBinaryOpenClaw, []string{}},
+		{constants.AgentBinaryOpenCode, []string{}},
+		{constants.AgentBinaryVSCode, []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.id), func(t *testing.T) {

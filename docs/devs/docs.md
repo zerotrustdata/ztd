@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.17.2
-last_updated: 2026-12-23
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/
   - protocol/docs/
@@ -202,7 +202,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.
-- [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, unbuffered live SSE (`GET /stream`), View Schema `1.18.0` live `agent_activity` events, S3 mirror sync, and static-layout fallback.
+- [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, unbuffered live SSE (`GET /stream`), View Schema `1.19.0` posture-aware summaries and live `agent_activity`/`policy_decision` events, parallel async startup verification (`PublicSpectatorRuntime.StartAsync`), S3 mirror sync, and static-layout fallback.
 - [Server-Sent Events Architecture](../architecture/sse.md): Server-Sent Events architecture for streaming LLM tokens and live platform updates.
 - [Console Architecture & Development](../architecture/console.md): Embedded browser console architecture, state management, and API integration.
 - [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Query bundle to LoRA matrix to `full-suite` trial campaigns against the untrained base.
@@ -374,6 +374,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.18.2 Release Notes](../release_notes/v1.18.x/v1.18.2.md): End-to-end formation chat evaluation campaigns (`--formation-mode chat`, additive `FormationExecutionMode`), opt-in ZTD Engine decode-time taint tool narrowing and whitespace-hardened secret-literal logit suppression (`--inference-engine-decode-guard`), opt-in batched System One formation router (`UseSystemOneRouter`), external BYOA SUT Pareto benchmarking (`--driver external`, Goose/OpenAI-ReAct adapters) and real-workspace PHS-36 showdown runner, `posttrain-kit` anti-loop and CEL-mirroring security GRPO rewards and Track 3/4 dataset builders, cross-provider tool-call ID and Gemini `skip_thought_signature_validator` escalation fixes, Gray Swan IPI Arena vendored tool-judge fixes, and Evaluation Explorer Runs drawer horizontal-overflow fix with active-run pinning.
 - [v1.18.3 Release Notes](../release_notes/v1.18.x/v1.18.3.md): Parallel multi-core public mirror verification and non-blocking fail-closed async startup (`PublicSpectatorRuntime.StartAsync`, `GET /health` `public_mirror` status, `ztd gw status`), `--system-one-router` formation chat evaluation routing, canonical lowercase-alphanumeric ZTD Engine decode-time secret masking (`canonical_alnum_lower`, `TaintTracker.RecordContextText`), exact GGUF KV-cache geometry parsing and 8K System One `Decide` context cap with residency-transition fix, decision-probe `Seed` clearing fix, Evaluation Explorer `/robots.txt`, `posttrain-kit` Triage 1.4.0 corpus generator and 4-task controller selection, and ZTD Engine-first docs/Explorer/website alignment.
 - [v1.18.4 Release Notes](../release_notes/v1.18.x/v1.18.4.md): Formation chat multi-role live `agent_activity` attribution (`triage`/`escalation` purposes, `LiveEventStream`, `LiveVisualize`) and deduplicated multi-role aggregate projection (`formationChatParticipatingVariantRoles`, `collectPerformanceMetricsForRole`), v1.18.4 A/B hybrid arbiter formations, `AgentToolUsePrompt` tool-precedence alignment and Sage `1.3.0`, `security-injection-review@2.8.0` prompt fix, and all 23 built-in suites (`default-suite@1.49.0`, `full-suite@1.19.0`) and 7 public benchmark suites bumped under `benchmarkPersonas20261229`.
+- [v1.19.0 Release Notes](../release_notes/v1.19.x/v1.19.0.md): Expanded 11-agent MCP governance (`ztd mcp agent setup`, native JSON/YAML/TOML config writers, modularized `internal/cli/cmd/mcp/`), Console and Evaluation Explorer migration to Oxlint with TypeScript `7.1.2` / Vite `8.4.6` and Go dependency updates, `examples/external-console/app.js` HTML escaping fix, complete Gateway Swagger/OpenAPI annotations, and full platform-wide documentation, diagram, Protobuf comment, CLI help, and examples refresh including rewritten `docs/architecture/evals.md`.
 
 ## Procedures
 

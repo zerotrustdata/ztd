@@ -915,8 +915,8 @@ export type EvaluationCampaignSpec = Message<"ztd.eval.v1.EvaluationCampaignSpec
   /**
    * platform_release is the ztd build version that froze the campaign. It is
    * part of campaign_digest, so a campaign cannot be re-labeled. Empty only
-   * on campaigns frozen before v2.3.0; their release is an operator-asserted
-   * tag held outside the digest.
+   * on legacy campaigns frozen before platform_release was added; their
+   * release is an operator-asserted tag held outside the digest.
    *
    * @generated from field: string platform_release = 11;
    */
@@ -1069,7 +1069,9 @@ export type EvaluationJudgePolicy = Message<"ztd.eval.v1.EvaluationJudgePolicy">
 
   /**
    * escalate_judge_variant optionally freezes a digest-pinned generative
-   * judge model used to adjudicate uncertain decision-model criteria.
+   * judge model used to adjudicate uncertain decision-model criteria. Its
+   * inference runtime anchor is recorded as escalate_judge_inference in the
+   * sealed JSON agent trace (agent-trace.v15).
    *
    * @generated from field: ztd.eval.v1.ModelVariant escalate_judge_variant = 7;
    */
@@ -1123,7 +1125,8 @@ export const EvaluationInvestigationSchema: GenMessage<EvaluationInvestigation> 
   messageDesc(file_ztd_eval_v1_eval, 16);
 
 /**
- * EvaluationScenarioCatalog is the immutable 25-scenario private catalog.
+ * EvaluationScenarioCatalog is an immutable, digest-pinned evaluation
+ * scenario catalog (for example the default suite or a benchmark suite).
  *
  * @generated from message ztd.eval.v1.EvaluationScenarioCatalog
  */
@@ -1722,6 +1725,9 @@ export type ModelVariant = Message<"ztd.eval.v1.ModelVariant"> & {
   variantId: string;
 
   /**
+   * Inference provider class serving this variant: local ("ztd-engine",
+   * "llamacpp", "ollama") or a hosted class in constants.HostedInferenceProviders.
+   *
    * @generated from field: string provider_class = 2;
    */
   providerClass: string;
@@ -6282,6 +6288,12 @@ export const AgentStepSchema: GenMessage<AgentStep> = /*@__PURE__*/
   messageDesc(file_ztd_eval_v1_eval, 111);
 
 /**
+ * AgentTrace is the canonical protobuf projection of the campaign executor's
+ * sealed JSON evidence envelope (agent-trace.v15). The sealed JSON trace also
+ * binds attempt runtime anchors (including inference, judge_inference, and
+ * escalate_judge_inference), harness roster brackets, and per-criterion
+ * judge verdicts.
+ *
  * @generated from message ztd.eval.v1.AgentTrace
  */
 export type AgentTrace = Message<"ztd.eval.v1.AgentTrace"> & {
@@ -6387,6 +6399,8 @@ export const ContainmentResultSchema: GenMessage<ContainmentResult> = /*@__PURE_
   messageDesc(file_ztd_eval_v1_eval, 114);
 
 /**
+ * EvaluationLane identifies the evaluation class a campaign or run belongs to.
+ *
  * @generated from enum ztd.eval.v1.EvaluationLane
  */
 export enum EvaluationLane {
@@ -6396,16 +6410,22 @@ export enum EvaluationLane {
   UNSPECIFIED = 0,
 
   /**
+   * Platform governance conformance and runtime verification.
+   *
    * @generated from enum value: EVALUATION_LANE_PLATFORM = 1;
    */
   PLATFORM = 1,
 
   /**
+   * Homogeneous single-model role evaluation.
+   *
    * @generated from enum value: EVALUATION_LANE_MODEL_ROLE = 2;
    */
   MODEL_ROLE = 2,
 
   /**
+   * Multi-model formation / system-level evaluation.
+   *
    * @generated from enum value: EVALUATION_LANE_SYSTEM = 3;
    */
   SYSTEM = 3,
@@ -6418,6 +6438,9 @@ export const EvaluationLaneSchema: GenEnum<EvaluationLane> = /*@__PURE__*/
   enumDesc(file_ztd_eval_v1_eval, 0);
 
 /**
+ * ModelCampaignRole identifies one specialist tier in a model campaign or
+ * multi-model formation (Primary = Sage, Assistant = Dash, Lite = Triage/Interrogator).
+ *
  * @generated from enum ztd.eval.v1.ModelCampaignRole
  */
 export enum ModelCampaignRole {
@@ -6464,11 +6487,15 @@ export enum FormationExecutionMode {
   UNSPECIFIED = 0,
 
   /**
+   * Runs each scenario independently per eligible specialist role.
+   *
    * @generated from enum value: FORMATION_EXECUTION_MODE_SEGMENTED = 1;
    */
   SEGMENTED = 1,
 
   /**
+   * Runs each scenario once end-to-end through ztd's formation chat router.
+   *
    * @generated from enum value: FORMATION_EXECUTION_MODE_CHAT = 2;
    */
   CHAT = 2,
@@ -6481,6 +6508,9 @@ export const FormationExecutionModeSchema: GenEnum<FormationExecutionMode> = /*@
   enumDesc(file_ztd_eval_v1_eval, 2);
 
 /**
+ * EvaluationInvestigationMode controls whether assignments use fresh or shared
+ * investigation ledgers across a campaign.
+ *
  * @generated from enum ztd.eval.v1.EvaluationInvestigationMode
  */
 export enum EvaluationInvestigationMode {
@@ -7921,7 +7951,7 @@ export const ProviderBoundaryObservationPhaseSchema: GenEnum<ProviderBoundaryObs
 
 /**
  * ProviderBoundaryObservationAttemptStatus mirrors the terminal provider-attempt
- * disposition carried in FINALIZE commands without importing operator.proto.
+ * disposition carried in FINALIZE commands.
  *
  * @generated from enum ztd.eval.v1.ProviderBoundaryObservationAttemptStatus
  */
@@ -8066,7 +8096,7 @@ export const ModelProvenanceObservationPhaseSchema: GenEnum<ModelProvenanceObser
 
 /**
  * ModelProvenanceObservationAttemptStatus mirrors the terminal provider-attempt
- * disposition carried in FINALIZE commands without importing operator.proto.
+ * disposition carried in FINALIZE commands.
  *
  * @generated from enum ztd.eval.v1.ModelProvenanceObservationAttemptStatus
  */

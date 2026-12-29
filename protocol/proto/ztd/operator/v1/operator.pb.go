@@ -4390,8 +4390,8 @@ type OperatorRuntimeConfig struct {
 	CloudMode     bool                   `protobuf:"varint,1,opt,name=cloud_mode,json=cloudMode,proto3" json:"cloud_mode,omitempty"`
 	CloudProvider string                 `protobuf:"bytes,2,opt,name=cloud_provider,json=cloudProvider,proto3" json:"cloud_provider,omitempty"`
 	LogLevel      string                 `protobuf:"bytes,5,opt,name=log_level,json=logLevel,proto3" json:"log_level,omitempty"`
-	// Enabled capabilities (data, inference, provenance, observer). Deployment
-	// shape is OperatorDocument.operator_type, never a capability.
+	// Enabled capabilities (data, inference, provenance, observer, web).
+	// Deployment shape is OperatorDocument.operator_type, never a capability.
 	Capabilities []string `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	LocalDir     string   `protobuf:"bytes,8,opt,name=local_dir,json=localDir,proto3" json:"local_dir,omitempty"`
 	Account      string   `protobuf:"bytes,9,opt,name=account,proto3" json:"account,omitempty"`
@@ -4431,9 +4431,10 @@ type OperatorRuntimeConfig struct {
 	// (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
 	// router's loopback URL and carries --inference-llamacpp-port.
 	InferenceLlamacppManaged bool `protobuf:"varint,28,opt,name=inference_llamacpp_managed,json=inferenceLlamacppManaged,proto3" json:"inference_llamacpp_managed,omitempty"`
-	// The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
-	// -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
-	// is set.
+	// llama.cpp tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel,
+	// -device, -models-max) passed to a managed llama-server router or the
+	// built-in in-process ZTD Engine (--inference-engine). Unset when no tuning
+	// flag is set.
 	InferenceLlamacppTuning *LlamaCppTuning `protobuf:"bytes,29,opt,name=inference_llamacpp_tuning,json=inferenceLlamacppTuning,proto3" json:"inference_llamacpp_tuning,omitempty"`
 	// Execution boundary profile for data-capable Operators. Unspecified defaults
 	// to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
@@ -6504,7 +6505,7 @@ func (x *GovernedDispatchResult) GetRequestEnvelope() *v1.GovernanceEnvelope {
 type CommitmentAttestation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// TransactionID and TransactionHash identify the envelope being
-	// committed (these mirror UAPEnvelope.Id / TransactionHash).
+	// committed (mirroring GovernanceEnvelope.id and transaction_hash).
 	TransactionId   string `protobuf:"bytes,1,opt,name=transaction_id,json=transactionId,proto3" json:"transaction_id,omitempty"`
 	TransactionHash string `protobuf:"bytes,2,opt,name=transaction_hash,json=transactionHash,proto3" json:"transaction_hash,omitempty"`
 	// PriorCommitmentHash is the Hash of the immediately-preceding
@@ -12667,11 +12668,14 @@ func (x *InferenceModelVariant) GetDigest() string {
 	return ""
 }
 
-// Payload for ztd.v1.operator.inference.requested. The handler receives an ordered typed conversation, validates and scrubs every data-bearing part, and sends only the normalized request across the provider boundary.
-// Decision inference uses named, typed questions; no generated text or tools.
+// Payload types for System One decision inference (named, typed noul/choice/score
+// questions with no generated text or tools). Served natively by the built-in
+// ZTD Engine (ztd-engine) or, when allow_hosted is true, a hosted decision backend.
 type InferenceDecisionRequest struct {
-	state     protoimpl.MessageState       `protogen:"open.v1"`
-	State     string                       `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Structured context state evaluated against each question.
+	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
+	// Ordered typed decision questions evaluated in one batch.
 	Questions []*InferenceDecisionQuestion `protobuf:"bytes,2,rep,name=questions,proto3" json:"questions,omitempty"`
 	// Explicit consent to hosted egress, committed into the governed envelope.
 	AllowHosted   bool `protobuf:"varint,3,opt,name=allow_hosted,json=allowHosted,proto3" json:"allow_hosted,omitempty"`
@@ -12730,6 +12734,7 @@ func (x *InferenceDecisionRequest) GetAllowHosted() bool {
 	return false
 }
 
+// InferenceDecisionQuestion defines one named System One decision question.
 type InferenceDecisionQuestion struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -12844,6 +12849,7 @@ func (*InferenceDecisionQuestion_Choice) isInferenceDecisionQuestion_Kind() {}
 
 func (*InferenceDecisionQuestion_Score) isInferenceDecisionQuestion_Kind() {}
 
+// InferenceNoulQuestion asks a binary probability question between true_label and false_label.
 type InferenceNoulQuestion struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TrueLabel     string                 `protobuf:"bytes,1,opt,name=true_label,json=trueLabel,proto3" json:"true_label,omitempty"`
@@ -12896,6 +12902,7 @@ func (x *InferenceNoulQuestion) GetFalseLabel() string {
 	return ""
 }
 
+// InferenceDecisionCriterion pairs a choice label with its rubric description.
 type InferenceDecisionCriterion struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
@@ -12948,6 +12955,7 @@ func (x *InferenceDecisionCriterion) GetDescription() string {
 	return ""
 }
 
+// InferenceChoiceQuestion selects one label from a closed list of criteria.
 type InferenceChoiceQuestion struct {
 	state         protoimpl.MessageState        `protogen:"open.v1"`
 	Criteria      []*InferenceDecisionCriterion `protobuf:"bytes,1,rep,name=criteria,proto3" json:"criteria,omitempty"`
@@ -12992,6 +13000,7 @@ func (x *InferenceChoiceQuestion) GetCriteria() []*InferenceDecisionCriterion {
 	return nil
 }
 
+// InferenceScoreQuestion scores an input against ordered numeric rubric criteria.
 type InferenceScoreQuestion struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Criteria      []string               `protobuf:"bytes,1,rep,name=criteria,proto3" json:"criteria,omitempty"`
@@ -13036,6 +13045,7 @@ func (x *InferenceScoreQuestion) GetCriteria() []string {
 	return nil
 }
 
+// InferenceDecisionResult holds the ordered typed answers to an InferenceDecisionRequest.
 type InferenceDecisionResult struct {
 	state         protoimpl.MessageState     `protogen:"open.v1"`
 	Answers       []*InferenceDecisionAnswer `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty"`
@@ -13080,6 +13090,7 @@ func (x *InferenceDecisionResult) GetAnswers() []*InferenceDecisionAnswer {
 	return nil
 }
 
+// InferenceDecisionAnswer carries the typed answer for one named decision question.
 type InferenceDecisionAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -13186,6 +13197,7 @@ func (*InferenceDecisionAnswer_Choice) isInferenceDecisionAnswer_Kind() {}
 
 func (*InferenceDecisionAnswer_Score) isInferenceDecisionAnswer_Kind() {}
 
+// InferenceDecisionProbability records the calibrated probability for one candidate label.
 type InferenceDecisionProbability struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Label         string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
@@ -13238,6 +13250,7 @@ func (x *InferenceDecisionProbability) GetProbability() float64 {
 	return 0
 }
 
+// InferenceChoiceAnswer returns the selected label, full label distribution, and confidence.
 type InferenceChoiceAnswer struct {
 	state         protoimpl.MessageState          `protogen:"open.v1"`
 	Selection     string                          `protobuf:"bytes,1,opt,name=selection,proto3" json:"selection,omitempty"`
@@ -13298,6 +13311,7 @@ func (x *InferenceChoiceAnswer) GetConfidence() float64 {
 	return 0
 }
 
+// InferenceScoreAnswer returns the numeric score, class distribution, and confidence.
 type InferenceScoreAnswer struct {
 	state         protoimpl.MessageState          `protogen:"open.v1"`
 	Score         float64                         `protobuf:"fixed64,1,opt,name=score,proto3" json:"score,omitempty"`
@@ -13358,12 +13372,14 @@ func (x *InferenceScoreAnswer) GetConfidence() float64 {
 	return 0
 }
 
+// Payload for ztd.v1.operator.inference.requested. The Inference Operator
+// validates and scrubs every data-bearing part before crossing the provider boundary.
 type InferenceRequested struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Chat-tier role for this request (primary, assistant, lite).
 	Role ModelRole `protobuf:"varint,1,opt,name=role,proto3,enum=ztd.operator.v1.ModelRole" json:"role,omitempty"`
-	// Ollama model name (e.g., "gemma3:4b"). Encodes the role; Ollama routes by
-	// model name in the API call.
+	// Model identifier routed by the Inference Operator's local provider
+	// (built-in ztd-engine, llama.cpp, or Ollama) or hosted provider class.
 	Model string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	// Generation temperature override (0 = use backend default).
 	Temperature float32 `protobuf:"fixed32,4,opt,name=temperature,proto3" json:"temperature,omitempty"`
@@ -13394,7 +13410,7 @@ type InferenceRequested struct {
 	ScenarioId           string                      `protobuf:"bytes,24,opt,name=scenario_id,json=scenarioId,proto3" json:"scenario_id,omitempty"`
 	ModelRegistry        []*InferenceModelVariant    `protobuf:"bytes,25,rep,name=model_registry,json=modelRegistry,proto3" json:"model_registry,omitempty"`
 	ModelRegistryDigest  string                      `protobuf:"bytes,26,opt,name=model_registry_digest,json=modelRegistryDigest,proto3" json:"model_registry_digest,omitempty"`
-	// When true, the Inference Node publishes bounded InferenceProgressEvent
+	// When true, the Inference Operator publishes bounded InferenceProgressEvent
 	// telemetry on the results channel while the provider stream is active.
 	// Progress events are delivery telemetry only; the signed
 	// InferenceCompletion remains the sole authoritative terminal outcome.
@@ -13407,11 +13423,11 @@ type InferenceRequested struct {
 	Seed *int32 `protobuf:"varint,29,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
 	// Exclusive with messages, tools, streaming and generation controls.
 	Decision *InferenceDecisionRequest `protobuf:"bytes,30,opt,name=decision,proto3" json:"decision,omitempty"`
-	// Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty
-	// selects the Operator's local provider (Ollama or llama.cpp). A hosted
-	// class is the envelope's explicit consent to hosted egress: the Operator
-	// serves it only when its runtime config lists that class, discovered from
-	// the class's API key when the Operator started.
+	// Hosted provider class (constants.HostedInferenceProviders) that serves model.
+	// Empty selects the Operator's local provider (built-in ztd-engine, llama.cpp,
+	// or Ollama). A hosted class is the envelope's explicit consent to hosted
+	// egress: the Operator serves it only when its runtime config lists that
+	// class, discovered from the class's API key when the Operator started.
 	ProviderClass string `protobuf:"bytes,31,opt,name=provider_class,json=providerClass,proto3" json:"provider_class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -13805,9 +13821,9 @@ type InferenceResult struct {
 	Model string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	// Canonical digest of the complete result: lowercase hex SHA-256 over the
 	// deterministic protobuf serialization of this message with result_digest
-	// cleared. The Inference Node computes it at execution time; the signed
-	// EventReceipt's result_summary binds it, and the User Gateway verifies
-	// digest equality before returning success to the caller.
+	// cleared. The Inference Operator computes it at execution time; the signed
+	// EventReceipt's result_summary binds it, and the Gateway verifies digest
+	// equality before returning success to the caller.
 	ResultDigest string `protobuf:"bytes,7,opt,name=result_digest,json=resultDigest,proto3" json:"result_digest,omitempty"`
 	// Ordered model response parts covered by result_digest.
 	Parts                 []*InferenceResponsePart     `protobuf:"bytes,8,rep,name=parts,proto3" json:"parts,omitempty"`
@@ -14202,7 +14218,7 @@ func (x *InferenceProgressEvent) GetServedModel() string {
 }
 
 // InferenceCompletion is the protocol-owned completion publication for a
-// governed inference request. The Inference Node publishes it to the
+// governed inference request. The Inference Operator publishes it to the
 // results channel only after the L5 Actuator has finalized and signed the
 // EventReceipt, so the complete result and its verified receipt are a
 // single correlated outcome. A failed execution carries the FAILED receipt
@@ -14266,7 +14282,7 @@ func (x *InferenceCompletion) GetResult() *InferenceResult {
 // InferenceDispatchRequest is the protocol-owned request body for
 // POST /api/v1/inference/dispatch, the mTLS-protected platform-internal
 // endpoint app workloads call to dispatch a governed
-// inference request to the Inference Node.
+// inference request to the Inference Operator.
 type InferenceDispatchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Chat-tier role for this request (primary, assistant, lite).
@@ -14282,8 +14298,8 @@ type InferenceDispatchRequest struct {
 	MaxTokens int32 `protobuf:"varint,5,opt,name=max_tokens,json=maxTokens,proto3" json:"max_tokens,omitempty"`
 	// Ollama keep-alive duration override (empty = use config default).
 	KeepAlive string `protobuf:"bytes,6,opt,name=keep_alive,json=keepAlive,proto3" json:"keep_alive,omitempty"`
-	// Explicit Inference Node target. When empty, the gateway requires exactly
-	// one enrolled inference-capable operator for the requestor; zero or
+	// Explicit Inference Operator target. When empty, the gateway requires
+	// exactly one enrolled inference-capable operator for the requestor; zero or
 	// multiple matches are rejected.
 	TargetOperatorSessionId string `protobuf:"bytes,7,opt,name=target_operator_session_id,json=targetOperatorSessionId,proto3" json:"target_operator_session_id,omitempty"`
 	// Application that initiated the inference request.
@@ -14294,7 +14310,9 @@ type InferenceDispatchRequest struct {
 	TaskId          string `protobuf:"bytes,11,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	WebSessionId    string `protobuf:"bytes,12,opt,name=web_session_id,json=webSessionId,proto3" json:"web_session_id,omitempty"`
 	CliSessionId    string `protobuf:"bytes,13,opt,name=cli_session_id,json=cliSessionId,proto3" json:"cli_session_id,omitempty"`
-	// Ordered conversation turns sent to the Inference Node. The node validates and re-scrubs every data-bearing part before crossing the provider boundary.
+	// Ordered conversation turns sent to the Inference Operator. The Operator
+	// validates and re-scrubs every data-bearing part before crossing the
+	// provider boundary.
 	Messages []*InferenceMessage `protobuf:"bytes,14,rep,name=messages,proto3" json:"messages,omitempty"`
 	// Ordered callable function declarations available to the model.
 	Tools                []*InferenceToolDeclaration `protobuf:"bytes,15,rep,name=tools,proto3" json:"tools,omitempty"`

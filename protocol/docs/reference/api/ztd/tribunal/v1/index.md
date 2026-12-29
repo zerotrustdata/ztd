@@ -138,9 +138,9 @@ TribunalStage is the deliberation stage of one member call.
 | Name | Number | Description |
 | ---- | ------ | ----------- |
 | TRIBUNAL_STAGE_UNSPECIFIED | 0 |  |
-| TRIBUNAL_STAGE_GENERATE | 1 |  |
-| TRIBUNAL_STAGE_MARSHAL | 2 |  |
-| TRIBUNAL_STAGE_AUDIT | 3 |  |
+| TRIBUNAL_STAGE_GENERATE | 1 | Panel member candidate command generation and voting round. |
+| TRIBUNAL_STAGE_MARSHAL | 2 | Risk-analyst Marshal evaluation gating the winning command. |
+| TRIBUNAL_STAGE_AUDIT | 3 | Final Auditor review, revision, or approval before dispatch. |
 
 
  

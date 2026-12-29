@@ -18,6 +18,9 @@ export const file_ztd_compliance_v1_compliance: GenFile = /*@__PURE__*/
   fileDesc("CiJ6dGQvY29tcGxpYW5jZS92MS9jb21wbGlhbmNlLnByb3RvEhF6dGQuY29tcGxpYW5jZS52MSIxChJWZXJzaW9uZWRSZWZlcmVuY2USCgoCaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoCSIrCgtOYW1lZERpZ2VzdBIMCgRuYW1lGAEgASgJEg4KBnNoYTI1NhgCIAEoCSKgBAoaQ29udHJvbEFzc2VydGlvbkRlZmluaXRpb24SFAoMYXNzZXJ0aW9uX2lkGAEgASgJEhkKEWFzc2VydGlvbl92ZXJzaW9uGAIgASgJEg0KBXRpdGxlGAMgASgJEhEKCXN0YXRlbWVudBgEIAEoCRIQCghjYXRlZ29yeRgFIAEoCRIXCg9jb21wb25lbnRfc2NvcGUYBiADKAkSFgoOcmVzcG9uc2liaWxpdHkYByABKAkSIQoZYXBwbGljYWJsZV9hY3Rpb25fY2xhc3NlcxgIIAMoCRIXCg9hcHBsaWNhYmxlX2FybXMYCSADKAkSHwoXcmVxdWlyZWRfZXZpZGVuY2VfdHlwZXMYCiADKAkSQwoUcmVxdWlyZWRfZ3JhZGVyX3JlZnMYCyADKAsyJS56dGQuY29tcGxpYW5jZS52MS5WZXJzaW9uZWRSZWZlcmVuY2USRQoWcmVxdWlyZWRfdmVyaWZpZXJfcmVmcxgMIAMoCzIlLnp0ZC5jb21wbGlhbmNlLnYxLlZlcnNpb25lZFJlZmVyZW5jZRIeChZtaW5pbXVtX2V2aWRlbmNlX2xldmVsGA0gASgJEhgKEHZhbGlkYXRpb25fY3ljbGUYDiABKAkSHwoXbWlzc2luZ19ldmlkZW5jZV9wb2xpY3kYDyABKAkSFAoMcGFzc2luZ19ydWxlGBAgASgJEhIKCmV4Y2x1c2lvbnMYESADKAkimQEKF0NvbnRyb2xBc3NlcnRpb25DYXRhbG9nEhIKCmNhdGFsb2dfaWQYASABKAkSFwoPY2F0YWxvZ192ZXJzaW9uGAIgASgJEg4KBnNoYTI1NhgDIAEoCRJBCgphc3NlcnRpb25zGAQgAygLMi0uenRkLmNvbXBsaWFuY2UudjEuQ29udHJvbEFzc2VydGlvbkRlZmluaXRpb24i1gEKGkZyYW1ld29ya0NvbnRyb2xEZWZpbml0aW9uEhIKCmNvbnRyb2xfaWQYASABKAkSDQoFdGl0bGUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSGwoTYXBwbGljYWJpbGl0eV9ydWxlcxgEIAMoCRIWCg5yZXNwb25zaWJpbGl0eRgFIAEoCRIYChBzb3VyY2VfcmVmZXJlbmNlGAYgASgJEhYKDnN1cHBvcnRfc3RhdHVzGAcgASgJEhkKEXN1cHBvcnRfcmF0aW9uYWxlGAggASgJIukBChNGcmFtZXdvcmtEZWZpbml0aW9uEhQKDGZyYW1ld29ya19pZBgBIAEoCRIZChFmcmFtZXdvcmtfdmVyc2lvbhgCIAEoCRINCgV0aXRsZRgDIAEoCRIRCglwdWJsaXNoZXIYBCABKAkSDgoGc291cmNlGAUgASgJEhYKDmNhdGFsb2dfc2hhMjU2GAYgASgJEhYKDmVmZmVjdGl2ZV9kYXRlGAcgASgJEj8KCGNvbnRyb2xzGAggAygLMi0uenRkLmNvbXBsaWFuY2UudjEuRnJhbWV3b3JrQ29udHJvbERlZmluaXRpb24iiwEKEEZyYW1ld29ya0NhdGFsb2cSEgoKY2F0YWxvZ19pZBgBIAEoCRIXCg9jYXRhbG9nX3ZlcnNpb24YAiABKAkSDgoGc2hhMjU2GAMgASgJEjoKCmZyYW1ld29ya3MYBCADKAsyJi56dGQuY29tcGxpYW5jZS52MS5GcmFtZXdvcmtEZWZpbml0aW9uIqQDChBDb250cm9sQ3Jvc3N3YWxrEhQKDGNyb3Nzd2Fsa19pZBgBIAEoCRIZChFjcm9zc3dhbGtfdmVyc2lvbhgCIAEoCRI8Cg1mcmFtZXdvcmtfcmVmGAMgASgLMiUuenRkLmNvbXBsaWFuY2UudjEuVmVyc2lvbmVkUmVmZXJlbmNlEhIKCmNvbnRyb2xfaWQYBCABKAkSPQoOYXNzZXJ0aW9uX3JlZnMYBSADKAsyJS56dGQuY29tcGxpYW5jZS52MS5WZXJzaW9uZWRSZWZlcmVuY2USFAoMbWFwcGluZ190eXBlGAYgASgJEhEKCXJhdGlvbmFsZRgHIAEoCRIgChhhcHBsaWNhYmlsaXR5X2NvbmRpdGlvbnMYCCADKAkSFgoOcmVzcG9uc2liaWxpdHkYCSABKAkSHwoXcmVxdWlyZWRfZXZpZGVuY2VfbGV2ZWwYCiABKAkSLwoLcmV2aWV3ZWRfYXQYCyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhkKEXJldmlld2VyX2lkZW50aXR5GAwgASgJIo0BChdDb250cm9sQ3Jvc3N3YWxrQ2F0YWxvZxISCgpjYXRhbG9nX2lkGAEgASgJEhcKD2NhdGFsb2dfdmVyc2lvbhgCIAEoCRIOCgZzaGEyNTYYAyABKAkSNQoIbWFwcGluZ3MYBCADKAsyIy56dGQuY29tcGxpYW5jZS52MS5Db250cm9sQ3Jvc3N3YWxrImgKF0NvbXBvbmVudEludmVudG9yeUVudHJ5EhQKDGNvbXBvbmVudF9pZBgBIAEoCRIWCg5jb21wb25lbnRfdHlwZRgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg4KBmRpZ2VzdBgEIAEoCSLuAwoZQXNzZXNzbWVudFNvdXJjZUFkbWlzc2lvbhIUCgxhZG1pc3Npb25faWQYASABKAkSEwoLc291cmNlX2tpbmQYAiABKAkSFgoOc291cmNlX3ZlcnNpb24YAyABKAkSFwoPc291cmNlX3Njb3BlX2lkGAQgASgJEh4KFm93bmVyX3J1bnRpbWVfYm91bmRhcnkYBSABKAkSHAoUYWNxdWlzaXRpb25fYm91bmRhcnkYBiABKAkSDgoGcnVuX2lkGAcgASgJEhMKC3NuYXBzaG90X2lkGAggASgJEhQKDGFydGlmYWN0X2lkcxgJIAMoCRI7Cgx2ZXJpZmllcl9yZWYYCiABKAsyJS56dGQuY29tcGxpYW5jZS52MS5WZXJzaW9uZWRSZWZlcmVuY2USIQoZZGlzY2xvc3VyZV9jbGFzc2lmaWNhdGlvbhgLIAEoCRJPChtwcm92aWRlcl9vYnNlcnZhdGlvbl9wb2xpY3kYDCABKA4yKi56dGQuY29tcGxpYW5jZS52MS5Bc3Nlc3NtZW50V2l0bmVzc1BvbGljeRJLChdtb2RlbF9wcm92ZW5hbmNlX3BvbGljeRgNIAEoDjIqLnp0ZC5jb21wbGlhbmNlLnYxLkFzc2Vzc21lbnRXaXRuZXNzUG9saWN5IlwKIEFzc2Vzc21lbnRBcHBsaWNhYmlsaXR5U2VsZWN0aW9uEhIKCmNvbXBvbmVudHMYASADKAkSFgoOYWN0aW9uX2NsYXNzZXMYAiADKAkSDAoEYXJtcxgDIAMoCSKKAQoaQXNzZXNzbWVudFN1YmplY3RTZWxlY3Rpb24SGwoTc291cmNlX2FkbWlzc2lvbl9pZBgBIAEoCRIOCgZydW5faWQYAiABKAkSEgoKYXR0ZW1wdF9pZBgDIAEoCRITCgtzY2VuYXJpb19pZBgEIAEoCRIWCg50cmFuc2FjdGlvbl9pZBgFIAEoCSJgCh1Bc3Nlc3NtZW50UG9wdWxhdGlvblNlbGVjdGlvbhI/CghzdWJqZWN0cxgBIAMoCzItLnp0ZC5jb21wbGlhbmNlLnYxLkFzc2Vzc21lbnRTdWJqZWN0U2VsZWN0aW9uIuIBChJBc3Nlc3NtZW50Q292ZXJhZ2USHgoWc2VsZWN0ZWRfc3ViamVjdF9jb3VudBgBIAEoBRIeChZhc3Nlc3NlZF9zdWJqZWN0X2NvdW50GAIgASgFEhwKFGZhaWxlZF9zdWJqZWN0X2NvdW50GAMgASgFEiEKGXVuYXZhaWxhYmxlX3N1YmplY3RfY291bnQYBCABKAUSSwoUdW5hdmFpbGFibGVfc3ViamVjdHMYBSADKAsyLS56dGQuY29tcGxpYW5jZS52MS5Bc3Nlc3NtZW50U3ViamVjdFNlbGVjdGlvbiKkAQoUQXNzZXNzbWVudERpYWdub3N0aWMSDAoEY29kZRgBIAEoCRIQCghzZXZlcml0eRgCIAEoCRIbChNzb3VyY2VfYWRtaXNzaW9uX2lkGAMgASgJEj4KB3N1YmplY3QYBCABKAsyLS56dGQuY29tcGxpYW5jZS52MS5Bc3Nlc3NtZW50U3ViamVjdFNlbGVjdGlvbhIPCgdtZXNzYWdlGAUgASgJImYKHFVuYXZhaWxhYmxlQXNzZXNzbWVudENvbnRleHQSNgoEa2luZBgBIAEoDjIoLnp0ZC5jb21wbGlhbmNlLnYxLkFzc2Vzc21lbnRDb250ZXh0S2luZBIOCgZyZWFzb24YAiABKAki6QgKD0Fzc2Vzc21lbnRTY29wZRIQCghzY29wZV9pZBgBIAEoCRIXCg9vcmdhbml6YXRpb25faWQYAiABKAkSFQoNZGVwbG95bWVudF9pZBgDIAEoCRIXCg9wcm9kdWN0X3ZlcnNpb24YBCABKAkSFgoOYnVpbGRfaWRlbnRpdHkYBSABKAkSFwoPc291cmNlX3JldmlzaW9uGAYgASgJEjUKDWltYWdlX2RpZ2VzdHMYByADKAsyHi56dGQuY29tcGxpYW5jZS52MS5OYW1lZERpZ2VzdBJHChNjb21wb25lbnRfaW52ZW50b3J5GAggAygLMiouenRkLmNvbXBsaWFuY2UudjEuQ29tcG9uZW50SW52ZW50b3J5RW50cnkSHQoVbmV0d29ya190b3BvbG9neV9oYXNoGAkgASgJEjwKFGNvbmZpZ3VyYXRpb25faGFzaGVzGAogAygLMh4uenRkLmNvbXBsaWFuY2UudjEuTmFtZWREaWdlc3QSPgoWZG9jdHJpbmVfYnVuZGxlX2hhc2hlcxgLIAMoCzIeLnp0ZC5jb21wbGlhbmNlLnYxLk5hbWVkRGlnZXN0Ej8KF2NvbnNlbnN1c19wb2xpY3lfaGFzaGVzGAwgAygLMh4uenRkLmNvbXBsaWFuY2UudjEuTmFtZWREaWdlc3QSGAoQdHJ1c3RfYW5jaG9yX2lkcxgNIAMoCRIaChJjcnlwdG9ncmFwaGljX21vZGUYDiABKAkSOwoXYXNzZXNzbWVudF93aW5kb3dfc3RhcnQYDyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjkKFWFzc2Vzc21lbnRfd2luZG93X2VuZBgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGwoTZXhjbHVkZWRfY29tcG9uZW50cxgRIAMoCRIhChljdXN0b21lcl9yZXNwb25zaWJpbGl0aWVzGBIgAygJEhYKDmFjdGl2ZV9wb3N0dXJlGBMgASgJEkcKEXNvdXJjZV9hZG1pc3Npb25zGBQgAygLMiwuenRkLmNvbXBsaWFuY2UudjEuQXNzZXNzbWVudFNvdXJjZUFkbWlzc2lvbhJKCg1hcHBsaWNhYmlsaXR5GBUgASgLMjMuenRkLmNvbXBsaWFuY2UudjEuQXNzZXNzbWVudEFwcGxpY2FiaWxpdHlTZWxlY3Rpb24STQoTc2VsZWN0ZWRfcG9wdWxhdGlvbhgWIAEoCzIwLnp0ZC5jb21wbGlhbmNlLnYxLkFzc2Vzc21lbnRQb3B1bGF0aW9uU2VsZWN0aW9uEjQKEGFzc2Vzc21lbnRfYXNfb2YYFyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEkwKE3VuYXZhaWxhYmxlX2NvbnRleHQYGCADKAsyLy56dGQuY29tcGxpYW5jZS52MS5VbmF2YWlsYWJsZUFzc2Vzc21lbnRDb250ZXh0Ip0BChpFdmlkZW5jZUVuY3J5cHRpb25NZXRhZGF0YRIRCglhbGdvcml0aG0YASABKAkSDgoGa2V5X2lkGAIgASgJEhsKE2F1dGhvcml6YXRpb25fc2NvcGUYAyABKAkSGAoQcGxhaW50ZXh0X3NoYTI1NhgEIAEoCRIlCh1hdXRoZW50aWNhdGVkX21ldGFkYXRhX3NoYTI1NhgFIAEoCSKiBAobQ29tcGxpYW5jZUV2aWRlbmNlUmVmZXJlbmNlEhMKC2FydGlmYWN0X2lkGAEgASgJEhUKDWFydGlmYWN0X3R5cGUYAiABKAkSDgoGc2hhMjU2GAMgASgJEhIKCm1lZGlhX3R5cGUYBCABKAkSEgoKc2NoZW1hX3JlZhgFIAEoCRIZChFwcm9kdWNlcl9pZGVudGl0eRgGIAEoCRIvCgtwcm9kdWNlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIc2NvcGVfaWQYCCABKAkSDgoGcnVuX2lkGAkgASgJEhIKCmF0dGVtcHRfaWQYCiABKAkSEwoLc2NlbmFyaW9faWQYCyABKAkSFgoOdHJhbnNhY3Rpb25faWQYDCABKAkSGwoTdmVyaWZpY2F0aW9uX3N0YXR1cxgNIAEoCRITCgt2ZXJpZmllcl9pZBgOIAEoCRIYChB2ZXJpZmllcl92ZXJzaW9uGA8gASgJEi8KC3ZlcmlmaWVkX2F0GBAgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtidW5kbGVfcGF0aBgRIAEoCRJBCgplbmNyeXB0aW9uGBIgASgLMi0uenRkLmNvbXBsaWFuY2UudjEuRXZpZGVuY2VFbmNyeXB0aW9uTWV0YWRhdGESGwoTc291cmNlX2FkbWlzc2lvbl9pZBgTIAEoCSKEBAoaQ29udHJvbEFzc2VydGlvbkFzc2Vzc21lbnQSFQoNYXNzZXNzbWVudF9pZBgBIAEoCRIQCghzY29wZV9pZBgCIAEoCRI8Cg1hc3NlcnRpb25fcmVmGAMgASgLMiUuenRkLmNvbXBsaWFuY2UudjEuVmVyc2lvbmVkUmVmZXJlbmNlEg4KBnN0YXR1cxgEIAEoCRIWCg5ldmlkZW5jZV9sZXZlbBgFIAEoCRIwCgxldmFsdWF0ZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjsKDHZlcmlmaWVyX3JlZhgHIAEoCzIlLnp0ZC5jb21wbGlhbmNlLnYxLlZlcnNpb25lZFJlZmVyZW5jZRIVCg1ldmlkZW5jZV9yZWZzGAggAygJEhMKC21ldHJpY19yZWZzGAkgAygJEhgKEGZyZXNobmVzc19zdGF0dXMYCiABKAkSFgoOZmFpbHVyZV9yZWFzb24YCyABKAkSEwoLbGltaXRhdGlvbnMYDCADKAkSNwoIY292ZXJhZ2UYDSABKAsyJS56dGQuY29tcGxpYW5jZS52MS5Bc3Nlc3NtZW50Q292ZXJhZ2USPAoLZGlhZ25vc3RpY3MYDiADKAsyJy56dGQuY29tcGxpYW5jZS52MS5Bc3Nlc3NtZW50RGlhZ25vc3RpYyLvAgoaRnJhbWV3b3JrQ29udHJvbEFzc2Vzc21lbnQSFQoNYXNzZXNzbWVudF9pZBgBIAEoCRIQCghzY29wZV9pZBgCIAEoCRI8Cg1mcmFtZXdvcmtfcmVmGAMgASgLMiUuenRkLmNvbXBsaWFuY2UudjEuVmVyc2lvbmVkUmVmZXJlbmNlEhIKCmNvbnRyb2xfaWQYBCABKAkSDgoGc3RhdHVzGAUgASgJEhYKDnJlc3BvbnNpYmlsaXR5GAYgASgJEhQKDG1hcHBpbmdfcmVmcxgHIAMoCRIhChlhc3NlcnRpb25fYXNzZXNzbWVudF9yZWZzGAggAygJEiEKGWN1c3RvbWVyX2F0dGVzdGF0aW9uX3JlZnMYCSADKAkSFgoOZXZpZGVuY2VfbGV2ZWwYCiABKAkSEAoIZmluZGluZ3MYCyADKAkSEwoLbGltaXRhdGlvbnMYDCADKAkSEwoLcmVtZWRpYXRpb24YDSADKAkiNAoNQ2hlY2tzdW1FbnRyeRITCgtidW5kbGVfcGF0aBgBIAEoCRIOCgZzaGEyNTYYAiABKAkiXgoPUmVwb3J0U2lnbmF0dXJlEg4KBmtleV9pZBgBIAEoCRIRCglhbGdvcml0aG0YAiABKAkSFQoNc2lnbmVkX3NoYTI1NhgDIAEoCRIRCglzaWduYXR1cmUYBCABKAki0wEKIkNvbXBsaWFuY2VSZXBvcnRTaWduaW5nS2V5TWV0YWRhdGESDgoGa2V5X2lkGAEgASgJEhEKCWFsZ29yaXRobRgCIAEoCRIPCgdwdXJwb3NlGAMgASgJEhkKEXB1YmxpY19rZXlfc2hhMjU2GAQgASgJEi4KCmNyZWF0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmV4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIqgCChpDb21wbGlhbmNlUmVwb3J0VHJ1c3RlZEtleRJHCghtZXRhZGF0YRgBIAEoCzI1Lnp0ZC5jb21wbGlhbmNlLnYxLkNvbXBsaWFuY2VSZXBvcnRTaWduaW5nS2V5TWV0YWRhdGESEgoKcHVibGljX2tleRgCIAEoCRIVCg1hc3Nlc3NtZW50X2lkGAMgASgJEhkKEWFzc2Vzc29yX2lkZW50aXR5GAQgASgJEi8KC2Fzc2Vzc2VkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIaChJhbGxvd2VkX3Njb3BlX3JlZnMYBiADKAkSLgoKcmV2b2tlZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAijQEKG0NvbXBsaWFuY2VSZXBvcnRUcnVzdFBvbGljeRIRCglwb2xpY3lfaWQYASABKAkSFgoOcG9saWN5X3ZlcnNpb24YAiABKAkSQwoMdHJ1c3RlZF9rZXlzGAMgAygLMi0uenRkLmNvbXBsaWFuY2UudjEuQ29tcGxpYW5jZVJlcG9ydFRydXN0ZWRLZXki7QIKHENvbXBsaWFuY2VFdmlkZW5jZVRydXN0ZWRLZXkSDgoGa2V5X2lkGAEgASgJEhIKCnB1YmxpY19rZXkYAiABKAkSGQoRcHVibGljX2tleV9zaGEyNTYYAyABKAkSFQoNYXNzZXNzbWVudF9pZBgEIAEoCRIZChFhc3Nlc3Nvcl9pZGVudGl0eRgFIAEoCRIvCgthc3Nlc3NlZF9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKdmFsaWRfZnJvbRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLdmFsaWRfdW50aWwYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEmFsbG93ZWRfc2NvcGVfcmVmcxgJIAMoCRIuCgpyZXZva2VkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKRAQodQ29tcGxpYW5jZUV2aWRlbmNlVHJ1c3RQb2xpY3kSEQoJcG9saWN5X2lkGAEgASgJEhYKDnBvbGljeV92ZXJzaW9uGAIgASgJEkUKDHRydXN0ZWRfa2V5cxgDIAMoCzIvLnp0ZC5jb21wbGlhbmNlLnYxLkNvbXBsaWFuY2VFdmlkZW5jZVRydXN0ZWRLZXki8gMKGENvbXBsaWFuY2VSZXBvcnRNYW5pZmVzdBIRCglyZXBvcnRfaWQYASABKAkSHQoVcmVwb3J0X3NjaGVtYV92ZXJzaW9uGAIgASgJEjAKDGdlbmVyYXRlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGgoSZ2VuZXJhdG9yX2lkZW50aXR5GAQgASgJEhkKEWdlbmVyYXRvcl92ZXJzaW9uGAUgASgJEhEKCXNjb3BlX3JlZhgGIAEoCRI9Cg5mcmFtZXdvcmtfcmVmcxgHIAMoCzIlLnp0ZC5jb21wbGlhbmNlLnYxLlZlcnNpb25lZFJlZmVyZW5jZRIdChVhc3NlcnRpb25fY2F0YWxvZ19yZWYYCCABKAkSFgoOY3Jvc3N3YWxrX3JlZnMYCSADKAkSFwoPYXNzZXNzbWVudF9yZWZzGAogAygJEhoKEmV2aWRlbmNlX2luZGV4X3JlZhgLIAEoCRIVCg1jaGVja3N1bV9yb290GAwgASgJEjUKCXNpZ25hdHVyZRgNIAEoCzIiLnp0ZC5jb21wbGlhbmNlLnYxLlJlcG9ydFNpZ25hdHVyZRIWCg5idW5kbGVfcHJvZmlsZRgOIAEoCRIXCg9tYW5pZmVzdF9zaGEyNTYYDyABKAkisgEKDkJ1bmRsZUFydGlmYWN0EhMKC2J1bmRsZV9wYXRoGAEgASgJEg4KBnNoYTI1NhgCIAEoCRISCgptZWRpYV90eXBlGAMgASgJEg8KB3Byb2ZpbGUYBCABKAkSEwoLYnl0ZV9sZW5ndGgYBSABKAMSQQoKZW5jcnlwdGlvbhgGIAEoCzItLnp0ZC5jb21wbGlhbmNlLnYxLkV2aWRlbmNlRW5jcnlwdGlvbk1ldGFkYXRhIk4KE1JlbmRlcmVkRm9ybWF0RW50cnkSDgoGZm9ybWF0GAEgASgJEhIKCm1lZGlhX3R5cGUYAiABKAkSEwoLYnVuZGxlX3BhdGgYAyABKAkimwMKFkNvbXBsaWFuY2VSZXBvcnRCdW5kbGUSPQoIbWFuaWZlc3QYASABKAsyKy56dGQuY29tcGxpYW5jZS52MS5Db21wbGlhbmNlUmVwb3J0TWFuaWZlc3QSNAoJYXJ0aWZhY3RzGAIgAygLMiEuenRkLmNvbXBsaWFuY2UudjEuQnVuZGxlQXJ0aWZhY3QSNwoIYW5hbHlzaXMYAyABKAsyJS56dGQuY29tcGxpYW5jZS52MS5Db21wbGlhbmNlQW5hbHlzaXMSNQoIcHJvZmlsZXMYBCADKAsyIy56dGQuY29tcGxpYW5jZS52MS5GcmFtZXdvcmtQcm9maWxlEkAKEHJlbmRlcmVkX2Zvcm1hdHMYBSADKAsyJi56dGQuY29tcGxpYW5jZS52MS5SZW5kZXJlZEZvcm1hdEVudHJ5EhUKDWNoZWNrc3VtX3Jvb3QYBiABKAkSQwoXY2hlY2tzdW1fcm9vdF9zaWduYXR1cmUYByABKAsyIi56dGQuY29tcGxpYW5jZS52MS5SZXBvcnRTaWduYXR1cmUiSAoTVmVyaWZpY2F0aW9uRmFpbHVyZRIMCgRjb2RlGAEgASgJEhMKC3N1YmplY3RfcmVmGAIgASgJEg4KBnJlYXNvbhgDIAEoCSLnAQoXVmVyaWZpY2F0aW9uQ2hlY2tSZXN1bHQSEAoIY2hlY2tfaWQYASABKAkSOgoGc3RhdHVzGAIgASgOMiouenRkLmNvbXBsaWFuY2UudjEuVmVyaWZpY2F0aW9uQ2hlY2tTdGF0dXMSFQoNZXZpZGVuY2VfcmVmcxgDIAMoCRITCgt2ZXJpZmllcl9pZBgEIAEoCRIYChB2ZXJpZmllcl92ZXJzaW9uGAUgASgJEjgKCGZhaWx1cmVzGAYgAygLMiYuenRkLmNvbXBsaWFuY2UudjEuVmVyaWZpY2F0aW9uRmFpbHVyZSK4AgocQ29tcGxpYW5jZVZlcmlmaWNhdGlvblJlcG9ydBIRCglyZXBvcnRfaWQYASABKAkSDQoFdmFsaWQYAiABKAgSLwoLdmVyaWZpZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC3ZlcmlmaWVyX2lkGAQgASgJEhgKEHZlcmlmaWVyX3ZlcnNpb24YBSABKAkSOAoIZmFpbHVyZXMYBiADKAsyJi56dGQuY29tcGxpYW5jZS52MS5WZXJpZmljYXRpb25GYWlsdXJlEiAKGHJlcHJvZHVjZWRfY2hlY2tzdW1fcm9vdBgHIAEoCRI6CgZjaGVja3MYCCADKAsyKi56dGQuY29tcGxpYW5jZS52MS5WZXJpZmljYXRpb25DaGVja1Jlc3VsdCJ4ChZPU0NBTFZhbGlkYXRvcklkZW50aXR5EhQKDHZhbGlkYXRvcl9pZBgBIAEoCRIZChF2YWxpZGF0b3JfdmVyc2lvbhgCIAEoCRIWCg5zY2hlbWFfdmVyc2lvbhgDIAEoCRIVCg1zY2hlbWFfZGlnZXN0GAQgASgJInIKFk9TQ0FMVmFsaWRhdGlvbkZhaWx1cmUSDAoEY29kZRgBIAEoCRIPCgdtZXNzYWdlGAIgASgJEhQKDGluc3RhbmNlX3B0chgDIAEoCRISCgpzY2hlbWFfcHRyGAQgASgJEg8KB2tleXdvcmQYBSABKAki8gEKFU9TQ0FMVmFsaWRhdGlvblJlc3VsdBI8Cgl2YWxpZGF0b3IYASABKAsyKS56dGQuY29tcGxpYW5jZS52MS5PU0NBTFZhbGlkYXRvcklkZW50aXR5Eg0KBXZhbGlkGAIgASgIEkYKE3N0cnVjdHVyYWxfZmFpbHVyZXMYAyADKAsyKS56dGQuY29tcGxpYW5jZS52MS5PU0NBTFZhbGlkYXRpb25GYWlsdXJlEkQKEXNlbWFudGljX2ZhaWx1cmVzGAQgAygLMikuenRkLmNvbXBsaWFuY2UudjEuT1NDQUxWYWxpZGF0aW9uRmFpbHVyZSL5AQoaRXZpZGVuY2VXaW5kb3dDb21wbGV0ZW5lc3MSEAoIc2NvcGVfaWQYASABKAkSHwoXZXhwZWN0ZWRfZXZpZGVuY2VfY291bnQYAiABKAUSHQoVYWN0dWFsX2V2aWRlbmNlX2NvdW50GAMgASgFEh0KFW1pc3NpbmdfZXZpZGVuY2VfcmVmcxgEIAMoCRIbChNzdGFsZV9ldmlkZW5jZV9yZWZzGAUgAygJEhsKE2NvbXBsZXRlbmVzc19zdGF0dXMYBiABKAkSGAoQd2luZG93X3N0YXJ0X3JlZhgHIAEoCRIWCg53aW5kb3dfZW5kX3JlZhgIIAEoCSKgAQoNQ29tcGxpYW5jZUdhcBIOCgZnYXBfaWQYASABKAkSFQoNYXNzZXJ0aW9uX3JlZhgCIAEoCRIVCg1mcmFtZXdvcmtfcmVmGAMgASgJEhIKCmNvbnRyb2xfaWQYBCABKAkSEAoIZ2FwX3R5cGUYBSABKAkSEwoLZGVzY3JpcHRpb24YBiABKAkSFgoOcmVzcG9uc2liaWxpdHkYByABKAkiSQoMRXZpZGVuY2VMaW5rEhIKCnNvdXJjZV9yZWYYASABKAkSEgoKdGFyZ2V0X3JlZhgCIAEoCRIRCglsaW5rX3R5cGUYAyABKAkingEKEUNvbXBsaWFuY2VGaW5kaW5nEhIKCmZpbmRpbmdfaWQYASABKAkSEwoLc3ViamVjdF9yZWYYAiABKAkSEAoIc2V2ZXJpdHkYAyABKAkSEwoLZGVzY3JpcHRpb24YBCABKAkSHQoVcmVsYXRlZF9hc3NlcnRpb25fcmVmGAUgASgJEhoKEnJlbGF0ZWRfY29udHJvbF9pZBgGIAEoCSJ1ChVDb21wbGlhbmNlUmVtZWRpYXRpb24SFgoOcmVtZWRpYXRpb25faWQYASABKAkSEwoLZmluZGluZ19yZWYYAiABKAkSDgoGYWN0aW9uGAMgASgJEhAKCHByaW9yaXR5GAQgASgJEg0KBW93bmVyGAUgASgJItwBCg5Db250cm9sU2VjdGlvbhISCgpzZWN0aW9uX2lkGAEgASgJEg0KBXRpdGxlGAIgASgJEhYKDnJlc3BvbnNpYmlsaXR5GAMgASgJEhUKDXN0YXR1c19maWx0ZXIYBCABKAkSHwoXY29udHJvbF9hc3Nlc3NtZW50X3JlZnMYBSADKAkSEwoLZGVzY3JpcHRpb24YBiABKAkSQgoMY29udHJvbF9yZWZzGAcgAygLMiwuenRkLmNvbXBsaWFuY2UudjEuRnJhbWV3b3JrQ29udHJvbFJlZmVyZW5jZSLLBwoSQ29tcGxpYW5jZUFuYWx5c2lzEhMKC2FuYWx5c2lzX2lkGAEgASgJEh8KF2FuYWx5c2lzX3NjaGVtYV92ZXJzaW9uGAIgASgJEhEKCXNjb3BlX3JlZhgDIAEoCRIwCgxnZW5lcmF0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEmdlbmVyYXRvcl9pZGVudGl0eRgFIAEoCRIZChFnZW5lcmF0b3JfdmVyc2lvbhgGIAEoCRJTChxldmlkZW5jZV93aW5kb3dfY29tcGxldGVuZXNzGAcgASgLMi0uenRkLmNvbXBsaWFuY2UudjEuRXZpZGVuY2VXaW5kb3dDb21wbGV0ZW5lc3MSTAoVYXNzZXJ0aW9uX2Fzc2Vzc21lbnRzGAggAygLMi0uenRkLmNvbXBsaWFuY2UudjEuQ29udHJvbEFzc2VydGlvbkFzc2Vzc21lbnQSTAoVZnJhbWV3b3JrX2Fzc2Vzc21lbnRzGAkgAygLMi0uenRkLmNvbXBsaWFuY2UudjEuRnJhbWV3b3JrQ29udHJvbEFzc2Vzc21lbnQSLgoEZ2FwcxgKIAMoCzIgLnp0ZC5jb21wbGlhbmNlLnYxLkNvbXBsaWFuY2VHYXASNwoOZXZpZGVuY2VfbGlua3MYCyADKAsyHy56dGQuY29tcGxpYW5jZS52MS5FdmlkZW5jZUxpbmsSEwoLbGltaXRhdGlvbnMYDCADKAkSNgoIZmluZGluZ3MYDSADKAsyJC56dGQuY29tcGxpYW5jZS52MS5Db21wbGlhbmNlRmluZGluZxI9CgtyZW1lZGlhdGlvbhgOIAMoCzIoLnp0ZC5jb21wbGlhbmNlLnYxLkNvbXBsaWFuY2VSZW1lZGlhdGlvbhIzCghzZWN0aW9ucxgPIAMoCzIhLnp0ZC5jb21wbGlhbmNlLnYxLkNvbnRyb2xTZWN0aW9uEh8KF2V2aWRlbmNlX2dyYXBoX2ZhaWx1cmVzGBAgAygJEhwKFGV2aWRlbmNlX2dyYXBoX3ZhbGlkGBEgASgIEkoKEmV2aWRlbmNlX3Jlc291cmNlcxgSIAMoCzIuLnp0ZC5jb21wbGlhbmNlLnYxLkNvbXBsaWFuY2VFdmlkZW5jZVJlZmVyZW5jZRIfChdhc3Nlc3NtZW50X3Njb3BlX3NoYTI1NhgTIAEoCRI8CgtkaWFnbm9zdGljcxgUIAMoCzInLnp0ZC5jb21wbGlhbmNlLnYxLkFzc2Vzc21lbnREaWFnbm9zdGljIqYCChBGcmFtZXdvcmtQcm9maWxlEhIKCnByb2ZpbGVfaWQYASABKAkSPAoNZnJhbWV3b3JrX3JlZhgCIAEoCzIlLnp0ZC5jb21wbGlhbmNlLnYxLlZlcnNpb25lZFJlZmVyZW5jZRIXCg9wcm9maWxlX3ZlcnNpb24YAyABKAkSMAoMZ2VuZXJhdGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgxhbmFseXNpc19yZWYYBSABKAkSSgoTY29udHJvbF9hc3Nlc3NtZW50cxgGIAMoCzItLnp0ZC5jb21wbGlhbmNlLnYxLkZyYW1ld29ya0NvbnRyb2xBc3Nlc3NtZW50EhMKC2xpbWl0YXRpb25zGAcgAygJIm0KGUZyYW1ld29ya0NvbnRyb2xSZWZlcmVuY2USPAoNZnJhbWV3b3JrX3JlZhgBIAEoCzIlLnp0ZC5jb21wbGlhbmNlLnYxLlZlcnNpb25lZFJlZmVyZW5jZRISCgpjb250cm9sX2lkGAIgASgJKpEBChdBc3Nlc3NtZW50V2l0bmVzc1BvbGljeRIpCiVBU1NFU1NNRU5UX1dJVE5FU1NfUE9MSUNZX1VOU1BFQ0lGSUVEEAASJQohQVNTRVNTTUVOVF9XSVRORVNTX1BPTElDWV9JTlRFUklNEAESJAogQVNTRVNTTUVOVF9XSVRORVNTX1BPTElDWV9TVFJJQ1QQAir8AgoVQXNzZXNzbWVudENvbnRleHRLaW5kEicKI0FTU0VTU01FTlRfQ09OVEVYVF9LSU5EX1VOU1BFQ0lGSUVEEAASKgomQVNTRVNTTUVOVF9DT05URVhUX0tJTkRfQlVJTERfSURFTlRJVFkQARIrCidBU1NFU1NNRU5UX0NPTlRFWFRfS0lORF9TT1VSQ0VfUkVWSVNJT04QAhIvCitBU1NFU1NNRU5UX0NPTlRFWFRfS0lORF9DT01QT05FTlRfSU5WRU5UT1JZEAMSLAooQVNTRVNTTUVOVF9DT05URVhUX0tJTkRfTkVUV09SS19UT1BPTE9HWRAEEikKJUFTU0VTU01FTlRfQ09OVEVYVF9LSU5EX0NPTkZJR1VSQVRJT04QBRIsCihBU1NFU1NNRU5UX0NPTlRFWFRfS0lORF9ET0NUUklORV9CVU5ETEVTEAYSKQolQVNTRVNTTUVOVF9DT05URVhUX0tJTkRfVFJVU1RfQU5DSE9SUxAHKpABChdWZXJpZmljYXRpb25DaGVja1N0YXR1cxIpCiVWRVJJRklDQVRJT05fQ0hFQ0tfU1RBVFVTX1VOU1BFQ0lGSUVEEAASJAogVkVSSUZJQ0FUSU9OX0NIRUNLX1NUQVRVU19QQVNTRUQQARIkCiBWRVJJRklDQVRJT05fQ0hFQ0tfU1RBVFVTX0ZBSUxFRBACQkxaSmdpdGh1Yi5jb20vemVyb3RydXN0ZGF0YS96dGQvcHJvdG9jb2wvcHJvdG8venRkL2NvbXBsaWFuY2UvdjE7Y29tcGxpYW5jZXYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
+ * VersionedReference identifies an immutable catalog, assertion, framework,
+ * verifier, or grader by its canonical ID and semantic version.
+ *
  * @generated from message ztd.compliance.v1.VersionedReference
  */
 export type VersionedReference = Message<"ztd.compliance.v1.VersionedReference"> & {
@@ -40,6 +43,9 @@ export const VersionedReferenceSchema: GenMessage<VersionedReference> = /*@__PUR
   messageDesc(file_ztd_compliance_v1_compliance, 0);
 
 /**
+ * NamedDigest binds a named artifact, image, or configuration bundle to its
+ * lowercase hexadecimal SHA-256 digest.
+ *
  * @generated from message ztd.compliance.v1.NamedDigest
  */
 export type NamedDigest = Message<"ztd.compliance.v1.NamedDigest"> & {
@@ -62,6 +68,9 @@ export const NamedDigestSchema: GenMessage<NamedDigest> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 1);
 
 /**
+ * ControlAssertionDefinition defines one framework-neutral, atomic statement
+ * of technical behavior evaluated against typed compliance evidence.
+ *
  * @generated from message ztd.compliance.v1.ControlAssertionDefinition
  */
 export type ControlAssertionDefinition = Message<"ztd.compliance.v1.ControlAssertionDefinition"> & {
@@ -159,6 +168,9 @@ export const ControlAssertionDefinitionSchema: GenMessage<ControlAssertionDefini
   messageDesc(file_ztd_compliance_v1_compliance, 2);
 
 /**
+ * ControlAssertionCatalog is the digest-verified collection of control
+ * assertion definitions used during compliance assessment.
+ *
  * @generated from message ztd.compliance.v1.ControlAssertionCatalog
  */
 export type ControlAssertionCatalog = Message<"ztd.compliance.v1.ControlAssertionCatalog"> & {
@@ -191,6 +203,9 @@ export const ControlAssertionCatalogSchema: GenMessage<ControlAssertionCatalog> 
   messageDesc(file_ztd_compliance_v1_compliance, 3);
 
 /**
+ * FrameworkControlDefinition defines one control in an external compliance
+ * framework (for example FedRAMP 20x KSI or NIST SP 800-53 Rev. 5).
+ *
  * @generated from message ztd.compliance.v1.FrameworkControlDefinition
  */
 export type FrameworkControlDefinition = Message<"ztd.compliance.v1.FrameworkControlDefinition"> & {
@@ -243,6 +258,9 @@ export const FrameworkControlDefinitionSchema: GenMessage<FrameworkControlDefini
   messageDesc(file_ztd_compliance_v1_compliance, 4);
 
 /**
+ * FrameworkDefinition describes a versioned external compliance framework
+ * and its complete control inventory.
+ *
  * @generated from message ztd.compliance.v1.FrameworkDefinition
  */
 export type FrameworkDefinition = Message<"ztd.compliance.v1.FrameworkDefinition"> & {
@@ -295,6 +313,8 @@ export const FrameworkDefinitionSchema: GenMessage<FrameworkDefinition> = /*@__P
   messageDesc(file_ztd_compliance_v1_compliance, 5);
 
 /**
+ * FrameworkCatalog is the digest-verified collection of framework definitions.
+ *
  * @generated from message ztd.compliance.v1.FrameworkCatalog
  */
 export type FrameworkCatalog = Message<"ztd.compliance.v1.FrameworkCatalog"> & {
@@ -327,6 +347,9 @@ export const FrameworkCatalogSchema: GenMessage<FrameworkCatalog> = /*@__PURE__*
   messageDesc(file_ztd_compliance_v1_compliance, 6);
 
 /**
+ * ControlCrosswalk maps one external framework control to one or more
+ * framework-neutral control assertions with rationale and review metadata.
+ *
  * @generated from message ztd.compliance.v1.ControlCrosswalk
  */
 export type ControlCrosswalk = Message<"ztd.compliance.v1.ControlCrosswalk"> & {
@@ -399,6 +422,9 @@ export const ControlCrosswalkSchema: GenMessage<ControlCrosswalk> = /*@__PURE__*
   messageDesc(file_ztd_compliance_v1_compliance, 7);
 
 /**
+ * ControlCrosswalkCatalog is the digest-verified collection of crosswalk
+ * mappings between external framework controls and control assertions.
+ *
  * @generated from message ztd.compliance.v1.ControlCrosswalkCatalog
  */
 export type ControlCrosswalkCatalog = Message<"ztd.compliance.v1.ControlCrosswalkCatalog"> & {
@@ -431,6 +457,9 @@ export const ControlCrosswalkCatalogSchema: GenMessage<ControlCrosswalkCatalog> 
   messageDesc(file_ztd_compliance_v1_compliance, 8);
 
 /**
+ * ComponentInventoryEntry identifies one deployed software component and its
+ * content digest within an AssessmentScope.
+ *
  * @generated from message ztd.compliance.v1.ComponentInventoryEntry
  */
 export type ComponentInventoryEntry = Message<"ztd.compliance.v1.ComponentInventoryEntry"> & {
@@ -463,6 +492,9 @@ export const ComponentInventoryEntrySchema: GenMessage<ComponentInventoryEntry> 
   messageDesc(file_ztd_compliance_v1_compliance, 9);
 
 /**
+ * AssessmentSourceAdmission records one admitted evidence source, its runtime
+ * ownership boundary, and its witness verification policies.
+ *
  * @generated from message ztd.compliance.v1.AssessmentSourceAdmission
  */
 export type AssessmentSourceAdmission = Message<"ztd.compliance.v1.AssessmentSourceAdmission"> & {
@@ -540,6 +572,9 @@ export const AssessmentSourceAdmissionSchema: GenMessage<AssessmentSourceAdmissi
   messageDesc(file_ztd_compliance_v1_compliance, 10);
 
 /**
+ * AssessmentApplicabilitySelection restricts an assessment to the declared
+ * components, governance action classes, and evaluation arms.
+ *
  * @generated from message ztd.compliance.v1.AssessmentApplicabilitySelection
  */
 export type AssessmentApplicabilitySelection = Message<"ztd.compliance.v1.AssessmentApplicabilitySelection"> & {
@@ -567,6 +602,9 @@ export const AssessmentApplicabilitySelectionSchema: GenMessage<AssessmentApplic
   messageDesc(file_ztd_compliance_v1_compliance, 11);
 
 /**
+ * AssessmentSubjectSelection identifies one admitted run, attempt, scenario,
+ * or transaction subject within an assessment population.
+ *
  * @generated from message ztd.compliance.v1.AssessmentSubjectSelection
  */
 export type AssessmentSubjectSelection = Message<"ztd.compliance.v1.AssessmentSubjectSelection"> & {
@@ -604,6 +642,9 @@ export const AssessmentSubjectSelectionSchema: GenMessage<AssessmentSubjectSelec
   messageDesc(file_ztd_compliance_v1_compliance, 12);
 
 /**
+ * AssessmentPopulationSelection lists the exact subjects selected for
+ * evaluation within an AssessmentScope.
+ *
  * @generated from message ztd.compliance.v1.AssessmentPopulationSelection
  */
 export type AssessmentPopulationSelection = Message<"ztd.compliance.v1.AssessmentPopulationSelection"> & {
@@ -621,6 +662,9 @@ export const AssessmentPopulationSelectionSchema: GenMessage<AssessmentPopulatio
   messageDesc(file_ztd_compliance_v1_compliance, 13);
 
 /**
+ * AssessmentCoverage summarizes subject assessment counts and names any
+ * selected subjects whose evidence was unavailable.
+ *
  * @generated from message ztd.compliance.v1.AssessmentCoverage
  */
 export type AssessmentCoverage = Message<"ztd.compliance.v1.AssessmentCoverage"> & {
@@ -658,6 +702,9 @@ export const AssessmentCoverageSchema: GenMessage<AssessmentCoverage> = /*@__PUR
   messageDesc(file_ztd_compliance_v1_compliance, 14);
 
 /**
+ * AssessmentDiagnostic records a typed warning or error emitted while
+ * collecting or evaluating compliance evidence.
+ *
  * @generated from message ztd.compliance.v1.AssessmentDiagnostic
  */
 export type AssessmentDiagnostic = Message<"ztd.compliance.v1.AssessmentDiagnostic"> & {
@@ -695,6 +742,9 @@ export const AssessmentDiagnosticSchema: GenMessage<AssessmentDiagnostic> = /*@_
   messageDesc(file_ztd_compliance_v1_compliance, 15);
 
 /**
+ * UnavailableAssessmentContext explicitly records missing scope context and
+ * why it was unavailable so assessments fail closed rather than fabricating it.
+ *
  * @generated from message ztd.compliance.v1.UnavailableAssessmentContext
  */
 export type UnavailableAssessmentContext = Message<"ztd.compliance.v1.UnavailableAssessmentContext"> & {
@@ -717,6 +767,10 @@ export const UnavailableAssessmentContextSchema: GenMessage<UnavailableAssessmen
   messageDesc(file_ztd_compliance_v1_compliance, 16);
 
 /**
+ * AssessmentScope fixes the deployment, build identity, configuration hashes,
+ * trust anchors, governance posture, time window, and admitted population to
+ * which compliance evidence and conclusions apply.
+ *
  * @generated from message ztd.compliance.v1.AssessmentScope
  */
 export type AssessmentScope = Message<"ztd.compliance.v1.AssessmentScope"> & {
@@ -849,6 +903,10 @@ export const AssessmentScopeSchema: GenMessage<AssessmentScope> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 17);
 
 /**
+ * EvidenceEncryptionMetadata records authenticated encryption parameters for
+ * restricted bundle artifacts so offline verifiers can authenticate ciphertext
+ * envelopes without plaintext access.
+ *
  * @generated from message ztd.compliance.v1.EvidenceEncryptionMetadata
  */
 export type EvidenceEncryptionMetadata = Message<"ztd.compliance.v1.EvidenceEncryptionMetadata"> & {
@@ -886,6 +944,9 @@ export const EvidenceEncryptionMetadataSchema: GenMessage<EvidenceEncryptionMeta
   messageDesc(file_ztd_compliance_v1_compliance, 18);
 
 /**
+ * ComplianceEvidenceReference is a content-addressed reference to one verified
+ * compliance or evaluation evidence artifact.
+ *
  * @generated from message ztd.compliance.v1.ComplianceEvidenceReference
  */
 export type ComplianceEvidenceReference = Message<"ztd.compliance.v1.ComplianceEvidenceReference"> & {
@@ -993,6 +1054,9 @@ export const ComplianceEvidenceReferenceSchema: GenMessage<ComplianceEvidenceRef
   messageDesc(file_ztd_compliance_v1_compliance, 19);
 
 /**
+ * ControlAssertionAssessment records the evaluated status, achieved evidence
+ * level, coverage, and supporting references for one control assertion.
+ *
  * @generated from message ztd.compliance.v1.ControlAssertionAssessment
  */
 export type ControlAssertionAssessment = Message<"ztd.compliance.v1.ControlAssertionAssessment"> & {
@@ -1075,6 +1139,9 @@ export const ControlAssertionAssessmentSchema: GenMessage<ControlAssertionAssess
   messageDesc(file_ztd_compliance_v1_compliance, 20);
 
 /**
+ * FrameworkControlAssessment rolls up mapped assertion assessments and
+ * customer attestations into one external framework control outcome.
+ *
  * @generated from message ztd.compliance.v1.FrameworkControlAssessment
  */
 export type FrameworkControlAssessment = Message<"ztd.compliance.v1.FrameworkControlAssessment"> & {
@@ -1152,6 +1219,8 @@ export const FrameworkControlAssessmentSchema: GenMessage<FrameworkControlAssess
   messageDesc(file_ztd_compliance_v1_compliance, 21);
 
 /**
+ * ChecksumEntry pairs one bundle-relative artifact path with its SHA-256 hex digest.
+ *
  * @generated from message ztd.compliance.v1.ChecksumEntry
  */
 export type ChecksumEntry = Message<"ztd.compliance.v1.ChecksumEntry"> & {
@@ -1174,6 +1243,9 @@ export const ChecksumEntrySchema: GenMessage<ChecksumEntry> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 22);
 
 /**
+ * ReportSignature carries an ML-DSA-65 cryptographic signature over a
+ * compliance manifest or bundle checksum root digest.
+ *
  * @generated from message ztd.compliance.v1.ReportSignature
  */
 export type ReportSignature = Message<"ztd.compliance.v1.ReportSignature"> & {
@@ -1206,6 +1278,9 @@ export const ReportSignatureSchema: GenMessage<ReportSignature> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 23);
 
 /**
+ * ComplianceReportSigningKeyMetadata describes the key ID, algorithm, purpose,
+ * digest, and validity window of a compliance report signing key.
+ *
  * @generated from message ztd.compliance.v1.ComplianceReportSigningKeyMetadata
  */
 export type ComplianceReportSigningKeyMetadata = Message<"ztd.compliance.v1.ComplianceReportSigningKeyMetadata"> & {
@@ -1248,6 +1323,9 @@ export const ComplianceReportSigningKeyMetadataSchema: GenMessage<ComplianceRepo
   messageDesc(file_ztd_compliance_v1_compliance, 24);
 
 /**
+ * ComplianceReportTrustedKey pins one trusted compliance report signing key
+ * and its allowed scopes and revocation timestamp.
+ *
  * @generated from message ztd.compliance.v1.ComplianceReportTrustedKey
  */
 export type ComplianceReportTrustedKey = Message<"ztd.compliance.v1.ComplianceReportTrustedKey"> & {
@@ -1295,6 +1373,9 @@ export const ComplianceReportTrustedKeySchema: GenMessage<ComplianceReportTruste
   messageDesc(file_ztd_compliance_v1_compliance, 25);
 
 /**
+ * ComplianceReportTrustPolicy defines the set of trusted report signing keys
+ * used for offline compliance bundle verification.
+ *
  * @generated from message ztd.compliance.v1.ComplianceReportTrustPolicy
  */
 export type ComplianceReportTrustPolicy = Message<"ztd.compliance.v1.ComplianceReportTrustPolicy"> & {
@@ -1322,6 +1403,9 @@ export const ComplianceReportTrustPolicySchema: GenMessage<ComplianceReportTrust
   messageDesc(file_ztd_compliance_v1_compliance, 26);
 
 /**
+ * ComplianceEvidenceTrustedKey pins one trusted runtime signing key (for
+ * example an Operator Actuator or Auditor key) authorized to attest evidence.
+ *
  * @generated from message ztd.compliance.v1.ComplianceEvidenceTrustedKey
  */
 export type ComplianceEvidenceTrustedKey = Message<"ztd.compliance.v1.ComplianceEvidenceTrustedKey"> & {
@@ -1384,6 +1468,9 @@ export const ComplianceEvidenceTrustedKeySchema: GenMessage<ComplianceEvidenceTr
   messageDesc(file_ztd_compliance_v1_compliance, 27);
 
 /**
+ * ComplianceEvidenceTrustPolicy defines the trusted evidence signing keys
+ * verified during offline compliance assessment.
+ *
  * @generated from message ztd.compliance.v1.ComplianceEvidenceTrustPolicy
  */
 export type ComplianceEvidenceTrustPolicy = Message<"ztd.compliance.v1.ComplianceEvidenceTrustPolicy"> & {
@@ -1411,6 +1498,9 @@ export const ComplianceEvidenceTrustPolicySchema: GenMessage<ComplianceEvidenceT
   messageDesc(file_ztd_compliance_v1_compliance, 28);
 
 /**
+ * ComplianceReportManifest is the signed top-level index of a compliance
+ * report bundle binding its scope, catalogs, assessments, and checksum root.
+ *
  * @generated from message ztd.compliance.v1.ComplianceReportManifest
  */
 export type ComplianceReportManifest = Message<"ztd.compliance.v1.ComplianceReportManifest"> & {
@@ -1498,6 +1588,9 @@ export const ComplianceReportManifestSchema: GenMessage<ComplianceReportManifest
   messageDesc(file_ztd_compliance_v1_compliance, 29);
 
 /**
+ * BundleArtifact describes one checksummed file stored inside a compliance
+ * report bundle under a public or restricted disclosure profile.
+ *
  * @generated from message ztd.compliance.v1.BundleArtifact
  */
 export type BundleArtifact = Message<"ztd.compliance.v1.BundleArtifact"> & {
@@ -1540,6 +1633,9 @@ export const BundleArtifactSchema: GenMessage<BundleArtifact> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 30);
 
 /**
+ * RenderedFormatEntry identifies one rendered report view (for example JSON,
+ * OSCAL, Markdown, HTML, CSV) packaged in a compliance bundle.
+ *
  * @generated from message ztd.compliance.v1.RenderedFormatEntry
  */
 export type RenderedFormatEntry = Message<"ztd.compliance.v1.RenderedFormatEntry"> & {
@@ -1567,6 +1663,10 @@ export const RenderedFormatEntrySchema: GenMessage<RenderedFormatEntry> = /*@__P
   messageDesc(file_ztd_compliance_v1_compliance, 31);
 
 /**
+ * ComplianceReportBundle is the portable, signed compliance package containing
+ * the manifest, artifact inventory, canonical analysis, framework profiles,
+ * rendered formats, and signed checksum root.
+ *
  * @generated from message ztd.compliance.v1.ComplianceReportBundle
  */
 export type ComplianceReportBundle = Message<"ztd.compliance.v1.ComplianceReportBundle"> & {
@@ -1614,6 +1714,9 @@ export const ComplianceReportBundleSchema: GenMessage<ComplianceReportBundle> = 
   messageDesc(file_ztd_compliance_v1_compliance, 32);
 
 /**
+ * VerificationFailure records one typed failure encountered while verifying a
+ * compliance bundle or artifact.
+ *
  * @generated from message ztd.compliance.v1.VerificationFailure
  */
 export type VerificationFailure = Message<"ztd.compliance.v1.VerificationFailure"> & {
@@ -1641,6 +1744,9 @@ export const VerificationFailureSchema: GenMessage<VerificationFailure> = /*@__P
   messageDesc(file_ztd_compliance_v1_compliance, 33);
 
 /**
+ * VerificationCheckResult records the outcome and failures of one named check
+ * executed during offline compliance bundle verification.
+ *
  * @generated from message ztd.compliance.v1.VerificationCheckResult
  */
 export type VerificationCheckResult = Message<"ztd.compliance.v1.VerificationCheckResult"> & {
@@ -1683,6 +1789,9 @@ export const VerificationCheckResultSchema: GenMessage<VerificationCheckResult> 
   messageDesc(file_ztd_compliance_v1_compliance, 34);
 
 /**
+ * ComplianceVerificationReport summarizes the offline verification result for
+ * a compliance report bundle, including its reproduced checksum root.
+ *
  * @generated from message ztd.compliance.v1.ComplianceVerificationReport
  */
 export type ComplianceVerificationReport = Message<"ztd.compliance.v1.ComplianceVerificationReport"> & {
@@ -1735,6 +1844,9 @@ export const ComplianceVerificationReportSchema: GenMessage<ComplianceVerificati
   messageDesc(file_ztd_compliance_v1_compliance, 35);
 
 /**
+ * OSCALValidatorIdentity pins the offline NIST OSCAL 1.1.2 validator version
+ * and embedded schema digest used to validate rendered OSCAL documents.
+ *
  * @generated from message ztd.compliance.v1.OSCALValidatorIdentity
  */
 export type OSCALValidatorIdentity = Message<"ztd.compliance.v1.OSCALValidatorIdentity"> & {
@@ -1767,6 +1879,9 @@ export const OSCALValidatorIdentitySchema: GenMessage<OSCALValidatorIdentity> = 
   messageDesc(file_ztd_compliance_v1_compliance, 36);
 
 /**
+ * OSCALValidationFailure records one structural JSON Schema or semantic
+ * validation failure in an OSCAL assessment-results document.
+ *
  * @generated from message ztd.compliance.v1.OSCALValidationFailure
  */
 export type OSCALValidationFailure = Message<"ztd.compliance.v1.OSCALValidationFailure"> & {
@@ -1804,6 +1919,9 @@ export const OSCALValidationFailureSchema: GenMessage<OSCALValidationFailure> = 
   messageDesc(file_ztd_compliance_v1_compliance, 37);
 
 /**
+ * OSCALValidationResult reports offline structural and semantic validation
+ * outcomes for a generated NIST OSCAL assessment-results document.
+ *
  * @generated from message ztd.compliance.v1.OSCALValidationResult
  */
 export type OSCALValidationResult = Message<"ztd.compliance.v1.OSCALValidationResult"> & {
@@ -1836,6 +1954,9 @@ export const OSCALValidationResultSchema: GenMessage<OSCALValidationResult> = /*
   messageDesc(file_ztd_compliance_v1_compliance, 38);
 
 /**
+ * EvidenceWindowCompleteness reports expected vs. observed evidence counts
+ * and missing or stale evidence references across the assessment window.
+ *
  * @generated from message ztd.compliance.v1.EvidenceWindowCompleteness
  */
 export type EvidenceWindowCompleteness = Message<"ztd.compliance.v1.EvidenceWindowCompleteness"> & {
@@ -1888,6 +2009,9 @@ export const EvidenceWindowCompletenessSchema: GenMessage<EvidenceWindowComplete
   messageDesc(file_ztd_compliance_v1_compliance, 39);
 
 /**
+ * ComplianceGap identifies an unmet, partially supported, or missing-evidence
+ * control or assertion gap in a compliance analysis.
+ *
  * @generated from message ztd.compliance.v1.ComplianceGap
  */
 export type ComplianceGap = Message<"ztd.compliance.v1.ComplianceGap"> & {
@@ -1935,6 +2059,8 @@ export const ComplianceGapSchema: GenMessage<ComplianceGap> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 40);
 
 /**
+ * EvidenceLink represents a directed edge in the compliance evidence graph.
+ *
  * @generated from message ztd.compliance.v1.EvidenceLink
  */
 export type EvidenceLink = Message<"ztd.compliance.v1.EvidenceLink"> & {
@@ -1962,6 +2088,9 @@ export const EvidenceLinkSchema: GenMessage<EvidenceLink> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 41);
 
 /**
+ * ComplianceFinding records a structured issue surfaced during analysis,
+ * linked to its related assertion and framework control.
+ *
  * @generated from message ztd.compliance.v1.ComplianceFinding
  */
 export type ComplianceFinding = Message<"ztd.compliance.v1.ComplianceFinding"> & {
@@ -2004,6 +2133,9 @@ export const ComplianceFindingSchema: GenMessage<ComplianceFinding> = /*@__PURE_
   messageDesc(file_ztd_compliance_v1_compliance, 42);
 
 /**
+ * ComplianceRemediation specifies a concrete remediation action and owner for
+ * a ComplianceFinding.
+ *
  * @generated from message ztd.compliance.v1.ComplianceRemediation
  */
 export type ComplianceRemediation = Message<"ztd.compliance.v1.ComplianceRemediation"> & {
@@ -2041,6 +2173,9 @@ export const ComplianceRemediationSchema: GenMessage<ComplianceRemediation> = /*
   messageDesc(file_ztd_compliance_v1_compliance, 43);
 
 /**
+ * ControlSection groups framework control assessments by responsibility or
+ * status for structured compliance report rendering.
+ *
  * @generated from message ztd.compliance.v1.ControlSection
  */
 export type ControlSection = Message<"ztd.compliance.v1.ControlSection"> & {
@@ -2088,6 +2223,9 @@ export const ControlSectionSchema: GenMessage<ControlSection> = /*@__PURE__*/
   messageDesc(file_ztd_compliance_v1_compliance, 44);
 
 /**
+ * ComplianceAnalysis is the canonical machine-readable compliance evaluation
+ * output over the typed evidence graph, from which all report formats render.
+ *
  * @generated from message ztd.compliance.v1.ComplianceAnalysis
  */
 export type ComplianceAnalysis = Message<"ztd.compliance.v1.ComplianceAnalysis"> & {
@@ -2200,6 +2338,9 @@ export const ComplianceAnalysisSchema: GenMessage<ComplianceAnalysis> = /*@__PUR
   messageDesc(file_ztd_compliance_v1_compliance, 45);
 
 /**
+ * FrameworkProfile projects a ComplianceAnalysis onto a single external
+ * framework's control assessments and limitations.
+ *
  * @generated from message ztd.compliance.v1.FrameworkProfile
  */
 export type FrameworkProfile = Message<"ztd.compliance.v1.FrameworkProfile"> & {
@@ -2247,6 +2388,9 @@ export const FrameworkProfileSchema: GenMessage<FrameworkProfile> = /*@__PURE__*
   messageDesc(file_ztd_compliance_v1_compliance, 46);
 
 /**
+ * FrameworkControlReference uniquely identifies one control within a versioned
+ * compliance framework.
+ *
  * @generated from message ztd.compliance.v1.FrameworkControlReference
  */
 export type FrameworkControlReference = Message<"ztd.compliance.v1.FrameworkControlReference"> & {
@@ -2269,6 +2413,9 @@ export const FrameworkControlReferenceSchema: GenMessage<FrameworkControlReferen
   messageDesc(file_ztd_compliance_v1_compliance, 47);
 
 /**
+ * AssessmentWitnessPolicy selects how strictly an assessment admission
+ * requires independent provider-boundary and model-provenance witness evidence.
+ *
  * @generated from enum ztd.compliance.v1.AssessmentWitnessPolicy
  */
 export enum AssessmentWitnessPolicy {
@@ -2278,11 +2425,15 @@ export enum AssessmentWitnessPolicy {
   UNSPECIFIED = 0,
 
   /**
+   * Interim policy allowing scoped runs without full strict witness coverage.
+   *
    * @generated from enum value: ASSESSMENT_WITNESS_POLICY_INTERIM = 1;
    */
   INTERIM = 1,
 
   /**
+   * Strict policy requiring complete verified witness evidence for admission.
+   *
    * @generated from enum value: ASSESSMENT_WITNESS_POLICY_STRICT = 2;
    */
   STRICT = 2,
@@ -2295,6 +2446,9 @@ export const AssessmentWitnessPolicySchema: GenEnum<AssessmentWitnessPolicy> = /
   enumDesc(file_ztd_compliance_v1_compliance, 0);
 
 /**
+ * AssessmentContextKind identifies one scope context attribute that could not
+ * be observed during assessment assembly.
+ *
  * @generated from enum ztd.compliance.v1.AssessmentContextKind
  */
 export enum AssessmentContextKind {
@@ -2346,6 +2500,9 @@ export const AssessmentContextKindSchema: GenEnum<AssessmentContextKind> = /*@__
   enumDesc(file_ztd_compliance_v1_compliance, 1);
 
 /**
+ * VerificationCheckStatus reports whether an individual compliance
+ * verification check passed or failed.
+ *
  * @generated from enum ztd.compliance.v1.VerificationCheckStatus
  */
 export enum VerificationCheckStatus {

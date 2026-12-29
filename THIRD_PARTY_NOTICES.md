@@ -141,7 +141,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### github.com/aws/aws-sdk-go-v2 v1.49.1
+### github.com/aws/aws-sdk-go-v2 v1.51.2
 
 #### LICENSE.txt
 
@@ -358,7 +358,7 @@ Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 Copyright 2014-2015 Stripe, Inc.
 ```
 
-### github.com/aws/smithy-go v1.29.0
+### github.com/aws/smithy-go v1.32.0
 
 #### LICENSE
 
@@ -2338,7 +2338,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
    limitations under the License.
 ```
 
-### github.com/go-git/go-git/v5 v5.19.4
+### github.com/go-git/go-git/v5 v5.19.5
 
 #### LICENSE
 
@@ -4826,7 +4826,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### golang.org/x/crypto v0.61.0
+### golang.org/x/crypto v0.62.0
 
 #### LICENSE
 
@@ -7561,7 +7561,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### @tanstack/react-store 0.11.2
+### @tanstack/react-store 0.11.4
 
 - License: MIT
 - Used by: evaluation-explorer
@@ -7592,7 +7592,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tanstack/react-table 9.3.1
+### @tanstack/react-table 9.3.8
 
 - License: MIT
 - Used by: evaluation-explorer
@@ -7623,7 +7623,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tanstack/store 0.11.2
+### @tanstack/store 0.11.3
 
 - License: MIT
 - Used by: evaluation-explorer
@@ -7654,7 +7654,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @tanstack/table-core 9.3.1
+### @tanstack/table-core 9.3.8
 
 - License: MIT
 - Used by: evaluation-explorer
@@ -7685,7 +7685,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @types/react 19.3.3
+### @types/react 19.3.4
 
 - License: MIT
 - Used by: evaluation-explorer
@@ -7840,7 +7840,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### react-router 7.18.7
+### react-router 7.18.8
 
 - License: MIT
 - Used by: evaluation-explorer
@@ -7873,7 +7873,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### react-router-dom 7.18.7
+### react-router-dom 7.18.8
 
 - License: MIT
 - Used by: evaluation-explorer

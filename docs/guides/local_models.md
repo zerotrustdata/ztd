@@ -3,8 +3,8 @@ doc_id: local_models
 title: Local Models Guide
 audience: new users running ztd with local open-weights models
 status: current
-version: v1.18.2
-last_updated: 2026-12-28
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/local_models.md
   - internal/constants/inference.go
@@ -221,10 +221,12 @@ In this mode, Goose's tool calls traverse Gateway L1–L5 governance and are rec
 
 ## Move inference to its own host
 
-To run inference on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with `--inference-engine` (native host GPU build; see [Build and Start a Governed Operator with the Native Engine](../architecture/engine.md#build-and-start-a-governed-operator-with-the-native-engine)):
+To run inference on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`), mint a one-time Device Link Key on the Gateway host (`./ztd operator link-key`), and start an outbound Inference Operator on the GPU host with `--inference-engine` and `--link-key` (native host GPU build; see [Build and Start a Governed Operator with the Native Engine](../architecture/engine.md#build-and-start-a-governed-operator-with-the-native-engine)):
 
 ```bash
-./ztd operator start -e <gateway-host> --capabilities inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+GATEWAY_HOST=gateway.example.com
+LINK_KEY=ztd_dlk_...
+./ztd operator start -e "$GATEWAY_HOST" --link-key "$LINK_KEY" --capabilities inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
 ```
 
 If that GPU host runs an external local provider instead, swap `--inference-engine` for `--inference-llamacpp-managed` (or `--inference-llamacpp-endpoint` / `--inference-ollama-endpoint`). Approve its enrollment on the Gateway host with `./ztd auth enroll approve`. The Operator connects outbound only; ZTD Engine opens no listener at all, and a managed router stays on the GPU host's loopback. The same local-only checks apply to that Operator's environment. Witness topologies with separate Observer and Provenance Operators are in [Unified Stack Guide](unified_stack.md).

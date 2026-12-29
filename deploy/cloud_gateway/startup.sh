@@ -37,6 +37,8 @@ fi
 PUBLIC_IP=""
 PUBLIC_HOSTNAME=""
 GATEWAY_POSTURE="doctrine"
+POLICY_GUARD="false"
+POLICY_GUARD_PROFILE="devops"
 PUBLIC_SPECTATOR="false"
 if command -v curl >/dev/null 2>&1; then
     PUBLIC_IP="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
@@ -47,6 +49,16 @@ if command -v curl >/dev/null 2>&1; then
         "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-gateway-posture" || true)"
     if [ -n "$METADATA_POSTURE" ]; then
         GATEWAY_POSTURE="$METADATA_POSTURE"
+    fi
+    METADATA_POLICY_GUARD="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
+        "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-policy-guard" || true)"
+    if [ "$METADATA_POLICY_GUARD" = "true" ]; then
+        POLICY_GUARD="true"
+    fi
+    METADATA_POLICY_GUARD_PROFILE="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
+        "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-policy-guard-profile" || true)"
+    if [ -n "$METADATA_POLICY_GUARD_PROFILE" ]; then
+        POLICY_GUARD_PROFILE="$METADATA_POLICY_GUARD_PROFILE"
     fi
     METADATA_SPECTATOR="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
         "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-public-spectator" || true)"
@@ -86,6 +98,9 @@ else
     EXEC_START="${EXEC_START} --public-spectator=false"
 fi
 EXEC_START="${EXEC_START} --posture ${GATEWAY_POSTURE}"
+if [ "$POLICY_GUARD" = "true" ]; then
+    EXEC_START="${EXEC_START} --policy-guard --policy-guard-profile ${POLICY_GUARD_PROFILE}"
+fi
 
 # 5. Install self-healing systemd service
 echo "[ztd-init] Writing systemd unit /etc/systemd/system/ztd-gateway.service..."

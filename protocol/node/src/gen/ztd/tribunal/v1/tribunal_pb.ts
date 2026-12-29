@@ -374,16 +374,22 @@ export enum TribunalStage {
   UNSPECIFIED = 0,
 
   /**
+   * Panel member candidate command generation and voting round.
+   *
    * @generated from enum value: TRIBUNAL_STAGE_GENERATE = 1;
    */
   GENERATE = 1,
 
   /**
+   * Risk-analyst Marshal evaluation gating the winning command.
+   *
    * @generated from enum value: TRIBUNAL_STAGE_MARSHAL = 2;
    */
   MARSHAL = 2,
 
   /**
+   * Final Auditor review, revision, or approval before dispatch.
+   *
    * @generated from enum value: TRIBUNAL_STAGE_AUDIT = 3;
    */
   AUDIT = 3,

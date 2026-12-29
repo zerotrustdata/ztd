@@ -1,7 +1,7 @@
 # Model Context Protocol (MCP) Integration
 
-Last Updated: 2026-12-16
-Version: v1.18.4
+Last Updated: 2026-12-29
+Version: v1.19.0
 
 The ztd Gateway implements native support for the **Model Context Protocol (MCP)**. Autonomous AI agents and coding assistants connect to the Gateway via standardized JSON-RPC 2.0 interfaces. The Gateway acts as a Policy Decision Point (PDP), intercepting every tool invocation, encapsulating it into a strongly typed `GovernanceEnvelope`, subjecting it to the 5-layer governance sequence (L1–L5), and executing it either via host-native tools or by proxying to an authorized downstream MCP server.
 
@@ -47,7 +47,7 @@ The Gateway exposes a unified MCP interface at `/mcp`:
 ### 1.2 Protocol Capabilities
 The `/mcp` endpoint implements the MCP Streamable HTTP specification:
 - **Protocol Version**: `initialize` echoes the protocol version the client requests. The default constant is `2025-06-18` (`mcpDefaultProtocolVersion` in `internal/services/mcp/mcp_endpoint.go`).
-- **Method Dispatch**: Supports `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `resources/templates/list`, `prompts/list`, `prompts/get`, and `a2a/call`. `a2a/call` is opt-in: it exists only when an A2A downstream is configured (`--a2a-downstream-url` on `ztd gw start`); otherwise the Gateway returns `-32601`.
+- **Method Dispatch**: Supports `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `resources/templates/list`, `prompts/list`, `prompts/get`, and `a2a/call`. `a2a/call` is opt-in: it exists only when an A2A downstream is configured (`--a2a-downstream-url` on `ztd gw start`); otherwise the Gateway returns `-32601`. Notifications (`notifications/*` and `initialized`) are acknowledged with HTTP `202 Accepted` and no body.
 - **Batch Rejection**: In accordance with zero-trust envelope binding, JSON-RPC batch requests (array payloads) are rejected fail-closed with code `-32600`.
 - **Payload Size Limits**: Byte limits (`maxPayloadBytes`) are enforced on inbound requests via `http.MaxBytesReader` before parsing.
 - **Request-Response Correlation**: Echoes the client `id` in responses to requests that parse. A request that fails to parse has no `id` to echo, so its error response carries `null`.
@@ -72,7 +72,7 @@ When an MCP client requests a tool execution or resource access, the Gateway tra
 
 The payload messages, their fields, and their L1 forbidden-pattern annotations are defined in [`protocol/proto/ztd/operator/v1/operator.proto`](../proto/ztd/operator/v1/operator.proto). Event names are listed in `protocol/constants/events.json`; action types are generated into `internal/constants/action_types_gen.go`.
 
-Governed action tools are the exception to the `tools/call` row. A native tool implementing `GovernedActionTool` (`internal/services/mcp/governed_file_tools.go`) is not wrapped in `MCP_CALL`. Its call becomes the typed action returned by its `ActionType()`, built from the arguments its `GovernedAction()` decodes (`governedActionTool` and `governedActionOptions` in `internal/services/mcp/gateway.go`). `operator_deploy` is one such tool and maps to `OPERATOR_DEPLOY` (`internal/services/mcp/operator_deploy.go`); its `Execute` fails closed rather than running as `MCP_CALL`.
+Governed action tools are the exception to the `tools/call` row. A native tool implementing `GovernedActionTool` (`internal/services/mcp/governed_file_tools.go`) is not wrapped in `MCP_CALL`. Its call becomes the typed action returned by its `ActionType()`, built from the arguments its `GovernedAction()` decodes (`governedActionTool` and `governedActionOptions` in `internal/services/mcp/gateway.go`). Governed action tools (such as the ledgered file tools in `governed_file_tools.go` and `operator_deploy` in `operator_deploy.go`) fail closed if their `Execute` is ever reached directly as `MCP_CALL`.
 
 ### 2.2 Protobuf Payload Notes
 - `McpCallRequested.tool_name` carries an L1 forbidden-pattern annotation. The pattern list is in the proto; it is not repeated here.
@@ -174,7 +174,7 @@ When an MCP tool call requires human authorization under `ratify` or `notary` po
 
 ## 4. Native Tools
 
-Native tools are registered explicitly in `RegisterNativeTools()` (`internal/services/mcp/native_tool_registry.go`). They run in-process within the Operator's host boundary. To list the live set, call the MCP `tools/list` method on `/mcp` from any MCP client; no `ztd mcp` subcommand lists tools. Audit-trail querying is described in the [AI Agents and Governance Boundary](../../docs/architecture/agents.md) architecture document.
+Native tools implement `mcp.NativeTool` (`internal/services/mcp/registry.go`) and are registered explicitly in `RegisterNativeTools()` (`internal/services/mcp/native_tool_registry.go`). They run in-process within the Operator's host boundary. Operators declaring `OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY` (mobile and sandboxed runtimes) restrict native execution to workspace-confined file and audit tools. To list the live set, call the MCP `tools/list` method on `/mcp` from any MCP client; no `ztd mcp` subcommand lists tools. Audit-trail querying is described in the [AI Agents and Governance Boundary](../../docs/architecture/agents.md) architecture document.
 
 ### 4.1 Governed Web Tools (`web` Capability)
 - The native `web_search` (Tavily) and `web_fetch` (Firecrawl) tools require an outbound Operator declaring `OperatorCapabilityWeb` (`--capabilities web`; `internal/constants/status.go`). Embedded targets fail closed with `ErrWebCapabilityOutboundOnly`, and Operators without `web` fail closed with `ErrWitnessCommandNotCapable`.
@@ -192,6 +192,7 @@ Before any MCP payload is converted into a `GovernanceEnvelope`, it must pass fa
 - **SSRF Prevention**: `validateHTTPRequestURL` (`internal/services/mcp/validation.go`, used by the HTTP probe tool) accepts only `http` and `https` URLs with a host. When the host is an IP literal or `localhost`, it rejects loopback, private, and link-local addresses unless they are on the private allowlist. For governed `web_search` and `web_fetch` calls, `validateWebToolCall` (`internal/services/governance/l1_doctrine.go`) also screens queries, domain filters, and URLs for tokenized secrets (`scrubbing.ContainsToken`) and exfiltration patterns, and enforces `webegress.ValidatePublicURL` on `web_fetch` URLs.
 - **Path Traversal Guards**: Path-taking tools apply their own checks. Some call `security.ValidatePath` (`internal/security/path.go`); file reads also check `security.IsSensitiveReadPath`. Individual tools determine which check applies.
 - **Dangerous Command Denylist**: `run_shell_command` takes one executable name with an argv array and runs it without a shell. It rejects base commands and command-line patterns listed in `internal/constants/shell.go` (`DangerousCommands`, `DangerousPatterns`), plus shell-injection patterns from the same file. A command line that contains spaces is rejected with a hint to send the argv form.
+- **Data-Flow Policy Guard**: When a `DataFlowPolicyGuard` is attached to `L1Doctrine` (`internal/services/governance/policy_guard.go`), L1 evaluates deterministic data-flow taint (derived from signed L5 receipts), pre-taint capability scoping, opaque secret handles, and CEL policy rules over governed `MCP_CALL` envelopes before dispatch.
 
 ### 5.2 Sovereign Output Scrubbing
 The Gateway scrubs tool results before they leave the dispatch layer. `scrubToolResult` (`internal/services/mcp/gateway.go`) runs on results from native tools, `read_field`, and downstream output, and fails closed when the scrubber is nil or disabled. The scrubbing patterns in `internal/services/scrubbing/boundary.go` include API keys, bearer tokens, private key blocks, and credentials embedded in URLs.
@@ -231,19 +232,27 @@ Downstream connections (MCP and A2A share the same breaker) are protected by a s
 
 | Transport Mode | Execution Command | Governance Level | Use Case |
 |:---|:---|:---:|:---|
-| **Stdio Bridge** | `ztd mcp stdio` | Full L1–L5 | Connects local agents to the running Gateway |
-| **Agent Launcher** | `ztd mcp agent run <agent>` | Full L1–L5 | Launches a supported agent with a governed configuration |
+| **Stdio Bridge** | `ztd mcp stdio` | Full L1–L5 | Connects local agents and IDEs to the running Gateway over mTLS (`--app`, `--client-cert`/`--client-key`, or enrolled CLI credentials; `--check` verifies local credential readiness without contacting the Gateway) |
+| **Agent Setup** | `ztd mcp agent setup <agent>` | Full L1–L5 | Writes the agent's native MCP configuration and enrolls its application identity without launching it (ideal for IDEs such as Cursor and VS Code) |
+| **Agent Launcher** | `ztd mcp agent run <agent>` | Full L1–L5 | Launches a supported CLI agent with automatic enrollment and verification |
 | **HTTPS Endpoint** | `https://<gateway-host>:8443/mcp` | Full L1–L5 | Direct clients; requires mTLS client certificates or JWT when JWKS is configured |
 
 ### 7.2 Client Configuration
 
-Print the client configuration for a supported agent with `ztd mcp agent show <agent>`, and list supported agents with `ztd mcp agent list`. Client configuration MUST point at the HTTPS endpoint or the stdio bridge.
+The `ztd mcp agent` command group manages supported AI coding tools (confirm exact flags and supported agents with `./ztd mcp agent --help` and `./ztd mcp stdio --help`):
+- `ztd mcp agent list`: Lists supported agent integrations, config formats, and tool-lockdown modes.
+- `ztd mcp agent show <agent>`: Prints the agent's native stdio MCP configuration snippet and, when applicable, its matching hosted inference provider status.
+- `ztd mcp agent verify <agent>`: Writes the agent's MCP config into an isolated scratch home under `.ztd/tmp/` and runs tool-interception checks without starting the agent or modifying user config.
+- `ztd mcp agent setup <agent>`: Writes the native MCP config and enrolls the application identity without launching the agent.
+- `ztd mcp agent run <agent>`: Enrolls, verifies, and launches the agent against the governed MCP bridge.
+
+Client configuration MUST point at the HTTPS endpoint or the `ztd mcp stdio` bridge.
 
 ---
 
 ## 8. Protocol Error Mapping
 
-Verification failures map to JSON-RPC 2.0 error codes. Verification codes are defined in `internal/constants/rpc_errors.go`. The standard codes `-32600`, `-32601`, and `-32603` are emitted as literals in `internal/services/mcp/`; `-32700` is `JSONRPCErrorCodeParseError` and `-32603` is `JSONRPCErrorCodeInternal` in `internal/constants/auth.go`.
+Verification failures map to JSON-RPC 2.0 error codes. Every MCP JSON-RPC error response carries typed canonical protojson `error.data`: a `GovernanceRejection` (with the executing Operator's signed `FAILED` receipt) for L4 rejections, or an `IngressRefusal` for pre-envelope refusals (`internal/services/mcp/mcp_endpoint.go`). Verification codes are defined in `internal/constants/rpc_errors.go`. The standard codes `-32600`, `-32601`, and `-32603` are emitted as literals in `internal/services/mcp/`; `-32700` is `JSONRPCErrorCodeParseError` and `-32603` is `JSONRPCErrorCodeInternal` in `internal/constants/auth.go`.
 
 | JSON-RPC Code | Constant | Cause |
 |:---|:---|:---|

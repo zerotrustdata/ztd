@@ -3,8 +3,8 @@ doc_id: air_gap
 title: Air-Gapped Deployment
 audience: platform operators and infrastructure teams
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/air_gap.md
   - Makefile
@@ -59,7 +59,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
 | ID | Rule |
 | :--- | :--- |
 | INV-AIR-BUILD-01 | Native binary builds MUST use `GOTOOLCHAIN=local GOFLAGS=-mod=vendor` to ensure the checked-in vendor tree provides all dependencies. Go 1.27.5 MUST already be installed; automatic toolchain downloading is prohibited. |
-| INV-AIR-BUILD-02 | A source archive MUST include the committed Gateway frontend embeds under `internal/services/gateway/console/static/` and `internal/services/gateway/explorer/static/`. `make build-go` compiles those embeds into `./ztd` without Node.js or rebuilding frontend `dist/` trees (`make build` refreshes them with `npm`). |
+| INV-AIR-BUILD-02 | A source archive MUST include the committed Gateway frontend embeds under `internal/services/gateway/console/static/` and `internal/services/gateway/explorer/static/`. `ZTD_ENGINE=0 make build-go` compiles those embeds into a pure-Go (`CGO_ENABLED=0`) `./ztd` without Node.js or a C++ `llama.cpp` checkout (`ZTD_ENGINE=1` builds link static `llama.cpp` via `build-llamacpp` for built-in ZTD Engine inference; `make build` refreshes embeds with `npm`). |
 | INV-AIR-BUILD-03 | `make test-airgap` verifies vendor tree presence and a vendored Go build, but does NOT verify runtime egress blocking or endpoint configuration. |
 
 ### Runtime Behavior (`INV-AIR-RUNTIME`)
@@ -93,7 +93,7 @@ The Gateway exposes one network-facing port, HTTPS 8443. It binds to `127.0.0.1`
 
 The `--eval-explorer` flag (default `true`) starts the loopback feed listeners: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads, bound only when `--public-spectator` is true), and `127.0.0.1:5173` (explorer); pass `--eval-explorer=false` to start none of them. `--public-spectator=false` binds no `127.0.0.1:8082` listener and starts no bucket publisher, while the feed store, private ingest, publisher, and explorer listener still run. Private ingest stays loopback-only; `--public-spectator-allow-container-bind` lets the public read and explorer listeners bind `0.0.0.0` in a container or direct VM deployment.
 
-The Operator connects outbound to port 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
+The Operator connects outbound to port 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter, using FIPS 203 ML-KEM TLS 1.3 and FIPS 204 ML-DSA-65 PKI and receipts with zero external CA or OCSP dependencies. Remote Operators enroll over `:8443` with a one-time Device Link Key minted on the Gateway (`./ztd operator link-key`), pinning the Gateway Root CA during the TLS 1.3 handshake.
 
 ### Local assets and persistence
 
@@ -116,8 +116,11 @@ Run on a connected build host from the repository root (or run `make build-go` o
 # Verify the checked-in vendor tree
 GOTOOLCHAIN=local GOFLAGS=-mod=vendor make test-airgap
 
-# Build for the host from committed embeds without Node.js
-GOTOOLCHAIN=local GOFLAGS=-mod=vendor make build-go
+# Build for the host from committed embeds without Node.js (pure Go, no llama.cpp C++ build)
+GOTOOLCHAIN=local GOFLAGS=-mod=vendor ZTD_ENGINE=0 make build-go
+
+# Build for the host with built-in ZTD Engine using a staged local llama.cpp source tree
+GOTOOLCHAIN=local GOFLAGS=-mod=vendor LLAMACPP_DIR=/path/to/llama.cpp make build-go
 
 # Build for the connected host (refreshes frontend embeds via npm)
 GOTOOLCHAIN=local GOFLAGS=-mod=vendor make build
@@ -141,13 +144,13 @@ ztd gw start --cert-mode localhost
 ztd auth enroll user
 ```
 
-For headless systems without a browser:
+For headless systems without a browser (`ztd login` is equivalent to `ztd auth enroll user --headless`):
 
 ```bash
-ztd auth enroll user --headless
+ztd login
 ```
 
-The `--headless` identity is mTLS-only and cannot authenticate to the console. Another enrolled CLI approves its recovery request with `ztd auth approve-recovery <token>`.
+The headless identity is mTLS-only and cannot authenticate to the console. On an already-bootstrapped Gateway, another enrolled CLI approves a recovery request with `ztd auth approve-recovery <token>`, or the Gateway host approves it locally with `ztd auth approve-recovery <token> --gateway-host`.
 
 ### Stage local models for the air gap
 

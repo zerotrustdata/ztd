@@ -1,7 +1,7 @@
 # ztd Protocol Specification
 
-Last Updated: 2026-12-16
-Version: v1.18.4
+Last Updated: 2026-12-29
+Version: v1.19.0
 
 The **ztd Protocol** is a zero-trust execution and evidence platform for autonomous AI agents, human operators, and distributed target runtimes. It establishes a cryptographically enforced, typed wire contract that binds identity, intent, state, and governance proofs into an immutable transaction envelope (`GovernanceEnvelope`). Every mutation passing through the platform is subjected to an uncompromising 5-layer interlock sequence before execution.
 
@@ -23,6 +23,12 @@ The **ztd Protocol** is a zero-trust execution and evidence platform for autonom
 ### 1.3 Execution Sovereignty
 - **Policy Decision Point (PDP)**: The ztd Gateway receives typed requests from clients and tools, verifies session credentials, coordinates consensus deliberation, brokers notary approvals, and prepares the canonical transaction envelope.
 - **Policy Execution Point (PEP)**: The host-side ztd Operator is the exclusive execution boundary. The Operator independently verifies all cryptographic proofs, state roots, and doctrine rules. No bundled Gateway component possesses privileged bypass channels.
+
+### 1.4 Transport Security & Post-Quantum Cryptography
+- **Single-Port HTTPS (`8443`)**: The Gateway exposes a single API listener on HTTPS port `8443` with no plaintext HTTP listener.
+- **TLS 1.3 with ML-KEM Key Agreement**: All platform TLS configurations require `tls.VersionTLS13` and restrict key agreement to `certs.FIPSCurvePreferences()` (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`). Classical-only ECDH groups are excluded.
+- **FIPS 204 ML-DSA-65 Signatures & PKI**: Platform X.509 certificates, L2 consensus votes, L3 CLI approval proofs, L5 `EventReceipt` signatures, `CommitmentAttestation` signatures, `ReceiptPersistenceAttestation` signatures, and `AuditChainCheckpoint` signatures use ML-DSA-65.
+- **FIPS 140-3 Module Linkage**: Linux `amd64` release binaries link Go Cryptographic Module `v1.26.0` at build time (`GOFIPS140=v1.26.0`, `make fips-build`). See [FIPS 140-3 Module Linkage and Scope](../../docs/reference/fips140-3.md).
 
 ---
 
@@ -61,6 +67,9 @@ The `GovernanceEnvelope` is the universal container for all mutations in the ztd
 | `system_fingerprint` | `string` | `systemFingerprint` | Host hardware/OS fingerprint. |
 | `tenant_id` | `string` | `tenantId` | Tenancy domain identifier (defaults to `"default"`). |
 | `binding_persona` | `string` | `bindingPersona` | Target role or operational persona (defaults to `"default"`). |
+| `evaluation_run_id` | `string` | `evaluationRunId` | Optional evaluation run display correlation (outside transaction hash; not authorization). |
+| `evaluation_assignment_id` | `string` | `evaluationAssignmentId` | Optional evaluation assignment display correlation (outside transaction hash; not authorization). |
+| `evaluation_withheld` | `bool` | `evaluationWithheld` | Marks evaluation activity withheld from public feeds, such as red-team mission runs (outside transaction hash). |
 
 ### 2.2 Governance Metadata Sub-schemas
 
@@ -149,7 +158,7 @@ When `intent_data` (`google.protobuf.Struct`) is populated, it is canonicalized 
   - Nested structs: recursively normalized using these same rules.
 
 ### 3.4 Governance Proof Independence
-The `governance` metadata field (L1 status, L2 votes, L3 proof) and runtime posture are **strictly excluded** from the transaction hash calculation. This guarantees that:
+The `governance` metadata field (L1 status, L2 votes, L3 proof), runtime `posture`, and evaluation display correlation fields (`evaluation_run_id`, `evaluation_assignment_id`, `evaluation_withheld`) are **strictly excluded** from the transaction hash calculation. This guarantees that:
 - L2 Consensus members sign the exact invariant transaction hash before notary involvement.
 - L3 Human Notaries authorize the exact transaction hash as their assertion challenge.
 - Dynamic gateway postures cannot invalidate existing cryptographic signatures.
@@ -216,15 +225,16 @@ Every mutation must pass through five sequential, non-bypassable layers before e
 #### L1 Doctrine: Technical Bedrock
 - Enforces static constraints prior to execution logic.
 - Evaluates string fields decorated with the custom protobuf option `(ztd.common.v1.forbidden_patterns)` (e.g., `sudo`, `su`, and recursive root delete `rm -rf /(\*|\s|$)` on `CommandRequested.command`).
-- Analyzes commands and arguments against built-in MITRE ATT&CK-style patterns. Additional doctrine JSON is loaded only from the directory passed to the Gateway with `--doctrine-dir` (default: none). The repository's doctrine set lives in `protocol/constants/doctrine/`.
+- Analyzes commands and arguments against built-in MITRE ATT&CK-style patterns. Additional doctrine JSON is loaded only from the directory passed to the Gateway with `--doctrine-dir` (default: none). The repository's doctrine set lives in `protocol/constants/doctrine/` (including `halo_mitre_doctrine.json`).
+- When a `DataFlowPolicyGuard` is attached to `L1Doctrine` (`AttachPolicyGuard` in `internal/services/governance/l1_doctrine.go`), evaluates deterministic data-flow taint tracking (derived from signed L5 receipts), pre-taint capability scoping, opaque secret handles, and CEL policy bundles (`strict` or `devops` profiles) and pins the policy bundle digest into the L1 doctrine bundle hash.
 - Screens `MCP_CALL` invocations of governed web tools (`web_search`, `web_fetch`) through `validateWebToolCall` (`internal/services/governance/l1_doctrine.go`) for tokenized secrets (`scrubbing.ContainsToken`), credential/canary exfiltration patterns, and public-URL SSRF compliance (`webegress.ValidatePublicURL`) before outbound requests are admitted.
-- For `FILE_EDIT` and file-restore requests, enforces an absolute path denylist of critical system resources. Examples include `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, `/etc/ssh/sshd_config`, and the directories `/bin/`, `/sbin/`, `/usr/bin/`, and `/usr/sbin/`.
+- For `FILE_EDIT` and `RESTORE_FILE` requests, enforces an absolute path denylist of critical system resources (such as `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, `/etc/ssh/sshd_config`, `/bin/`, `/sbin/`, `/usr/bin/`, `/usr/sbin/`) and rejects edits or restores targeting protected runtime state (`security.IsProtectedRuntimePath`).
 
 #### L2 Consensus: Bound Consensus Provider Deliberation
 - Under `consensus` and `notary` postures, the L2 gate applies only to state-change actions: a non-bootstrap action that the action registry classifies as changing state for its target (`governance.L2Enforced`). Inference, observations, typed provider reads, and registered read-only MCP targets get no vote round. Bootstrap actions (platform enrollment) are exempt.
 - The bound consensus provider produces the votes. Provider `application` posts the envelope to an enrolled application's HTTPS protobuf endpoint; the response must return the envelope with its L2 votes populated. Provider `tribunal` runs a governed INFERENCE call for each Tribunal member, and the Gateway signs that member's decision with the member's ML-DSA-65 key.
 - Each `L2Vote` carries an ML-DSA-65 signature over `<transaction_hash>|<decision>`. See [Consensus Architecture](../../docs/architecture/consensus.md).
-- Operator L4 Warden verifies that at least $K$ distinct, valid signatures from trusted keys in the `SignerStore` are present.
+- Operator L4 Warden verifies that at least $K$ distinct, valid signatures from trusted keys in the `SignerStore` are present. `L2TrustStore` (`internal/services/governance/signer_store.go`) enforces monotonic `BindingVersion` tombstones so stale trust snapshots cannot overwrite newer bindings or unbind states.
 
 #### L3 Notary: Hardware-Bound Human Presence
 - Under `ratify` and `notary` postures, enforces cryptographic proof that an authorized human explicitly sanctioned the mutation.
@@ -339,6 +349,8 @@ The terminal segment indicates lifecycle stage. Requests end in `requested`, and
 | **Operator MCP** | Model Context Protocol calls | `ztd.v1.operator.mcp.call.requested` | `MCP_CALL` |
 | **Operator A2A** | Agent-to-Agent skill calls | `ztd.v1.operator.a2a.call.requested` | `A2A_CALL` |
 | **Operator Lifecycle** | Heartbeats, shutdown, status | `ztd.v1.operator.heartbeat.requested` | `HEARTBEAT` |
+| **Operator Inference** | Governed local and hosted model inference | `ztd.v1.operator.inference.requested` | `INFERENCE` |
+| **Operator Model Mgmt** | GGUF staging and Ollama pull/copy/release | `ztd.v1.operator.llamacpp.model.stage.requested` | `LLAMACPP_MODEL_STAGE` |
 | **Operator Deploy** | Staging and start of Operators on target hosts | `ztd.v1.operator.deploy.requested` | `OPERATOR_DEPLOY` |
 | **Application Docs** | Case, investigation, task updates | `ztd.v1.app.document.update.requested` | `DOCUMENT_UPDATE` |
 | **Platform Enrollment**| Workload credential enrollment | `ztd.v1.platform.enrollment.create.requested` | `PLATFORM_ENROLLMENT_CREATE` |

@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.17.0
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/
   - cmd/ztd
@@ -57,7 +57,7 @@ The reference Gateway and Operator compile into the same static `ztd` binary. `.
 | Gateway start command and flags | `internal/cli/cmd/gw/gateway.go` | `./ztd gw start --help` |
 | Operator list/show/bind/run/stop commands | `internal/cli/cmd/operator/` | `./ztd operator --help` |
 | Vault administration | `internal/cli/cmd/vault/` | `./ztd vault --help` |
-| Go module (root module, includes `protocol/`) | `go.mod` | `go get github.com/zerotrustdata/ztd@v1.11.1` |
+| Go module (root module, includes `protocol/`) | `go.mod` | `go get github.com/zerotrustdata/ztd@v1.19.0` |
 
 ## Procedures
 
@@ -196,6 +196,8 @@ Set `OPERATOR_SESSION_ID` to the Operator session to stop and `REQUEST_ID` to th
 ```
 
 ### Deployment Commands
+
+`ztd operator gateway-preflight <gateway-host>` verifies that the Gateway HTTPS bootstrap websocket and mTLS listener (`:8443` by default, or `--gateway-https-port`) are reachable from the target host before enrollment.
 
 `ztd operator cp <target>` copies the running `ztd` binary to a local file or directory. `ztd operator scp <user@host:path>` copies it to a remote host via `scp`.
 

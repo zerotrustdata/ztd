@@ -126,7 +126,7 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.ProvenanceOperatorModelStorageFormat, "model-storage-format", "", "Model store layout under --model-storage-root: ollama (default) or llamacpp")
 
 	cmd.Flags().StringVar(&f.Posture, "posture", string(constants.DefaultPosture), postureFlagHelp())
-	cmd.Flags().IntVar(&f.HTTPSPort, "https-port", 0, "HTTPS port for mTLS API, Console, and TLS-pinned enrollment (default: from constants.Ports.OperatorHttps)")
+	cmd.Flags().IntVar(&f.HTTPSPort, "https-port", 0, fmt.Sprintf("HTTPS port for mTLS API, Console, and TLS-pinned enrollment (default: %d)", constants.Ports.OperatorHttps))
 	cmd.Flags().StringVar(&f.ListenHost, "listen-host", constants.LocalhostIP, "Bind host for the HTTPS listener (use 0.0.0.0 to listen on all interfaces, e.g. for container or LAN access)")
 	cmd.Flags().StringVar(&f.DataDir, "data-dir", "", fmt.Sprintf("Data directory for SQLite database (default: %s in working directory)", constants.DefaultDataDir))
 	cmd.Flags().StringVar(&f.PKIDir, "pki-dir", "", fmt.Sprintf("Directory for TLS certificates (default: %s)", constants.DefaultPKIDir))

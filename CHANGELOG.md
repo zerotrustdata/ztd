@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.19.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.19.0 | 2026-12-29 | Expanded AI coding agent MCP governance (`ztd mcp agent setup <agent>`, native JSON/YAML/TOML config writers and lockdown verification across 11 agents: `claude`, `cline`, `codex`, `cursor`, `devin`, `gemini`, `goose`, `hermes`, `openclaw`, `opencode`, `vscode`; modularized `internal/cli/cmd/mcp/`); Console and Evaluation Explorer migration from ESLint to **Oxlint** with TypeScript `7.1.2`, Vite `8.4.6`, and Go dependency updates (`aws-sdk-go-v2` `v1.51.2`, `go-git/v5` `v5.19.5`, `golang.org/x/crypto` `v0.62.0`); XSS escaping fix in `examples/external-console/app.js`; complete Gateway OpenAPI/Swagger metadata and route annotation fixes; and full platform-wide documentation, Mermaid diagram, Protobuf comment, CLI help, and examples refresh including a ground-up rewrite of `docs/architecture/evals.md`. | [v1.19.0](docs/release_notes/v1.19.x/v1.19.0.md) |
+
 ## v1.18.x
 
 | Version | Date | Description | Notes |

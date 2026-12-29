@@ -352,7 +352,7 @@ func (r GenerateResponse) ToProtoInferenceResult() *operatorv1.InferenceResult {
 
 // ComputeInferenceResultDigest returns the canonical digest of an
 // InferenceResult: lowercase hex SHA-256 over the deterministic protobuf
-// serialization with result_digest cleared. The Inference Node computes it
+// serialization with result_digest cleared. The Inference Operator computes it
 // at execution time and returns it as the receipt summary so the signed
 // EventReceipt binds the complete result; the User Gateway recomputes it
 // and requires equality before reporting dispatch success.

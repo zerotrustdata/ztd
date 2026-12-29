@@ -41,8 +41,7 @@
 ### CommandIntent
 CommandIntent is deprecated. New callers must use the Gateway HTTP protocol
 and submit a semantic request event; the Gateway derives the governed action
-from the event registry. This message remains only while the W10 audit
-ingest migration removes the legacy cmd: transport.
+from the event registry. Retained for legacy wire compatibility only.
 
 
 | Field | Type | Label | Description |
@@ -103,12 +102,12 @@ It binds identity, intent, state, and governance proofs into one transaction.
 | event_type | [string](#string) |  | Intent &amp; Payload event_type is the canonical pub/sub routing key from protocol/constants/events.json (e.g., &#34;ztd.v1.operator.command.requested&#34;, &#34;ztd.v1.operator.heartbeat.sent&#34;). Distinct from action_type: event_type routes the message, action_type classifies the intent. |
 | payload | [bytes](#bytes) |  | Raw protobuf payload |
 | intent_data | [google.protobuf.Struct](#google-protobuf-Struct) |  | Structured JSON-first view |
-| action_type | [string](#string) |  | action_type is the UAP-compatible action classification (e.g., EXECUTE_BASH, FILE_EDIT). Included in the transaction hash canonicalization. |
-| target_resource | [string](#string) |  | UAP-compatible target resource |
+| action_type | [string](#string) |  | action_type is the registry-derived governance action classification (e.g., EXECUTE_BASH, FILE_EDIT, MCP_CALL). Included in the transaction hash canonicalization. |
+| target_resource | [string](#string) |  | Target resource for the governed action (e.g., file path, shell command, MCP tool name, or A2A skill name). |
 | state_merkle_root | [string](#string) |  | State &amp; Replay Protection |
 | nonce | [string](#string) |  |  |
 | transaction_hash | [string](#string) |  |  |
-| protocol_version | [string](#string) |  | UAP-compatible protocol version (e.g., &#34;1.0&#34;) |
+| protocol_version | [string](#string) |  | Governance envelope protocol version (&#34;2&#34; for all current ingress; &#34;1.0&#34; is retained only for verifying historical records). |
 | governance | [GovernanceMetadata](#ztd-common-v1-GovernanceMetadata) |  | Governance Proofs |
 | case_id | [string](#string) |  | Application Context |
 | investigation_id | [string](#string) |  |  |
@@ -146,13 +145,14 @@ Unified Governance Metadata
 <a name="ztd-common-v1-L1Metadata"></a>
 
 ### L1Metadata
-Doctrine (L1Doctrine) Governance: Technical Bedrock (Hard Gates)
+Doctrine (L1) Governance metadata: static forbidden-pattern, MITRE ATT&amp;CK,
+and data-flow policy guard validation results.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| validated | [bool](#bool) |  |  |
-| violations | [string](#string) | repeated |  |
+| validated | [bool](#bool) |  | True when L1 doctrine validation completed with no violations. |
+| violations | [string](#string) | repeated | Policy violations or forbidden-pattern matches detected during L1 checks. |
 
 
 
@@ -195,7 +195,7 @@ Consensus (L2) Governance: a vote from a single L2 consensus member.
 <a name="ztd-common-v1-L3Metadata"></a>
 
 ### L3Metadata
-
+Notary (L3) Governance metadata carrying human authorization proof or denial.
 
 
 | Field | Type | Label | Description |
@@ -244,11 +244,11 @@ The assertion must still verify for this user, credential and transaction.
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| user_id | [string](#string) |  |  |
-| credential_id | [string](#string) |  |  |
-| public_key_cose | [bytes](#bytes) |  |  |
-| rp_id | [string](#string) |  |  |
-| allowed_origins | [string](#string) | repeated |  |
+| user_id | [string](#string) |  | Enrolled user ID owning the passkey credential. |
+| credential_id | [string](#string) |  | WebAuthn credential identifier. |
+| public_key_cose | [bytes](#bytes) |  | COSE-encoded authenticator public key bytes. |
+| rp_id | [string](#string) |  | Relying Party identifier bound to the credential. |
+| allowed_origins | [string](#string) | repeated | Allowed WebAuthn origins permitted to produce assertions. |
 
 
 
@@ -258,7 +258,8 @@ The assertion must still verify for this user, credential and transaction.
 <a name="ztd-common-v1-PlatformEnrollmentCompletionTranscript"></a>
 
 ### PlatformEnrollmentCompletionTranscript
-
+PlatformEnrollmentCompletionTranscript is the canonical transcript signed
+during enrollment completion to prove possession of enrolled keys.
 
 
 | Field | Type | Label | Description |
@@ -278,7 +279,8 @@ The assertion must still verify for this user, credential and transaction.
 <a name="ztd-common-v1-PlatformEnrollmentDecisionTarget"></a>
 
 ### PlatformEnrollmentDecisionTarget
-
+PlatformEnrollmentDecisionTarget binds one pending enrollment request ID to
+its committed key fingerprints inside an atomic batch decision cohort.
 
 
 | Field | Type | Label | Description |
@@ -294,14 +296,15 @@ The assertion must still verify for this user, credential and transaction.
 <a name="ztd-common-v1-PlatformEnrollmentFingerprints"></a>
 
 ### PlatformEnrollmentFingerprints
-
+PlatformEnrollmentFingerprints binds the SHA-256 public key fingerprints
+committed during platform enrollment.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| app | [string](#string) |  |  |
-| operator | [string](#string) |  |  |
-| cli | [string](#string) |  |  |
+| app | [string](#string) |  | SHA-256 fingerprint of the application transport CSR public key. |
+| operator | [string](#string) |  | SHA-256 fingerprint of the Operator transport CSR / Actuator public key. |
+| cli | [string](#string) |  | SHA-256 fingerprint of the CLI client certificate public key. |
 | signing_key | [string](#string) |  | SHA-256 of the optional raw ML-DSA-65 application signing public key. |
 | auditor_key | [string](#string) |  | SHA-256 of the Operator&#39;s ML-DSA-65 Auditor public key. |
 
@@ -313,7 +316,8 @@ The assertion must still verify for this user, credential and transaction.
 <a name="ztd-common-v1-PlatformEnrollmentGovernancePayload"></a>
 
 ### PlatformEnrollmentGovernancePayload
-
+PlatformEnrollmentGovernancePayload is the typed governance payload for
+platform enrollment, revocation, and L2 consensus binding actions.
 
 
 | Field | Type | Label | Description |
@@ -342,13 +346,13 @@ The assertion must still verify for this user, credential and transaction.
 | consensus_member_app_ids | [string](#string) | repeated | Ordered set of enrolled signing applications participating in L2. |
 | consensus_quorum | [uint32](#uint32) |  | Affirmative distinct signatures required from consensus_member_app_ids. |
 | consensus_provider | [string](#string) |  | Vote producer for the binding: &#34;application&#34; (empty) or &#34;tribunal&#34;. |
-| consensus_model_tag | [string](#string) |  | Pinned model the Tribunal provider&#39;s members vote with. |
-| consensus_model_digest | [string](#string) |  |  |
-| consensus_vote_kind | [string](#string) |  |  |
-| consensus_inference_operator_id | [string](#string) |  |  |
-| consensus_vote_thresholds | [ConsensusDecisionThreshold](#ztd-common-v1-ConsensusDecisionThreshold) | repeated |  |
-| consensus_allow_hosted | [bool](#bool) |  |  |
-| consensus_model_provider_class | [string](#string) |  | Hosted inference provider class serving consensus_model_tag for generative Tribunal votes; empty selects the Inference Operator&#39;s local provider. |
+| consensus_model_tag | [string](#string) |  | Pinned model tag the Tribunal provider&#39;s members vote with. |
+| consensus_model_digest | [string](#string) |  | Pinned content digest of consensus_model_tag. |
+| consensus_vote_kind | [string](#string) |  | Tribunal vote mode (for example generative or decision). |
+| consensus_inference_operator_id | [string](#string) |  | Optional pinned Inference Operator ID serving Tribunal votes. |
+| consensus_vote_thresholds | [ConsensusDecisionThreshold](#ztd-common-v1-ConsensusDecisionThreshold) | repeated | Frozen per-member approval probability thresholds for decision voting. |
+| consensus_allow_hosted | [bool](#bool) |  | Explicit consent to hosted inference egress for Tribunal decision voting. |
+| consensus_model_provider_class | [string](#string) |  | Hosted inference provider class serving consensus_model_tag for generative Tribunal votes; empty selects the Inference Operator&#39;s local provider (built-in ztd-engine, llama.cpp, or Ollama). |
 
 
 
@@ -360,21 +364,22 @@ The assertion must still verify for this user, credential and transaction.
 <a name="ztd-common-v1-Component"></a>
 
 ### Component
-Source component identifier
+Source component identifier for a GovernanceEnvelope.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
 | COMPONENT_UNSPECIFIED | 0 |  |
-| COMPONENT_AGENT | 1 |  |
-| COMPONENT_ZTDO | 2 |  |
-| COMPONENT_CLIENT | 3 |  |
+| COMPONENT_AGENT | 1 | Originating AI agent or orchestrated model loop. |
+| COMPONENT_ZTDO | 2 | Originating ztd Operator runtime. |
+| COMPONENT_CLIENT | 3 | Originating human CLI, browser console, or application client. |
 
 
 
 <a name="ztd-common-v1-PlatformComponentKind"></a>
 
 ### PlatformComponentKind
-
+PlatformComponentKind identifies the workload component class undergoing
+platform enrollment.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
@@ -388,7 +393,8 @@ Source component identifier
 <a name="ztd-common-v1-PlatformEnrollmentDecision"></a>
 
 ### PlatformEnrollmentDecision
-
+PlatformEnrollmentDecision records an owner&#39;s approval or denial of one or
+more pending platform enrollment requests.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |

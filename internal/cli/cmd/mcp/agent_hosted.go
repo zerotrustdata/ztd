@@ -64,6 +64,10 @@ type agentShowJSON struct {
 	Agent          string                     `json:"agent"`
 	DisplayName    string                     `json:"display_name"`
 	ToolLockdown   string                     `json:"tool_lockdown"`
+	LockdownNote   string                     `json:"lockdown_note,omitempty"`
+	ConfigPath     string                     `json:"config_path,omitempty"`
+	ConfigFormat   string                     `json:"config_format,omitempty"`
+	ConfigSnippet  string                     `json:"config_snippet,omitempty"`
 	MCPConfig      *mcp.SimpleConfig          `json:"mcp_config"`
 	HostedProvider *agentHostedProviderReport `json:"hosted_provider,omitempty"`
 }

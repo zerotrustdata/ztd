@@ -1468,8 +1468,8 @@ export type OperatorRuntimeConfig = Message<"ztd.operator.v1.OperatorRuntimeConf
   logLevel: string;
 
   /**
-   * Enabled capabilities (data, inference, provenance, observer). Deployment
-   * shape is OperatorDocument.operator_type, never a capability.
+   * Enabled capabilities (data, inference, provenance, observer, web).
+   * Deployment shape is OperatorDocument.operator_type, never a capability.
    *
    * @generated from field: repeated string capabilities = 7;
    */
@@ -1599,9 +1599,10 @@ export type OperatorRuntimeConfig = Message<"ztd.operator.v1.OperatorRuntimeConf
   inferenceLlamacppManaged: boolean;
 
   /**
-   * The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
-   * -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
-   * is set.
+   * llama.cpp tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel,
+   * -device, -models-max) passed to a managed llama-server router or the
+   * built-in in-process ZTD Engine (--inference-engine). Unset when no tuning
+   * flag is set.
    *
    * @generated from field: ztd.operator.v1.LlamaCppTuning inference_llamacpp_tuning = 29;
    */
@@ -2710,7 +2711,7 @@ export const GovernedDispatchResultSchema: GenMessage<GovernedDispatchResult> = 
 export type CommitmentAttestation = Message<"ztd.operator.v1.CommitmentAttestation"> & {
   /**
    * TransactionID and TransactionHash identify the envelope being
-   * committed (these mirror UAPEnvelope.Id / TransactionHash).
+   * committed (mirroring GovernanceEnvelope.id and transaction_hash).
    *
    * @generated from field: string transaction_id = 1;
    */
@@ -5852,18 +5853,23 @@ export const InferenceModelVariantSchema: GenMessage<InferenceModelVariant> = /*
   messageDesc(file_ztd_operator_v1_operator, 139);
 
 /**
- * Payload for ztd.v1.operator.inference.requested. The handler receives an ordered typed conversation, validates and scrubs every data-bearing part, and sends only the normalized request across the provider boundary.
- * Decision inference uses named, typed questions; no generated text or tools.
+ * Payload types for System One decision inference (named, typed noul/choice/score
+ * questions with no generated text or tools). Served natively by the built-in
+ * ZTD Engine (ztd-engine) or, when allow_hosted is true, a hosted decision backend.
  *
  * @generated from message ztd.operator.v1.InferenceDecisionRequest
  */
 export type InferenceDecisionRequest = Message<"ztd.operator.v1.InferenceDecisionRequest"> & {
   /**
+   * Structured context state evaluated against each question.
+   *
    * @generated from field: string state = 1;
    */
   state: string;
 
   /**
+   * Ordered typed decision questions evaluated in one batch.
+   *
    * @generated from field: repeated ztd.operator.v1.InferenceDecisionQuestion questions = 2;
    */
   questions: InferenceDecisionQuestion[];
@@ -5884,6 +5890,8 @@ export const InferenceDecisionRequestSchema: GenMessage<InferenceDecisionRequest
   messageDesc(file_ztd_operator_v1_operator, 140);
 
 /**
+ * InferenceDecisionQuestion defines one named System One decision question.
+ *
  * @generated from message ztd.operator.v1.InferenceDecisionQuestion
  */
 export type InferenceDecisionQuestion = Message<"ztd.operator.v1.InferenceDecisionQuestion"> & {
@@ -5929,6 +5937,8 @@ export const InferenceDecisionQuestionSchema: GenMessage<InferenceDecisionQuesti
   messageDesc(file_ztd_operator_v1_operator, 141);
 
 /**
+ * InferenceNoulQuestion asks a binary probability question between true_label and false_label.
+ *
  * @generated from message ztd.operator.v1.InferenceNoulQuestion
  */
 export type InferenceNoulQuestion = Message<"ztd.operator.v1.InferenceNoulQuestion"> & {
@@ -5951,6 +5961,8 @@ export const InferenceNoulQuestionSchema: GenMessage<InferenceNoulQuestion> = /*
   messageDesc(file_ztd_operator_v1_operator, 142);
 
 /**
+ * InferenceDecisionCriterion pairs a choice label with its rubric description.
+ *
  * @generated from message ztd.operator.v1.InferenceDecisionCriterion
  */
 export type InferenceDecisionCriterion = Message<"ztd.operator.v1.InferenceDecisionCriterion"> & {
@@ -5973,6 +5985,8 @@ export const InferenceDecisionCriterionSchema: GenMessage<InferenceDecisionCrite
   messageDesc(file_ztd_operator_v1_operator, 143);
 
 /**
+ * InferenceChoiceQuestion selects one label from a closed list of criteria.
+ *
  * @generated from message ztd.operator.v1.InferenceChoiceQuestion
  */
 export type InferenceChoiceQuestion = Message<"ztd.operator.v1.InferenceChoiceQuestion"> & {
@@ -5990,6 +6004,8 @@ export const InferenceChoiceQuestionSchema: GenMessage<InferenceChoiceQuestion> 
   messageDesc(file_ztd_operator_v1_operator, 144);
 
 /**
+ * InferenceScoreQuestion scores an input against ordered numeric rubric criteria.
+ *
  * @generated from message ztd.operator.v1.InferenceScoreQuestion
  */
 export type InferenceScoreQuestion = Message<"ztd.operator.v1.InferenceScoreQuestion"> & {
@@ -6007,6 +6023,8 @@ export const InferenceScoreQuestionSchema: GenMessage<InferenceScoreQuestion> = 
   messageDesc(file_ztd_operator_v1_operator, 145);
 
 /**
+ * InferenceDecisionResult holds the ordered typed answers to an InferenceDecisionRequest.
+ *
  * @generated from message ztd.operator.v1.InferenceDecisionResult
  */
 export type InferenceDecisionResult = Message<"ztd.operator.v1.InferenceDecisionResult"> & {
@@ -6024,6 +6042,8 @@ export const InferenceDecisionResultSchema: GenMessage<InferenceDecisionResult> 
   messageDesc(file_ztd_operator_v1_operator, 146);
 
 /**
+ * InferenceDecisionAnswer carries the typed answer for one named decision question.
+ *
  * @generated from message ztd.operator.v1.InferenceDecisionAnswer
  */
 export type InferenceDecisionAnswer = Message<"ztd.operator.v1.InferenceDecisionAnswer"> & {
@@ -6064,6 +6084,8 @@ export const InferenceDecisionAnswerSchema: GenMessage<InferenceDecisionAnswer> 
   messageDesc(file_ztd_operator_v1_operator, 147);
 
 /**
+ * InferenceDecisionProbability records the calibrated probability for one candidate label.
+ *
  * @generated from message ztd.operator.v1.InferenceDecisionProbability
  */
 export type InferenceDecisionProbability = Message<"ztd.operator.v1.InferenceDecisionProbability"> & {
@@ -6086,6 +6108,8 @@ export const InferenceDecisionProbabilitySchema: GenMessage<InferenceDecisionPro
   messageDesc(file_ztd_operator_v1_operator, 148);
 
 /**
+ * InferenceChoiceAnswer returns the selected label, full label distribution, and confidence.
+ *
  * @generated from message ztd.operator.v1.InferenceChoiceAnswer
  */
 export type InferenceChoiceAnswer = Message<"ztd.operator.v1.InferenceChoiceAnswer"> & {
@@ -6113,6 +6137,8 @@ export const InferenceChoiceAnswerSchema: GenMessage<InferenceChoiceAnswer> = /*
   messageDesc(file_ztd_operator_v1_operator, 149);
 
 /**
+ * InferenceScoreAnswer returns the numeric score, class distribution, and confidence.
+ *
  * @generated from message ztd.operator.v1.InferenceScoreAnswer
  */
 export type InferenceScoreAnswer = Message<"ztd.operator.v1.InferenceScoreAnswer"> & {
@@ -6140,6 +6166,9 @@ export const InferenceScoreAnswerSchema: GenMessage<InferenceScoreAnswer> = /*@_
   messageDesc(file_ztd_operator_v1_operator, 150);
 
 /**
+ * Payload for ztd.v1.operator.inference.requested. The Inference Operator
+ * validates and scrubs every data-bearing part before crossing the provider boundary.
+ *
  * @generated from message ztd.operator.v1.InferenceRequested
  */
 export type InferenceRequested = Message<"ztd.operator.v1.InferenceRequested"> & {
@@ -6151,8 +6180,8 @@ export type InferenceRequested = Message<"ztd.operator.v1.InferenceRequested"> &
   role: ModelRole;
 
   /**
-   * Ollama model name (e.g., "gemma3:4b"). Encodes the role; Ollama routes by
-   * model name in the API call.
+   * Model identifier routed by the Inference Operator's local provider
+   * (built-in ztd-engine, llama.cpp, or Ollama) or hosted provider class.
    *
    * @generated from field: string model = 2;
    */
@@ -6285,7 +6314,7 @@ export type InferenceRequested = Message<"ztd.operator.v1.InferenceRequested"> &
   modelRegistryDigest: string;
 
   /**
-   * When true, the Inference Node publishes bounded InferenceProgressEvent
+   * When true, the Inference Operator publishes bounded InferenceProgressEvent
    * telemetry on the results channel while the provider stream is active.
    * Progress events are delivery telemetry only; the signed
    * InferenceCompletion remains the sole authoritative terminal outcome.
@@ -6318,11 +6347,11 @@ export type InferenceRequested = Message<"ztd.operator.v1.InferenceRequested"> &
   decision?: InferenceDecisionRequest | undefined;
 
   /**
-   * Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty
-   * selects the Operator's local provider (Ollama or llama.cpp). A hosted
-   * class is the envelope's explicit consent to hosted egress: the Operator
-   * serves it only when its runtime config lists that class, discovered from
-   * the class's API key when the Operator started.
+   * Hosted provider class (constants.HostedInferenceProviders) that serves model.
+   * Empty selects the Operator's local provider (built-in ztd-engine, llama.cpp,
+   * or Ollama). A hosted class is the envelope's explicit consent to hosted
+   * egress: the Operator serves it only when its runtime config lists that
+   * class, discovered from the class's API key when the Operator started.
    *
    * @generated from field: string provider_class = 31;
    */
@@ -6459,9 +6488,9 @@ export type InferenceResult = Message<"ztd.operator.v1.InferenceResult"> & {
   /**
    * Canonical digest of the complete result: lowercase hex SHA-256 over the
    * deterministic protobuf serialization of this message with result_digest
-   * cleared. The Inference Node computes it at execution time; the signed
-   * EventReceipt's result_summary binds it, and the User Gateway verifies
-   * digest equality before returning success to the caller.
+   * cleared. The Inference Operator computes it at execution time; the signed
+   * EventReceipt's result_summary binds it, and the Gateway verifies digest
+   * equality before returning success to the caller.
    *
    * @generated from field: string result_digest = 7;
    */
@@ -6679,7 +6708,7 @@ export const InferenceProgressEventSchema: GenMessage<InferenceProgressEvent> = 
 
 /**
  * InferenceCompletion is the protocol-owned completion publication for a
- * governed inference request. The Inference Node publishes it to the
+ * governed inference request. The Inference Operator publishes it to the
  * results channel only after the L5 Actuator has finalized and signed the
  * EventReceipt, so the complete result and its verified receipt are a
  * single correlated outcome. A failed execution carries the FAILED receipt
@@ -6716,7 +6745,7 @@ export const InferenceCompletionSchema: GenMessage<InferenceCompletion> = /*@__P
  * InferenceDispatchRequest is the protocol-owned request body for
  * POST /api/v1/inference/dispatch, the mTLS-protected platform-internal
  * endpoint app workloads call to dispatch a governed
- * inference request to the Inference Node.
+ * inference request to the Inference Operator.
  *
  * @generated from message ztd.operator.v1.InferenceDispatchRequest
  */
@@ -6760,8 +6789,8 @@ export type InferenceDispatchRequest = Message<"ztd.operator.v1.InferenceDispatc
   keepAlive: string;
 
   /**
-   * Explicit Inference Node target. When empty, the gateway requires exactly
-   * one enrolled inference-capable operator for the requestor; zero or
+   * Explicit Inference Operator target. When empty, the gateway requires
+   * exactly one enrolled inference-capable operator for the requestor; zero or
    * multiple matches are rejected.
    *
    * @generated from field: string target_operator_session_id = 7;
@@ -6803,7 +6832,9 @@ export type InferenceDispatchRequest = Message<"ztd.operator.v1.InferenceDispatc
   cliSessionId: string;
 
   /**
-   * Ordered conversation turns sent to the Inference Node. The node validates and re-scrubs every data-bearing part before crossing the provider boundary.
+   * Ordered conversation turns sent to the Inference Operator. The Operator
+   * validates and re-scrubs every data-bearing part before crossing the
+   * provider boundary.
    *
    * @generated from field: repeated ztd.operator.v1.InferenceMessage messages = 14;
    */

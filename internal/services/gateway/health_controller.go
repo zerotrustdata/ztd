@@ -63,7 +63,7 @@ func (c *HealthController) publicMirrorSummary() *models.HealthPublicMirror {
 	return c.publicMirrorHealth()
 }
 
-// consensusSummary returns the /health consensus block, or the zero value when
+// consensusSummary returns the /api/v1/health consensus block, or the zero value when
 // no consensus readiness source is wired (for example in a bootstrap-only test
 // controller).
 func (c *HealthController) consensusSummary(ctx context.Context) models.HealthConsensus {
@@ -74,11 +74,10 @@ func (c *HealthController) consensusSummary(ctx context.Context) models.HealthCo
 }
 
 // @Summary		Landing page
-// @Description	Returns the public landing page for the gateway
+// @Description	Redirects the root path to the embedded Console SPA at /console/
 // @Tags			public
-// @Accept			html
 // @Produce		html
-// @Success		200	{string}	string
+// @Success		302	{string}	string	"Redirect to /console/"
 // @Router			/ [get]
 func (c *HealthController) handleLandingPage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
@@ -94,7 +93,7 @@ func (c *HealthController) handleLandingPage(w http.ResponseWriter, r *http.Requ
 // @Accept			json
 // @Produce		json
 // @Success		200	{object}	models.HealthResponse
-// @Router			/health [get]
+// @Router			/api/v1/health [get]
 func (c *HealthController) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if c.isReady != nil && !c.isReady() {
 		c.responder.Error(w, http.StatusServiceUnavailable, "service initializing")
@@ -140,7 +139,7 @@ func (c *HealthController) handleHealth(w http.ResponseWriter, r *http.Request) 
 // @Accept			json
 // @Produce		json
 // @Success		200	{object}	models.StateResponse
-// @Router			/state [get]
+// @Router			/api/v1/state [get]
 func (c *HealthController) handleState(w http.ResponseWriter, r *http.Request) {
 	if c.isReady != nil && !c.isReady() {
 		c.responder.Error(w, http.StatusServiceUnavailable, "service initializing")

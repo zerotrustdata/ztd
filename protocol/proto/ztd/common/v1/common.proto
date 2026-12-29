@@ -20,17 +20,23 @@ extend google.protobuf.FieldOptions {
   string forbidden_patterns = 50001;
 }
 
-// Source component identifier
+// Source component identifier for a GovernanceEnvelope.
 enum Component {
   COMPONENT_UNSPECIFIED = 0;
+  // Originating AI agent or orchestrated model loop.
   COMPONENT_AGENT = 1;
+  // Originating ztd Operator runtime.
   COMPONENT_ZTDO = 2;
+  // Originating human CLI, browser console, or application client.
   COMPONENT_CLIENT = 3;
 }
 
-// Doctrine (L1Doctrine) Governance: Technical Bedrock (Hard Gates)
+// Doctrine (L1) Governance metadata: static forbidden-pattern, MITRE ATT&CK,
+// and data-flow policy guard validation results.
 message L1Metadata {
+  // True when L1 doctrine validation completed with no violations.
   bool validated = 1;
+  // Policy violations or forbidden-pattern matches detected during L1 checks.
   repeated string violations = 2;
 }
 
@@ -78,13 +84,19 @@ message L3Proof {
 // PasskeyVerificationContext transfers registration facts, never an approval.
 // The assertion must still verify for this user, credential and transaction.
 message PasskeyVerificationContext {
+  // Enrolled user ID owning the passkey credential.
   string user_id = 1;
+  // WebAuthn credential identifier.
   string credential_id = 2;
+  // COSE-encoded authenticator public key bytes.
   bytes public_key_cose = 3;
+  // Relying Party identifier bound to the credential.
   string rp_id = 4;
+  // Allowed WebAuthn origins permitted to produce assertions.
   repeated string allowed_origins = 5;
 }
 
+// Notary (L3) Governance metadata carrying human authorization proof or denial.
 message L3Metadata {
   L3Proof proof = 1;             // WebAuthn or CLI/mTLS proof
   // The human declined the suspended transaction. L4 rejects a denied
@@ -126,16 +138,21 @@ message GovernanceEnvelope {
   string event_type = 8;
   bytes payload = 9;                       // Raw protobuf payload
   google.protobuf.Struct intent_data = 10; // Structured JSON-first view
-  // action_type is the UAP-compatible action classification (e.g., EXECUTE_BASH, FILE_EDIT).
-  // Included in the transaction hash canonicalization.
+  // action_type is the registry-derived governance action classification
+  // (e.g., EXECUTE_BASH, FILE_EDIT, MCP_CALL). Included in the transaction
+  // hash canonicalization.
   string action_type = 19;
-  string target_resource = 20;             // UAP-compatible target resource
+  // Target resource for the governed action (e.g., file path, shell command,
+  // MCP tool name, or A2A skill name).
+  string target_resource = 20;
 
   // State & Replay Protection
   string state_merkle_root = 11;
   string nonce = 12;
   string transaction_hash = 13;
-  string protocol_version = 21;            // UAP-compatible protocol version (e.g., "1.0")
+  // Governance envelope protocol version ("2" for all current ingress;
+  // "1.0" is retained only for verifying historical records).
+  string protocol_version = 21;
 
   // Governance Proofs
   GovernanceMetadata governance = 14;
@@ -165,6 +182,8 @@ message GovernanceEnvelope {
   string posture = 27;
 }
 
+// PlatformComponentKind identifies the workload component class undergoing
+// platform enrollment.
 enum PlatformComponentKind {
   // Value 2 and its name were a retired component kind. They stay
   // reserved so the numbering and name are never reused.
@@ -176,15 +195,22 @@ enum PlatformComponentKind {
   PLATFORM_COMPONENT_KIND_APPLICATION = 4;
 }
 
+// PlatformEnrollmentDecision records an owner's approval or denial of one or
+// more pending platform enrollment requests.
 enum PlatformEnrollmentDecision {
   PLATFORM_ENROLLMENT_DECISION_UNSPECIFIED = 0;
   PLATFORM_ENROLLMENT_DECISION_APPROVE = 1;
   PLATFORM_ENROLLMENT_DECISION_DENY = 2;
 }
 
+// PlatformEnrollmentFingerprints binds the SHA-256 public key fingerprints
+// committed during platform enrollment.
 message PlatformEnrollmentFingerprints {
+  // SHA-256 fingerprint of the application transport CSR public key.
   string app = 1;
+  // SHA-256 fingerprint of the Operator transport CSR / Actuator public key.
   string operator = 2;
+  // SHA-256 fingerprint of the CLI client certificate public key.
   string cli = 3;
   // SHA-256 of the optional raw ML-DSA-65 application signing public key.
   string signing_key = 4;
@@ -192,6 +218,8 @@ message PlatformEnrollmentFingerprints {
   string auditor_key = 5;
 }
 
+// PlatformEnrollmentGovernancePayload is the typed governance payload for
+// platform enrollment, revocation, and L2 consensus binding actions.
 message PlatformEnrollmentGovernancePayload {
   string action = 1;
   string intent = 2;
@@ -230,23 +258,33 @@ message PlatformEnrollmentGovernancePayload {
   uint32 consensus_quorum = 23;
   // Vote producer for the binding: "application" (empty) or "tribunal".
   string consensus_provider = 24;
-  // Pinned model the Tribunal provider's members vote with.
+  // Pinned model tag the Tribunal provider's members vote with.
   string consensus_model_tag = 25;
+  // Pinned content digest of consensus_model_tag.
   string consensus_model_digest = 26;
+  // Tribunal vote mode (for example generative or decision).
   string consensus_vote_kind = 27;
+  // Optional pinned Inference Operator ID serving Tribunal votes.
   string consensus_inference_operator_id = 28;
+  // Frozen per-member approval probability thresholds for decision voting.
   repeated ConsensusDecisionThreshold consensus_vote_thresholds = 29;
+  // Explicit consent to hosted inference egress for Tribunal decision voting.
   bool consensus_allow_hosted = 30;
   // Hosted inference provider class serving consensus_model_tag for generative
-  // Tribunal votes; empty selects the Inference Operator's local provider.
+  // Tribunal votes; empty selects the Inference Operator's local provider
+  // (built-in ztd-engine, llama.cpp, or Ollama).
   string consensus_model_provider_class = 31;
 }
 
+// PlatformEnrollmentDecisionTarget binds one pending enrollment request ID to
+// its committed key fingerprints inside an atomic batch decision cohort.
 message PlatformEnrollmentDecisionTarget {
   string request_id = 1;
   PlatformEnrollmentFingerprints fingerprints = 2;
 }
 
+// PlatformEnrollmentCompletionTranscript is the canonical transcript signed
+// during enrollment completion to prove possession of enrolled keys.
 message PlatformEnrollmentCompletionTranscript {
   string protocol_version = 1;
   string request_id = 2;
@@ -258,8 +296,7 @@ message PlatformEnrollmentCompletionTranscript {
 
 // CommandIntent is deprecated. New callers must use the Gateway HTTP protocol
 // and submit a semantic request event; the Gateway derives the governed action
-// from the event registry. This message remains only while the W10 audit
-// ingest migration removes the legacy cmd: transport.
+// from the event registry. Retained for legacy wire compatibility only.
 message CommandIntent {
   option deprecated = true;
   // Identity & routing

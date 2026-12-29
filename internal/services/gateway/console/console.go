@@ -51,6 +51,14 @@ func Handler() (http.Handler, error) {
 // /.well-known/ztd/client.js. It is compiled from console/src/sdk/client.ts
 // alongside the Console SPA so user- and model-built UIs can import audited
 // WebAuthn, L3 approval, SSE, and audit helpers directly from the Gateway.
+//
+// @Summary		Standalone ztd browser SDK
+// @Description	Serves the embedded ES module browser SDK for same-origin and connected UI apps (WebAuthn, L3 approvals, SSE, and audit helpers).
+// @Tags			public
+// @Produce		text/javascript
+// @Success		200	{string}	string	"ES module JavaScript source"
+// @Failure		405	{string}	string	"Method Not Allowed"
+// @Router			/.well-known/ztd/client.js [get]
 func ClientJSHandler() (http.Handler, error) {
 	data, err := fs.ReadFile(staticFS, "static/ztd-client.js")
 	if err != nil {

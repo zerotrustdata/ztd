@@ -110,7 +110,7 @@ type InferenceDispatchControllerDeps struct {
 
 // InferenceDispatchController handles POST /api/v1/inference/dispatch, the
 // mTLS-protected platform-internal endpoint app workloads call to dispatch a
-// governed inference request to the Inference Node. It is not AI-visible and is
+// governed inference request to an Inference Operator. It is not AI-visible and is
 // not an MCP tool.
 type InferenceDispatchController struct {
 	dispatchSvc *dispatch.DispatchService
@@ -141,7 +141,7 @@ func newInferenceDispatchController(d InferenceDispatchControllerDeps) *Inferenc
 // transaction identity, and result digest equality.
 //
 // @Summary		Dispatch a governed inference request
-// @Description	Platform-internal endpoint (mTLS, app workload) that routes an inference request through the L1-L5 governance gauntlet to the Inference Node and returns the verified result plus final signed receipt.
+// @Description	Platform-internal endpoint (mTLS, app workload) that routes an inference request through the L1-L5 governance gauntlet to an Inference Operator and returns the verified result plus final signed receipt.
 // @Tags			inference
 // @Accept			json
 // @Produce		json

@@ -37,7 +37,7 @@ func operatorDeployCmd() *cobra.Command {
 }
 
 // operatorDeployCmdWithConfig builds the deploy command. enrollTimeout bounds
-// the wait for each started worker's pending enrollment request.
+// the wait for each started Operator's pending enrollment request.
 func operatorDeployCmdWithConfig(
 	configLoader func(string) (*config.Config, error),
 	clientFactory authcmd.APIClientFactory,
@@ -75,7 +75,7 @@ without replacing earlier Operators. An explicit --start-index always uses numbe
 The binary is installed once per host and hard-linked into each directory.
 --parallel bounds concurrent deployments (default and maximum: the Gateway live Operator request quota).
 
---capabilities selects any combination of data (default), provenance, inference, and observer.
+--capabilities selects any combination of data (default), provenance, inference, observer, and web.
 Capability flags and capability-specific settings use the same flags as operator start.
 Capability IDs default to unique, stable values per host/directory. Flag values support
 {name} (directory basename), {dir} (absolute directory), and {host} substitutions.
@@ -226,7 +226,7 @@ only requests carrying the keys each Operator recorded.`,
 	cmd.Flags().IntVar(&parallel, "parallel", operatordeploy.MaxParallel, fmt.Sprintf("Maximum Operators staged concurrently (1..%d)", operatordeploy.MaxParallel))
 	cmd.Flags().IntVarP(&port, "port", "P", 0, "SSH port to connect to on remote hosts")
 	cmd.Flags().StringVarP(&identityFile, "identity", "i", "", "SSH identity file (private key)")
-	cmd.Flags().BoolVar(&background, "background", false, "Start operator in background after deployment (requires --endpoint)")
+	cmd.Flags().BoolVar(&background, "background", false, "Start Operator in background after deployment (requires --endpoint or --operator-endpoint)")
 	cmd.Flags().StringVar(&remoteDir, "dest-dir", "~", "Destination directory for binary and isolated Operator runtimes")
 	cmd.Flags().StringVar(&remoteDir, "remote-dir", "~", "Alias for --dest-dir")
 	cmd.MarkFlagsMutuallyExclusive("dest-dir", "remote-dir")
@@ -243,7 +243,7 @@ only requests carrying the keys each Operator recorded.`,
 
 // stagedDecisionTargets resolves only this deployment's IDs against one
 // pending snapshot taken after staging, keyed by request ID. Each pending
-// request must carry the keys its worker recorded; otherwise another process
+// request must carry the keys its Operator recorded; otherwise another process
 // announced that launch ID and nothing is approved.
 func stagedDecisionTargets(client authcmd.APIClient, ops []operatordeploy.DeployedOperator) (map[string]models.PlatformEnrollmentDecisionTarget, error) {
 	ids := make(map[string]models.PlatformEnrollmentCSRFingerprints, len(ops))
@@ -277,7 +277,7 @@ func stagedDecisionTargets(client authcmd.APIClient, ops []operatordeploy.Deploy
 	return targets, nil
 }
 
-// operatorReadiness is one worker's announced command subscription, or the
+// operatorReadiness is one Operator's announced command subscription, or the
 // reason none was announced.
 type operatorReadiness struct {
 	index     int

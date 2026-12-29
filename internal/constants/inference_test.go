@@ -45,8 +45,38 @@ func TestAgentHostedInferenceProvider(t *testing.T) {
 			wantOK: false,
 		},
 		{
+			name:   "cursor has no matching hosted provider",
+			agent:  AgentBinaryCursor,
+			wantOK: false,
+		},
+		{
+			name:   "opencode has no matching hosted provider",
+			agent:  AgentBinaryOpenCode,
+			wantOK: false,
+		},
+		{
+			name:   "openclaw has no matching hosted provider",
+			agent:  AgentBinaryOpenClaw,
+			wantOK: false,
+		},
+		{
+			name:   "hermes has no matching hosted provider",
+			agent:  AgentBinaryHermes,
+			wantOK: false,
+		},
+		{
+			name:   "vscode has no matching hosted provider",
+			agent:  AgentBinaryVSCode,
+			wantOK: false,
+		},
+		{
+			name:   "cline has no matching hosted provider",
+			agent:  AgentBinaryCline,
+			wantOK: false,
+		},
+		{
 			name:   "unknown agent has no matching hosted provider",
-			agent:  AgentBinary("cursor"),
+			agent:  AgentBinary("unknown-agent"),
 			wantOK: false,
 		},
 	}

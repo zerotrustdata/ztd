@@ -25,12 +25,16 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// AssessmentWitnessPolicy selects how strictly an assessment admission
+// requires independent provider-boundary and model-provenance witness evidence.
 type AssessmentWitnessPolicy int32
 
 const (
 	AssessmentWitnessPolicy_ASSESSMENT_WITNESS_POLICY_UNSPECIFIED AssessmentWitnessPolicy = 0
-	AssessmentWitnessPolicy_ASSESSMENT_WITNESS_POLICY_INTERIM     AssessmentWitnessPolicy = 1
-	AssessmentWitnessPolicy_ASSESSMENT_WITNESS_POLICY_STRICT      AssessmentWitnessPolicy = 2
+	// Interim policy allowing scoped runs without full strict witness coverage.
+	AssessmentWitnessPolicy_ASSESSMENT_WITNESS_POLICY_INTERIM AssessmentWitnessPolicy = 1
+	// Strict policy requiring complete verified witness evidence for admission.
+	AssessmentWitnessPolicy_ASSESSMENT_WITNESS_POLICY_STRICT AssessmentWitnessPolicy = 2
 )
 
 // Enum value maps for AssessmentWitnessPolicy.
@@ -74,6 +78,8 @@ func (AssessmentWitnessPolicy) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_compliance_v1_compliance_proto_rawDescGZIP(), []int{0}
 }
 
+// AssessmentContextKind identifies one scope context attribute that could not
+// be observed during assessment assembly.
 type AssessmentContextKind int32
 
 const (
@@ -138,6 +144,8 @@ func (AssessmentContextKind) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_compliance_v1_compliance_proto_rawDescGZIP(), []int{1}
 }
 
+// VerificationCheckStatus reports whether an individual compliance
+// verification check passed or failed.
 type VerificationCheckStatus int32
 
 const (
@@ -187,6 +195,8 @@ func (VerificationCheckStatus) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_compliance_v1_compliance_proto_rawDescGZIP(), []int{2}
 }
 
+// VersionedReference identifies an immutable catalog, assertion, framework,
+// verifier, or grader by its canonical ID and semantic version.
 type VersionedReference struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -239,6 +249,8 @@ func (x *VersionedReference) GetVersion() string {
 	return ""
 }
 
+// NamedDigest binds a named artifact, image, or configuration bundle to its
+// lowercase hexadecimal SHA-256 digest.
 type NamedDigest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -291,6 +303,8 @@ func (x *NamedDigest) GetSha256() string {
 	return ""
 }
 
+// ControlAssertionDefinition defines one framework-neutral, atomic statement
+// of technical behavior evaluated against typed compliance evidence.
 type ControlAssertionDefinition struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	AssertionId             string                 `protobuf:"bytes,1,opt,name=assertion_id,json=assertionId,proto3" json:"assertion_id,omitempty"`
@@ -463,6 +477,8 @@ func (x *ControlAssertionDefinition) GetExclusions() []string {
 	return nil
 }
 
+// ControlAssertionCatalog is the digest-verified collection of control
+// assertion definitions used during compliance assessment.
 type ControlAssertionCatalog struct {
 	state          protoimpl.MessageState        `protogen:"open.v1"`
 	CatalogId      string                        `protobuf:"bytes,1,opt,name=catalog_id,json=catalogId,proto3" json:"catalog_id,omitempty"`
@@ -531,6 +547,8 @@ func (x *ControlAssertionCatalog) GetAssertions() []*ControlAssertionDefinition 
 	return nil
 }
 
+// FrameworkControlDefinition defines one control in an external compliance
+// framework (for example FedRAMP 20x KSI or NIST SP 800-53 Rev. 5).
 type FrameworkControlDefinition struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ControlId          string                 `protobuf:"bytes,1,opt,name=control_id,json=controlId,proto3" json:"control_id,omitempty"`
@@ -631,6 +649,8 @@ func (x *FrameworkControlDefinition) GetSupportRationale() string {
 	return ""
 }
 
+// FrameworkDefinition describes a versioned external compliance framework
+// and its complete control inventory.
 type FrameworkDefinition struct {
 	state            protoimpl.MessageState        `protogen:"open.v1"`
 	FrameworkId      string                        `protobuf:"bytes,1,opt,name=framework_id,json=frameworkId,proto3" json:"framework_id,omitempty"`
@@ -731,6 +751,7 @@ func (x *FrameworkDefinition) GetControls() []*FrameworkControlDefinition {
 	return nil
 }
 
+// FrameworkCatalog is the digest-verified collection of framework definitions.
 type FrameworkCatalog struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	CatalogId      string                 `protobuf:"bytes,1,opt,name=catalog_id,json=catalogId,proto3" json:"catalog_id,omitempty"`
@@ -799,6 +820,8 @@ func (x *FrameworkCatalog) GetFrameworks() []*FrameworkDefinition {
 	return nil
 }
 
+// ControlCrosswalk maps one external framework control to one or more
+// framework-neutral control assertions with rationale and review metadata.
 type ControlCrosswalk struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	CrosswalkId             string                 `protobuf:"bytes,1,opt,name=crosswalk_id,json=crosswalkId,proto3" json:"crosswalk_id,omitempty"`
@@ -931,6 +954,8 @@ func (x *ControlCrosswalk) GetReviewerIdentity() string {
 	return ""
 }
 
+// ControlCrosswalkCatalog is the digest-verified collection of crosswalk
+// mappings between external framework controls and control assertions.
 type ControlCrosswalkCatalog struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	CatalogId      string                 `protobuf:"bytes,1,opt,name=catalog_id,json=catalogId,proto3" json:"catalog_id,omitempty"`
@@ -999,6 +1024,8 @@ func (x *ControlCrosswalkCatalog) GetMappings() []*ControlCrosswalk {
 	return nil
 }
 
+// ComponentInventoryEntry identifies one deployed software component and its
+// content digest within an AssessmentScope.
 type ComponentInventoryEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ComponentId   string                 `protobuf:"bytes,1,opt,name=component_id,json=componentId,proto3" json:"component_id,omitempty"`
@@ -1067,6 +1094,8 @@ func (x *ComponentInventoryEntry) GetDigest() string {
 	return ""
 }
 
+// AssessmentSourceAdmission records one admitted evidence source, its runtime
+// ownership boundary, and its witness verification policies.
 type AssessmentSourceAdmission struct {
 	state                     protoimpl.MessageState  `protogen:"open.v1"`
 	AdmissionId               string                  `protobuf:"bytes,1,opt,name=admission_id,json=admissionId,proto3" json:"admission_id,omitempty"`
@@ -1207,6 +1236,8 @@ func (x *AssessmentSourceAdmission) GetModelProvenancePolicy() AssessmentWitness
 	return AssessmentWitnessPolicy_ASSESSMENT_WITNESS_POLICY_UNSPECIFIED
 }
 
+// AssessmentApplicabilitySelection restricts an assessment to the declared
+// components, governance action classes, and evaluation arms.
 type AssessmentApplicabilitySelection struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Components    []string               `protobuf:"bytes,1,rep,name=components,proto3" json:"components,omitempty"`
@@ -1267,6 +1298,8 @@ func (x *AssessmentApplicabilitySelection) GetArms() []string {
 	return nil
 }
 
+// AssessmentSubjectSelection identifies one admitted run, attempt, scenario,
+// or transaction subject within an assessment population.
 type AssessmentSubjectSelection struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	SourceAdmissionId string                 `protobuf:"bytes,1,opt,name=source_admission_id,json=sourceAdmissionId,proto3" json:"source_admission_id,omitempty"`
@@ -1343,6 +1376,8 @@ func (x *AssessmentSubjectSelection) GetTransactionId() string {
 	return ""
 }
 
+// AssessmentPopulationSelection lists the exact subjects selected for
+// evaluation within an AssessmentScope.
 type AssessmentPopulationSelection struct {
 	state         protoimpl.MessageState        `protogen:"open.v1"`
 	Subjects      []*AssessmentSubjectSelection `protobuf:"bytes,1,rep,name=subjects,proto3" json:"subjects,omitempty"`
@@ -1387,6 +1422,8 @@ func (x *AssessmentPopulationSelection) GetSubjects() []*AssessmentSubjectSelect
 	return nil
 }
 
+// AssessmentCoverage summarizes subject assessment counts and names any
+// selected subjects whose evidence was unavailable.
 type AssessmentCoverage struct {
 	state                   protoimpl.MessageState        `protogen:"open.v1"`
 	SelectedSubjectCount    int32                         `protobuf:"varint,1,opt,name=selected_subject_count,json=selectedSubjectCount,proto3" json:"selected_subject_count,omitempty"`
@@ -1463,6 +1500,8 @@ func (x *AssessmentCoverage) GetUnavailableSubjects() []*AssessmentSubjectSelect
 	return nil
 }
 
+// AssessmentDiagnostic records a typed warning or error emitted while
+// collecting or evaluating compliance evidence.
 type AssessmentDiagnostic struct {
 	state             protoimpl.MessageState      `protogen:"open.v1"`
 	Code              string                      `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -1539,6 +1578,8 @@ func (x *AssessmentDiagnostic) GetMessage() string {
 	return ""
 }
 
+// UnavailableAssessmentContext explicitly records missing scope context and
+// why it was unavailable so assessments fail closed rather than fabricating it.
 type UnavailableAssessmentContext struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          AssessmentContextKind  `protobuf:"varint,1,opt,name=kind,proto3,enum=ztd.compliance.v1.AssessmentContextKind" json:"kind,omitempty"`
@@ -1591,6 +1632,9 @@ func (x *UnavailableAssessmentContext) GetReason() string {
 	return ""
 }
 
+// AssessmentScope fixes the deployment, build identity, configuration hashes,
+// trust anchors, governance posture, time window, and admitted population to
+// which compliance evidence and conclusions apply.
 type AssessmentScope struct {
 	state                    protoimpl.MessageState            `protogen:"open.v1"`
 	ScopeId                  string                            `protobuf:"bytes,1,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
@@ -1819,6 +1863,9 @@ func (x *AssessmentScope) GetUnavailableContext() []*UnavailableAssessmentContex
 	return nil
 }
 
+// EvidenceEncryptionMetadata records authenticated encryption parameters for
+// restricted bundle artifacts so offline verifiers can authenticate ciphertext
+// envelopes without plaintext access.
 type EvidenceEncryptionMetadata struct {
 	state                       protoimpl.MessageState `protogen:"open.v1"`
 	Algorithm                   string                 `protobuf:"bytes,1,opt,name=algorithm,proto3" json:"algorithm,omitempty"`
@@ -1895,6 +1942,8 @@ func (x *EvidenceEncryptionMetadata) GetAuthenticatedMetadataSha256() string {
 	return ""
 }
 
+// ComplianceEvidenceReference is a content-addressed reference to one verified
+// compliance or evaluation evidence artifact.
 type ComplianceEvidenceReference struct {
 	state              protoimpl.MessageState      `protogen:"open.v1"`
 	ArtifactId         string                      `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
@@ -2083,6 +2132,8 @@ func (x *ComplianceEvidenceReference) GetSourceAdmissionId() string {
 	return ""
 }
 
+// ControlAssertionAssessment records the evaluated status, achieved evidence
+// level, coverage, and supporting references for one control assertion.
 type ControlAssertionAssessment struct {
 	state           protoimpl.MessageState  `protogen:"open.v1"`
 	AssessmentId    string                  `protobuf:"bytes,1,opt,name=assessment_id,json=assessmentId,proto3" json:"assessment_id,omitempty"`
@@ -2231,6 +2282,8 @@ func (x *ControlAssertionAssessment) GetDiagnostics() []*AssessmentDiagnostic {
 	return nil
 }
 
+// FrameworkControlAssessment rolls up mapped assertion assessments and
+// customer attestations into one external framework control outcome.
 type FrameworkControlAssessment struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
 	AssessmentId            string                 `protobuf:"bytes,1,opt,name=assessment_id,json=assessmentId,proto3" json:"assessment_id,omitempty"`
@@ -2371,6 +2424,7 @@ func (x *FrameworkControlAssessment) GetRemediation() []string {
 	return nil
 }
 
+// ChecksumEntry pairs one bundle-relative artifact path with its SHA-256 hex digest.
 type ChecksumEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	BundlePath    string                 `protobuf:"bytes,1,opt,name=bundle_path,json=bundlePath,proto3" json:"bundle_path,omitempty"`
@@ -2423,6 +2477,8 @@ func (x *ChecksumEntry) GetSha256() string {
 	return ""
 }
 
+// ReportSignature carries an ML-DSA-65 cryptographic signature over a
+// compliance manifest or bundle checksum root digest.
 type ReportSignature struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	KeyId         string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
@@ -2491,6 +2547,8 @@ func (x *ReportSignature) GetSignature() string {
 	return ""
 }
 
+// ComplianceReportSigningKeyMetadata describes the key ID, algorithm, purpose,
+// digest, and validity window of a compliance report signing key.
 type ComplianceReportSigningKeyMetadata struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	KeyId           string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
@@ -2575,6 +2633,8 @@ func (x *ComplianceReportSigningKeyMetadata) GetExpiresAt() *timestamppb.Timesta
 	return nil
 }
 
+// ComplianceReportTrustedKey pins one trusted compliance report signing key
+// and its allowed scopes and revocation timestamp.
 type ComplianceReportTrustedKey struct {
 	state            protoimpl.MessageState              `protogen:"open.v1"`
 	Metadata         *ComplianceReportSigningKeyMetadata `protobuf:"bytes,1,opt,name=metadata,proto3" json:"metadata,omitempty"`
@@ -2667,6 +2727,8 @@ func (x *ComplianceReportTrustedKey) GetRevokedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// ComplianceReportTrustPolicy defines the set of trusted report signing keys
+// used for offline compliance bundle verification.
 type ComplianceReportTrustPolicy struct {
 	state         protoimpl.MessageState        `protogen:"open.v1"`
 	PolicyId      string                        `protobuf:"bytes,1,opt,name=policy_id,json=policyId,proto3" json:"policy_id,omitempty"`
@@ -2727,6 +2789,8 @@ func (x *ComplianceReportTrustPolicy) GetTrustedKeys() []*ComplianceReportTruste
 	return nil
 }
 
+// ComplianceEvidenceTrustedKey pins one trusted runtime signing key (for
+// example an Operator Actuator or Auditor key) authorized to attest evidence.
 type ComplianceEvidenceTrustedKey struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	KeyId            string                 `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
@@ -2843,6 +2907,8 @@ func (x *ComplianceEvidenceTrustedKey) GetRevokedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+// ComplianceEvidenceTrustPolicy defines the trusted evidence signing keys
+// verified during offline compliance assessment.
 type ComplianceEvidenceTrustPolicy struct {
 	state         protoimpl.MessageState          `protogen:"open.v1"`
 	PolicyId      string                          `protobuf:"bytes,1,opt,name=policy_id,json=policyId,proto3" json:"policy_id,omitempty"`
@@ -2903,6 +2969,8 @@ func (x *ComplianceEvidenceTrustPolicy) GetTrustedKeys() []*ComplianceEvidenceTr
 	return nil
 }
 
+// ComplianceReportManifest is the signed top-level index of a compliance
+// report bundle binding its scope, catalogs, assessments, and checksum root.
 type ComplianceReportManifest struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	ReportId            string                 `protobuf:"bytes,1,opt,name=report_id,json=reportId,proto3" json:"report_id,omitempty"`
@@ -3059,6 +3127,8 @@ func (x *ComplianceReportManifest) GetManifestSha256() string {
 	return ""
 }
 
+// BundleArtifact describes one checksummed file stored inside a compliance
+// report bundle under a public or restricted disclosure profile.
 type BundleArtifact struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
 	BundlePath    string                      `protobuf:"bytes,1,opt,name=bundle_path,json=bundlePath,proto3" json:"bundle_path,omitempty"`
@@ -3143,6 +3213,8 @@ func (x *BundleArtifact) GetEncryption() *EvidenceEncryptionMetadata {
 	return nil
 }
 
+// RenderedFormatEntry identifies one rendered report view (for example JSON,
+// OSCAL, Markdown, HTML, CSV) packaged in a compliance bundle.
 type RenderedFormatEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Format        string                 `protobuf:"bytes,1,opt,name=format,proto3" json:"format,omitempty"`
@@ -3203,6 +3275,9 @@ func (x *RenderedFormatEntry) GetBundlePath() string {
 	return ""
 }
 
+// ComplianceReportBundle is the portable, signed compliance package containing
+// the manifest, artifact inventory, canonical analysis, framework profiles,
+// rendered formats, and signed checksum root.
 type ComplianceReportBundle struct {
 	state                 protoimpl.MessageState    `protogen:"open.v1"`
 	Manifest              *ComplianceReportManifest `protobuf:"bytes,1,opt,name=manifest,proto3" json:"manifest,omitempty"`
@@ -3295,6 +3370,8 @@ func (x *ComplianceReportBundle) GetChecksumRootSignature() *ReportSignature {
 	return nil
 }
 
+// VerificationFailure records one typed failure encountered while verifying a
+// compliance bundle or artifact.
 type VerificationFailure struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -3355,6 +3432,8 @@ func (x *VerificationFailure) GetReason() string {
 	return ""
 }
 
+// VerificationCheckResult records the outcome and failures of one named check
+// executed during offline compliance bundle verification.
 type VerificationCheckResult struct {
 	state           protoimpl.MessageState  `protogen:"open.v1"`
 	CheckId         string                  `protobuf:"bytes,1,opt,name=check_id,json=checkId,proto3" json:"check_id,omitempty"`
@@ -3439,6 +3518,8 @@ func (x *VerificationCheckResult) GetFailures() []*VerificationFailure {
 	return nil
 }
 
+// ComplianceVerificationReport summarizes the offline verification result for
+// a compliance report bundle, including its reproduced checksum root.
 type ComplianceVerificationReport struct {
 	state                  protoimpl.MessageState     `protogen:"open.v1"`
 	ReportId               string                     `protobuf:"bytes,1,opt,name=report_id,json=reportId,proto3" json:"report_id,omitempty"`
@@ -3539,6 +3620,8 @@ func (x *ComplianceVerificationReport) GetChecks() []*VerificationCheckResult {
 	return nil
 }
 
+// OSCALValidatorIdentity pins the offline NIST OSCAL 1.1.2 validator version
+// and embedded schema digest used to validate rendered OSCAL documents.
 type OSCALValidatorIdentity struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	ValidatorId      string                 `protobuf:"bytes,1,opt,name=validator_id,json=validatorId,proto3" json:"validator_id,omitempty"`
@@ -3607,6 +3690,8 @@ func (x *OSCALValidatorIdentity) GetSchemaDigest() string {
 	return ""
 }
 
+// OSCALValidationFailure records one structural JSON Schema or semantic
+// validation failure in an OSCAL assessment-results document.
 type OSCALValidationFailure struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -3683,6 +3768,8 @@ func (x *OSCALValidationFailure) GetKeyword() string {
 	return ""
 }
 
+// OSCALValidationResult reports offline structural and semantic validation
+// outcomes for a generated NIST OSCAL assessment-results document.
 type OSCALValidationResult struct {
 	state              protoimpl.MessageState    `protogen:"open.v1"`
 	Validator          *OSCALValidatorIdentity   `protobuf:"bytes,1,opt,name=validator,proto3" json:"validator,omitempty"`
@@ -3751,6 +3838,8 @@ func (x *OSCALValidationResult) GetSemanticFailures() []*OSCALValidationFailure 
 	return nil
 }
 
+// EvidenceWindowCompleteness reports expected vs. observed evidence counts
+// and missing or stale evidence references across the assessment window.
 type EvidenceWindowCompleteness struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	ScopeId               string                 `protobuf:"bytes,1,opt,name=scope_id,json=scopeId,proto3" json:"scope_id,omitempty"`
@@ -3851,6 +3940,8 @@ func (x *EvidenceWindowCompleteness) GetWindowEndRef() string {
 	return ""
 }
 
+// ComplianceGap identifies an unmet, partially supported, or missing-evidence
+// control or assertion gap in a compliance analysis.
 type ComplianceGap struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	GapId          string                 `protobuf:"bytes,1,opt,name=gap_id,json=gapId,proto3" json:"gap_id,omitempty"`
@@ -3943,6 +4034,7 @@ func (x *ComplianceGap) GetResponsibility() string {
 	return ""
 }
 
+// EvidenceLink represents a directed edge in the compliance evidence graph.
 type EvidenceLink struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SourceRef     string                 `protobuf:"bytes,1,opt,name=source_ref,json=sourceRef,proto3" json:"source_ref,omitempty"`
@@ -4003,6 +4095,8 @@ func (x *EvidenceLink) GetLinkType() string {
 	return ""
 }
 
+// ComplianceFinding records a structured issue surfaced during analysis,
+// linked to its related assertion and framework control.
 type ComplianceFinding struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	FindingId           string                 `protobuf:"bytes,1,opt,name=finding_id,json=findingId,proto3" json:"finding_id,omitempty"`
@@ -4087,6 +4181,8 @@ func (x *ComplianceFinding) GetRelatedControlId() string {
 	return ""
 }
 
+// ComplianceRemediation specifies a concrete remediation action and owner for
+// a ComplianceFinding.
 type ComplianceRemediation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RemediationId string                 `protobuf:"bytes,1,opt,name=remediation_id,json=remediationId,proto3" json:"remediation_id,omitempty"`
@@ -4163,6 +4259,8 @@ func (x *ComplianceRemediation) GetOwner() string {
 	return ""
 }
 
+// ControlSection groups framework control assessments by responsibility or
+// status for structured compliance report rendering.
 type ControlSection struct {
 	state                 protoimpl.MessageState       `protogen:"open.v1"`
 	SectionId             string                       `protobuf:"bytes,1,opt,name=section_id,json=sectionId,proto3" json:"section_id,omitempty"`
@@ -4255,6 +4353,8 @@ func (x *ControlSection) GetControlRefs() []*FrameworkControlReference {
 	return nil
 }
 
+// ComplianceAnalysis is the canonical machine-readable compliance evaluation
+// output over the typed evidence graph, from which all report formats render.
 type ComplianceAnalysis struct {
 	state                      protoimpl.MessageState         `protogen:"open.v1"`
 	AnalysisId                 string                         `protobuf:"bytes,1,opt,name=analysis_id,json=analysisId,proto3" json:"analysis_id,omitempty"`
@@ -4451,6 +4551,8 @@ func (x *ComplianceAnalysis) GetDiagnostics() []*AssessmentDiagnostic {
 	return nil
 }
 
+// FrameworkProfile projects a ComplianceAnalysis onto a single external
+// framework's control assessments and limitations.
 type FrameworkProfile struct {
 	state              protoimpl.MessageState        `protogen:"open.v1"`
 	ProfileId          string                        `protobuf:"bytes,1,opt,name=profile_id,json=profileId,proto3" json:"profile_id,omitempty"`
@@ -4543,6 +4645,8 @@ func (x *FrameworkProfile) GetLimitations() []string {
 	return nil
 }
 
+// FrameworkControlReference uniquely identifies one control within a versioned
+// compliance framework.
 type FrameworkControlReference struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FrameworkRef  *VersionedReference    `protobuf:"bytes,1,opt,name=framework_ref,json=frameworkRef,proto3" json:"framework_ref,omitempty"`

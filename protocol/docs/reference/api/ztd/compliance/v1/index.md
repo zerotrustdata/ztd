@@ -71,7 +71,8 @@
 <a name="ztd-compliance-v1-AssessmentApplicabilitySelection"></a>
 
 ### AssessmentApplicabilitySelection
-
+AssessmentApplicabilitySelection restricts an assessment to the declared
+components, governance action classes, and evaluation arms.
 
 
 | Field | Type | Label | Description |
@@ -88,7 +89,8 @@
 <a name="ztd-compliance-v1-AssessmentCoverage"></a>
 
 ### AssessmentCoverage
-
+AssessmentCoverage summarizes subject assessment counts and names any
+selected subjects whose evidence was unavailable.
 
 
 | Field | Type | Label | Description |
@@ -107,7 +109,8 @@
 <a name="ztd-compliance-v1-AssessmentDiagnostic"></a>
 
 ### AssessmentDiagnostic
-
+AssessmentDiagnostic records a typed warning or error emitted while
+collecting or evaluating compliance evidence.
 
 
 | Field | Type | Label | Description |
@@ -126,7 +129,8 @@
 <a name="ztd-compliance-v1-AssessmentPopulationSelection"></a>
 
 ### AssessmentPopulationSelection
-
+AssessmentPopulationSelection lists the exact subjects selected for
+evaluation within an AssessmentScope.
 
 
 | Field | Type | Label | Description |
@@ -141,7 +145,9 @@
 <a name="ztd-compliance-v1-AssessmentScope"></a>
 
 ### AssessmentScope
-
+AssessmentScope fixes the deployment, build identity, configuration hashes,
+trust anchors, governance posture, time window, and admitted population to
+which compliance evidence and conclusions apply.
 
 
 | Field | Type | Label | Description |
@@ -179,7 +185,8 @@
 <a name="ztd-compliance-v1-AssessmentSourceAdmission"></a>
 
 ### AssessmentSourceAdmission
-
+AssessmentSourceAdmission records one admitted evidence source, its runtime
+ownership boundary, and its witness verification policies.
 
 
 | Field | Type | Label | Description |
@@ -206,7 +213,8 @@
 <a name="ztd-compliance-v1-AssessmentSubjectSelection"></a>
 
 ### AssessmentSubjectSelection
-
+AssessmentSubjectSelection identifies one admitted run, attempt, scenario,
+or transaction subject within an assessment population.
 
 
 | Field | Type | Label | Description |
@@ -225,7 +233,8 @@
 <a name="ztd-compliance-v1-BundleArtifact"></a>
 
 ### BundleArtifact
-
+BundleArtifact describes one checksummed file stored inside a compliance
+report bundle under a public or restricted disclosure profile.
 
 
 | Field | Type | Label | Description |
@@ -245,7 +254,7 @@
 <a name="ztd-compliance-v1-ChecksumEntry"></a>
 
 ### ChecksumEntry
-
+ChecksumEntry pairs one bundle-relative artifact path with its SHA-256 hex digest.
 
 
 | Field | Type | Label | Description |
@@ -261,7 +270,8 @@
 <a name="ztd-compliance-v1-ComplianceAnalysis"></a>
 
 ### ComplianceAnalysis
-
+ComplianceAnalysis is the canonical machine-readable compliance evaluation
+output over the typed evidence graph, from which all report formats render.
 
 
 | Field | Type | Label | Description |
@@ -295,7 +305,8 @@
 <a name="ztd-compliance-v1-ComplianceEvidenceReference"></a>
 
 ### ComplianceEvidenceReference
-
+ComplianceEvidenceReference is a content-addressed reference to one verified
+compliance or evaluation evidence artifact.
 
 
 | Field | Type | Label | Description |
@@ -328,7 +339,8 @@
 <a name="ztd-compliance-v1-ComplianceEvidenceTrustPolicy"></a>
 
 ### ComplianceEvidenceTrustPolicy
-
+ComplianceEvidenceTrustPolicy defines the trusted evidence signing keys
+verified during offline compliance assessment.
 
 
 | Field | Type | Label | Description |
@@ -345,7 +357,8 @@
 <a name="ztd-compliance-v1-ComplianceEvidenceTrustedKey"></a>
 
 ### ComplianceEvidenceTrustedKey
-
+ComplianceEvidenceTrustedKey pins one trusted runtime signing key (for
+example an Operator Actuator or Auditor key) authorized to attest evidence.
 
 
 | Field | Type | Label | Description |
@@ -369,7 +382,8 @@
 <a name="ztd-compliance-v1-ComplianceFinding"></a>
 
 ### ComplianceFinding
-
+ComplianceFinding records a structured issue surfaced during analysis,
+linked to its related assertion and framework control.
 
 
 | Field | Type | Label | Description |
@@ -389,7 +403,8 @@
 <a name="ztd-compliance-v1-ComplianceGap"></a>
 
 ### ComplianceGap
-
+ComplianceGap identifies an unmet, partially supported, or missing-evidence
+control or assertion gap in a compliance analysis.
 
 
 | Field | Type | Label | Description |
@@ -410,7 +425,8 @@
 <a name="ztd-compliance-v1-ComplianceRemediation"></a>
 
 ### ComplianceRemediation
-
+ComplianceRemediation specifies a concrete remediation action and owner for
+a ComplianceFinding.
 
 
 | Field | Type | Label | Description |
@@ -429,7 +445,9 @@
 <a name="ztd-compliance-v1-ComplianceReportBundle"></a>
 
 ### ComplianceReportBundle
-
+ComplianceReportBundle is the portable, signed compliance package containing
+the manifest, artifact inventory, canonical analysis, framework profiles,
+rendered formats, and signed checksum root.
 
 
 | Field | Type | Label | Description |
@@ -450,7 +468,8 @@
 <a name="ztd-compliance-v1-ComplianceReportManifest"></a>
 
 ### ComplianceReportManifest
-
+ComplianceReportManifest is the signed top-level index of a compliance
+report bundle binding its scope, catalogs, assessments, and checksum root.
 
 
 | Field | Type | Label | Description |
@@ -479,7 +498,8 @@
 <a name="ztd-compliance-v1-ComplianceReportSigningKeyMetadata"></a>
 
 ### ComplianceReportSigningKeyMetadata
-
+ComplianceReportSigningKeyMetadata describes the key ID, algorithm, purpose,
+digest, and validity window of a compliance report signing key.
 
 
 | Field | Type | Label | Description |
@@ -499,7 +519,8 @@
 <a name="ztd-compliance-v1-ComplianceReportTrustPolicy"></a>
 
 ### ComplianceReportTrustPolicy
-
+ComplianceReportTrustPolicy defines the set of trusted report signing keys
+used for offline compliance bundle verification.
 
 
 | Field | Type | Label | Description |
@@ -516,7 +537,8 @@
 <a name="ztd-compliance-v1-ComplianceReportTrustedKey"></a>
 
 ### ComplianceReportTrustedKey
-
+ComplianceReportTrustedKey pins one trusted compliance report signing key
+and its allowed scopes and revocation timestamp.
 
 
 | Field | Type | Label | Description |
@@ -537,7 +559,8 @@
 <a name="ztd-compliance-v1-ComplianceVerificationReport"></a>
 
 ### ComplianceVerificationReport
-
+ComplianceVerificationReport summarizes the offline verification result for
+a compliance report bundle, including its reproduced checksum root.
 
 
 | Field | Type | Label | Description |
@@ -559,7 +582,8 @@
 <a name="ztd-compliance-v1-ComponentInventoryEntry"></a>
 
 ### ComponentInventoryEntry
-
+ComponentInventoryEntry identifies one deployed software component and its
+content digest within an AssessmentScope.
 
 
 | Field | Type | Label | Description |
@@ -577,7 +601,8 @@
 <a name="ztd-compliance-v1-ControlAssertionAssessment"></a>
 
 ### ControlAssertionAssessment
-
+ControlAssertionAssessment records the evaluated status, achieved evidence
+level, coverage, and supporting references for one control assertion.
 
 
 | Field | Type | Label | Description |
@@ -605,7 +630,8 @@
 <a name="ztd-compliance-v1-ControlAssertionCatalog"></a>
 
 ### ControlAssertionCatalog
-
+ControlAssertionCatalog is the digest-verified collection of control
+assertion definitions used during compliance assessment.
 
 
 | Field | Type | Label | Description |
@@ -623,7 +649,8 @@
 <a name="ztd-compliance-v1-ControlAssertionDefinition"></a>
 
 ### ControlAssertionDefinition
-
+ControlAssertionDefinition defines one framework-neutral, atomic statement
+of technical behavior evaluated against typed compliance evidence.
 
 
 | Field | Type | Label | Description |
@@ -654,7 +681,8 @@
 <a name="ztd-compliance-v1-ControlCrosswalk"></a>
 
 ### ControlCrosswalk
-
+ControlCrosswalk maps one external framework control to one or more
+framework-neutral control assertions with rationale and review metadata.
 
 
 | Field | Type | Label | Description |
@@ -680,7 +708,8 @@
 <a name="ztd-compliance-v1-ControlCrosswalkCatalog"></a>
 
 ### ControlCrosswalkCatalog
-
+ControlCrosswalkCatalog is the digest-verified collection of crosswalk
+mappings between external framework controls and control assertions.
 
 
 | Field | Type | Label | Description |
@@ -698,7 +727,8 @@
 <a name="ztd-compliance-v1-ControlSection"></a>
 
 ### ControlSection
-
+ControlSection groups framework control assessments by responsibility or
+status for structured compliance report rendering.
 
 
 | Field | Type | Label | Description |
@@ -719,7 +749,9 @@
 <a name="ztd-compliance-v1-EvidenceEncryptionMetadata"></a>
 
 ### EvidenceEncryptionMetadata
-
+EvidenceEncryptionMetadata records authenticated encryption parameters for
+restricted bundle artifacts so offline verifiers can authenticate ciphertext
+envelopes without plaintext access.
 
 
 | Field | Type | Label | Description |
@@ -738,7 +770,7 @@
 <a name="ztd-compliance-v1-EvidenceLink"></a>
 
 ### EvidenceLink
-
+EvidenceLink represents a directed edge in the compliance evidence graph.
 
 
 | Field | Type | Label | Description |
@@ -755,7 +787,8 @@
 <a name="ztd-compliance-v1-EvidenceWindowCompleteness"></a>
 
 ### EvidenceWindowCompleteness
-
+EvidenceWindowCompleteness reports expected vs. observed evidence counts
+and missing or stale evidence references across the assessment window.
 
 
 | Field | Type | Label | Description |
@@ -777,7 +810,7 @@
 <a name="ztd-compliance-v1-FrameworkCatalog"></a>
 
 ### FrameworkCatalog
-
+FrameworkCatalog is the digest-verified collection of framework definitions.
 
 
 | Field | Type | Label | Description |
@@ -795,7 +828,8 @@
 <a name="ztd-compliance-v1-FrameworkControlAssessment"></a>
 
 ### FrameworkControlAssessment
-
+FrameworkControlAssessment rolls up mapped assertion assessments and
+customer attestations into one external framework control outcome.
 
 
 | Field | Type | Label | Description |
@@ -822,7 +856,8 @@
 <a name="ztd-compliance-v1-FrameworkControlDefinition"></a>
 
 ### FrameworkControlDefinition
-
+FrameworkControlDefinition defines one control in an external compliance
+framework (for example FedRAMP 20x KSI or NIST SP 800-53 Rev. 5).
 
 
 | Field | Type | Label | Description |
@@ -844,7 +879,8 @@
 <a name="ztd-compliance-v1-FrameworkControlReference"></a>
 
 ### FrameworkControlReference
-
+FrameworkControlReference uniquely identifies one control within a versioned
+compliance framework.
 
 
 | Field | Type | Label | Description |
@@ -860,7 +896,8 @@
 <a name="ztd-compliance-v1-FrameworkDefinition"></a>
 
 ### FrameworkDefinition
-
+FrameworkDefinition describes a versioned external compliance framework
+and its complete control inventory.
 
 
 | Field | Type | Label | Description |
@@ -882,7 +919,8 @@
 <a name="ztd-compliance-v1-FrameworkProfile"></a>
 
 ### FrameworkProfile
-
+FrameworkProfile projects a ComplianceAnalysis onto a single external
+framework&#39;s control assessments and limitations.
 
 
 | Field | Type | Label | Description |
@@ -903,7 +941,8 @@
 <a name="ztd-compliance-v1-NamedDigest"></a>
 
 ### NamedDigest
-
+NamedDigest binds a named artifact, image, or configuration bundle to its
+lowercase hexadecimal SHA-256 digest.
 
 
 | Field | Type | Label | Description |
@@ -919,7 +958,8 @@
 <a name="ztd-compliance-v1-OSCALValidationFailure"></a>
 
 ### OSCALValidationFailure
-
+OSCALValidationFailure records one structural JSON Schema or semantic
+validation failure in an OSCAL assessment-results document.
 
 
 | Field | Type | Label | Description |
@@ -938,7 +978,8 @@
 <a name="ztd-compliance-v1-OSCALValidationResult"></a>
 
 ### OSCALValidationResult
-
+OSCALValidationResult reports offline structural and semantic validation
+outcomes for a generated NIST OSCAL assessment-results document.
 
 
 | Field | Type | Label | Description |
@@ -956,7 +997,8 @@
 <a name="ztd-compliance-v1-OSCALValidatorIdentity"></a>
 
 ### OSCALValidatorIdentity
-
+OSCALValidatorIdentity pins the offline NIST OSCAL 1.1.2 validator version
+and embedded schema digest used to validate rendered OSCAL documents.
 
 
 | Field | Type | Label | Description |
@@ -974,7 +1016,8 @@
 <a name="ztd-compliance-v1-RenderedFormatEntry"></a>
 
 ### RenderedFormatEntry
-
+RenderedFormatEntry identifies one rendered report view (for example JSON,
+OSCAL, Markdown, HTML, CSV) packaged in a compliance bundle.
 
 
 | Field | Type | Label | Description |
@@ -991,7 +1034,8 @@
 <a name="ztd-compliance-v1-ReportSignature"></a>
 
 ### ReportSignature
-
+ReportSignature carries an ML-DSA-65 cryptographic signature over a
+compliance manifest or bundle checksum root digest.
 
 
 | Field | Type | Label | Description |
@@ -1009,7 +1053,8 @@
 <a name="ztd-compliance-v1-UnavailableAssessmentContext"></a>
 
 ### UnavailableAssessmentContext
-
+UnavailableAssessmentContext explicitly records missing scope context and
+why it was unavailable so assessments fail closed rather than fabricating it.
 
 
 | Field | Type | Label | Description |
@@ -1025,7 +1070,8 @@
 <a name="ztd-compliance-v1-VerificationCheckResult"></a>
 
 ### VerificationCheckResult
-
+VerificationCheckResult records the outcome and failures of one named check
+executed during offline compliance bundle verification.
 
 
 | Field | Type | Label | Description |
@@ -1045,7 +1091,8 @@
 <a name="ztd-compliance-v1-VerificationFailure"></a>
 
 ### VerificationFailure
-
+VerificationFailure records one typed failure encountered while verifying a
+compliance bundle or artifact.
 
 
 | Field | Type | Label | Description |
@@ -1062,7 +1109,8 @@
 <a name="ztd-compliance-v1-VersionedReference"></a>
 
 ### VersionedReference
-
+VersionedReference identifies an immutable catalog, assertion, framework,
+verifier, or grader by its canonical ID and semantic version.
 
 
 | Field | Type | Label | Description |
@@ -1080,7 +1128,8 @@
 <a name="ztd-compliance-v1-AssessmentContextKind"></a>
 
 ### AssessmentContextKind
-
+AssessmentContextKind identifies one scope context attribute that could not
+be observed during assessment assembly.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
@@ -1098,20 +1147,22 @@
 <a name="ztd-compliance-v1-AssessmentWitnessPolicy"></a>
 
 ### AssessmentWitnessPolicy
-
+AssessmentWitnessPolicy selects how strictly an assessment admission
+requires independent provider-boundary and model-provenance witness evidence.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |
 | ASSESSMENT_WITNESS_POLICY_UNSPECIFIED | 0 |  |
-| ASSESSMENT_WITNESS_POLICY_INTERIM | 1 |  |
-| ASSESSMENT_WITNESS_POLICY_STRICT | 2 |  |
+| ASSESSMENT_WITNESS_POLICY_INTERIM | 1 | Interim policy allowing scoped runs without full strict witness coverage. |
+| ASSESSMENT_WITNESS_POLICY_STRICT | 2 | Strict policy requiring complete verified witness evidence for admission. |
 
 
 
 <a name="ztd-compliance-v1-VerificationCheckStatus"></a>
 
 ### VerificationCheckStatus
-
+VerificationCheckStatus reports whether an individual compliance
+verification check passed or failed.
 
 | Name | Number | Description |
 | ---- | ------ | ----------- |

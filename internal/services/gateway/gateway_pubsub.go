@@ -392,7 +392,7 @@ func (b *GatewayWebSocketHandler) SetCommandSubscribedHandler(fn func(operatorID
 // @Tags			pubsub
 // @Produce		text/event-stream
 // @Success		101	{string}	string	"WebSocket Upgrade"
-// @Router			/ws/v1/pubsub [get]
+// @Router			/api/v1/pubsub/stream [get]
 func (b *GatewayWebSocketHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	ws, err := wsUpgrader.Upgrade(w, r, nil)
 	if err != nil {

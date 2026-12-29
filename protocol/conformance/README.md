@@ -23,8 +23,10 @@ contract tests in `internal/constants/*_test.go`.
 ```bash
 # From the repository root
 ./ztd test unit --pkg ./internal/governance --run TestHashParity
+
+# Or run the full protocol conformance and TypeScript verification targets
+make protocol-test
+make ci-protocol
 ```
 
-The vectors also run as part of `./ztd test unit` and the CI unit-test job.
-Change a vector only together with a deliberate, documented change to the
-canonical hash specification in `protocol/docs/spec.md`.
+The vectors also run as part of `./ztd test unit`, `make protocol-test`, and the CI unit-test job. Change a vector only together with a deliberate, documented change to the canonical hash specification in [spec.md](../docs/spec.md).

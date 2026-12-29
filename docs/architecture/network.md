@@ -3,11 +3,12 @@ doc_id: network
 title: Network Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - internal/services/gateway/
   - internal/services/network/
+  - internal/services/webegress/
   - internal/netutil/port_probe.go
   - internal/pkg/ssh/dialer.go
   - internal/constants/ports.go
@@ -75,7 +76,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-TLS-01 | Inbound HTTPS and WebSocket connections MUST enforce TLS 1.3 minimum (`tls.VersionTLS13`) with post-quantum-only key exchange groups (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`; classical-only P-256/P-384/X25519 are excluded). Plain HTTP is restricted to discovery, health checks, and unauthenticated bootstrap/recovery initiation. |
+| INV-NET-TLS-01 | Inbound HTTPS and WebSocket connections MUST enforce TLS 1.3 minimum (`tls.VersionTLS13`) with post-quantum-only key exchange groups (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`; classical-only P-256/P-384/X25519 are excluded). Discovery, health checks, and unauthenticated bootstrap/recovery initiation MUST run over this same TLS 1.3 HTTPS listener (`INV-NET-PORT-02`). |
 | INV-NET-TLS-02 | The HTTPS listener MUST configure `tls.VerifyClientCertIfGiven` at the transport layer to permit browser clients to access public and console routes without client certificates, while delegating mandatory mTLS enforcement to application-layer middleware. |
 | INV-NET-TLS-03 | Client connections resolving the Gateway via IP address MUST provide `ztd.local` as the TLS ServerName (SNI) to satisfy hostname validation against the serving certificate DNS SAN. An outbound Operator always verifies the Gateway certificate against `ztd.local` (`config.TLSServerName`), whether its endpoint is an IP, a LAN hostname, or a public hostname that forwards to the Gateway; trust comes from the pinned Gateway CA. |
 
@@ -92,7 +93,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-COMM-01 | Governed remote Operators MUST establish outbound-only mTLS WebSocket connections to the Gateway pub/sub endpoint (`/api/v1/pubsub/stream`). Operators MUST NOT open inbound listening ports for command, MCP, or A2A traffic. A managed llama.cpp router is the only listener an Operator's process tree may open: loopback-only, key-gated, and closed to command, MCP, and A2A traffic ([Operator](operator.md#managed-llamacpp-runtime)). |
+| INV-NET-COMM-01 | Governed remote Operators MUST establish outbound-only mTLS WebSocket connections to the Gateway pub/sub endpoint (`/api/v1/pubsub/stream`). Operators MUST NOT open inbound listening ports for command, MCP, or A2A traffic. A managed llama.cpp router is the only listener an Operator's process tree MAY open: loopback-only, key-gated, and closed to command, MCP, and A2A traffic (`docs/architecture/operator.md`). |
 | INV-NET-COMM-02 | On the pub/sub stream, a subscription to an Operator channel (`cmd:`, `results:`, `heartbeat:`, `receipts:`, `renewal:`, `audit:`) MUST name the Operator ID of the caller's verified SPIFFE URI SAN in its second segment (`verifyChannelACL` in `internal/services/gateway/gateway_pubsub.go`). When the caller holds an Operator certificate, the channel MUST have exactly three segments and its third segment MUST equal the Operator session ID that certificate was issued for; otherwise the subscription is rejected with `ErrPubSubSubscribeUnauthorized`. The broker accepts only exact-channel `subscribe`, `unsubscribe`, and `publish` actions; it has no pattern subscriptions. |
 
 ## Owned surfaces
@@ -108,6 +109,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Network identity detection | `internal/services/network/identity.go` | `./ztd test unit --pkg ./internal/services/network` |
 | Operator pub/sub transport | `internal/services/pubsub/ztdg_pubsub_client.go` | `./ztd test integration --pkg ./internal/services/gateway --run PubSub` |
 | Platform enrollment revocation | `internal/services/pubsub/platform_enrollment_handlers.go` | `./ztd test integration --pkg ./internal/services/gateway --run PlatformEnrollment` |
+| Outbound `web` capability egress | `internal/services/webegress/` | `./ztd test unit --pkg ./internal/services/webegress` |
 
 ## PKI Hierarchy and Trust Anchors
 
@@ -221,6 +223,8 @@ Governed Operators enforce strict listener isolation:
   - `audit:<operator_id>:<operator_session_id>`: Gateway-to-Operator audit ingest.
 - **Embedded Substrate**: Gateway-local operations run on the in-process embedded Operator substrate (`internal/services/gateway/embedded/`), as distinct from the outbound remote Operator.
 - **Inference Provider Endpoints**: Built-in **ZTD Engine** (`--inference-engine`, provider class `ztd-engine`) runs completely in-process with zero listeners and zero HTTP hops. External local and hosted inference backends are outbound HTTP client targets, never ztd listeners (except the optional key-gated loopback sidecar managed by `--inference-llamacpp-managed`). External local providers — a managed loopback `llama-server` router (`--inference-llamacpp-managed`, default `http://127.0.0.1:11480`, `constants.InferenceLlamaCppManagedDefaultPort`), an external `llama-server` router (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`), or an Ollama endpoint (default `http://127.0.0.1:11434`, `constants.InferenceOllamaDefaultPort`; set by `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT`) — are validated as absolute `http` or `https` URLs with a host (`newProviderHTTP` in `internal/services/inference/provider_http.go`); ztd does not restrict which hosts or ports may serve external providers. Hosted provider classes (`constants.HostedInferenceProviders` in `internal/constants/inference.go`) dial their fixed HTTPS API origins (`constants.HostedInferenceProviderOrigin`) with HTTP redirects refused (`newHostedProviderHTTP` in `internal/services/inference/provider_http.go`).
+
+- **Governed Outbound `web` Capability Egress**: Operators carrying the `web` capability (`internal/services/webegress/`) perform governed external web search (`web_search`, Tavily `https://api.tavily.com/search`) and fetch (`web_fetch`, Firecrawl `https://api.firecrawl.dev/v2/scrape`) over outbound HTTPS with HTTP redirects disabled, response byte caps (`2 MiB` search / `4 MiB` fetch), a hard per-run call budget, and pre-dispatch URL validation and egress scrubbing. Provider API keys are decrypted strictly from the Operator's sealed vault per call (never from requests, environment variables, or plaintext files), and deterministic evaluation campaigns substitute frozen `web-replay.v1` fixtures (`ReplayProvider`) so eval runs never touch the live web.
 
 SSH deployment and streaming use `internal/pkg/ssh.DialSSH`. Its dial timeout covers connection setup and the SSH handshake. A configured `ProxyCommand` remains alive for the established SSH connection, until the caller cancels or closes it. A failed or timed-out handshake cancels and reaps the proxy process.
 

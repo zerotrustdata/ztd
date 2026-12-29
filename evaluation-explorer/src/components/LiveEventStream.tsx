@@ -234,7 +234,7 @@ function streamEventRoleLabel(
 function assignmentMetricValues(event: LiveEvent, assignment: AssignmentResult | undefined): Record<string, MetricValue> {
   const delta = event.metric_delta ?? {};
   if (isTerminalAssignmentEvent(event)) {
-    return applyAssignmentResourceSummary({ ...delta, ...(assignment?.metric_values ?? {}) }, assignment);
+    return applyAssignmentResourceSummary({ ...delta, ...assignment?.metric_values }, assignment);
   }
   return { ...delta };
 }

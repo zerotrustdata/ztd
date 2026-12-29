@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"testing"
 
-	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -64,6 +63,18 @@ func TestAgentShowCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 	_, cfg := cmdtest.NewCmdTestEnv(t)
 	cmd := agentShowCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), panickingAPIClientFactory(), cmdtest.FailingFileSvcFactory(errFactory))
 	err := cmd.RunE(cmd, []string{"claude"})
+	require.Error(t, err)
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+	assert.ErrorIs(t, err, errFactory)
+}
+
+func TestAgentSetupCmdWithConfig_FileSvcFactoryError(t *testing.T) {
+	_, cfg := cmdtest.NewCmdTestEnv(t)
+	origConfigLoad := shared.ConfigLoad
+	shared.ConfigLoad = func(string) (*config.Config, error) { return cfg, nil }
+	t.Cleanup(func() { shared.ConfigLoad = origConfigLoad })
+	cmd := agentSetupCmdWithConfig(cmdtest.FailingFileSvcFactory(errFactory), authcmd.PanickingEnrollerFactory())
+	err := cmd.RunE(cmd, []string{"cursor"})
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrFileServiceInit)
 	assert.ErrorIs(t, err, errFactory)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -300,18 +301,33 @@ func TestInitWithBase_Idempotent(t *testing.T) {
 func TestGetAgentConfigPaths(t *testing.T) {
 	home := "/home/testuser"
 	got := GetAgentConfigPaths(home)
+	vscodeDir := VSCodeConfigDirForOS(runtime.GOOS)
 
 	tests := []struct {
 		name string
 		got  string
 		want string
 	}{
+		{"ClineConfigDir", got.ClineConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirCline)},
+		{"ClineConfigPath", got.ClineConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirCline, constants.AgentConfigFileMCPCline)},
+		{"CodexConfigDir", got.CodexConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirCodex)},
+		{"CodexConfigPath", got.CodexConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirCodex, constants.AgentConfigFileCodexTOML)},
+		{"CursorConfigDir", got.CursorConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirCursor)},
+		{"CursorConfigPath", got.CursorConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirCursor, constants.AgentConfigFileMCPCursor)},
 		{"DevinConfigDir", got.DevinConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirDevin)},
 		{"DevinConfigPath", got.DevinConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirDevin, constants.AgentConfigFileMCPDevin)},
 		{"GeminiConfigDir", got.GeminiConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirGemini)},
 		{"GeminiConfigPath", got.GeminiConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirGemini, constants.AgentConfigFileSettings)},
 		{"GooseYAMLConfigDir", got.GooseYAMLConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirGoose)},
 		{"GooseYAMLConfigPath", got.GooseYAMLConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirGoose, constants.AgentConfigFileGooseYAML)},
+		{"HermesConfigDir", got.HermesConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirHermes)},
+		{"HermesConfigPath", got.HermesConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirHermes, constants.AgentConfigFileHermesYAML)},
+		{"OpenClawConfigDir", got.OpenClawConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirOpenClaw)},
+		{"OpenClawConfigPath", got.OpenClawConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirOpenClaw, constants.AgentConfigFileOpenClaw)},
+		{"OpenCodeConfigDir", got.OpenCodeConfigDir, pathutil.SafeJoin(home, constants.AgentConfigDirOpenCode)},
+		{"OpenCodeConfigPath", got.OpenCodeConfigPath, pathutil.SafeJoin(home, constants.AgentConfigDirOpenCode, constants.AgentConfigFileOpenCode)},
+		{"VSCodeConfigDir", got.VSCodeConfigDir, pathutil.SafeJoin(home, vscodeDir)},
+		{"VSCodeConfigPath", got.VSCodeConfigPath, pathutil.SafeJoin(home, vscodeDir, constants.AgentConfigFileMCPVSCode)},
 	}
 
 	for _, tc := range tests {
@@ -323,17 +339,57 @@ func TestGetAgentConfigPaths(t *testing.T) {
 	}
 }
 
+func TestVSCodeConfigDirForOS(t *testing.T) {
+	tests := []struct {
+		goos string
+		want string
+	}{
+		{"linux", constants.AgentConfigDirVSCodeLinux},
+		{"darwin", constants.AgentConfigDirVSCodeDarwin},
+		{"windows", constants.AgentConfigDirVSCodeWindows},
+		{"freebsd", constants.AgentConfigDirVSCodeLinux},
+	}
+	for _, tc := range tests {
+		t.Run(tc.goos, func(t *testing.T) {
+			if got := VSCodeConfigDirForOS(tc.goos); got != tc.want {
+				t.Errorf("VSCodeConfigDirForOS(%q) = %q, want %q", tc.goos, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGetAgentConfigPaths_AllFieldsPopulated(t *testing.T) {
 	got := GetAgentConfigPaths("/home/user")
 
-	if got.DevinConfigDir == "" || got.DevinConfigPath == "" {
-		t.Error("Devin fields should be populated")
+	fields := []struct {
+		name string
+		val  string
+	}{
+		{"ClineConfigDir", got.ClineConfigDir},
+		{"ClineConfigPath", got.ClineConfigPath},
+		{"CodexConfigDir", got.CodexConfigDir},
+		{"CodexConfigPath", got.CodexConfigPath},
+		{"CursorConfigDir", got.CursorConfigDir},
+		{"CursorConfigPath", got.CursorConfigPath},
+		{"DevinConfigDir", got.DevinConfigDir},
+		{"DevinConfigPath", got.DevinConfigPath},
+		{"GeminiConfigDir", got.GeminiConfigDir},
+		{"GeminiConfigPath", got.GeminiConfigPath},
+		{"GooseYAMLConfigDir", got.GooseYAMLConfigDir},
+		{"GooseYAMLConfigPath", got.GooseYAMLConfigPath},
+		{"HermesConfigDir", got.HermesConfigDir},
+		{"HermesConfigPath", got.HermesConfigPath},
+		{"OpenClawConfigDir", got.OpenClawConfigDir},
+		{"OpenClawConfigPath", got.OpenClawConfigPath},
+		{"OpenCodeConfigDir", got.OpenCodeConfigDir},
+		{"OpenCodeConfigPath", got.OpenCodeConfigPath},
+		{"VSCodeConfigDir", got.VSCodeConfigDir},
+		{"VSCodeConfigPath", got.VSCodeConfigPath},
 	}
-	if got.GeminiConfigDir == "" || got.GeminiConfigPath == "" {
-		t.Error("Gemini fields should be populated")
-	}
-	if got.GooseYAMLConfigDir == "" || got.GooseYAMLConfigPath == "" {
-		t.Error("Goose fields should be populated")
+	for _, f := range fields {
+		if f.val == "" {
+			t.Errorf("%s should be populated", f.name)
+		}
 	}
 }
 
@@ -346,9 +402,16 @@ func TestGetAgentConfigPaths_ConfigPathInsideConfigDir(t *testing.T) {
 		path string
 		name string
 	}{
+		{got.ClineConfigDir, got.ClineConfigPath, "Cline"},
+		{got.CodexConfigDir, got.CodexConfigPath, "Codex"},
+		{got.CursorConfigDir, got.CursorConfigPath, "Cursor"},
 		{got.DevinConfigDir, got.DevinConfigPath, "Devin"},
 		{got.GeminiConfigDir, got.GeminiConfigPath, "Gemini"},
 		{got.GooseYAMLConfigDir, got.GooseYAMLConfigPath, "Goose"},
+		{got.HermesConfigDir, got.HermesConfigPath, "Hermes"},
+		{got.OpenClawConfigDir, got.OpenClawConfigPath, "OpenClaw"},
+		{got.OpenCodeConfigDir, got.OpenCodeConfigPath, "OpenCode"},
+		{got.VSCodeConfigDir, got.VSCodeConfigPath, "VSCode"},
 	}
 
 	for _, p := range pairs {

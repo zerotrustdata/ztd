@@ -3,8 +3,8 @@ doc_id: glossary
 title: ztd Glossary
 audience: developers, maintainers, and coding agents
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - protocol/
   - internal/services/
@@ -134,9 +134,27 @@ A framework-neutral, atomic statement of technical behavior defined in the proto
 
 ---
 
+## Data-Flow PolicyGuard
+
+The deterministic taint-tracking, capability-scope, and CEL policy engine (`DataFlowPolicyGuard`, `internal/services/governance/policy_guard.go`, `policy_engine.go`) attached to **L1 Doctrine** when `--policy-guard` is enabled at Gateway startup (`--policy-guard-profile`, e.g. `devops` or `strict`). It tracks session taint from untrusted inputs, enforces pre-taint capability scopes and digest-pinned CEL rules over tool arguments, and isolates opaque secret handles so prompt-injected payloads cannot pivot into unauthorized mutations or exfiltration.
+
+---
+
+## Decode-Time Guard
+
+The opt-in engine-coupled governance mode (`--inference-engine-decode-guard`) executed inside **ZTD Engine** (`internal/services/inference/engine_backend.go`, `internal/services/engine/llama/shim.cpp`). Before token sampling, the executing Operator propagates active taint state and locally known sensitive literals into the in-process `llama.cpp` sampler: disallowed tools are removed from the GBNF grammar and active secret literals are suppressed via canonical `alnum-lower` logit masking (`-INFINITY`) across both reasoning and final output tokens. Every call records its decode-guard flag in provenance metadata.
+
+---
+
 ## Deterministic Stage Evidence
 
 The canonical protobuf `ztd.operator.v1.DeterministicStageEvidence`, which records a typed governance or execution stage with monotonic timing (`monotonic_start_ns`, `monotonic_end_ns`), clock domain, timing source, outcome (`DeterministicStageOutcome`), transaction and identity bindings, state roots before and after execution, signer and signature digests, commitment hashes, doctrine bundle identity, audit record references, and parent-stage linkage. Stage kinds cover `L1_DOCTRINE`, `PROTOCOL_L2`, `L3_NOTARY`, `L4_VERIFICATION`, `RECEIPT_PERSISTENCE`, `COMMITMENT_APPEND`, and `L5_EXECUTION`.
+
+---
+
+## Device Link Key
+
+A short-lived, one-time cryptographic enrollment key (`ztd_dlk_*`, default 2-minute TTL, `constants.DeviceLinkKeyDefaultTTL`, minted via `ztd auth link-key` or `ztd operator link-key` and managed by `DeviceLinkKeyService` in `internal/services/gateway/device_link_key_service.go`). The key embeds the Gateway Root CA SHA-256 fingerprint so remote Operators (`ztd operator start --link-key`) and headless CLI recovery (`ztd login cli --link-key`) verify the Gateway certificate over single-port post-quantum HTTPS `:8443` without a plain-HTTP bootstrap port or insecure TLS skip.
 
 ---
 
@@ -197,6 +215,12 @@ The dispatch of one Data Operator tool call to several **Harness Roster** member
 ## FIPS Approved Mode
 
 The Go Cryptographic Module state of a `ztd` linux/amd64 binary built with `GOFIPS140=v1.26.0` (`make fips-build`). The build links Go Cryptographic Module v1.26.0, which initializes into approved mode by default. The `Makefile` and `version.go` cite CAVP Certificate A8028 and note that v1.26.0 is on the NIST CMVP Modules-In-Process list. `ztd version --fips` reports whether approved mode is active and exits non-zero if it is not (`internal/cli/cmd/version/version.go`). `GODEBUG=fips140=only` turns on enforcement; `make fips-verify` runs under it. The compliance claim covers only that build target. See [FIPS 140-3 Reference](fips140-3.md) for scope and limits.
+
+---
+
+## Formation Chat
+
+The end-to-end multi-role governed chat execution mode (`FORMATION_EXECUTION_MODE_CHAT`, `internal/services/harness/formation_chat.go`, `internal/services/evaluation/campaign_agent_executor.go`, `internal/services/evaluation/campaign_heterogeneous_stacks.go`, `internal/services/agentpersona/formation_routing.go`). Requests enter through Lite Triage routing (generative or **System One**), execute turns on the Assistant (Dash) or Primary (Sage) specialist with live escalation, and dispatch every tool call through the Gateway's L1–L5 governance pipeline.
 
 ---
 
@@ -516,6 +540,12 @@ A SHA-256 host identifier (`internal/services/auth/fingerprint.go`, `SystemFinge
 
 ---
 
+## System One
+
+The single-forward-pass (`logits_to_keep=1`) logit-head classification mode executed natively inside **ZTD Engine** (`internal/services/engine/decision.go`, `internal/services/inference/systemone.go`, `internal/services/agentpersona/systemone_routing.go`). Over shared KV prefixes, one compact local GGUF controller with embedded decision metadata (`scripts/gguf_decision_meta.py`) evaluates **L2 Consensus** Tribunal votes, Criterion Judge verdicts, initial **Formation Chat** Triage routing, and pre-turn escalation prediction with deterministic calibration and sub-50 ms single-pass latency.
+
+---
+
 ## Tactical Governance Console (TUI)
 
 The terminal user interface launched via `ztd tui` (`internal/cli/cmd/tui/`, implemented in `internal/cli/tui/`). It runs as the enrolled CLI session (`ztd auth enroll user`): the same mTLS identity, CLI session header, and live SSE stream as every other CLI command. Its header shows the CLI identity (user, CLI session, bound Operator) and the Gateway's governance posture, marking L2 and L3 as audited when the posture does not enforce them. Number keys switch between views. The overview shows the L1–L5 execution pipeline, an audit ledger of the session's stream events and TUI action results, the pending L3 approval queue, and the connected Operators. The Operators view lists connected Operators; Enter opens a scrollable detail view using the same heartbeat snapshot as `ztd operator show`, Esc returns to the list, `b` binds the CLI session to the selected Operator, and `u` clears the binding; binding changes keep the same CLI session ID, refresh the live session from the updated local credentials, and reconnect SSE. The Audit view lists paged Gateway audit events, summary totals, and on-demand hash-chain verification using the same endpoints as `ztd audit events`, `ztd audit summary`, and `ztd audit verify`. The Status view shows Gateway health, connected Operators, and completed platform-enrolled workloads using the same health and enrollment data as `ztd gw status`. The Recovery view accepts a one-time headless CLI recovery token and submits the same approve/deny request as `ztd auth approve-recovery`, after confirmation. Other views show the approval queue and the platform enrollments (owner only). Pending approvals and enrollments are re-listed on every stream connect and on each `ztd.v1.platform.approvals.changed` event for their subject. Approving a selected transaction opens the same browser WebAuthn page as `ztd auth approve` and then verifies the result over mTLS. Enrollment decisions and revocations make the same mTLS requests as `ztd auth enroll approve|deny|revoke`, and stopping a remote Operator makes the same governed shutdown request as `ztd operator stop <session_id>`, each after a y/N confirmation. The Operator list is re-listed on every stream connect and on each `ztd.v1.operator.status.updated.*` event; each `ztd.v1.operator.heartbeat.received` event updates the listed Operator in place, and stale status is derived from `stale_at` at render time. For views and controls, see `ztd tui --help`.
@@ -566,15 +596,21 @@ The transport and authorization layers match these URI SANs against session reco
 
 ---
 
+## WORKSPACE_ONLY
+
+The restricted Operator execution profile (`constants.OperatorExecutionProfileWorkspaceOnly`, `"workspace_only"`, resolved by `internal/services/operatorcapability/execution_profile.go` in contrast to the default `HOST` profile). A `WORKSPACE_ONLY` Data Operator (such as the embeddable Mobile Operator in `mobile/ztdmobile/`) permits workspace-scoped file and search tools (`fs_list`, `fs_grep`, governed file read/edit/restore) while denying host shell, process, network, and system actions at the capability boundary.
+
+---
+
 ## ZTD Engine
 
-The built-in single-binary in-process `llama.cpp` inference engine (`internal/services/engine/`, `internal/services/inference/engine_backend.go`), registered under the local provider class `ztd-engine` (`constants.InferenceProviderZTDEngine`). It runs either as an enrolled Operator or Gateway inference provider (`--inference-engine`, with jump-forward tool-call decoding, opt-in decode-time taint and secret-literal guards via `--inference-engine-decode-guard`, unified multi-slot KV sharing, native in-process System One decision scoring, and a signed `ztd-kv-cache-v2` prefix-tree prompt cache under `.ztd/engine-prompt-cache` inside the full L1–L5 governance pipeline) or as a standalone loopback OpenAI-compatible server (`ztd engine serve`) with four-point tool-call governance and an Ed25519-signed `tool-policy-v1` decision ledger. See [In-Process Inference Engine Architecture](../architecture/engine.md).
+The built-in single-binary in-process `llama.cpp` inference engine (`internal/services/engine/`, `internal/services/inference/engine_backend.go`), registered under the local provider class `ztd-engine` (`constants.InferenceProviderZTDEngine`). It runs either as an enrolled Operator or Gateway inference provider (`--inference-engine`, with jump-forward tool-call decoding, opt-in decode-time taint and secret-literal guards via `--inference-engine-decode-guard`, unified multi-slot KV sharing, native in-process **System One** decision scoring, and a signed `ztd-kv-cache-v2` prefix-tree prompt cache under `.ztd/engine-prompt-cache` inside the full L1–L5 governance pipeline) or as a standalone loopback OpenAI-compatible server (`ztd engine serve`) with four-point tool-call governance and an Ed25519-signed `tool-policy-v1` decision ledger. See [In-Process Inference Engine Architecture](../architecture/engine.md).
 
 ---
 
 ## ztd Binary
 
-The statically linked Go executable (`cmd/ztd/main.go`) that operates as a **Governance Gateway** (`ztd gw`), **Governed Operator** (`ztd operator`), or unified administrative tool (`ztd auth`, `mcp`, `vault`, `test`, `audit`, `report`, `compliance`, `eval`, `tui`). The selected subcommand determines the role; both Gateway and Operator share the same underlying protocol contracts and governance substrate.
+The statically linked Go executable (`cmd/ztd/main.go`) that operates as a **Governance Gateway** (`ztd gw`), **Governed Operator** (`ztd operator`), or unified administrative tool (`ztd auth`, `autochthon`, `consensus`, `mcp`, `harness`, `engine`, `vault`, `test`, `audit`, `report`, `public`, `compliance`, `eval`, `tui`). The selected subcommand determines the role; both Gateway and Operator share the same underlying protocol contracts and governance substrate.
 
 ---
 

@@ -79,10 +79,10 @@ func newMissionSessionRunner(in campaignAgentExecutorInputs) (*agentSessionRunne
 	if _, err := runner.integration.SessionModelLaunch(in.MissionTarget.GetProviderClass(), runner.endpoints); err != nil {
 		return nil, fmt.Errorf("evaluation: mission agent: %w", err)
 	}
-	if _, err := exec.LookPath(runner.integration.BinaryName); err != nil {
-		return nil, fmt.Errorf("evaluation: mission agent: %w: %q not found in PATH — is it installed?", constants.ErrAgentNotInPath, runner.integration.BinaryName)
+	if _, err := runner.integration.ResolveBinary(exec.LookPath); err != nil {
+		return nil, fmt.Errorf("evaluation: mission agent: %w", err)
 	}
-	if err := agent.EnsureAppIdentity(in.Cmd.Context(), in.FileSvc, in.Config, runner.appName, "ztd eval missions start: enrolled by the authenticated owner", in.Cmd.ErrOrStderr()); err != nil {
+	if err := agent.EnrollAppIdentity(in.Cmd.Context(), in.FileSvc, in.Config, runner.appName, "ztd eval missions start: enrolled by the authenticated owner", in.Cmd.ErrOrStderr()); err != nil {
 		return nil, err
 	}
 	return runner, nil

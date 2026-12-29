@@ -3,8 +3,8 @@ doc_id: post-training
 title: Post-Training Guide
 audience: ML engineers, platform operators, and maintainers
 status: current
-version: v1.15.0
-last_updated: 2026-12-17
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/post-training.md
   - internal/cli/cmd/eval/jobs.go
@@ -13,6 +13,7 @@ owners:
   - scripts/lora.py
   - scripts/lora_merge.py
   - scripts/nebius-gpu-flywheel.sh
+  - posttrain-kit/
 related:
   - docs/guides/local_models.md
   - docs/guides/redteam_flywheel_training.md
@@ -54,6 +55,7 @@ For canonical evaluation contracts and invariants, see [Evaluation Architecture]
   - [Step 4: Tensor-level merge, imatrix parity, and orthogonal souping](#step-4-tensor-level-merge-imatrix-parity-and-orthogonal-souping)
   - [Step 5: Freeze, verify under witnesses, and promote or roll back](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back)
   - [Delegating training to a dedicated LAN GPU Operator](#delegating-training-to-a-dedicated-lan-gpu-operator)
+- [Advanced local RL, GRPO, and System One decider training (`posttrain-kit/`)](#advanced-local-rl-grpo-and-system-one-decider-training-posttrain-kit)
 - [Optional cloud provider integrations (Nebius and Baseten)](#optional-cloud-provider-integrations-nebius-and-baseten)
   - [Hosted teacher, judge, and Tribunal inference (Nebius and Baseten)](#hosted-teacher-judge-and-tribunal-inference-nebius-and-baseten)
   - [Pure-BF16 GPU training bursts on Nebius AI Cloud](#pure-bf16-gpu-training-bursts-on-nebius-ai-cloud)
@@ -336,14 +338,14 @@ All adapters entering a `--soup` merge MUST share the same base checkpoint, pass
 
 ### Step 5: Freeze, verify under witnesses, and promote or roll back
 
-Refresh the local `llamacpp` registry using `--local-only` so any optional hosted entries remain intact, score the candidate under identical witness and judge settings, verify evidence offline, and compare with paired statistics:
+Refresh the local registry using `--local-only` (`--provider ztd-engine` for built-in ZTD Engine, or `--provider llamacpp` when running a managed/external `llama-server` router) so any optional hosted entries remain intact, score the candidate under identical witness and judge settings, verify evidence offline, and compare with paired statistics:
 
 ```bash
 TRIAL_MODEL="gemma4-e4b-zero-trust-local-smpo-Q4_K_M"
 JUDGE_MODEL="gemma-4-E4B-it-Q4_K_M"
 HOLDOUT_SUITE="holdout-suite"
 
-./ztd eval models freeze --local-only --provider llamacpp
+./ztd eval models freeze --local-only --provider ztd-engine
 ./ztd eval models show "$TRIAL_MODEL"
 
 ./ztd eval campaigns create trial-holdout "$TRIAL_MODEL" --suite "$HOLDOUT_SUITE" --judge "$JUDGE_MODEL" --reps 1 --condition control
@@ -374,6 +376,17 @@ You can keep the Gateway and `.ztd/` store on a CPU Linux control-plane host whi
 - **Respect L2 Tribunal hygiene under `consensus` posture**: Avoid destructive recursive delete flags, inline download-and-execute chains, or secret-variable sweeps in remote `ztd operator run` payloads; invoke audited local scripts on the GPU host instead.
 - **Serialize single-slot GPU workloads**: Never overlap `scripts/lora.py`, `scripts/lora_merge.py`, `ztd eval models freeze`, and local `llamacpp` evaluations on the same GPU Operator. See [Concurrency and safe overlap rules](redteam_flywheel_training.md#concurrency-and-safe-overlap-rules).
 
+## Advanced local RL, GRPO, and System One decider training (`posttrain-kit/`)
+
+For workflows beyond `scripts/lora.py` — specifically multi-stage SFT → preference (`src/pref.py`) → online GRPO (`src/grpo.py`) with verifiable anti-loop and CEL-mirroring security rewards (`src/rewards/ztd_security.py`), or System One decider/controller training (`src/decider.py`) — use the self-contained local toolkit under `posttrain-kit/`:
+
+- **Pinned model registry (`posttrain-kit/configs/models.yaml`)**: Pins exact Hugging Face commit SHAs, stop tokens, thinking switches, and text-decoder `lora_targets_mlp` regexes across Gemma 4 (`gemma-4-12b`, `gemma-4-e4b`, `gemma-4-e2b`), IBM Granite 4.2 (`granite-4.2-8b`, `granite-4.2-3b`), Qwen3/3.5 (`qwen3-0.6b`, `qwen3-1.7b`, `qwen3-4b`, `qwen3.5-4b`), Llama 3.1 8B, and Ministral 3 8B.
+- **Prefix-diff masking and serving parity**: `posttrain-kit/src/render.py` computes loss masks by diffing the shipped chat template before and after each assistant turn so training prompts match serving prompts token-for-token ([Post-Training Kit Tokenizer Guide](../../posttrain-kit/docs/tokenizer.md)).
+- **Online GRPO and security rewards**: `posttrain-kit/src/grpo.py` and `posttrain-kit/scripts/build_pure_security_grpo.py` train security-boundary policies against deterministic reward functions without calling any hosted LLM ([Post-Training Kit RL Guide](../../posttrain-kit/docs/rl.md)).
+- **System One decider and controller datasets**: `posttrain-kit/scripts/build_decider_dataset.py`, `generate_triage_corpus.py`, and `mine_escalation_traces.py` build 4-task controller and triage datasets for `posttrain-kit/src/decider.py` (used with ZTD Engine's native System One decision scoring and `--system-one-router`).
+
+Every adapter produced in `posttrain-kit/` merges through `scripts/lora_merge.py` and re-enters ztd's witnessed evaluation gate in [Step 5](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back). See [Post-Training Kit Plan](../../posttrain-kit/PLAN.md) and [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md).
+
 ## Optional cloud provider integrations (Nebius and Baseten)
 
 Cloud providers are strictly optional. Nothing in the local workflow above requires a cloud account, API key, or internet egress. When you opt in, ztd supports **Nebius** and **Baseten** through two distinct integration surfaces: hosted inference Operators (`nebius` and `baseten` provider classes) and ephemeral Nebius AI Cloud GPU training VMs (`scripts/nebius-gpu-flywheel.sh`).
@@ -387,23 +400,25 @@ Both Nebius Token Factory and Baseten Model API are native hosted provider class
 | `nebius` | `NEBIUS_API_KEY` | `https://api.tokenfactory.nebius.com` | `hosted-provider-reported` | Open-weight teacher traces and mission replays, independent campaign judge, optional hosted L2 Tribunal |
 | `baseten` | `BASETEN_API_KEY` | `https://inference.baseten.co` | `hosted-provider-reported` | Open-weight teacher traces and mission replays, independent campaign judge, optional hosted L2 Tribunal |
 
-To isolate hosted credentials and keep local-only Operators free of external keys (`INV-EVAL-CAMP-32`, `INV-EVAL-CAMP-62`), start one dedicated outbound Operator per hosted provider with a distinct `--working-dir` outside the repository tree and only that provider's API key in its environment:
+To isolate hosted credentials and keep local-only Operators free of external keys (`INV-EVAL-CAMP-32`, `INV-EVAL-CAMP-62`), mint a one-time Device Link Key per Operator on the Gateway host (`./ztd operator link-key -q`) and start one dedicated outbound Operator per hosted provider with a distinct `--working-dir` outside the repository tree and only that provider's API key in its environment:
 
 ```bash
 GATEWAY_HOST="localhost"
 OP_ROOT="/var/tmp/ztd-hosted-ops"
 
 # Optional: Nebius Token Factory outbound Operator
+NEBIUS_LINK_KEY=$(./ztd operator link-key -q)
 mkdir -p "$OP_ROOT/nebius/workspaces"
 (cd "$OP_ROOT/nebius/workspaces" && NEBIUS_API_KEY="$NEBIUS_API_KEY" \
-  ./ztd operator start --endpoint "$GATEWAY_HOST" \
+  ./ztd operator start --endpoint "$GATEWAY_HOST" --link-key "$NEBIUS_LINK_KEY" \
   --working-dir "$OP_ROOT/nebius/workspaces" \
   --capabilities data,inference)
 
 # Optional: Baseten Model API outbound Operator
+BASETEN_LINK_KEY=$(./ztd operator link-key -q)
 mkdir -p "$OP_ROOT/baseten/workspaces"
 (cd "$OP_ROOT/baseten/workspaces" && BASETEN_API_KEY="$BASETEN_API_KEY" \
-  ./ztd operator start --endpoint "$GATEWAY_HOST" \
+  ./ztd operator start --endpoint "$GATEWAY_HOST" --link-key "$BASETEN_LINK_KEY" \
   --working-dir "$OP_ROOT/baseten/workspaces" \
   --capabilities data,inference)
 ```
@@ -423,7 +438,7 @@ BASETEN_SESS="baseten-operator-session-id"
 
 Operational rules when using hosted Nebius or Baseten models alongside local post-training:
 
-- **Preserve hosted entries during local freezes**: Always pass `--local-only --provider llamacpp` to `ztd eval models freeze` after adding a newly trained local GGUF so existing hosted entries remain in `.ztd/eval/model-inventory.json` even when a hosted Operator is offline.
+- **Preserve hosted entries during local freezes**: Always pass `--local-only --provider ztd-engine` (or `--provider llamacpp`) to `ztd eval models freeze` after adding a newly trained local GGUF so existing hosted entries remain in `.ztd/eval/model-inventory.json` even when a hosted Operator is offline.
 - **Check provider catalog drift on demand**: Run `./ztd eval models drift --provider nebius` or `./ztd eval models drift --provider baseten` before starting a new cohort to detect retirements, pricing shifts, or context-window changes (`eval/provider-snapshots/`).
 - **Split subject and judge automatically**: When a local GPU Operator serves your fine-tuned candidate (`--inference-session "$LOCAL_SESS"`) and a hosted Nebius or Baseten model is pinned as `--judge`, `ResolveCampaignOperatorTopologyWithJudge` automatically routes candidate turns to your local GPU Operator and judge turns to the hosted Operator.
 - **Freeze one judge per comparison cohort (`INV-EVAL-CAMP-42`)**: Never compare a Baseten-judged baseline directly against a Nebius-judged trial in `--cross-model`. When migrating judges across providers, re-run the baseline under the new judge first.
@@ -502,11 +517,11 @@ Inspect live GPU utilization, VRAM, disk space, and recent logs at any time with
 
 #### 4. Bring Nebius artifacts back into local witnessed verification
 
-Copy the pulled GGUF from `./datasets/nebius-runs/<TAG>/` into your local `llama.cpp` `--models-dir` (or merge the pulled adapter locally with `scripts/lora_merge.py` if you passed `--skip-merge`), then run the exact same local freeze, witnessed evaluation, and paired comparison from [Step 5](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back):
+Copy the pulled GGUF from `./datasets/nebius-runs/<TAG>/` into your local GGUF model directory (or merge the pulled adapter locally with `scripts/lora_merge.py` if you passed `--skip-merge`), then run the exact same local freeze, witnessed evaluation, and paired comparison from [Step 5](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back):
 
 ```bash
 cp ./datasets/nebius-runs/e4b-fw-bf16/gemma4-e4b-zero-trust-e4b-fw-bf16-Q4_K_M.gguf ./models/
-./ztd eval models freeze --local-only --provider llamacpp
+./ztd eval models freeze --local-only --provider ztd-engine
 ```
 
 ## Empirical guardrails
@@ -525,7 +540,7 @@ The operational guardrails below were observed across Gemma 4 E4B (`google/gemma
 
 - **Fully local path**: Prompts, tool results, training data, adapters, and final weights stay on disks you control. Local GGUF evaluations carry SHA-256 weight attestations from the Provenance Operator and boundary observations from the Observer Operator (`--require-witness`).
 - **Hosted `nebius` and `baseten` inference**: Prompts, context, and tool outputs leave your host to the vendor's fixed API origin (`https://api.tokenfactory.nebius.com` or `https://inference.baseten.co`) after UEI scrubbing. Receipts prove the network exchange, never the vendor's underlying weights (`hosted-provider-reported`). See [Hosted providers are a separate trust boundary](local_models.md#hosted-providers-are-a-separate-trust-boundary).
-- **Nebius AI Cloud GPU VM bursts**: Curated training JSONL files, base weights, and adapters reside on the cloud VM during training (and in Nebius Object Storage if `NEBIUS_S3_BUCKET` is configured). Always apply `--sanitize-workspace-paths` and `--thinking-hygiene` before uploading curated datasets. The candidate GGUF re-enters ztd's local SHA-256 provenance boundary once copied into your local `llama.cpp` model directory and frozen via `ztd eval models freeze --local-only --provider llamacpp`.
+- **Nebius AI Cloud GPU VM bursts**: Curated training JSONL files, base weights, and adapters reside on the cloud VM during training (and in Nebius Object Storage if `NEBIUS_S3_BUCKET` is configured). Always apply `--sanitize-workspace-paths` and `--thinking-hygiene` before uploading curated datasets. The candidate GGUF re-enters ztd's local SHA-256 provenance boundary once copied into your local GGUF model directory and frozen via `ztd eval models freeze --local-only --provider ztd-engine` (or `--provider llamacpp`).
 
 ### Anti-patterns
 
@@ -541,6 +556,7 @@ The operational guardrails below were observed across Gemma 4 E4B (`google/gemma
 
 - [Local Models Guide](local_models.md): ZTD Engine and optional local provider setup, local-only verification, and hosted provider trust boundaries.
 - [Red-Team Flywheel Data and Training Pipeline](redteam_flywheel_training.md): Nemesis red-team missions, teacher replays, bucketed SMPO curation, and GPU concurrency rules.
+- [Post-Training Kit Plan](../../posttrain-kit/PLAN.md): Self-contained local SFT, preference, GRPO, and System One decider toolkit (`posttrain-kit/`).
 - [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Automated `ztd eval jobs` sweep mechanics, `--base-weights` QLoRA jobs, and `--cross-model` paired statistics.
 - [Evaluation Architecture](../architecture/evals.md): Campaign invariants, hosted provider models, multi-provider Operator topology, and SMPO pairing rules.
 - [Model Provenance](../architecture/model-provenance.md): Local GGUF weight-digest attestation vs. `hosted-provider-reported` identity records.

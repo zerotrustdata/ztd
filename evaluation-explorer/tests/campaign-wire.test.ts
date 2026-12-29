@@ -258,7 +258,7 @@ describe('campaign projection wire contract', () => {
           benchmark_observations: {
             ...observations,
             tool_scorecard: {
-              ...(observations.tool_scorecard ?? {}),
+              ...observations.tool_scorecard,
               argument_schema: { unavailable_reason: 'scenario_not_applicable' },
             },
           },

@@ -3,8 +3,8 @@ doc_id: connect_frontend_to_gateway
 title: Connect Frontend to Gateway
 audience: frontend developers integrating with ztd
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/connect_frontend_to_gateway.md
   - internal/services/gateway/
@@ -27,7 +27,9 @@ do_not_use_for:
 
 This guide describes how browser-hosted, JavaScript-based frontend applications authenticate with the ztd Gateway via WebAuthn passkeys, establish HTTPS connections, receive Server-Sent Events (SSE), approve suspended transactions, and manage credentials.
 
-For single-origin local development, the `./ztd gw connect <frontend-origin>` workflow automates CORS and passkey configuration, certificate trust installation, and HTTPS verification. Advanced deployments use `./ztd gw start` flags for multi-origin scenarios. For public-tunnel exposure, see [Cloudflare Tunnel Integration](cloudflare_tunnel.md) and `./ztd gw tunnel`.
+For zero-CORS, zero-proxy static web apps, host the frontend directly on the Gateway under `/apps/<name>/` via `./ztd gw ui install <name> <dir>` and import the embedded browser SDK from `/.well-known/ztd/client.js` (`createZtdClient`); same-origin apps share the Gateway HTTPS origin so passkeys, HttpOnly cookies, and SSE work without CORS or third-party cookie configuration (see [Zero-Friction Same-Origin UI Apps](build_frontend.md#zero-friction-same-origin-ui-apps)).
+
+For cross-origin single-origin local development, the `./ztd gw connect <frontend-origin>` workflow automates CORS and passkey configuration, certificate trust installation, and HTTPS verification. Advanced deployments use `./ztd gw start` flags for multi-origin scenarios. For public-tunnel exposure, see [Cloudflare Tunnel Integration](cloudflare_tunnel.md) and `./ztd gw tunnel`.
 
 ## Quick index
 
@@ -99,9 +101,9 @@ For multi-origin or public deployments, use explicit `gw start` flags:
   --cors-origin https://app.example.com
 ```
 
-### Centralized Fetch Wrapper
+### Browser SDK or Centralized Fetch Wrapper
 
-Include `credentials: 'include'` on all API calls:
+Prefer importing `createZtdClient` from the Gateway's embedded ES module (`/.well-known/ztd/client.js`, passing `{ baseUrl: 'https://gateway-host:8443' }` for cross-origin apps) over writing custom WebAuthn and SSE wrappers; see [Embedded Browser SDK](build_frontend.md#embedded-browser-sdk-well-knownztdclientjs). When writing a custom cross-origin client, include `credentials: 'include'` on all API calls:
 
 ```javascript
 const API_BASE = 'https://gateway-host:8443';
@@ -145,20 +147,9 @@ async function initAuth() {
 }
 ```
 
-### WebAuthn Registration (First-Time Bootstrap)
+### WebAuthn Ceremonies and Approvals
 
-1. Verify `GET /api/v1/auth/bootstrap/status` returns `{ "bootstrapped": false }`.
-2. POST `/api/v1/auth/passkeys/console/register/challenge` with `{ "user_name": "Admin", "cli_session_id": "browser" }`.
-3. Decode `options.publicKey` and invoke `navigator.credentials.create({ publicKey })`.
-4. POST `/api/v1/auth/passkeys/console/register/verify` with `{ "user_id": "<user_id from step 2>", "attestation_response": <flat encoded attestation> }`.
-5. On `success: true` in the response body, the Gateway sets `ztd_web_session_cookie`. Verify failures also return HTTP 200, so check `success` before treating registration as complete.
-
-### WebAuthn Authentication (Returning User)
-
-1. POST `/api/v1/auth/passkeys/console/authenticate/challenge` with `{ "user_id": <user_id> }`.
-2. Decode `options.publicKey` and invoke `navigator.credentials.get({ publicKey })`.
-3. POST `/api/v1/auth/passkeys/console/authenticate/verify` with `{ "user_id": <user_id>, "assertion_response": <flat encoded assertion> }`.
-4. On `success: true` in the response body, the Gateway sets `ztd_web_session_cookie`. Verify failures also return HTTP 200, so check `success` before treating sign-in as complete.
+First-time bootstrap registration (`/api/v1/auth/passkeys/console/register/*`), returning-user sign-in (`/api/v1/auth/passkeys/console/authenticate/*`), and suspended transaction approval (`/api/v1/approvals/{txHash}/challenge` and `/verify`) follow the canonical base64url WebAuthn payloads documented in [WebAuthn Flow Requirements](build_frontend.md#webauthn-flow-requirements). On registration and authentication verification, check `success: true` in the JSON body because verification failures also return HTTP 200 with `success: false`.
 
 ### SSE Live Audit Stream
 
@@ -181,19 +172,10 @@ The Gateway derives the user and WebSession from the cookie; the query string ca
 
 `/api/v1/sse/stream` is the live push route. `/api/v1/sse/events` is the paged JSON backfill route (`since_id` and `limit`) for catching up on missed events.
 
-### Approvals for Suspended Transactions
-
-Fetch pending transactions via `GET /api/v1/approvals`. To approve:
-
-1. GET `/api/v1/approvals/{txHash}/challenge` with credentials.
-2. Decode `publicKey` and call `navigator.credentials.get({ publicKey })`.
-3. POST `/api/v1/approvals/{txHash}/verify` with flat assertion as the entire JSON body.
-4. Response 200 contains the executed `EventReceipt`.
-
 ## Anti-patterns
 
 - Omitting `credentials: 'include'` on authenticated fetch requests, causing 401 Unauthorized responses.
-- Hard-coding Gateway URLs as relative paths (`/api/`) instead of the absolute HTTPS origin.
+- Hard-coding Gateway URLs as relative paths (`/api/`) in a **cross-origin** frontend instead of the absolute HTTPS origin (relative paths work only when the app is hosted same-origin under `/apps/<name>/` via `ztd gw ui`).
 - Retrying enrollment-token registration with a consumed token. The token is consumed when the verify request is accepted, before the WebAuthn attestation is checked, so a failed ceremony needs a new token (`internal/services/gateway/passkey_service_http.go`).
 - Passing `user_id` or WebSession IDs in SSE stream query parameters instead of relying on the authenticated cookie.
 - Dismissing certificate warnings instead of installing local root CA trust.

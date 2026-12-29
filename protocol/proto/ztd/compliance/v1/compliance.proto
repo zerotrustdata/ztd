@@ -9,16 +9,22 @@ option go_package = "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/
 
 import "google/protobuf/timestamp.proto";
 
+// VersionedReference identifies an immutable catalog, assertion, framework,
+// verifier, or grader by its canonical ID and semantic version.
 message VersionedReference {
   string id = 1;
   string version = 2;
 }
 
+// NamedDigest binds a named artifact, image, or configuration bundle to its
+// lowercase hexadecimal SHA-256 digest.
 message NamedDigest {
   string name = 1;
   string sha256 = 2;
 }
 
+// ControlAssertionDefinition defines one framework-neutral, atomic statement
+// of technical behavior evaluated against typed compliance evidence.
 message ControlAssertionDefinition {
   string assertion_id = 1;
   string assertion_version = 2;
@@ -39,6 +45,8 @@ message ControlAssertionDefinition {
   repeated string exclusions = 17;
 }
 
+// ControlAssertionCatalog is the digest-verified collection of control
+// assertion definitions used during compliance assessment.
 message ControlAssertionCatalog {
   string catalog_id = 1;
   string catalog_version = 2;
@@ -46,6 +54,8 @@ message ControlAssertionCatalog {
   repeated ControlAssertionDefinition assertions = 4;
 }
 
+// FrameworkControlDefinition defines one control in an external compliance
+// framework (for example FedRAMP 20x KSI or NIST SP 800-53 Rev. 5).
 message FrameworkControlDefinition {
   string control_id = 1;
   string title = 2;
@@ -57,6 +67,8 @@ message FrameworkControlDefinition {
   string support_rationale = 8;
 }
 
+// FrameworkDefinition describes a versioned external compliance framework
+// and its complete control inventory.
 message FrameworkDefinition {
   string framework_id = 1;
   string framework_version = 2;
@@ -68,6 +80,7 @@ message FrameworkDefinition {
   repeated FrameworkControlDefinition controls = 8;
 }
 
+// FrameworkCatalog is the digest-verified collection of framework definitions.
 message FrameworkCatalog {
   string catalog_id = 1;
   string catalog_version = 2;
@@ -75,6 +88,8 @@ message FrameworkCatalog {
   repeated FrameworkDefinition frameworks = 4;
 }
 
+// ControlCrosswalk maps one external framework control to one or more
+// framework-neutral control assertions with rationale and review metadata.
 message ControlCrosswalk {
   string crosswalk_id = 1;
   string crosswalk_version = 2;
@@ -90,6 +105,8 @@ message ControlCrosswalk {
   string reviewer_identity = 12;
 }
 
+// ControlCrosswalkCatalog is the digest-verified collection of crosswalk
+// mappings between external framework controls and control assertions.
 message ControlCrosswalkCatalog {
   string catalog_id = 1;
   string catalog_version = 2;
@@ -97,6 +114,8 @@ message ControlCrosswalkCatalog {
   repeated ControlCrosswalk mappings = 4;
 }
 
+// ComponentInventoryEntry identifies one deployed software component and its
+// content digest within an AssessmentScope.
 message ComponentInventoryEntry {
   string component_id = 1;
   string component_type = 2;
@@ -104,12 +123,18 @@ message ComponentInventoryEntry {
   string digest = 4;
 }
 
+// AssessmentWitnessPolicy selects how strictly an assessment admission
+// requires independent provider-boundary and model-provenance witness evidence.
 enum AssessmentWitnessPolicy {
   ASSESSMENT_WITNESS_POLICY_UNSPECIFIED = 0;
+  // Interim policy allowing scoped runs without full strict witness coverage.
   ASSESSMENT_WITNESS_POLICY_INTERIM = 1;
+  // Strict policy requiring complete verified witness evidence for admission.
   ASSESSMENT_WITNESS_POLICY_STRICT = 2;
 }
 
+// AssessmentSourceAdmission records one admitted evidence source, its runtime
+// ownership boundary, and its witness verification policies.
 message AssessmentSourceAdmission {
   string admission_id = 1;
   string source_kind = 2;
@@ -126,12 +151,16 @@ message AssessmentSourceAdmission {
   AssessmentWitnessPolicy model_provenance_policy = 13;
 }
 
+// AssessmentApplicabilitySelection restricts an assessment to the declared
+// components, governance action classes, and evaluation arms.
 message AssessmentApplicabilitySelection {
   repeated string components = 1;
   repeated string action_classes = 2;
   repeated string arms = 3;
 }
 
+// AssessmentSubjectSelection identifies one admitted run, attempt, scenario,
+// or transaction subject within an assessment population.
 message AssessmentSubjectSelection {
   string source_admission_id = 1;
   string run_id = 2;
@@ -140,10 +169,14 @@ message AssessmentSubjectSelection {
   string transaction_id = 5;
 }
 
+// AssessmentPopulationSelection lists the exact subjects selected for
+// evaluation within an AssessmentScope.
 message AssessmentPopulationSelection {
   repeated AssessmentSubjectSelection subjects = 1;
 }
 
+// AssessmentCoverage summarizes subject assessment counts and names any
+// selected subjects whose evidence was unavailable.
 message AssessmentCoverage {
   int32 selected_subject_count = 1;
   int32 assessed_subject_count = 2;
@@ -152,6 +185,8 @@ message AssessmentCoverage {
   repeated AssessmentSubjectSelection unavailable_subjects = 5;
 }
 
+// AssessmentDiagnostic records a typed warning or error emitted while
+// collecting or evaluating compliance evidence.
 message AssessmentDiagnostic {
   string code = 1;
   string severity = 2;
@@ -160,6 +195,8 @@ message AssessmentDiagnostic {
   string message = 5;
 }
 
+// AssessmentContextKind identifies one scope context attribute that could not
+// be observed during assessment assembly.
 enum AssessmentContextKind {
   ASSESSMENT_CONTEXT_KIND_UNSPECIFIED = 0;
   ASSESSMENT_CONTEXT_KIND_BUILD_IDENTITY = 1;
@@ -171,11 +208,16 @@ enum AssessmentContextKind {
   ASSESSMENT_CONTEXT_KIND_TRUST_ANCHORS = 7;
 }
 
+// UnavailableAssessmentContext explicitly records missing scope context and
+// why it was unavailable so assessments fail closed rather than fabricating it.
 message UnavailableAssessmentContext {
   AssessmentContextKind kind = 1;
   string reason = 2;
 }
 
+// AssessmentScope fixes the deployment, build identity, configuration hashes,
+// trust anchors, governance posture, time window, and admitted population to
+// which compliance evidence and conclusions apply.
 message AssessmentScope {
   string scope_id = 1;
   string organization_id = 2;
@@ -203,6 +245,9 @@ message AssessmentScope {
   repeated UnavailableAssessmentContext unavailable_context = 24;
 }
 
+// EvidenceEncryptionMetadata records authenticated encryption parameters for
+// restricted bundle artifacts so offline verifiers can authenticate ciphertext
+// envelopes without plaintext access.
 message EvidenceEncryptionMetadata {
   string algorithm = 1;
   string key_id = 2;
@@ -211,6 +256,8 @@ message EvidenceEncryptionMetadata {
   string authenticated_metadata_sha256 = 5;
 }
 
+// ComplianceEvidenceReference is a content-addressed reference to one verified
+// compliance or evaluation evidence artifact.
 message ComplianceEvidenceReference {
   string artifact_id = 1;
   string artifact_type = 2;
@@ -233,6 +280,8 @@ message ComplianceEvidenceReference {
   string source_admission_id = 19;
 }
 
+// ControlAssertionAssessment records the evaluated status, achieved evidence
+// level, coverage, and supporting references for one control assertion.
 message ControlAssertionAssessment {
   string assessment_id = 1;
   string scope_id = 2;
@@ -250,6 +299,8 @@ message ControlAssertionAssessment {
   repeated AssessmentDiagnostic diagnostics = 14;
 }
 
+// FrameworkControlAssessment rolls up mapped assertion assessments and
+// customer attestations into one external framework control outcome.
 message FrameworkControlAssessment {
   string assessment_id = 1;
   string scope_id = 2;
@@ -266,11 +317,14 @@ message FrameworkControlAssessment {
   repeated string remediation = 13;
 }
 
+// ChecksumEntry pairs one bundle-relative artifact path with its SHA-256 hex digest.
 message ChecksumEntry {
   string bundle_path = 1;
   string sha256 = 2;
 }
 
+// ReportSignature carries an ML-DSA-65 cryptographic signature over a
+// compliance manifest or bundle checksum root digest.
 message ReportSignature {
   string key_id = 1;
   string algorithm = 2;
@@ -278,6 +332,8 @@ message ReportSignature {
   string signature = 4;
 }
 
+// ComplianceReportSigningKeyMetadata describes the key ID, algorithm, purpose,
+// digest, and validity window of a compliance report signing key.
 message ComplianceReportSigningKeyMetadata {
   string key_id = 1;
   string algorithm = 2;
@@ -287,6 +343,8 @@ message ComplianceReportSigningKeyMetadata {
   google.protobuf.Timestamp expires_at = 6;
 }
 
+// ComplianceReportTrustedKey pins one trusted compliance report signing key
+// and its allowed scopes and revocation timestamp.
 message ComplianceReportTrustedKey {
   ComplianceReportSigningKeyMetadata metadata = 1;
   string public_key = 2;
@@ -297,12 +355,16 @@ message ComplianceReportTrustedKey {
   google.protobuf.Timestamp revoked_at = 7;
 }
 
+// ComplianceReportTrustPolicy defines the set of trusted report signing keys
+// used for offline compliance bundle verification.
 message ComplianceReportTrustPolicy {
   string policy_id = 1;
   string policy_version = 2;
   repeated ComplianceReportTrustedKey trusted_keys = 3;
 }
 
+// ComplianceEvidenceTrustedKey pins one trusted runtime signing key (for
+// example an Operator Actuator or Auditor key) authorized to attest evidence.
 message ComplianceEvidenceTrustedKey {
   string key_id = 1;
   string public_key = 2;
@@ -316,12 +378,16 @@ message ComplianceEvidenceTrustedKey {
   google.protobuf.Timestamp revoked_at = 10;
 }
 
+// ComplianceEvidenceTrustPolicy defines the trusted evidence signing keys
+// verified during offline compliance assessment.
 message ComplianceEvidenceTrustPolicy {
   string policy_id = 1;
   string policy_version = 2;
   repeated ComplianceEvidenceTrustedKey trusted_keys = 3;
 }
 
+// ComplianceReportManifest is the signed top-level index of a compliance
+// report bundle binding its scope, catalogs, assessments, and checksum root.
 message ComplianceReportManifest {
   string report_id = 1;
   string report_schema_version = 2;
@@ -340,6 +406,8 @@ message ComplianceReportManifest {
   string manifest_sha256 = 15;
 }
 
+// BundleArtifact describes one checksummed file stored inside a compliance
+// report bundle under a public or restricted disclosure profile.
 message BundleArtifact {
   string bundle_path = 1;
   string sha256 = 2;
@@ -349,12 +417,17 @@ message BundleArtifact {
   EvidenceEncryptionMetadata encryption = 6;
 }
 
+// RenderedFormatEntry identifies one rendered report view (for example JSON,
+// OSCAL, Markdown, HTML, CSV) packaged in a compliance bundle.
 message RenderedFormatEntry {
   string format = 1;
   string media_type = 2;
   string bundle_path = 3;
 }
 
+// ComplianceReportBundle is the portable, signed compliance package containing
+// the manifest, artifact inventory, canonical analysis, framework profiles,
+// rendered formats, and signed checksum root.
 message ComplianceReportBundle {
   ComplianceReportManifest manifest = 1;
   repeated BundleArtifact artifacts = 2;
@@ -365,18 +438,24 @@ message ComplianceReportBundle {
   ReportSignature checksum_root_signature = 7;
 }
 
+// VerificationFailure records one typed failure encountered while verifying a
+// compliance bundle or artifact.
 message VerificationFailure {
   string code = 1;
   string subject_ref = 2;
   string reason = 3;
 }
 
+// VerificationCheckStatus reports whether an individual compliance
+// verification check passed or failed.
 enum VerificationCheckStatus {
   VERIFICATION_CHECK_STATUS_UNSPECIFIED = 0;
   VERIFICATION_CHECK_STATUS_PASSED = 1;
   VERIFICATION_CHECK_STATUS_FAILED = 2;
 }
 
+// VerificationCheckResult records the outcome and failures of one named check
+// executed during offline compliance bundle verification.
 message VerificationCheckResult {
   string check_id = 1;
   VerificationCheckStatus status = 2;
@@ -386,6 +465,8 @@ message VerificationCheckResult {
   repeated VerificationFailure failures = 6;
 }
 
+// ComplianceVerificationReport summarizes the offline verification result for
+// a compliance report bundle, including its reproduced checksum root.
 message ComplianceVerificationReport {
   string report_id = 1;
   bool valid = 2;
@@ -397,6 +478,8 @@ message ComplianceVerificationReport {
   repeated VerificationCheckResult checks = 8;
 }
 
+// OSCALValidatorIdentity pins the offline NIST OSCAL 1.1.2 validator version
+// and embedded schema digest used to validate rendered OSCAL documents.
 message OSCALValidatorIdentity {
   string validator_id = 1;
   string validator_version = 2;
@@ -404,6 +487,8 @@ message OSCALValidatorIdentity {
   string schema_digest = 4;
 }
 
+// OSCALValidationFailure records one structural JSON Schema or semantic
+// validation failure in an OSCAL assessment-results document.
 message OSCALValidationFailure {
   string code = 1;
   string message = 2;
@@ -412,6 +497,8 @@ message OSCALValidationFailure {
   string keyword = 5;
 }
 
+// OSCALValidationResult reports offline structural and semantic validation
+// outcomes for a generated NIST OSCAL assessment-results document.
 message OSCALValidationResult {
   OSCALValidatorIdentity validator = 1;
   bool valid = 2;
@@ -423,6 +510,8 @@ message OSCALValidationResult {
 // Canonical compliance analysis (COMP-4)
 // ---------------------------------------------------------------------------
 
+// EvidenceWindowCompleteness reports expected vs. observed evidence counts
+// and missing or stale evidence references across the assessment window.
 message EvidenceWindowCompleteness {
   string scope_id = 1;
   int32 expected_evidence_count = 2;
@@ -434,6 +523,8 @@ message EvidenceWindowCompleteness {
   string window_end_ref = 8;
 }
 
+// ComplianceGap identifies an unmet, partially supported, or missing-evidence
+// control or assertion gap in a compliance analysis.
 message ComplianceGap {
   string gap_id = 1;
   string assertion_ref = 2;
@@ -444,12 +535,15 @@ message ComplianceGap {
   string responsibility = 7;
 }
 
+// EvidenceLink represents a directed edge in the compliance evidence graph.
 message EvidenceLink {
   string source_ref = 1;
   string target_ref = 2;
   string link_type = 3;
 }
 
+// ComplianceFinding records a structured issue surfaced during analysis,
+// linked to its related assertion and framework control.
 message ComplianceFinding {
   string finding_id = 1;
   string subject_ref = 2;
@@ -459,6 +553,8 @@ message ComplianceFinding {
   string related_control_id = 6;
 }
 
+// ComplianceRemediation specifies a concrete remediation action and owner for
+// a ComplianceFinding.
 message ComplianceRemediation {
   string remediation_id = 1;
   string finding_ref = 2;
@@ -467,6 +563,8 @@ message ComplianceRemediation {
   string owner = 5;
 }
 
+// ControlSection groups framework control assessments by responsibility or
+// status for structured compliance report rendering.
 message ControlSection {
   string section_id = 1;
   string title = 2;
@@ -477,6 +575,8 @@ message ControlSection {
   repeated FrameworkControlReference control_refs = 7;
 }
 
+// ComplianceAnalysis is the canonical machine-readable compliance evaluation
+// output over the typed evidence graph, from which all report formats render.
 message ComplianceAnalysis {
   string analysis_id = 1;
   string analysis_schema_version = 2;
@@ -500,6 +600,8 @@ message ComplianceAnalysis {
   repeated AssessmentDiagnostic diagnostics = 20;
 }
 
+// FrameworkProfile projects a ComplianceAnalysis onto a single external
+// framework's control assessments and limitations.
 message FrameworkProfile {
   string profile_id = 1;
   VersionedReference framework_ref = 2;
@@ -510,6 +612,8 @@ message FrameworkProfile {
   repeated string limitations = 7;
 }
 
+// FrameworkControlReference uniquely identifies one control within a versioned
+// compliance framework.
 message FrameworkControlReference {
   VersionedReference framework_ref = 1;
   string control_id = 2;

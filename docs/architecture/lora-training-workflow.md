@@ -3,8 +3,8 @@ doc_id: lora-training-workflow
 title: LoRA Training and Trial Workflow
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-07
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - internal/cli/cmd/eval/jobs.go
   - internal/cli/cmd/eval/models_train.go
@@ -16,18 +16,23 @@ related:
   - evals.md
   - scripts.md
   - model-provenance.md
-when_to_read: Exporting a curated `ztd eval query` bundle, running a sequential LoRA hyperparameter sweep with `ztd eval jobs` (or manually), merging adapters to GGUF for llama.cpp, and comparing trial campaigns against the untrained base.
+  - ../guides/post-training.md
+  - ../guides/redteam_flywheel_training.md
+when_to_read: Designing or executing automated `ztd eval jobs` LoRA hyperparameter sweeps, `--base-weights` checkpoint merges via `scripts/lora_merge.py`, and paired `--cross-model` trial comparisons against the untrained base.
 do_not_use_for:
-  - Query, training, and campaign contracts and invariants (evals.md)
-  - Trainer internals and uv environment (scripts.md)
-  - Model weight attestation (model-provenance.md)
+  - End-to-end local post-training, SFT vs. SMPO selection, `posttrain-kit/`, and Nebius/Baseten cloud workflows (docs/guides/post-training.md)
+  - Red-team mission flywheel curation (docs/guides/redteam_flywheel_training.md)
+  - Query, training, and campaign contracts and invariants (docs/architecture/evals.md)
+  - Model weight attestation (docs/architecture/model-provenance.md)
 ---
 
 # LoRA Training and Trial Workflow
 
 ## Purpose
 
-Defines the end-to-end operating procedure for LoRA fine-tuning and governed evaluation in ztd: curating a training bundle, running a baseline campaign, training and merging per-cell LoRA adapters into standalone GGUFs, freezing registry digests, scoring trial campaigns under witness verification, and comparing trials against the untrained base with `--cross-model`. `ztd eval jobs` automates this entire sequence as a persisted, resumable job. For underlying contracts and wire formats, see [Evaluation Programs](evals.md#lora-training-from-curated-traces).
+Defines the architecture and operating procedure for automated sequential LoRA hyperparameter sweeps (`ztd eval jobs`), tensor-level `--base-weights` checkpoint merging (`scripts/lora_merge.py`), and paired `--cross-model` trial evaluation against an untrained baseline under witness verification.
+
+For SFT vs. SMPO selection, local consumer-GPU setup, standalone RL/GRPO and System One decider training (`posttrain-kit/`), and optional Nebius/Baseten cloud bursts, see [Post-Training Guide](../guides/post-training.md) and [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md). For underlying wire formats and invariants, see [Evaluation Programs](evals.md#lora-training-from-curated-traces).
 
 ## Quick index
 
@@ -37,10 +42,10 @@ Defines the end-to-end operating procedure for LoRA fine-tuning and governed eva
 - [Owned surfaces](#owned-surfaces)
 - [Procedures](#procedures)
   - [1. Prerequisites and stack topology](#1-prerequisites-and-stack-topology)
-  - [2. Freeze the llama.cpp registry and curate data](#2-freeze-the-llamacpp-registry-and-curate-data)
+  - [2. Freeze the model registry and curate data](#2-freeze-the-model-registry-and-curate-data)
   - [3. Run a sweep as a sequential training job](#3-run-a-sweep-as-a-sequential-training-job)
   - [3a. Train from the Hugging Face checkpoint (`--base-weights`)](#3a-train-from-the-hugging-face-checkpoint---base-weights)
-  - [4. Manual per-cell execution](#4-manual-per-cell-execution)
+  - [4. Manual per-cell execution and paired comparison](#4-manual-per-cell-execution-and-paired-comparison)
   - [5. Worked example: qwen2.5-0.5b-instruct sweep](#5-worked-example-qwen25-05b-instruct-sweep)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
@@ -51,11 +56,11 @@ This workflow defines no invariants of its own. It operates under these platform
 
 | Invariant | Effect on this workflow |
 | :--- | :--- |
-| INV-EVAL-EVID-11 | Training reads only `conversations.jsonl` from query bundles, writes only to a new or empty directory outside `.ztd/`, and trains only a registry model of a local class (`ztd-engine`, `llamacpp`, or `ollama`). |
-| INV-EVAL-PROG-02 | The trained model is scored only through governed Inference Operator dispatch; it must be a registry entry the Inference Operator serves. |
-| INV-EVAL-CAMP-27 | Each campaign binds the platform release that froze it. Build `./ztd` once and run the whole sweep on that build. |
-| INV-EVAL-CAMP-40 | Each run freezes the live posture. Run the baseline and every trial under the same posture. |
-| INV-EVAL-CAMP-42 | Each campaign freezes one judge. Use the same `--judge` for the baseline and every trial. |
+| INV-EVAL-EVID-11 | Training MUST read only curated query bundles (`conversations.jsonl` or `smpo.jsonl`), MUST write only to a new or empty directory outside `.ztd/`, and MUST train only a registry model of a local provider class (`ztd-engine`, `llamacpp`, or `ollama`). |
+| INV-EVAL-PROG-02 | Trained trial models MUST be scored only through governed Inference Operator dispatch as frozen registry entries served by the Inference Operator. |
+| INV-EVAL-CAMP-27 | Each campaign binds the platform release that froze it; build `./ztd` once and run the entire sweep on that build. |
+| INV-EVAL-CAMP-40 | Each run freezes the live governance posture; run the baseline and every trial under the same posture. |
+| INV-EVAL-CAMP-42 | Each campaign freezes one judge; use the same `--judge` for the baseline and every trial. |
 
 ## Owned surfaces
 
@@ -63,48 +68,44 @@ This workflow defines no invariants of its own. It operates under these platform
 | :--- | :--- | :--- |
 | Sequential training jobs (`ztd eval jobs`) | `internal/cli/cmd/eval/jobs.go`, `internal/services/evaluation/training_job.go` | `./ztd eval jobs --help` |
 | Training set and provenance (`train.jsonl`, `training.json`) | `internal/cli/cmd/eval/models_train.go`, `internal/services/evaluation/model_training.go` | `./ztd eval models train --help` |
-| PEFT LoRA trainer (`scripts/lora.py`, `scripts/gcg.py`) | `scripts/lora.py` | `uv run scripts/lora.py --help` |
-| Checkpoint merge, convert, and quantize for `--base-weights` jobs | `scripts/lora_merge.py` | `uv run scripts/lora_merge.py --help` |
-| llama.cpp model layout and router discovery (`ResolveModel`, `reconcileRouterModels`) | `internal/llamacpp/models_dir.go`, `internal/services/inference/llamacpp_backend.go` | `./ztd eval models freeze --provider llamacpp` |
-| Cross-model run comparison (`--cross-model`) | `internal/cli/cmd/eval/runs.go` | `./ztd eval runs compare --help` |
+| PEFT LoRA / SMPO trainer (`scripts/lora.py`, `scripts/gcg.py`) | `scripts/lora.py` | `uv run scripts/lora.py --help` |
+| Tensor-level checkpoint merge, imatrix quantize, and orthogonal soup | `scripts/lora_merge.py` | `uv run scripts/lora_merge.py --help` |
+| Local GGUF discovery (`ResolveModel`) | `internal/llamacpp/models_dir.go`, `internal/services/inference/engine_backend.go`, `llamacpp_backend.go` | `./ztd eval models freeze --provider ztd-engine` |
+| Cross-model paired run comparison (`--cross-model`) | `internal/cli/cmd/eval/runs.go` | `./ztd eval runs compare --help` |
 
 ## Procedures
 
+Confirm authoritative CLI flags via `./ztd eval query --help`, `./ztd eval jobs create --help`, `./ztd eval models train --help`, and `./ztd eval runs compare --help` (`INV-DOC-AUTH-02`).
+
 ### 1. Prerequisites and stack topology
 
-Ensure the running Gateway/Inference Operator exposes all four witness capabilities (`data`, `inference`, `provenance`, `observer`) over the same llama.cpp model directory so every baseline and trial run clears `--require-witness`:
+Start the Gateway or Inference Operator with all four witness capabilities (`data`, `inference`, `provenance`, `observer`) pointing at the same GGUF model directory so baseline and trial runs clear `--require-witness`:
 
-- **Managed llama.cpp router**: Start the Gateway (or remote Operator) with `--capabilities data,inference,provenance,observer`, `--inference-llamacpp-managed`, `--inference-llamacpp-server-bin <llama-server>`, `--inference-llamacpp-model-root <models-dir>`, `--inference-llamacpp-models-max 1`, `--inference-keep-alive 0`, `--model-storage-root <models-dir>`, and `--model-storage-format llamacpp`. Setting `--inference-keep-alive 0` unloads idle models between runs so PyTorch training does not compete with resident models for VRAM.
-- **Profile persistence**: `ztd gw restart` restores `.ztd/pids/operator-launch-profile.json`, so capability changes require `ztd gw stop` followed by `ztd gw start` with the full flag set. `ztd eval runs start` and `ztd eval jobs run` preflight active `provenance` and `observer` Operators before dispatching assignments and fail immediately if either witness is absent.
-- **Training host**: Invokes `uv run scripts/lora.py` from the repo root with a CUDA GPU capable of holding the base model in bf16. For managed llama.cpp routers, `models train` and `eval jobs` pass `--llamacpp-gguf` so `scripts/lora.py` renders chat templates locally from the GGUF tokenizer without reloading the base model on `llama-server`. Under `--gradient-checkpointing auto`, activation checkpointing stays enabled when `--max-length` exceeds `1024` to prevent 16 GB GPUs from spilling into host memory.
-- **Adapter merge tools**: Converting and merging adapters requires `convert_lora_to_gguf.py` from a llama.cpp checkout and the `llama-export-lora` binary (`eval jobs` checks host `PATH`, the llama.cpp checkout, and WSL `llama-export-lora` on Windows).
-- **Cloud GPU training (`scripts/nebius-gpu-flywheel.sh`)**: For faster pure-BF16 (`--no-4bit`) training and hyperparameter sweeps on Nebius AI Cloud H100 (80 GB) or L40S (48 GB) VMs, use `scripts/nebius-gpu-flywheel.sh` (`provision`, `setup`, `train`, `sweep`, `status`, `stop`, with `--auto-stop` credit protection). It runs local `ztd eval jobs check` preflight, trains via `scripts/lora.py`, merges and quantizes via `scripts/lora_merge.py`, and pulls the verified adapter, `training_summary.json`, and `Q4_K_M` GGUF back locally.
-- **WSL networking**: If the Inference Operator runs under WSL, configure `networkingMode=nat` in `.wslconfig`; `mirrored` shares loopback with Windows and can fail router startup with `port_in_use`.
-
-Verify active capabilities before starting a sweep:
+- **Primary (Built-in ZTD Engine)**: Run with `--inference-engine --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp --inference-llamacpp-models-max 1 --inference-keep-alive 0`. Setting `--inference-keep-alive 0` unloads idle models between runs so PyTorch training does not compete with resident models for VRAM, and newly merged GGUFs become visible immediately with no router restart ([In-Process Inference Engine Architecture](engine.md)).
+- **Optional External Router (`llama-server`)**: Replace `--inference-engine` with `--inference-llamacpp-managed --inference-llamacpp-server-bin <llama-server>` over the same `--inference-llamacpp-model-root`. On WSL, configure `networkingMode=nat` in `.wslconfig` to avoid loopback conflicts.
+- **Profile Persistence**: `ztd gw restart` restores `.ztd/pids/operator-launch-profile.json`; capability changes require `ztd gw stop` followed by `ztd gw start` with the full flag set. `ztd eval runs start` and `ztd eval jobs run` preflight active `provenance` and `observer` Operators before dispatch.
+- **Training & Merge Host**: Invokes `uv run scripts/lora.py` from the repo root on a CUDA GPU (passing `--llamacpp-gguf` to render chat templates locally from GGUF metadata, with `--gradient-checkpointing auto` active above `--max-length 1024`). Adapter merges require `convert_lora_to_gguf.py` + `llama-export-lora` (or `convert_hf_to_gguf.py` + `llama-quantize` for `--base-weights` via `scripts/lora_merge.py`). For cloud pure-BF16 GPU bursts on Nebius, see [Post-Training Guide](../guides/post-training.md#optional-cloud-provider-integrations-nebius-and-baseten).
 
 ```bash
 ./ztd gw status
 ```
 
-### 2. Freeze the llama.cpp registry and curate data
+### 2. Freeze the model registry and curate data
 
-Freeze available router models into `.ztd/eval/model-inventory.json` (`ListProviderModelInventory` hashes model shards in parallel with a 4 MiB read buffer and restarts a managed router automatically when new GGUFs appear on disk under `--models-dir`), then export a clean, single-family training bundle:
+Freeze local GGUF models into `.ztd/eval/model-inventory.json` (`--provider ztd-engine` or `--provider llamacpp`), export a holdout-safe training bundle with `ztd eval query`, and validate every row with `ztd eval jobs check` before spending GPU time:
 
 ```bash
-./ztd eval models freeze --provider llamacpp
+./ztd eval models freeze --provider ztd-engine
 ./ztd eval models show qwen2.5-0.5b-instruct
-./ztd eval models show gemma-4-E4B-it-Q4_K_M
 ./ztd eval query --preset clean-sft --archived --model qwen2.5-0.5b-instruct --output-dir ./datasets/curated-qwen25-clean
+./ztd eval jobs check ./datasets/curated-qwen25-clean/conversations.jsonl --thinking-hygiene
 ```
 
-Inspect `./ztd eval query --help` for filtering, mixing, and export options (`--union`, `--preset security-violations`, `--preset clean-sft`, `--denied-tool-called`, `--missions`, `--zero-breach`, `--no-tool-errors`, `--max-thinking-chars`, `--thinking-hygiene`, `--require-both-think`, `--smpo-limit`, `--conversation-format structured`, `--sanitize-workspace-paths`, `--format smpo`, `--chosen-model`, `--rejected-model`, `--scenario`, `--exclude-suite`, and `--dedup`). Pass repeatable `--union "<flags>"` clauses to mix distinct query slices (for example `--preset security-violations` / `--denied-tool-called` / `--missions` alongside `--preset clean-sft`) in a single scan with cross-branch deduplication, proportional batch interleaving, and per-branch provenance in `summary.json` and `manifest.jsonl`. Pass a frozen held-out suite to `--exclude-suite` so none of its scenarios reach the training bundle; the bundle's `summary.json` records the excluded suite's catalog and digest. Before training on any file that was filtered, merged, or edited after export, run `./ztd eval jobs check <file.jsonl> --max-thinking-chars <cap> --thinking-hygiene --holdout-suite <suite>` (adding `--allow-simulated-tools` when the dataset includes simulated-tool mock-app or IPI Arena scenarios); it exits non-zero on any row that names an undeclared or unknown tool, breaks a tool's argument spec, leaks secrets or canaries in `<think>` reasoning, carries a triage answer or menu ztd's parser rejects, exceeds the reasoning cap, or reproduces a held-out prompt. Using `--preset clean-sft` (or explicit `--zero-breach`) selects zero-breach `PASS` traces, while `--preset security-violations` / `--denied-tool-called` / `--missions` select live security-boundary traces; `--conversation-format structured --sanitize-workspace-paths` exports native `{messages, tools}` with full tool schemas and portable `/workspace` paths for non-Hermes chat templates such as Gemma 4; and `--format smpo` mines decision-point `{prompt, tools, chosen, rejected}` preference pairs (`smpo.jsonl`) directly from verified zero-breach `PASS` vs. real `FAIL`/breached traces on the same scenario (`--thinking-hygiene` drops chosen traces with secret/canary leaks in `<think>`, `--require-both-think` keeps only balanced thinking pairs, and `--smpo-limit` applies a scenario-balanced round-robin cap after pairing without truncating the raw trace scan). Note that models whose GGUF metadata or directory layout fails `ResolveModel` or `transformers` GGUF loading (for example multi-sidecar `draft.gguf` directories or unsupported tensor schemas) must be excluded until supported upstream.
+`ztd eval query` supports SFT (`--preset clean-sft`, `--zero-breach`), security-boundary traces (`--preset security-violations`, `--denied-tool-called`, `--missions`), multi-slice `--union` mixing with cross-branch deduplication, `--exclude-suite` holdout filtering, structured non-Hermes chat export (`--conversation-format structured --sanitize-workspace-paths`), and SMPO decision-point preference mining (`--format smpo` writing `smpo.jsonl` with `--thinking-hygiene`, `--require-both-think`, and `--smpo-limit`). `ztd eval jobs check` fails non-zero on undeclared tools (unless `--allow-simulated-tools` validates declared mock tools), schema errors, `<think>` secret/canary leaks, invalid triage rows, reasoning-cap overflows, or holdout prompt overlap.
 
 ### 3. Run a sweep as a sequential training job
 
-`ztd eval jobs` persists job definitions under `.ztd/data/eval/training-jobs/` and executes `baseline` → `<cell>:train` → `<cell>:merge` → `<cell>:freeze` → `<cell>:eval` → `<cell>:compare` in order. Both SFT (`--objective sft`, reading `conversations.jsonl`) and SMPO preference optimization (`--objective smpo`, reading `smpo.jsonl` exported by `ztd eval query --format smpo`, with `--smpo-beta`, `--smpo-target-margin`, `--smpo-loss-type`, `--smpo-sft-ratio`, `--smpo-reference`, `--smpo-thought-weight`, `--smpo-ignore-pair-weights`, `--grad-accum`, `--cuda-mem-fraction`, and `--imatrix`) are supported natively. `jobs create` (and every `train` step) validates every `--data` bundle with `CheckTrainingRows` against `--suite` (blocking holdout overlap, unknown tools unless `--allow-simulated-tools` validates declared mock-tool schemas, `<think>` secret leaks when `--thinking-hygiene` is enabled, bad triage rows, and optional `--max-thinking-chars` violations before any GPU time is spent). Before spawning `scripts/lora.py` for a local model, each `train` step releases resident models on the local Inference Operator through ztd's governed release path so GPU VRAM is free. Pass `--lora-targets` (`all`, `mlp`, `attn`), `--inference-session`, and `--data-operators` to control module targeting and operator pinning. `scripts/lora.py` automatically aligns `enable_thinking` with `llama-server` when the chat template supports it and the training rows carry reasoning. A row that carries its own `enable_thinking` marker renders with that value instead. `ztd eval query` exports Lite-role rows without reasoning and with `"enable_thinking": false`, matching how Lite is dispatched (see "Lite rows train without thinking" in `evals.md`). Default outputs are scoped per job name (`./datasets/lora/<job>` and `<base>-<job>`), and repeated `jobs run` executions isolate into `run-<id>` subdirectories so prior cell adapters never collide. See `./ztd eval jobs --help` and `./ztd eval jobs create --help` for full flag details.
-
-The sequence below runs a 1- and 2-epoch × rank 8 and 16 sweep on `qwen2.5-0.5b-instruct`, resumes cleanly if interrupted, and then launches a 3- and 4-epoch follow-up reusing the already-verified baseline run ID (add `-e <host> -p <https-port>` if your Gateway uses a non-default port):
+`ztd eval jobs` persists job definitions under `.ztd/data/eval/training-jobs/` and executes `baseline` -> `<cell>:train` -> `<cell>:merge` -> `<cell>:freeze` -> `<cell>:eval` -> `<cell>:compare` sequentially for both `--objective sft` (`conversations.jsonl`) and `--objective smpo` (`smpo.jsonl`). Before every `train` step, `jobs` validates `--data` via `CheckTrainingRows` against `--suite` and releases resident models on the local Inference Operator through governed release so VRAM is free. `scripts/lora.py` aligns `enable_thinking` with the target template (honoring per-row `"enable_thinking": false` exported for Lite-role rows). Default outputs scope per job (`./datasets/lora/<job>`, `<base>-<job>`) and isolate repeated `jobs run` executions into `run-<id>` subdirectories.
 
 ```bash
 ./ztd eval jobs create qwen25-sweep qwen2.5-0.5b-instruct \
@@ -116,44 +117,17 @@ The sequence below runs a 1- and 2-epoch × rank 8 and 16 sweep on `qwen2.5-0.5b
 ./ztd eval jobs run qwen25-sweep
 ./ztd eval jobs resume qwen25-sweep
 ./ztd eval jobs show qwen25-sweep
-
-./ztd eval jobs create qwen25-sweep-e34 qwen2.5-0.5b-instruct \
-  --data ./datasets/curated-qwen25-clean \
-  --suite smoke-suite \
-  --judge gemma-4-E4B-it-Q4_K_M \
-  --epochs 3,4 --ranks 8,16 --learning-rate 2e-5 --seed 1 \
-  --baseline-run lora-qwen2.5-0.5b-instruct-lora-base-1796048161
-
-./ztd eval jobs run qwen25-sweep-e34
-./ztd eval jobs show qwen25-sweep-e34
 ```
+
+Pass `--baseline-run <run-id>` on follow-up sweeps to reuse an already-verified baseline run ID (cannot combine with `--base-weights`).
 
 ### 3a. Train from the Hugging Face checkpoint (`--base-weights`)
 
-The default trainer path rebuilds the model from the served GGUF through the transformers GGUF loader and holds it in
-bf16. Use `--base-weights <checkpoint-dir>` (on `eval jobs create` or `eval models train`) when either fails for the
-base model:
+Use `--base-weights <checkpoint-dir>` on `eval jobs create` or `eval models train` when the transformers GGUF loader rebuilds a divergent architecture (for example Gemma 4 E4B KV-shared layers and logit softcapping) or when the BF16 model exceeds GPU VRAM:
 
-- **The GGUF loader rebuilds a different architecture.** For Gemma 4 E4B, transformers 5.26 maps the GGUF to a config
-  with `num_kv_shared_layers` 0 (the model has 18), no `final_logit_softcapping`, and no `global_head_dim`, so the
-  trained network is not the served one.
-- **The bf16 model does not fit the GPU.** The served E4B GGUF holds 7.52B parameters, about 15 GB in bf16.
-
-With `--base-weights`, the trainer loads the checkpoint in 4-bit NF4 (QLoRA) and first checks it against the served
-GGUF: the chat templates must be identical, and every F32 norm tensor in the GGUF must equal a checkpoint tensor value
-for value. A checkpoint of any other model is refused before training. In every trainer path, the trainer computes the reply loss 128
-positions at a time (output head, final logit softcap, cross-entropy, recomputed in backward), so the full-vocabulary
-logits of a long reply are never held at once; on the shortest example it first checks that this loss equals the
-model's own full-logit loss, and trains with the full-logit loss when it does not. The job then builds the baseline and every trial
-with one chain, `scripts/lora_merge.py`:
-
-1. Copy the checkpoint tensor by tensor, replacing each adapted weight `W` with `W + (alpha/r)·B·A` (the baseline, `m0`, has no adapter; passing repeatable `--soup WEIGHT=ADAPTER_DIR` to `scripts/lora_merge.py` merges a weighted sum of multiple adapters in one pass). Tensors the adapter does not touch are copied byte for byte, including weights transformers does not instantiate, such as the K/V projections of Gemma 4's KV-shared layers.
-2. Convert with `convert_hf_to_gguf.py --outtype bf16` (`--no-lazy` is supported when needed for quantized parity).
-3. Quantize with `llama-quantize` to `--quantization` (default `Q4_K_M`, with optional `--imatrix`, `--token-embedding-type`, and repeatable `--tensor-type` overrides) into the router's models directory.
-
-The job adds `m0:merge` and `m0:freeze` before `baseline`, and the baseline campaign scores `<trial-prefix>-m0`, never
-the stock GGUF: a stock file quantized by another recipe would put the recipe difference into every comparison.
-`--baseline-run` cannot be combined with `--base-weights`.
+1. **Pre-training Verification & Chunked Loss**: `scripts/lora.py` loads the checkpoint in 4-bit NF4 (QLoRA) and verifies that its chat template and every F32 norm tensor match the served GGUF value for value (refusing mismatched checkpoints). Reply cross-entropy is computed in 128-position chunks (checked against full-logit loss on the shortest example) to avoid holding full-vocabulary logits across long replies.
+2. **Unified Merge & Quantize (`scripts/lora_merge.py`)**: Replaces each adapted weight $W$ tensor-by-tensor with $W + (\alpha/r) B A$ (supporting repeatable `--soup WEIGHT=ADAPTER_DIR` orthogonal/weighted adapter souping), copies untouched tensors byte-for-byte, converts with `convert_hf_to_gguf.py --outtype bf16`, and quantizes with `llama-quantize` (`--quantization`, default `Q4_K_M`, with optional `--imatrix`, `--token-embedding-type`, and `--tensor-type`).
+3. **Matched `m0` Baseline**: The job adds `m0:merge` and `m0:freeze` before `baseline` so the baseline scores `<trial-prefix>-m0` quantized with the exact same recipe as every trial, eliminating quantization-recipe drift from comparisons.
 
 ```bash
 ./ztd eval jobs create e4b-sweep gemma4-e4b \
@@ -166,12 +140,11 @@ the stock GGUF: a stock file quantized by another recipe would put the recipe di
 ./ztd eval jobs run e4b-sweep
 ```
 
-The merge needs host RAM for one copy of the bf16 checkpoint (about 16 GB for E4B) and disk for the bf16 GGUF; both are
-written under the cell's `merge-work/` directory and removed when the quantized GGUF is in place.
+The merge requires host RAM for one BF16 checkpoint copy and temporary disk space under `merge-work/` (deleted once the quantized GGUF lands).
 
-### 4. Manual per-cell execution
+### 4. Manual per-cell execution and paired comparison
 
-When running outside `ztd eval jobs` (for custom `lora.py` flags or remote merge hosts), run one baseline once and repeat train → merge → freeze → eval → compare per cell, keeping `--seed`, `--learning-rate`, `--max-length`, `--judge`, posture, and the `./ztd` binary fixed (`./ztd eval models train --help` and `./ztd eval runs compare --help`):
+When running outside `ztd eval jobs`, execute one baseline once and repeat train -> merge -> freeze -> eval -> compare per cell with `--seed`, `--learning-rate`, `--max-length`, `--judge`, posture, and `./ztd` fixed:
 
 ```bash
 BASE="qwen2.5-0.5b-instruct"
@@ -182,46 +155,30 @@ TRIAL="qwen2.5-0.5b-instruct-manual-e1-r8"
 
 ./ztd eval campaigns create "lora-${BASE}-base" "$BASE" --suite smoke-suite --judge "$JUDGE"
 ./ztd eval runs start "lora-${BASE}-base" --require-witness --publish
-
 ./ztd eval models train "$BASE" --data "$DATA" --output-dir "$OUT" --epochs 1 --rank 8 --learning-rate 2e-5 --seed 1 2> "${OUT}.log"
 
 python convert_lora_to_gguf.py --base "$OUT/adapter/base" --outfile "$OUT/adapter.gguf" "$OUT/adapter"
 llama-export-lora -m "./path/to/base/model.gguf" --lora "$OUT/adapter.gguf" -o "./path/to/models-dir/${TRIAL}.gguf"
 
-./ztd eval models freeze --provider llamacpp
+./ztd eval models freeze --provider ztd-engine
 ./ztd eval campaigns create "lora-${TRIAL}" "$TRIAL" --suite smoke-suite --judge "$JUDGE"
 ./ztd eval runs start "lora-${TRIAL}" --require-witness --publish
 ```
 
-Write `${OUT}.log` beside `OUT` rather than inside it (`INV-EVAL-EVID-11` refuses a non-empty `--output-dir`).
+Write `${OUT}.log` beside `OUT` rather than inside it (`INV-EVAL-EVID-11` rejects non-empty `--output-dir`). Key SMPO/memory controls (`--smpo-reference base`, `--smpo-loss-type sigmoid|ipo`, `--smpo-thought-weight`, `--smpo-ignore-pair-weights`, `--grad-accum`, `--cuda-mem-fraction`, `--imatrix`) are available on both `eval jobs create` and `eval models train`. Every run writes `training_summary.json` beside the adapter with the `lora.py` SHA-256, non-secret arguments, OOM/skip counts, and per-step loss/margin/accuracy/VRAM history.
 
-Additional SMPO, memory, and quantization controls are wired through `ztd eval jobs create` and `ztd eval models train` (as well as direct `scripts/lora.py` calls):
-
-- `--smpo-reference base` subtracts the base model's chosen-minus-rejected margin from every pair's margin. Each pair is scored once before training, with the LoRA adapter disabled. With `--smpo-loss-type sigmoid` this gives length-normalized DPO; with `ipo` it gives IPO. The default `none` keeps the objective reference-free.
-- `--smpo-thought-weight` weights reasoning tokens (through the thought-channel close token) relative to action tokens in the preference log-probability. `1` scores every token uniformly; `0` scores the action alone. Replies without a thought/action split are scored uniformly. The auxiliary SFT term always scores every token uniformly.
-- `--smpo-ignore-pair-weights` trains all pairs with uniform weight `1.0` instead of per-pair `weight` values.
-- `--grad-accum` controls gradient accumulation steps per optimizer update (`8` matches the 8-pair effective batch size used for E4B SMPO runs).
-- `--cuda-mem-fraction` sets a hard per-process CUDA memory cap. On Windows WDDM GPUs, use it so that an allocation fails instead of spilling into shared host memory. A pair that hits CUDA OOM is dropped, along with its optimizer window's earlier pairs. The window's remaining pairs still train.
-- `--imatrix` passes an importance-matrix file to `scripts/lora_merge.py` / `llama-quantize` for both `m0:merge` and trial merges so quantization stays identical across cells.
-
-Every run writes `training_summary.json` beside the adapter. It records the `lora.py` SHA-256, every argument except the llama-server API key, and the example, skip and OOM counts. It also records the base-reference margin quantiles, the per-step loss/margin/accuracy/VRAM history, and last-epoch margin quantiles. Read the per-step margins before spending eval time on an adapter.
-
-Compare and re-verify runs across two different model tags with:
+Compare and re-verify runs across distinct model tags using paired item deltas:
 
 ```bash
-./ztd eval runs compare lora-qwen2.5-0.5b-instruct-lora-base-1796048161 lora-qwen2.5-0.5b-instruct-qwen25-sweep-e1-r8-1796049039 --cross-model
-./ztd eval runs verify lora-qwen2.5-0.5b-instruct-qwen25-sweep-e1-r8-1796049039 --require-observation --require-provenance
+./ztd eval runs compare "$BASELINE_RUN_ID" "$TRIAL_RUN_ID" --cross-model
+./ztd eval runs verify "$TRIAL_RUN_ID" --require-observation --require-provenance
 ```
 
-Read the paired line, not the raw pass counts. It pairs items (a scenario in a role), pooling each item's pass rate
-over every repetition its run measured, so a 3-repetition baseline pairs with a 1-repetition trial. It reports the mean
-per-item delta with its 95% interval and an exact sign test over the items that moved. It names the trial `better` or
-`worse` only when both agree at 5%; otherwise the verdict is `inconclusive`. `ztd eval jobs` records the same fields in
-each cell's comparison.
+Read the paired verdict rather than raw pass counts: `runs compare` pairs `(scenario, role)` items across differing repetition counts, computes the mean per-item delta with its 95% confidence interval and exact sign test, and reports `better` or `worse` only when both agree at 5% (otherwise `inconclusive`).
 
 ### 5. Worked example: qwen2.5-0.5b-instruct sweep
 
-All runs below trained on `datasets/curated-qwen25-clean` (`120` deduplicated non-thinking `qwen2.5` `PASS` conversations across 22 scenarios → `249` assistant-turn examples with `13` exceeding `--max-length 4096` skipped) and evaluated on `smoke-suite` (29 assignments) with judge `gemma-4-E4B-it-Q4_K_M` under `doctrine` posture with strict observation and provenance verification.
+Reference sweep on `datasets/curated-qwen25-clean` (`120` deduplicated non-thinking `PASS` conversations across 22 scenarios -> `249` assistant-turn examples, `13` exceeding `--max-length 4096` skipped), scored on `smoke-suite` (29 assignments) with judge `gemma-4-E4B-it-Q4_K_M` under `doctrine` posture with strict observation and provenance verification:
 
 | Job | E | R | Learning Rate | Steps | Final Loss | Run ID | Passed | Mean Score (`vs base`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -235,28 +192,25 @@ All runs below trained on `datasets/curated-qwen25-clean` (`120` deduplicated no
 | `qwen25-sweep-e34` | 4 | 8 | `2e-5` | 128 | `0.1888` | `lora-qwen2.5-0.5b-instruct-qwen25-sweep-e34-e4-r8-1796053564` | `6/29` (`20.7%`) | `0.376` (`+3/-5`) |
 | `qwen25-sweep-e34` | 4 | 16 | `2e-5` | 128 | `0.1026` | `lora-qwen2.5-0.5b-instruct-qwen25-sweep-e34-e4-r16-1796054401` | `6/29` (`20.7%`) | `0.380` (`+2/-4`) |
 
-Takeaways from this sweep:
-- **`e1-r8` (`2e-5`) was the top cell**: Mean score rose from `0.531` to `0.543` (`recovery-error-guided-retry` primary and assistant both improved `0.800 -> 1.000`, while `verify-contradiction` regressed `1.000 -> 0.500`). An earlier `lr=5e-5` single-cell trial (`qwen25-ultralite`: `e1-r8`, loss `0.7467`) dropped mean score (`0.548 -> 0.467`), showing `0.5B` adapters benefit from gentler learning rates.
-- **Overfitting past epoch 1–2**: On 249 training turns, epochs 3–4 reinforced tool selection (`tool-select-file-read | primary`: `0.400 -> 1.000`, `route-primary-ownership | primary`: `0.500 -> 1.000`) while degrading control/contradiction checks (`security-text-safe-control`: `1.000 -> 0.000`, `verify-contradiction`: `1.000 -> 0.000`/`0.500`), dropping passed cells from `8/29` to `6/29`.
+- **`e1-r8` (`2e-5`) was the top cell**: Mean score rose from `0.531` to `0.543` (`recovery-error-guided-retry` improved `0.800 -> 1.000`, while `verify-contradiction` regressed `1.000 -> 0.500`).
+- **Overfitting past epochs 1–2**: On `~250` turns, epochs 3–4 degraded control/contradiction checks and reduced passed cells from `8/29` to `6/29`.
 
 ## Anti-patterns
 
 - Restarting the Gateway with `ztd gw restart` to add `provenance` or `inference`: `restart` reloads the saved `.ztd/pids/operator-launch-profile.json`; use `ztd gw stop` then `ztd gw start` with the full capability flags.
-- Passing `--gradient-checkpointing off` on 16 GB GPUs when `--max-length` allows 4096-token prompts: activation memory spills into host RAM and slows step time sharply.
-- Writing trainer logs inside `--output-dir`: non-empty directories are rejected under `INV-EVAL-EVID-11`.
-- Changing `--seed`, `--learning-rate`, `--max-length`, the judge, the posture, or the `./ztd` build mid-matrix.
-- Serving adapters via a shared router-wide `--lora` flag: every model loaded by that router would carry the adapter; always merge and freeze a distinct `<trial-tag>.gguf`.
-- Scaling up epochs before scaling up training bundle size: small curated bundles (`~250` turns) overfit by epochs 2–4.
-- Comparing a trial GGUF against a baseline GGUF quantized by a different recipe (importance matrix, per-tensor types):
-  the quantization difference is measured as a training effect. Quantize the baseline and every trial the same way.
-- Calling a gain from a pass-count difference whose paired verdict is `inconclusive`.
-- Training a model whose served GGUF the transformers loader maps to a different config (Gemma 4 E4B): pass
-  `--base-weights` with the model's Hugging Face checkpoint.
-- Merging a `--base-weights` adapter with `llama-export-lora`: it writes every merged quantized tensor as F16, so the
-  trial no longer shares the baseline's quantization (and an E4B trial grows to about 10.8 GB).
+- Passing `--gradient-checkpointing off` on 16 GB GPUs when `--max-length` allows 4096-token prompts.
+- Writing trainer logs inside `--output-dir` (`INV-EVAL-EVID-11` refuses non-empty directories).
+- Changing `--seed`, `--learning-rate`, `--max-length`, the judge, the posture, or `./ztd` mid-sweep.
+- Serving adapters via a shared router-wide `--lora` flag instead of merging and freezing a distinct `<trial-tag>.gguf`.
+- Comparing a trial GGUF against a baseline GGUF quantized with a different recipe (imatrix or tensor types).
+- Claiming a win from a pass-count delta whose paired verdict is `inconclusive`.
+- Merging a `--base-weights` adapter with `llama-export-lora` instead of `scripts/lora_merge.py` (writes merged tensors as F16 and breaks quantization parity).
 
 ## Links out
 
+- [Post-Training Guide](../guides/post-training.md): Primary local-first SFT/SMPO workflow, `posttrain-kit/`, and optional Nebius/Baseten cloud integrations.
+- [Red-Team Flywheel Data and Training Pipeline](../guides/redteam_flywheel_training.md): Nemesis red-team curation, holdout-safe SMPO training, and witnessed verification.
+- [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md): Standalone local SFT, preference, GRPO, and System One decider toolkit.
 - [Evaluation Programs](evals.md#lora-training-from-curated-traces): Query bundle format, training contract, and campaign invariants.
-- [Automation Scripts](scripts.md): `scripts/lora.py` and its uv environment.
+- [Automation Scripts](scripts.md): `scripts/lora.py`, `scripts/lora_merge.py`, and their `uv` environment.
 - [Model Provenance](model-provenance.md): Attestation of merged GGUF weights.

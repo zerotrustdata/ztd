@@ -336,7 +336,7 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().IntVar(&heartbeatInterval, "heartbeat-interval", 30, "Heartbeat send interval in seconds (0-300; 0 selects 30; declared to the Gateway at session start, which marks the Operator stale after twice this interval, minimum 60 seconds)")
 	cmd.Flags().IntVar(&gatewayHTTPSPort, "gateway-https-port", 0, "Gateway HTTPS/mTLS port to dial (default: platform default)")
 
-	// Inference flags. Enable when the operator runs as an Inference Node using
+	// Inference flags. Enable when the Operator runs as an Inference Operator using
 	// built-in ZTD Engine (--inference-engine) or an external local provider
 	// (llama-server or Ollama).
 	cmd.Flags().Var(&capabilities, "capabilities", "Comma-separated operator capabilities: data,inference,provenance,observer,web (repeatable; default: data)")

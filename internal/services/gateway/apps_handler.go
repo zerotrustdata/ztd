@@ -68,6 +68,19 @@ func IsAllowedUIAppAsset(relAsset string) bool {
 	return ok
 }
 
+// newAppsHandler serves installed same-origin UI apps under /apps/<name>/ from
+// .ztd/ui-apps/<name>/ with strict CSP and confined static asset reading.
+//
+// @Summary		Serve same-origin UI app asset
+// @Description	Serves an allowlisted static asset from an installed same-origin UI app under .ztd/ui-apps/{name}/ with strict CSP headers.
+// @Tags			public
+// @Produce		html
+// @Param			name	path		string	true	"Installed UI app slug"
+// @Param			asset	path		string	true	"Relative static asset path (defaults to index.html)"
+// @Success		200		{file}		file
+// @Failure		404		{string}	string	"Not Found"
+// @Failure		405		{string}	string	"Method Not Allowed"
+// @Router			/apps/{name}/{asset} [get]
 func newAppsHandler(fileSvc fs.RuntimeFileService, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -195,6 +208,15 @@ func validateAppAssetPath(relAsset string) (string, string, bool) {
 	return cleaned, contentType, true
 }
 
+// serveAppsIndex lists installed same-origin UI apps under .ztd/ui-apps/.
+//
+// @Summary		List installed same-origin UI apps
+// @Description	Returns the sorted inventory of installed same-origin UI apps served under /apps/{name}/.
+// @Tags			public
+// @Produce		json
+// @Success		200	{object}	object
+// @Failure		500	{string}	string	"Internal Server Error"
+// @Router			/apps/ [get]
 func serveAppsIndex(w http.ResponseWriter, r *http.Request, fileSvc fs.RuntimeFileService, logger *slog.Logger) {
 	entries, err := fileSvc.ReadDir(r.Context(), constants.UIAppsDirname)
 	if err != nil && !errors.Is(err, constants.ErrNotFound) {

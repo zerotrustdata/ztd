@@ -33,7 +33,7 @@ export async function loadRunsBounded(
   concurrency: number,
   load: RunLoader = loadRunAssignments,
 ): Promise<RunLoadOutcome[]> {
-  const outcomes = new Array<RunLoadOutcome>(runs.length);
+  const outcomes = Array.from<RunLoadOutcome>({ length: runs.length });
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < runs.length) {

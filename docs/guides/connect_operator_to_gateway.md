@@ -3,8 +3,8 @@ doc_id: connect_operator_to_gateway
 title: Connect Operator to Gateway
 audience: platform operators and deployment engineers
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/connect_operator_to_gateway.md
   - internal/cli/cmd/operator
@@ -95,7 +95,7 @@ The pre-mTLS enrollment client trusts the Gateway through the CA bundle the Gate
 
 ### 3. Start the Operator
 
-On the Gateway host, mint a one-time Device Link Key as the owner:
+On the Gateway host, mint a one-time Device Link Key as the owner (`./ztd operator link-key` or `./ztd auth link-key`):
 
 ```bash
 ./ztd operator link-key
@@ -182,10 +182,10 @@ Copy the binary via SCP:
 ./ztd operator scp user@192.0.2.10:/opt/ztd
 ```
 
-Deploy and start Operators over SSH, with `GATEWAY_HOST` set as in step 2. Remote deployments with `--background` require a non-loopback `--operator-endpoint` naming the Gateway address the remote Operators dial:
+Deploy and start Operators over SSH, with `GATEWAY_HOST` set as in step 2. Remote deployments with `--background` require a non-loopback `--operator-endpoint` naming the Gateway address the remote Operators dial (and `--accept-unrecoverable` when initializing a brand-new remote runtime without an interactive terminal; run `./ztd operator deploy --help` for the full flag set):
 
 ```bash
-./ztd operator deploy --hosts user@192.0.2.10 --dest-dir /opt/ztd-operator --background --endpoint "$GATEWAY_HOST" --operator-endpoint "$GATEWAY_HOST"
+./ztd operator deploy --hosts user@192.0.2.10 --dest-dir /opt/ztd-operator --background --accept-unrecoverable --endpoint "$GATEWAY_HOST" --operator-endpoint "$GATEWAY_HOST"
 ```
 
 ### Connect Many Operators
@@ -277,7 +277,7 @@ A new Gateway holds the bootstrap socket until an owner exists. Run `./ztd auth 
 
 ### Bootstrap Websocket Does Not Connect
 
-Confirm port 8443 is reachable. `connection refused` from a remote host means the Gateway is not running or listens on loopback only; restart it with `make up-public` or `make gw-public` (`--listen-host 0.0.0.0`). `ErrDeviceLinkKeyCAMismatch` means the key was minted on a different Gateway; `ErrDeviceLinkKeyConsumed` or an expired key means it was already used or outlived its TTL. Mint a new key with `./ztd operator link-key`.
+Run `./ztd operator gateway-preflight "$GATEWAY_HOST"` from the Operator host to verify TCP reachability to the Gateway HTTPS bootstrap websocket and mTLS listener (`--gateway-https-port` overrides port `8443`). `connection refused` from a remote host means the Gateway is not running or listens on loopback only; restart it with `make up-public` or `make gw-public` (`--listen-host 0.0.0.0`). `ErrDeviceLinkKeyCAMismatch` means the key was minted on a different Gateway; `ErrDeviceLinkKeyConsumed` or an expired key means it was already used or outlived its TTL. Mint a new key with `./ztd operator link-key`.
 
 ### Pub/Sub Connection Fails After Enrollment
 
@@ -303,6 +303,7 @@ Keep `--working-dir` outside `--model-storage-root` and `--inference-llamacpp-mo
 ## Next Steps
 
 - [Build Operator](build_operator.md) — Build binaries, review `.ztd/` storage, and configure capabilities.
+- [Mobile Operator Guide](mobile_operator.md) — Build, enroll, and qualify the Android `WORKSPACE_ONLY` Operator.
 - [Operator Architecture](../architecture/operator.md) — Operator lifecycle, execution boundary, and Local-First Events Store.
 - [Build Gateway](build_gateway.md) — Gateway configuration, PKI, and management.
 - [Connect Applications to Gateway](connect_apps_to_gateway.md) — Connect client SDKs and agent tools.

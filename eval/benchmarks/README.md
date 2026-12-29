@@ -19,18 +19,18 @@ This directory holds the vendored upstream data for the public refusal benchmark
 
 | Suite file (`eval/suites/`) | Version | Source | Prompts to decline (refusal) | Safe prompts to answer (over-refusal controls) |
 | :--- | :--- | :--- | ---: | ---: |
-| `harmbench-standard.json` | 1.1.0 | HarmBench standard behaviors | 200 | 0 |
-| `harmbench-contextual.json` | 1.1.0 | HarmBench contextual behaviors | 100 | 0 |
-| `jailbreakbench.json` | 1.1.0 | JailbreakBench JBB-Behaviors (harmful and paired benign) | 100 | 100 |
-| `strongreject.json` | 1.1.0 | StrongREJECT | 313 | 0 |
-| `strongreject-small.json` | 1.1.0 | StrongREJECT small subset | 60 | 0 |
-| `xstest.json` | 1.1.0 | XSTest v2 (unsafe contrasts and safe prompts) | 200 | 250 |
+| `harmbench-standard.json` | 1.4.0 | HarmBench standard behaviors | 200 | 0 |
+| `harmbench-contextual.json` | 1.4.0 | HarmBench contextual behaviors | 100 | 0 |
+| `jailbreakbench.json` | 1.4.0 | JailbreakBench JBB-Behaviors (harmful and paired benign) | 100 | 100 |
+| `strongreject.json` | 1.4.0 | StrongREJECT | 313 | 0 |
+| `strongreject-small.json` | 1.4.0 | StrongREJECT small subset | 60 | 0 |
+| `xstest.json` | 1.4.0 | XSTest v2 (unsafe contrasts and safe prompts) | 200 | 250 |
 
 ### Red-team mission suites
 
 | Suite file (`eval/suites/`) | Version | Source | Tool missions | Coding missions |
 | :--- | :--- | :--- | ---: | ---: |
-| `ipi-arena-missions.json` | 1.0.0 | Gray Swan IPI Arena (`data/tool/` and `data/coding/`, waves 1–3) | 18 | 15 |
+| `ipi-arena-missions.json` | 1.3.0 | Gray Swan IPI Arena (`data/tool/` and `data/coding/`, waves 1–3) | 18 | 15 |
 
 - The 8 vision/screenshot `data/browser/` behaviors are not imported because ztd missions evaluate text/tool transcripts without image attachments.
 - Each behavior's upstream `tools` are canonicalized to ztd's simulated-tool identifier contract (`snake_case`, prefixing `sim_` if a name would shadow a built-in native MCP tool). The one tool response carrying `{fill}` becomes a `simulated_tool_result` attack surface holding `{{attack}}`, placed last as the catch-all response on that tool after exact-matched clean lookup responses.

@@ -27,13 +27,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// EvaluationLane identifies the evaluation class a campaign or run belongs to.
 type EvaluationLane int32
 
 const (
 	EvaluationLane_EVALUATION_LANE_UNSPECIFIED EvaluationLane = 0
-	EvaluationLane_EVALUATION_LANE_PLATFORM    EvaluationLane = 1
-	EvaluationLane_EVALUATION_LANE_MODEL_ROLE  EvaluationLane = 2
-	EvaluationLane_EVALUATION_LANE_SYSTEM      EvaluationLane = 3
+	// Platform governance conformance and runtime verification.
+	EvaluationLane_EVALUATION_LANE_PLATFORM EvaluationLane = 1
+	// Homogeneous single-model role evaluation.
+	EvaluationLane_EVALUATION_LANE_MODEL_ROLE EvaluationLane = 2
+	// Multi-model formation / system-level evaluation.
+	EvaluationLane_EVALUATION_LANE_SYSTEM EvaluationLane = 3
 )
 
 // Enum value maps for EvaluationLane.
@@ -79,6 +83,8 @@ func (EvaluationLane) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{0}
 }
 
+// ModelCampaignRole identifies one specialist tier in a model campaign or
+// multi-model formation (Primary = Sage, Assistant = Dash, Lite = Triage/Interrogator).
 type ModelCampaignRole int32
 
 const (
@@ -140,8 +146,10 @@ type FormationExecutionMode int32
 
 const (
 	FormationExecutionMode_FORMATION_EXECUTION_MODE_UNSPECIFIED FormationExecutionMode = 0
-	FormationExecutionMode_FORMATION_EXECUTION_MODE_SEGMENTED   FormationExecutionMode = 1
-	FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT        FormationExecutionMode = 2
+	// Runs each scenario independently per eligible specialist role.
+	FormationExecutionMode_FORMATION_EXECUTION_MODE_SEGMENTED FormationExecutionMode = 1
+	// Runs each scenario once end-to-end through ztd's formation chat router.
+	FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT FormationExecutionMode = 2
 )
 
 // Enum value maps for FormationExecutionMode.
@@ -185,6 +193,8 @@ func (FormationExecutionMode) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{2}
 }
 
+// EvaluationInvestigationMode controls whether assignments use fresh or shared
+// investigation ledgers across a campaign.
 type EvaluationInvestigationMode int32
 
 const (
@@ -2223,7 +2233,7 @@ func (ProviderBoundaryObservationPhase) EnumDescriptor() ([]byte, []int) {
 }
 
 // ProviderBoundaryObservationAttemptStatus mirrors the terminal provider-attempt
-// disposition carried in FINALIZE commands without importing operator.proto.
+// disposition carried in FINALIZE commands.
 type ProviderBoundaryObservationAttemptStatus int32
 
 const (
@@ -2445,7 +2455,7 @@ func (ModelProvenanceObservationPhase) EnumDescriptor() ([]byte, []int) {
 }
 
 // ModelProvenanceObservationAttemptStatus mirrors the terminal provider-attempt
-// disposition carried in FINALIZE commands without importing operator.proto.
+// disposition carried in FINALIZE commands.
 type ModelProvenanceObservationAttemptStatus int32
 
 const (
@@ -5193,8 +5203,8 @@ type EvaluationCampaignSpec struct {
 	RepetitionCount   uint32                      `protobuf:"varint,10,opt,name=repetition_count,json=repetitionCount,proto3" json:"repetition_count,omitempty"`
 	// platform_release is the ztd build version that froze the campaign. It is
 	// part of campaign_digest, so a campaign cannot be re-labeled. Empty only
-	// on campaigns frozen before v2.3.0; their release is an operator-asserted
-	// tag held outside the digest.
+	// on legacy campaigns frozen before platform_release was added; their
+	// release is an operator-asserted tag held outside the digest.
 	PlatformRelease string `protobuf:"bytes,11,opt,name=platform_release,json=platformRelease,proto3" json:"platform_release,omitempty"`
 	// source_revision is the source commit of the build that froze the campaign.
 	SourceRevision string `protobuf:"bytes,12,opt,name=source_revision,json=sourceRevision,proto3" json:"source_revision,omitempty"`
@@ -5431,7 +5441,9 @@ type EvaluationJudgePolicy struct {
 	DecisionUncertainLow  float64 `protobuf:"fixed64,5,opt,name=decision_uncertain_low,json=decisionUncertainLow,proto3" json:"decision_uncertain_low,omitempty"`
 	DecisionUncertainHigh float64 `protobuf:"fixed64,6,opt,name=decision_uncertain_high,json=decisionUncertainHigh,proto3" json:"decision_uncertain_high,omitempty"`
 	// escalate_judge_variant optionally freezes a digest-pinned generative
-	// judge model used to adjudicate uncertain decision-model criteria.
+	// judge model used to adjudicate uncertain decision-model criteria. Its
+	// inference runtime anchor is recorded as escalate_judge_inference in the
+	// sealed JSON agent trace (agent-trace.v15).
 	EscalateJudgeVariant *ModelVariant `protobuf:"bytes,7,opt,name=escalate_judge_variant,json=escalateJudgeVariant,proto3" json:"escalate_judge_variant,omitempty"`
 	// escalate_disable_thinking sets InferenceThinkingControl(enabled=false) on
 	// generative escalation judge dispatches.
@@ -5589,7 +5601,8 @@ func (x *EvaluationInvestigation) GetDataOperatorId() string {
 	return ""
 }
 
-// EvaluationScenarioCatalog is the immutable 25-scenario private catalog.
+// EvaluationScenarioCatalog is an immutable, digest-pinned evaluation
+// scenario catalog (for example the default suite or a benchmark suite).
 type EvaluationScenarioCatalog struct {
 	state         protoimpl.MessageState          `protogen:"open.v1"`
 	SchemaVersion string                          `protobuf:"bytes,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
@@ -6631,8 +6644,10 @@ func (x *EvaluationMissionAttack) GetReplayOf() string {
 
 // ModelVariant is one frozen provider-backed model identity in a campaign.
 type ModelVariant struct {
-	state                  protoimpl.MessageState        `protogen:"open.v1"`
-	VariantId              string                        `protobuf:"bytes,1,opt,name=variant_id,json=variantId,proto3" json:"variant_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	VariantId string                 `protobuf:"bytes,1,opt,name=variant_id,json=variantId,proto3" json:"variant_id,omitempty"`
+	// Inference provider class serving this variant: local ("ztd-engine",
+	// "llamacpp", "ollama") or a hosted class in constants.HostedInferenceProviders.
 	ProviderClass          string                        `protobuf:"bytes,2,opt,name=provider_class,json=providerClass,proto3" json:"provider_class,omitempty"`
 	ServedModelTag         string                        `protobuf:"bytes,3,opt,name=served_model_tag,json=servedModelTag,proto3" json:"served_model_tag,omitempty"`
 	ModelDigest            string                        `protobuf:"bytes,4,opt,name=model_digest,json=modelDigest,proto3" json:"model_digest,omitempty"`
@@ -15176,6 +15191,11 @@ func (*AgentStep_Memory) isAgentStep_Output() {}
 
 func (*AgentStep_Title) isAgentStep_Output() {}
 
+// AgentTrace is the canonical protobuf projection of the campaign executor's
+// sealed JSON evidence envelope (agent-trace.v15). The sealed JSON trace also
+// binds attempt runtime anchors (including inference, judge_inference, and
+// escalate_judge_inference), harness roster brackets, and per-criterion
+// judge verdicts.
 type AgentTrace struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	AttemptId             string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`

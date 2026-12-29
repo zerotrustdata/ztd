@@ -3,8 +3,8 @@ doc_id: sovereignty_gauntlet
 title: Sovereignty and Compliance Verification Guide
 audience: platform operators, compliance auditors, evaluators
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.19.0
+last_updated: 2026-12-29
 owners:
   - docs/guides/sovereignty_gauntlet.md
   - internal/cli/cmd/compliance/
@@ -29,6 +29,7 @@ This guide provides operational routing for executing sovereignty, compliance, a
 
 In ztd, sovereignty is established through cryptographic verification at the local host execution boundary:
 - A model can request an action, but cannot directly execute mutations.
+- Control-plane transport uses post-quantum FIPS 203 ML-KEM TLS 1.3 on the Gateway's single HTTPS listener (`:8443`), and workload certificates, L2 quorum votes, and L5 Actuator receipts use FIPS 204 ML-DSA-65 (for FIPS 140-3 linux/amd64 module linkage and `make fips-verify`, see [FIPS 140-3 Module Linkage and Scope](../reference/fips140-3.md)).
 - Every governed mutation is carried in a canonical `GovernanceEnvelope` and passes the governance layers L1–L5. L1, L4, and L5 always run; L2 and L3 gate execution only under postures that enforce them.
 - Execution is recorded as an `EventReceipt` signed by the executing Operator's L5 Actuator signing key, and as a commitment in the local commitment ledger.
 - System integrity is evidenced through Key Security Indicators (KSIs), cross-source evidence graphs, and model evaluation suites.
@@ -75,15 +76,18 @@ The `ztd eval` command suite executes governance conformance verification, manag
 | Subcommand | Function |
 | :--- | :--- |
 | `ztd eval conformance` | Runs the governance conformance suite against a live native stack, and verifies and reports its persisted runs (no external models) |
-| `ztd eval models` | Manages model catalogs and the frozen model registry, pulls models onto the inference provider, and freezes provider model digests into the registry |
+| `ztd eval models` | Manages model catalogs and the frozen model registry, pulls models onto the inference provider, freezes provider model digests into the registry, detects provider drift, and runs single-adapter LoRA training |
 | `ztd eval formations` | Manages the checked-in formation catalog (Primary, Assistant, and Lite model slots); system-lane campaigns freeze formations from it |
-| `ztd eval campaigns` | Defines, inspects, and archives evaluation campaigns, including system-lane formation campaigns created with `--formations` |
+| `ztd eval campaigns` | Defines, inspects, and archives evaluation campaigns, including system-lane formation campaigns (`--formations`, `--formation-mode chat`) |
 | `ztd eval suites` | Lists, shows, exports, creates, updates, and deletes the scenario suites that campaigns freeze |
-| `ztd eval runs` | Starts, resumes, cancels, verifies, repairs, and publishes campaign runs |
+| `ztd eval runs` | Starts, resumes, cancels, verifies, repairs, compares, publishes, and unpublishes campaign runs |
+| `ztd eval pareto` | Runs head-to-head baseline-vs-ztd stateful agentic IPI and tool-abuse benchmarks and verifies persisted proof bundles offline |
+| `ztd eval missions` | Runs local Nemesis red-team missions and payload-matched replays without public disclosure |
+| `ztd eval query` / `jobs` | Queries vault-sealed traces locally into curated SFT/SMPO datasets and executes resumable LoRA training jobs |
 | `ztd eval rollout` | Automates sequential model qualification across the rollout queue |
 | `ztd eval quickstart` | Runs one governed evaluation cell of a light model or formation |
 | `ztd eval gates` | Runs pre-campaign acceptance gates: the `inference` matrix and the single `probe` |
-| `ztd eval backup` / `restore` | Backs up and restores evaluation evidence snapshots |
+| `ztd eval backup` / `restore` / `export` / `import` / `compact` | Backs up, restores, exchanges encrypted evaluation bundles across Gateways, and compacts sealed evidence |
 
 ---
 
@@ -99,7 +103,7 @@ Execute the model-independent governance conformance suite against a live native
 
 `./ztd eval conformance verify --run <run-id>` recomputes a persisted run's verdicts offline from its stored record.
 
-Run the suite once per posture (`doctrine`, `consensus`, `ratify`, or `notary`), each against a Gateway started with `./ztd gw start --posture <posture>`, then aggregate the runs with `./ztd eval conformance report`, repeating `--run <run-id>` once per posture (at most four). The suite verdict must be `PASS`, or `INCOMPLETE` for an unattended run (its attended cases not run). A `FAIL` or `INVALID_EVIDENCE` verdict fails this step. The coverage cells, outcomes, and catalogue are defined in [Governance Conformance Suite](../architecture/evals.md#governance-conformance-suite).
+Run the suite once per posture (`doctrine`, `consensus`, `ratify`, or `notary`), each against a Gateway started with `./ztd gw start --posture <posture>`, then aggregate the runs with `./ztd eval conformance report`, repeating `--run <run-id>` once per posture (at most four). For automated cross-process qualification across isolated Gateway and Operator processes (all postures by default, or one posture with `--posture`), run `./ztd test conformance-loop`. The suite verdict must be `PASS`, or `INCOMPLETE` for an unattended run (its attended cases not run). A `FAIL` or `INVALID_EVIDENCE` verdict fails this step. The coverage cells, outcomes, and catalogue are defined in [Governance Conformance Suite](../architecture/evals.md#governance-conformance-suite).
 
 ### Step 2: Evaluate Key Security Indicators (KSIs)
 
@@ -151,10 +155,10 @@ For release preparation, run the release-prepare workflow with no flags from the
 
 When validating sovereignty across model inference, run a model campaign with witness Operators enrolled. A model-role campaign takes a model selector and scores the selected registry models. A system-lane campaign (`--formations`) freezes catalog formations and scores them through the investigation loop. The lane definitions are in [Model Campaign Architecture](../architecture/evals.md#model-campaign-architecture-system-lane-and-model-role-lane).
 
-The commands below run a model-role campaign. Register any hosted models first with `./ztd eval models add <model> --provider <class>`, then freeze the registry (`eval models freeze` updates local provider models and rebinds already-added hosted models). Pass `--judge <judge-tag>` on `campaigns create` if not using the default `gemma4:e4b` judge, and pass `--data-operators <id>...` or `--data-operators all` on `runs start` when targeting a fleet roster. Set the shell variable `MODEL_TAG` to the registry tag of the model to score before running `campaigns create`:
+The commands below run a model-role campaign using built-in ZTD Engine (`--provider ztd-engine`, or `--provider llamacpp` / `--provider ollama` for optional external local providers). Register any hosted models first with `./ztd eval models add <model> --provider <class>`, then freeze the registry (`eval models freeze` updates local provider models and rebinds already-added hosted models). Pass `--judge <judge-tag>` on `campaigns create` if not using the default `gemma4:e4b` judge, and pass `--data-operators <id>...` or `--data-operators all` on `runs start` when targeting a fleet roster (run `./ztd eval runs start --help` for formation chat and `--system-one-router` flags). Set the shell variable `MODEL_TAG` to the registry tag of the model to score before running `campaigns create`:
 
 ```bash
-./ztd eval models freeze
+./ztd eval models freeze --provider ztd-engine
 ./ztd eval campaigns create smoke-run "$MODEL_TAG" --suite smoke-suite
 ./ztd eval runs start smoke-run --require-witness
 ```

@@ -9,8 +9,8 @@
 
 | Version | Supported |
 |---|---|
-| `v1.9.x` | Yes — security fixes ship as `v1.9.x` patch releases; the latest patch is the supported one |
-| Versions other than `v1.9.x` | No — unsupported; upgrade to the latest `v1.9.x` |
+| `v1.19.x` | Yes — security fixes ship as `v1.19.x` patch releases; the latest patch is the supported one |
+| Versions other than `v1.19.x` | No — unsupported; upgrade to the latest `v1.19.x` |
 
 Security fixes land on `main` and ship in the next patch release of a supported line.
 
@@ -54,7 +54,7 @@ We will not pursue legal action against researchers acting in good faith under t
 - **ztd Gateway (PDP)** — `GovernanceEnvelope` parsing, deterministic transaction hash binding, L1-L4 verification logic (Doctrine, Consensus, Notary, Warden), WebAuthn/Passkey L3 brokerage
 - **ztd Operator (PEP)** — execution boundary (L5 Actuator), signed `EventReceipt` issuance, mTLS tunnel, `LocalFirstEventsStore`, Sovereign Execution Boundary (scrubbing, rehydration)
 - **ztd Protocol** — Protobuf schemas (`common.proto`, `operator.proto`), canonical JSON (protojson) serialization, envelope integrity
-- **Authentication** — WebAuthn/FIDO2 L3 Notary flow, Ed25519 signature verification (L2 Consensus, L4 Warden, L5 Actuator), replay protection (Nonce)
+- **Authentication** — WebAuthn/FIDO2 L3 Notary flow, ML-DSA-65 (FIPS 204) signature verification (L2 Consensus, L3 CLI Notary, L4 Warden, L5 Actuator), Ed25519 decision-ledger signing (`ztd engine serve`), replay protection (Nonce)
 - **CLI and bootstrap** — `ztd login`, mTLS credential and PKI handling
 
 ### Out of Scope
@@ -75,7 +75,7 @@ The following are structural properties of ztd that define the intended security
 - **No ambient execution authority.** No component holds standing permission to mutate state. Authority is granted strictly per-transaction via the `GovernanceEnvelope`, verified independently at the PEP.
 - **Local audit sovereignty.** Raw forensic material is stored locally in the `LocalFirstEventsStore`. The Sovereign Execution Boundary scrubs all outbound data before delivery to remote clients or AI systems.
 - **Mandatory encryption at rest.** All storage services require an unlocked vault for initialization. Sensitive data (command stdout/stderr, file diffs, content) is encrypted at rest using AES-256-GCM with per-operation nonces. Encryption operations fail-closed if the vault is locked.
-- **mTLS everywhere.** All platform communication (Operator-to-Gateway) requires mutual TLS. Unauthenticated or unverified connections are rejected.
+- **mTLS everywhere.** All platform communication (Operator-to-Gateway) requires post-quantum mutual TLS (TLS 1.3 with ML-KEM key exchange and ML-DSA-65 workload certificates). Unauthenticated or unverified connections are rejected.
 - **State & Replay Protection.** Transactions are bound to a `state_merkle_root`, protected by a unique `nonce`, and carry a temporal `expires_at` deadline.
 
 If your finding demonstrates a bypass of any of these properties, treat it as **Critical**.

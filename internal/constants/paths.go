@@ -486,13 +486,31 @@ const (
 
 // Agent config constants for AI tool config directories and filenames.
 const (
-	AgentConfigDirDevin      = ".config/devin"
-	AgentConfigDirGemini     = ".gemini"
-	AgentConfigDirGoose      = ".config/goose"
-	AgentConfigFileMCPDevin  = "config.json"
-	AgentConfigFileMCPTemp   = "mcp.json"
-	AgentConfigFileSettings  = "settings.json"
-	AgentConfigFileGooseYAML = "config.yaml"
+	AgentConfigDirCline         = ".cline/data/settings"
+	AgentConfigDirCodex         = ".codex"
+	AgentConfigDirCursor        = ".cursor"
+	AgentConfigDirDevin         = ".config/devin"
+	AgentConfigDirGemini        = ".gemini"
+	AgentConfigDirGoose         = ".config/goose"
+	AgentConfigDirHermes        = ".hermes"
+	AgentConfigDirOpenClaw      = ".openclaw"
+	AgentConfigDirOpenCode      = ".config/opencode"
+	AgentConfigDirVSCodeLinux   = ".config/Code/User"
+	AgentConfigDirVSCodeDarwin  = "Library/Application Support/Code/User"
+	AgentConfigDirVSCodeWindows = "AppData/Roaming/Code/User"
+
+	AgentConfigFileMCPCline    = "cline_mcp_settings.json"
+	AgentConfigFileCodexTOML   = "config.toml"
+	AgentConfigFileMCPCursor   = "mcp.json"
+	AgentConfigFileMCPDevin    = "config.json"
+	AgentConfigFileMCPTemp     = "mcp.json"
+	AgentConfigFileSettings    = "settings.json"
+	AgentConfigFileGooseYAML   = "config.yaml"
+	AgentConfigFileHermesYAML  = "config.yaml"
+	AgentConfigFileOpenClaw    = "openclaw.json"
+	AgentConfigFileOpenCode    = "opencode.json"
+	AgentConfigFileMCPVSCode   = "mcp.json"
+	AgentConfigBackupExtension = ".bak"
 )
 
 // API path constants for enrollment and well-known endpoints.
