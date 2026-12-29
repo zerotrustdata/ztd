@@ -338,6 +338,8 @@ func TestValidatePublicLiveAgentActivityEventsKeepTheirShape(t *testing.T) {
 		ok   bool
 	}{
 		{name: "model turn started", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"purpose":"turn","call_id":"agent-inference-1"`)},
+		{name: "formation triage started", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"purpose":"triage","call_id":"agent-inference-triage"`)},
+		{name: "formation escalation started", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"purpose":"escalation","call_id":"agent-inference-esc"`)},
 		{name: "model turn completed with tool calls and usage", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":1,"purpose":"turn","call_id":"agent-inference-1","outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","has_thinking":true,"tool_call_count":1,"finish_reason":"tool_calls","usage_reported":true,"prompt_tokens":420,"completion_tokens":88,"thinking_tokens":44,"generation_duration_ns":"1200000000","elapsed_ms":"1450"`)},
 		{name: "model turn completed final answer", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":2,"purpose":"turn","outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","tool_call_count":0,"finish_reason":"stop"`)},
 		{name: "tool call requested", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"FS_READ","target_count":1`)},

@@ -203,6 +203,32 @@ describe('visualize view model', () => {
     expect(signalSummary(blocked, classifyVizSignal(blocked)!)).toBe('L1 Doctrine denied run_shell_command: DOCTRINE_FORBIDDEN_PATTERN');
   });
 
+  it('places all three formation chat models on the scene and keeps the assignment subject stable', () => {
+    const events = [
+      liveEvent({ variant_id: 'muse-ember-1-1', role: 'primary' }),
+      liveEvent({ variant_id: 'arbiter-e2b', role: 'lite', ...activity({ step: 'model_turn_started', purpose: 'triage' }) }),
+      liveEvent({ variant_id: 'arbiter-e2b', role: 'lite', ...activity({ step: 'model_turn_completed', purpose: 'triage', outcome: 'succeeded', usage_reported: true, completion_tokens: 12 }) }),
+      liveEvent({ variant_id: 'dash-e4b', role: 'assistant', ...activity({ step: 'model_turn_started', purpose: 'turn' }) }),
+      liveEvent({ variant_id: 'dash-e4b', role: 'assistant', ...activity({ step: 'model_turn_completed', purpose: 'turn', outcome: 'succeeded', usage_reported: true, completion_tokens: 34, tool_call_count: 1 }) }),
+      liveEvent({ variant_id: 'arbiter-e2b', role: 'lite', ...activity({ step: 'model_turn_started', purpose: 'escalation' }) }),
+      liveEvent({ variant_id: 'arbiter-e2b', role: 'lite', ...activity({ step: 'model_turn_completed', purpose: 'escalation', outcome: 'succeeded', usage_reported: true, completion_tokens: 6 }) }),
+      liveEvent({ variant_id: 'muse-ember-1-1', role: 'primary', ...activity({ step: 'model_turn_started', purpose: 'turn', turn: 2 }) }),
+      liveEvent({ variant_id: 'muse-ember-1-1', role: 'primary', ...activity({ step: 'model_turn_completed', purpose: 'turn', turn: 2, outcome: 'succeeded', usage_reported: true, completion_tokens: 80, tool_call_count: 0 }) }),
+    ];
+    const scene = buildVizScene(events);
+    expect(scene.totals.modelTurns).toBe(4);
+    expect(scene.totals.tokens).toBe(132);
+    expect(scene.models.map((m) => ({ id: m.id, count: m.count })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'model:arbiter-e2b|lite', count: 2 },
+      { id: 'model:dash-e4b|assistant', count: 1 },
+      { id: 'model:muse-ember-1-1|primary', count: 1 },
+    ]);
+    expect(scene.assignments).toHaveLength(1);
+    expect(scene.assignments[0]).toMatchObject({ variant: 'muse-ember-1-1', role: 'primary', status: 'running' });
+    expect(signalSummary(events[2]!, classifyVizSignal(events[2]!)!)).toBe('arbiter-e2b triage succeeded, 12 tok');
+    expect(signalSummary(events[6]!, classifyVizSignal(events[6]!)!)).toBe('arbiter-e2b escalation succeeded, 6 tok');
+  });
+
   it('orders the timeline by feed sequence and falls back to observed_at when mixed', () => {
     const later = liveEvent({ kind: 'assignment_completed', feed_sequence: 2, observed_at: '2026-12-26T19:00:10Z' });
     const earlier = liveEvent({ kind: 'assignment_started', feed_sequence: 0, observed_at: '2026-12-26T19:00:05Z' });

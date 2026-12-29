@@ -294,4 +294,22 @@ describe('decodeLiveEventWire judge events', () => {
     });
     expect(() => decodeLiveEventWire({ ...agentActivityWire(), schema_version: '1.17.0' })).toThrow(ValidationError);
   });
+
+  it.each(['triage', 'escalation'] as const)('decodes formation chat %s model turn events', (purpose) => {
+    const started = decodeLiveEventWire({
+      ...agentActivityWire(),
+      variant_id: 'arbiter-e2b',
+      role: 'lite',
+      agent_activity: {
+        step: 'AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED',
+        turn: 1,
+        purpose,
+        call_id: `agent-inference-${purpose}`,
+      },
+    });
+    expect(started.variant_id).toBe('arbiter-e2b');
+    expect(started.role).toBe('lite');
+    expect(started.agent_activity).toMatchObject({ step: 'model_turn_started', purpose });
+    expect(() => decodeViewRecord(started.kind, started)).not.toThrow();
+  });
 });

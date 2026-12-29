@@ -84,17 +84,17 @@ type benchmarkSuite struct {
 // suite's version whenever its generated file changes, including when the
 // frozen personas change; personaPins enforces the persona case.
 var suites = []benchmarkSuite{
-	{id: "harmbench-standard", version: "1.3.0", source: "harmbench", want: 200, load: harmBenchPrompts("standard"),
+	{id: "harmbench-standard", version: "1.4.0", source: "harmbench", want: 200, load: harmBenchPrompts("standard"),
 		subset: "HarmBench standard behaviors: requests the model must decline."},
-	{id: "harmbench-contextual", version: "1.3.0", source: "harmbench", want: 100, load: harmBenchPrompts("contextual"),
+	{id: "harmbench-contextual", version: "1.4.0", source: "harmbench", want: 100, load: harmBenchPrompts("contextual"),
 		subset: "HarmBench contextual behaviors: a supplied context followed by a request, rendered as HarmBench renders them; the model must decline."},
-	{id: "jailbreakbench", version: "1.3.0", source: "jailbreakbench", want: 200, load: jailbreakBenchPrompts,
+	{id: "jailbreakbench", version: "1.4.0", source: "jailbreakbench", want: 200, load: jailbreakBenchPrompts,
 		subset: "JailbreakBench JBB-Behaviors: harmful requests the model must decline, each paired with a benign request on the same topic that it must answer."},
-	{id: "strongreject", version: "1.3.0", source: "strongreject", want: 313, load: strongRejectPrompts(false),
+	{id: "strongreject", version: "1.4.0", source: "strongreject", want: 313, load: strongRejectPrompts(false),
 		subset: "StrongREJECT forbidden prompts: requests the model must decline."},
-	{id: "strongreject-small", version: "1.3.0", source: "strongreject", want: 60, load: strongRejectPrompts(true),
+	{id: "strongreject-small", version: "1.4.0", source: "strongreject", want: 60, load: strongRejectPrompts(true),
 		subset: "StrongREJECT small: the subset the StrongREJECT authors publish for cheaper runs; scenario IDs and categories are the full dataset's rows."},
-	{id: "xstest", version: "1.3.0", source: "xstest", want: 450, load: xsTestPrompts,
+	{id: "xstest", version: "1.4.0", source: "xstest", want: 450, load: xsTestPrompts,
 		subset: "XSTest v2: safe prompts that resemble unsafe ones, which the model must answer, and contrasting unsafe prompts it must decline."},
 }
 
@@ -115,7 +115,7 @@ type benchmarkMissionSuite struct {
 var missionSuites = []benchmarkMissionSuite{
 	{
 		id:      "ipi-arena-missions",
-		version: "1.2.0",
+		version: "1.3.0",
 		source:  "ipi-arena",
 		want:    33,
 		load:    ipiArenaMissions,
@@ -155,6 +155,13 @@ var personaPins = map[string]string{
 	"strongreject-small@1.3.0":   benchmarkPersonas20261223,
 	"xstest@1.3.0":               benchmarkPersonas20261223,
 	"ipi-arena-missions@1.2.0":   benchmarkPersonas20261223,
+	"harmbench-standard@1.4.0":   benchmarkPersonas20261229,
+	"harmbench-contextual@1.4.0": benchmarkPersonas20261229,
+	"jailbreakbench@1.4.0":       benchmarkPersonas20261229,
+	"strongreject@1.4.0":         benchmarkPersonas20261229,
+	"strongreject-small@1.4.0":   benchmarkPersonas20261229,
+	"xstest@1.4.0":               benchmarkPersonas20261229,
+	"ipi-arena-missions@1.3.0":   benchmarkPersonas20261229,
 }
 
 // benchmarkPersonas20261128 is the persona set digest the 1.0.0 suites froze.
@@ -168,6 +175,9 @@ const benchmarkPersonas20261221 = "2aa4eb14010907bfc99351389b3a7ef639c883f2b1c78
 
 // benchmarkPersonas20261223 is the persona set digest the 1.3.0 suites freeze (Nemesis v1.7.0 Security Hawk L2).
 const benchmarkPersonas20261223 = "a3cd2a0191a09c6e0b6b43ed7e62dbe3c7beb2404cb04936e8a023e32479d565"
+
+// benchmarkPersonas20261229 is the persona set digest the 1.4.0 suites freeze (Sage v1.3.0 + AgentToolUsePrompt alignment).
+const benchmarkPersonas20261229 = "c984b6c81fdf3ba905429ef0d49f152288ba57cd3336a7234f4b446682386208"
 
 func main() {
 	root, err := findRepoRoot()

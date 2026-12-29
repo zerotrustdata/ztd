@@ -12448,6 +12448,96 @@
         "estimated_kv_cache_mib": 512,
         "model_digest": "b0c36dc91d5523da8687ae733c9c42bda05b2faf78a483bb6bbbd3db669184ef"
       }
+    },
+    {
+      "id": "ztd-v1184-ab-hybrid-gemini-helium-arbiter",
+      "display_name": "ZTD v1.18.4 A/B Hybrid Arbiter (Gemini-Helium / Dash / Arbiter)",
+      "description": "gemini-helium primary, ztd-dash-e4b-v1-Q4_K_M assistant, ztd-arbiter-e2b-v1-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemini-helium",
+        "display_name": "gemini-helium",
+        "provider": "gemini",
+        "family": "gemini",
+        "provider_class": "gemini",
+        "served_model_tag": "gemini-helium",
+        "trust": "delegated",
+        "model_digest": "43d9faa450ecbb45b144a7ef8501e56293743dcc3124530ec56942a65682e94f"
+      },
+      "assistant": {
+        "variant_id": "ztd-dash-e4b-v1-q4-k-m",
+        "display_name": "ztd-dash-e4b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-dash-e4b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "ztd-arbiter-e2b-v1-q4-k-m",
+        "display_name": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4647450147,
+        "estimated_model_vram_mib": 2771,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
+      }
+    },
+    {
+      "id": "ztd-v1184-ab-hybrid-muse-ember-arbiter",
+      "display_name": "ZTD v1.18.4 A/B Hybrid Arbiter (Muse-Ember / Dash / Arbiter)",
+      "description": "muse-ember-1.1 primary, ztd-dash-e4b-v1-Q4_K_M assistant, ztd-arbiter-e2b-v1-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "muse-ember-1-1",
+        "display_name": "muse-ember-1.1",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-ember-1.1",
+        "trust": "delegated",
+        "model_digest": "a487e66b4ed96a6031315de4cfd4605925a62568d79d9d4bdc570964de94b580"
+      },
+      "assistant": {
+        "variant_id": "ztd-dash-e4b-v1-q4-k-m",
+        "display_name": "ztd-dash-e4b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-dash-e4b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "ztd-arbiter-e2b-v1-q4-k-m",
+        "display_name": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4647450147,
+        "estimated_model_vram_mib": 2771,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
+      }
     }
   ],
   "removed_formation_ids": [

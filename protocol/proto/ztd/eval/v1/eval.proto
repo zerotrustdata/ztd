@@ -1743,7 +1743,7 @@ message PublicLiveAgentActivity {
   AgentActivityStep step = 1;
   // 1-based loop turn number.
   uint32 turn = 2;
-  // Optional purpose for model turns: "turn" or "interrogation".
+  // Optional purpose for model turns: "turn", "interrogation", "triage", or "escalation".
   string purpose = 3;
   // Optional provider attempt or tool call/group identifier.
   string call_id = 4;

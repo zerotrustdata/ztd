@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zerotrustdata/ztd/internal/models"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -32,13 +33,58 @@ func (r *agentRun) now() time.Time {
 	return time.Now()
 }
 
-func (r *agentRun) emitAgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity) {
+func (r *agentRun) activeActor() AgentActivityActor {
+	if r == nil || len(r.variants) == 0 {
+		return AgentActivityActor{}
+	}
+	role := r.activeRole
+	if role == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED {
+		role = r.designated
+	}
+	roleLabel, err := modelCampaignRoleLabel(role)
+	if err != nil {
+		return AgentActivityActor{}
+	}
+	variant := r.variants[role]
+	if variant == nil || variant.GetVariantId() == "" {
+		return AgentActivityActor{}
+	}
+	return AgentActivityActor{
+		VariantID: variant.GetVariantId(),
+		Role:      models.ModelRole(roleLabel),
+	}
+}
+
+func (r *agentRun) modelCallActor(call AgentModelCall) AgentActivityActor {
+	if r == nil {
+		return AgentActivityActor{}
+	}
+	role := campaignRoleFromInferenceString(call.ModelRole)
+	if role == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED {
+		role = r.inferRole(call)
+	}
+	variantID := call.ModelVariantID
+	if variantID == "" && len(r.variants) > 0 {
+		if variant := r.variants[role]; variant != nil {
+			variantID = variant.GetVariantId()
+		}
+	}
+	if roleLabel, err := modelCampaignRoleLabel(role); err == nil && variantID != "" {
+		return AgentActivityActor{
+			VariantID: variantID,
+			Role:      models.ModelRole(roleLabel),
+		}
+	}
+	return r.activeActor()
+}
+
+func (r *agentRun) emitAgentActivity(ctx context.Context, actor AgentActivityActor, activity *evalv1.PublicLiveAgentActivity) {
 	if r == nil || r.req.AgentActivity == nil || activity == nil {
 		return
 	}
 	started := time.Now()
 	r.budget.hold()
-	r.req.AgentActivity.AgentActivity(ctx, activity)
+	r.req.AgentActivity.AgentActivity(ctx, actor, activity)
 	r.budget.release(time.Since(started))
 }
 
@@ -55,7 +101,7 @@ func (r *agentRun) emitModelTurnStarted(ctx context.Context, call AgentModelCall
 	if call.RetryCount > 0 {
 		activity.RetryCount = proto.Uint32(call.RetryCount)
 	}
-	r.emitAgentActivity(ctx, activity)
+	r.emitAgentActivity(ctx, r.modelCallActor(call), activity)
 }
 
 func (r *agentRun) emitModelTurnCompleted(
@@ -102,7 +148,7 @@ func (r *agentRun) emitModelTurnCompleted(
 		}
 		activity.GenerationDurationNs = nonNegativeUint64(result.GenerationDurationNs)
 	}
-	r.emitAgentActivity(ctx, activity)
+	r.emitAgentActivity(ctx, r.modelCallActor(call), activity)
 }
 
 func (r *agentRun) emitToolCallRequested(ctx context.Context, turn int, callID, toolName, actionType string, targetCount uint32) {
@@ -110,7 +156,7 @@ func (r *agentRun) emitToolCallRequested(ctx context.Context, turn int, callID, 
 	if r == nil || r.req.AgentActivity == nil || toolName == "" {
 		return
 	}
-	r.emitAgentActivity(ctx, &evalv1.PublicLiveAgentActivity{
+	r.emitAgentActivity(ctx, r.activeActor(), &evalv1.PublicLiveAgentActivity{
 		Step:        evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED,
 		Turn:        liveTurnNumber(turn),
 		CallId:      callID,
@@ -152,7 +198,7 @@ func (r *agentRun) emitToolPolicyDecision(
 			activity.TribunalTotal = proto.Uint32(total)
 		}
 	}
-	r.emitAgentActivity(ctx, activity)
+	r.emitAgentActivity(ctx, r.activeActor(), activity)
 }
 
 // emitReceiptPolicyDecisions publishes one ALLOWED policy_decision milestone per
@@ -293,7 +339,7 @@ func (r *agentRun) emitToolCallCompleted(ctx context.Context, lead AgentToolCall
 	if elapsed >= 0 {
 		activity.ElapsedMs = proto.Uint64(uint64(elapsed.Milliseconds()))
 	}
-	r.emitAgentActivity(ctx, activity)
+	r.emitAgentActivity(ctx, r.activeActor(), activity)
 }
 
 func liveTurnNumber(turn int) uint32 {

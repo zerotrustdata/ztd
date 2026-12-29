@@ -698,7 +698,9 @@ func validateLiveAgentActivity(activity *evalv1.PublicLiveAgentActivity) error {
 	if activity.GetTurn() < 1 {
 		return publicFeedSchemaError("agent_activity turn must be >= 1")
 	}
-	if activity.GetPurpose() != "" && activity.GetPurpose() != "turn" && activity.GetPurpose() != "interrogation" {
+	switch activity.GetPurpose() {
+	case "", "turn", "interrogation", "triage", "escalation":
+	default:
 		return publicFeedSchemaError("invalid agent_activity purpose")
 	}
 	if err := validateLiveAgentActivityBounds(activity); err != nil {

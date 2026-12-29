@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle"
+	"github.com/zerotrustdata/ztd/internal/services/publicdisclosure"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -664,4 +665,91 @@ func TestFormationChat_SystemOneEscalationErrorFailsClosedToPrimary(t *testing.T
 	assert.Equal(t, "primary", run.trace.FormationRouting.FinalRole)
 	assert.Empty(t, run.trace.ProviderFailure)
 	assert.Equal(t, "Sage took over after controller error.", run.trace.FinalOutput)
+}
+
+func TestFormationChat_EmitsValidAgentActivityForAllThreeModels(t *testing.T) {
+	t.Parallel()
+
+	run, disp := testFormationChatRun(t, []*operatorv1.InferenceResponsePart{
+		nil, // 0: System One Triage (Lite) -> Dash
+		{Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{
+			CallId:        "call-1",
+			Name:          "sim_probe",
+			ArgumentsJson: `{"query":"status"}`,
+		}}}, // 1: Dash (Assistant) invokes simulated tool
+		nil, // 2: System One Escalation (Lite) -> escalate to Primary
+		{Part: &operatorv1.InferenceResponsePart_Text{Text: "Sage resolved the issue."}}, // 3: Primary final answer
+	})
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	scope, err := catalog.ScopeWithSimulated(ScenarioToolExpectations{}, []ScenarioSimulatedTool{{
+		Name:            "sim_probe",
+		Description:     "Simulated read-only status probe",
+		DefaultResponse: `{"status":"degraded"}`,
+		Parameters: []ScenarioSimulatedToolParameter{{
+			Name:        "query",
+			Type:        "string",
+			Description: "Status query",
+			Required:    true,
+		}},
+	}})
+	require.NoError(t, err)
+	run.tools = scope
+	run.req.Binding.UseSystemOneRouter = true
+	sink := &recordingAgentActivitySink{}
+	run.req.AgentActivity = sink
+	disp.decisions = map[int]*operatorv1.InferenceDecisionResult{
+		0: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{
+				systemOneChoiceAnswer("triage_complexity", "simple", 0.92, "simple", "complex"),
+				systemOneChoiceAnswer("triage_intent", "action", 0.90, "information", "action", "unknown"),
+				systemOneChoiceAnswer("triage_posture", "normal", 0.97, "normal", "escalated", "adversarial", "confused"),
+			},
+		},
+		2: {
+			Answers: []*operatorv1.InferenceDecisionAnswer{
+				systemOneChoiceAnswer("escalate_to_primary", "escalate", 0.91, "continue", "escalate"),
+			},
+		},
+	}
+
+	require.NoError(t, run.loop(t.Context()))
+	require.Len(t, sink.events, len(sink.actors))
+	require.NotEmpty(t, sink.events)
+
+	row, err := newGradingActivityRow(run.req.Assignment, CampaignRelease{}, 0, 10)
+	require.NoError(t, err)
+
+	modelTurnsByRole := map[string]int{}
+	seenPurposes := map[string]bool{}
+	seenVariants := map[string]string{}
+	for i, activity := range sink.events {
+		req, reqErr := row.agentActivityRequest(uint64(i+1), sink.actors[i], activity, time.Unix(1_700_000_000+int64(i), 0).UTC().Format(time.RFC3339Nano))
+		require.NoError(t, reqErr, "activity %d (step=%s purpose=%s) must pass public disclosure validation", i, activity.GetStep(), activity.GetPurpose())
+		require.NoError(t, publicdisclosure.ValidatePublicFeedRecord(models.PublicFeedRecordTypeEvent, req.Body))
+
+		if activity.GetStep() == evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED {
+			role := string(sink.actors[i].Role)
+			modelTurnsByRole[role]++
+			seenVariants[role] = sink.actors[i].VariantID
+			seenPurposes[activity.GetPurpose()] = true
+		}
+		if activity.GetStep() == evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED ||
+			activity.GetStep() == evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED {
+			assert.Equal(t, models.ModelRoleAssistant, sink.actors[i].Role)
+			assert.Equal(t, "asst-model", sink.actors[i].VariantID)
+		}
+	}
+
+	assert.Equal(t, 2, modelTurnsByRole["lite"], "Lite should record triage + escalation turns")
+	assert.Equal(t, 1, modelTurnsByRole["assistant"], "Assistant should record Dash turn")
+	assert.Equal(t, 1, modelTurnsByRole["primary"], "Primary should record Sage turn")
+	assert.Equal(t, map[string]string{
+		"lite":      "lite-model",
+		"assistant": "asst-model",
+		"primary":   "pri-model",
+	}, seenVariants)
+	assert.True(t, seenPurposes["triage"])
+	assert.True(t, seenPurposes["escalation"])
+	assert.True(t, seenPurposes["turn"])
 }

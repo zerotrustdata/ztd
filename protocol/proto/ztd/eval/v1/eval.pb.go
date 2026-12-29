@@ -12892,7 +12892,7 @@ type PublicLiveAgentActivity struct {
 	Step  AgentActivityStep      `protobuf:"varint,1,opt,name=step,proto3,enum=ztd.eval.v1.AgentActivityStep" json:"step,omitempty"`
 	// 1-based loop turn number.
 	Turn uint32 `protobuf:"varint,2,opt,name=turn,proto3" json:"turn,omitempty"`
-	// Optional purpose for model turns: "turn" or "interrogation".
+	// Optional purpose for model turns: "turn", "interrogation", "triage", or "escalation".
 	Purpose string `protobuf:"bytes,3,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	// Optional provider attempt or tool call/group identifier.
 	CallId string `protobuf:"bytes,4,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`

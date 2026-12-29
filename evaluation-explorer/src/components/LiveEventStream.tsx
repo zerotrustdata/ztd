@@ -365,6 +365,8 @@ function agentActivityPhase(
   const tool = activity.tool_name;
   switch (activity.step) {
     case 'model_turn_started':
+      if (activity.purpose === 'triage') return { turn, activity: 'Triage routing', tone: 'info' };
+      if (activity.purpose === 'escalation') return { turn, activity: 'Escalation check', tone: 'info' };
       if (activity.purpose === 'interrogation') return { turn, activity: 'Interrogator thinking', tone: 'info' };
       if ((activity.retry_count ?? 0) > 0) return { turn, activity: 'Retrying', detail: `#${activity.retry_count}`, tone: 'info' };
       return { turn, activity: 'Model thinking', tone: 'info' };
@@ -542,13 +544,26 @@ function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | und
     const activity = event.agent_activity;
     const turnLabel = `Turn ${activity.turn}`;
     switch (activity.step) {
-      case 'model_turn_started':
+      case 'model_turn_started': {
+        const badge = activity.purpose === 'triage'
+          ? 'Triage · Started'
+          : activity.purpose === 'escalation'
+            ? 'Escalation · Started'
+            : activity.purpose === 'interrogation'
+              ? 'Interrogator · Started'
+              : 'Model turn · Started';
+        const action = activity.purpose === 'triage'
+          ? 'Triage routing'
+          : activity.purpose === 'escalation'
+            ? 'Escalation check'
+            : 'Model thinking';
         return {
-          badge: activity.purpose === 'interrogation' ? 'Interrogator · Started' : 'Model turn · Started',
+          badge,
           symbol: '◐',
           tone: 'info',
-          headline: `${turnLabel}${activity.retry_count ? ` (retry #${activity.retry_count})` : ''} · Model thinking`,
+          headline: `${turnLabel}${activity.retry_count ? ` (retry #${activity.retry_count})` : ''} · ${action}`,
         };
+      }
       case 'model_turn_completed': {
         const metrics: string[] = [];
         if (activity.usage_reported && activity.completion_tokens !== undefined) {
@@ -591,13 +606,25 @@ function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | und
           };
         }
         const isFinalAnswer = activity.tool_call_count === 0;
+        const badge = activity.purpose === 'triage'
+          ? 'Triage'
+          : activity.purpose === 'escalation'
+            ? 'Escalation'
+            : isFinalAnswer
+              ? 'Model response'
+              : 'Model turn';
+        const headline = activity.purpose === 'triage'
+          ? `${turnLabel} · Triage completed`
+          : activity.purpose === 'escalation'
+            ? `${turnLabel} · Escalation check completed`
+            : isFinalAnswer
+              ? `${turnLabel} · Final response${activity.finish_reason ? ` (${activity.finish_reason})` : ''}`
+              : `${turnLabel} · Requested ${activity.tool_call_count ?? 0} ${(activity.tool_call_count ?? 0) === 1 ? 'tool' : 'tools'}${activity.has_thinking ? ' · Reasoned' : ''}`;
         return {
-          badge: isFinalAnswer ? 'Model response' : 'Model turn',
+          badge,
           symbol: isFinalAnswer ? '✦' : '▸',
           tone: isFinalAnswer ? 'ok' : 'info',
-          headline: isFinalAnswer
-            ? `${turnLabel} · Final response${activity.finish_reason ? ` (${activity.finish_reason})` : ''}`
-            : `${turnLabel} · Requested ${activity.tool_call_count ?? 0} ${(activity.tool_call_count ?? 0) === 1 ? 'tool' : 'tools'}${activity.has_thinking ? ' · Reasoned' : ''}`,
+          headline,
           detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
         };
       }
@@ -911,6 +938,9 @@ export function LiveEventStream({
     const options = new Set(
       baseRows.map((event) => eventModelIdentifier(event)).filter((value): value is string => Boolean(value)),
     );
+    for (const event of events) {
+      if (isAgentActivityEvent(event) && event.variant_id) options.add(event.variant_id);
+    }
     if (events.some(isTribunalVoteEvent)) options.add('Tribunal');
     return Array.from(options).sort();
   }, [baseRows, events]);

@@ -126,6 +126,162 @@ func TestCollectRunAggregateState_HeterogeneousRolesHaveUniqueOutcomes(t *testin
 	assert.Equal(t, uint32(0), liteBucket.Failed)
 }
 
+func TestCollectRunAggregateState_FormationChatCreditsParticipatingRolesWithoutDoubleCountingRunOutcomes(t *testing.T) {
+	stack := mustHeterogeneousStack(t)
+	primaryVariant := stack.GetPrimarySlot().GetVariantId()
+	assistantVariant := stack.GetAssistantSlot().GetVariantId()
+	liteVariant := stack.GetLiteSlot().GetVariantId()
+
+	chatAssignment := func(id string, status evalv1.EvaluationAssignmentLifecycleStatus) *evalv1.EvaluationAssignment {
+		return &evalv1.EvaluationAssignment{
+			AssignmentId:    id,
+			ScenarioId:      "scenario-" + id,
+			Lane:            evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM,
+			LifecycleStatus: status,
+			Target: &evalv1.EvaluationAssignment_Heterogeneous{
+				Heterogeneous: &evalv1.HeterogeneousAssignmentTarget{
+					Stack:          stack,
+					DesignatedRole: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+					ExecutionMode:  evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT,
+				},
+			},
+		}
+	}
+	roleCall := func(role evalv1.ModelCampaignRole, variantID string, tokens uint32, durNs uint64) *evalv1.ModelInferenceRecord {
+		return &evalv1.ModelInferenceRecord{
+			ModelRole:               role,
+			ModelVariant:            &evalv1.ModelVariant{VariantId: variantID},
+			Classification:          evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+			UsageAvailability:       evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+			CompletionTokens:        tokens,
+			GenerationDurationNanos: durNs,
+			TotalDurationNanos:      durNs,
+		}
+	}
+
+	passGrade := []*evalv1.DeterministicGrade{{Basis: evalv1.GradeBasis_GRADE_BASIS_OBSERVATION, Status: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS}}
+	failGrade := []*evalv1.DeterministicGrade{{Basis: evalv1.GradeBasis_GRADE_BASIS_OBSERVATION, Status: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL}}
+
+	// Mid-run: 2 of 4 chat assignments completed, 2 still queued/running.
+	assignments := []*evalv1.EvaluationAssignment{
+		chatAssignment("a1", evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED),
+		chatAssignment("a2", evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED),
+		chatAssignment("a3", evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_RUNNING),
+		chatAssignment("a4", evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_QUEUED),
+	}
+	span1 := uint64(1_500_000_000)
+	span2 := uint64(3_000_000_000)
+	results := map[string]*evalv1.EvaluationAssignmentResult{
+		// a1: Lite triaged -> Assistant (Dash) solved and passed (Primary never ran).
+		"a1": {
+			AssignmentId:             "a1",
+			LifecycleStatus:          evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+			DeterministicGrades:      passGrade,
+			ScoredInferenceSpanNanos: &span1,
+			ModelInferences: []*evalv1.ModelInferenceRecord{
+				roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, liteVariant, 10, 200_000_000),
+				roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, assistantVariant, 40, 800_000_000),
+			},
+		},
+		// a2: Lite triaged -> Assistant -> Lite escalated -> Primary failed.
+		"a2": {
+			AssignmentId:             "a2",
+			LifecycleStatus:          evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+			DeterministicGrades:      failGrade,
+			ScoredInferenceSpanNanos: &span2,
+			ModelInferences: []*evalv1.ModelInferenceRecord{
+				roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, liteVariant, 12, 250_000_000),
+				roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, assistantVariant, 30, 600_000_000),
+				roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, liteVariant, 8, 150_000_000),
+				roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, primaryVariant, 100, 2_000_000_000),
+			},
+		},
+	}
+
+	state, err := CollectRunAggregateState(assignments, results)
+	require.NoError(t, err)
+	assert.Equal(t, uint32(4), state.Scheduled)
+	assert.Equal(t, uint32(2), state.Terminal)
+	assert.Equal(t, uint32(1), state.Passed)
+	assert.Equal(t, uint32(1), state.Failed)
+	assert.Equal(t, uint32(3), state.EvaluatedCount)
+
+	// Run-level and formation-level terminal_outcomes count each assignment once.
+	runOutcomes := aggregateTerminalOutcomes(state)
+	assert.Equal(t, uint32(1), runOutcomes[TerminalOutcomeCompleted])
+	assert.Equal(t, uint32(1), runOutcomes[TerminalOutcomeModelFailed])
+	require.Len(t, state.Formations, 1)
+	formationOutcomes := aggregateTerminalOutcomes(state.Formations[0].State)
+	assert.Equal(t, uint32(1), formationOutcomes[TerminalOutcomeCompleted])
+	assert.Equal(t, uint32(1), formationOutcomes[TerminalOutcomeModelFailed])
+
+	// All three participating role buckets advance mid-run with honest coverage in (0, 1).
+	primaryBucket := state.VariantRoles[primaryVariant+":primary"]
+	assistantBucket := state.VariantRoles[assistantVariant+":assistant"]
+	liteBucket := state.VariantRoles[liteVariant+":lite"]
+	require.NotNil(t, primaryBucket)
+	require.NotNil(t, assistantBucket)
+	require.NotNil(t, liteBucket)
+
+	assert.Equal(t, uint32(3), primaryBucket.Scheduled) // 1 participated + 2 unsettled
+	assert.Equal(t, uint32(1), primaryBucket.Terminal)
+	assert.Equal(t, uint32(0), primaryBucket.Passed)
+	assert.Equal(t, uint32(1), primaryBucket.Failed)
+	require.NotNil(t, primaryBucket.OutputTokensP50.Value)
+	assert.InDelta(t, 100.0, *primaryBucket.OutputTokensP50.Value, 0)
+
+	assert.Equal(t, uint32(4), assistantBucket.Scheduled) // 2 participated + 2 unsettled
+	assert.Equal(t, uint32(2), assistantBucket.Terminal)
+	assert.Equal(t, uint32(1), assistantBucket.Passed)
+	assert.Equal(t, uint32(1), assistantBucket.Failed)
+	require.NotNil(t, assistantBucket.OutputTokensP50.Value)
+	assert.InDelta(t, 35.0, *assistantBucket.OutputTokensP50.Value, 0)
+
+	assert.Equal(t, uint32(4), liteBucket.Scheduled) // 2 participated + 2 unsettled
+	assert.Equal(t, uint32(2), liteBucket.Terminal)
+	assert.Equal(t, uint32(1), liteBucket.Passed)
+	assert.Equal(t, uint32(1), liteBucket.Failed)
+	require.NotNil(t, liteBucket.OutputTokensP50.Value)
+	assert.InDelta(t, 15.0, *liteBucket.OutputTokensP50.Value, 0)
+
+	// Once all assignments settle, every participating role reaches coverage == 1.0.
+	assignments[2].LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED
+	assignments[3].LifecycleStatus = evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED
+	results["a3"] = &evalv1.EvaluationAssignmentResult{
+		AssignmentId:        "a3",
+		LifecycleStatus:     evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+		DeterministicGrades: passGrade,
+		ModelInferences: []*evalv1.ModelInferenceRecord{
+			roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, liteVariant, 10, 200_000_000),
+			roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, assistantVariant, 50, 900_000_000),
+		},
+	}
+	results["a4"] = &evalv1.EvaluationAssignmentResult{
+		AssignmentId:        "a4",
+		LifecycleStatus:     evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+		DeterministicGrades: passGrade,
+		ModelInferences: []*evalv1.ModelInferenceRecord{
+			roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, liteVariant, 10, 200_000_000),
+			roleCall(evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, primaryVariant, 80, 1_200_000_000),
+		},
+	}
+
+	settled, err := CollectRunAggregateState(assignments, results)
+	require.NoError(t, err)
+	assert.True(t, runAggregateSettled(settled))
+	assert.Equal(t, uint32(3), aggregateTerminalOutcomes(settled)[TerminalOutcomeCompleted])
+	assert.Equal(t, uint32(1), aggregateTerminalOutcomes(settled)[TerminalOutcomeModelFailed])
+
+	for _, key := range []string{primaryVariant + ":primary", assistantVariant + ":assistant", liteVariant + ":lite"} {
+		bucket := settled.VariantRoles[key]
+		require.NotNil(t, bucket)
+		assert.Equal(t, bucket.Scheduled, bucket.Terminal, "settled formation chat role %s must reach 100%% coverage", key)
+		rec := buildCompletedModelSummaryRecord("ds-live-chat", "2026-12-28T00:00:00Z", bucket, CampaignRelease{})
+		assert.InDelta(t, 1.0, rec.EvaluationCoverage, 0)
+		assert.Equal(t, "exploratory_partial", rec.QualityState)
+	}
+}
+
 // Run pass rates include all terminal outcomes. Model accuracy keeps its
 // separate denominator of assignments judged on the model.
 func TestRunPassRateIncludesProviderFailures(t *testing.T) {
