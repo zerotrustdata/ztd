@@ -398,16 +398,6 @@ func (m *PublicMirrorServer) withdrawDatasetFromReadModels(sourceID, datasetID s
 	m.discardLayoutReadModels()
 }
 
-// discardFeedAndLayoutReadModels invalidates both feed-derived state
-// (snapshotIndex, detailWindows) and layout read models after a dataset
-// withdrawal. The caller holds writeMu.
-func (m *PublicMirrorServer) discardFeedAndLayoutReadModels() {
-	m.layout.feedWithdrawalVersion++
-	m.snapshotIndex = nil
-	m.detailWindows = nil
-	m.discardLayoutReadModels()
-}
-
 // activePublicRuns returns the runs whose latest explorer summary is queued or
 // running, one entry per run, sorted by dataset then run. A source that stopped
 // publishing is executing nothing, so a run it left unsettled is not active.
