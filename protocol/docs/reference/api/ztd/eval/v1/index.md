@@ -2107,7 +2107,7 @@ Raw tool arguments, file contents, hostnames, and prompts are never carried.
 | ----- | ---- | ----- | ----------- |
 | step | [AgentActivityStep](#ztd-eval-v1-AgentActivityStep) |  |  |
 | turn | [uint32](#uint32) |  | 1-based loop turn number. |
-| purpose | [string](#string) |  | Optional purpose for model turns: &#34;turn&#34; or &#34;interrogation&#34;. |
+| purpose | [string](#string) |  | Optional purpose for model turns: &#34;turn&#34;, &#34;interrogation&#34;, &#34;triage&#34;, or &#34;escalation&#34;. |
 | call_id | [string](#string) |  | Optional provider attempt or tool call/group identifier. |
 | tool_name | [string](#string) |  | Model-written tool name on tool_call_requested, policy_decision, and tool_call_completed. |
 | action_type | [string](#string) |  | Canonical governed action type (e.g. EXECUTE_BASH, READ_FILE, MCP_CALL) when known. |

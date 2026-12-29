@@ -5088,7 +5088,7 @@ export type PublicLiveAgentActivity = Message<"ztd.eval.v1.PublicLiveAgentActivi
   turn: number;
 
   /**
-   * Optional purpose for model turns: "turn" or "interrogation".
+   * Optional purpose for model turns: "turn", "interrogation", "triage", or "escalation".
    *
    * @generated from field: string purpose = 3;
    */
