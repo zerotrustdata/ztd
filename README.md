@@ -310,6 +310,29 @@ Hosted classes are optional and treated as untrusted. A hosted call is still adm
 
 ---
 
+## ZTD post-trained models, VRAM/KV architecture, and fleet topologies
+
+Alongside off-the-shelf open-weights and hosted models, ztd maintains a complementary family of compact local post-trained GGUF models trained from vault-sealed governed traces (`posttrain-kit/`) and executed natively inside **ZTD Engine** (`--inference-engine`):
+
+| Role | Canonical Local Model | Head / Context | Typical VRAM | Function |
+| :--- | :--- | :--- | :--- | :--- |
+| **Local Assistant (`Dash`)** | `ztd-dash-e4b-v1-Q4_K_M` | Generative, `32K` ctx | `~6.0–7.5 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` and escalates complex or blocked turns to `Sage`. |
+| **System One Controller & L2 Tribunal** | `ztd-arbiter-e2b-v1-Q4_K_M` | Logit-head (`choice` + `noul`), `8K` auto-capped | `~2.4–2.6 GiB` | Single `3.2 GB` model driving Initial Triage, Pre-Turn Escalation (`--system-one-router`), and 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`). |
+| **Locked Eval Criterion Judge** | `gemma4-e2b-ztd-decider-v3-Q4_K_M` | Logit-head (`noul`), `8K` auto-capped | `~2.5–2.6 GiB` | Dedicated System One evaluation judge (`--judge-decision --judge-decision-threshold 0.54`); kept separate from `arbiter-v1` until the decoupled-head `ztd-arbiter-e2b-v2` successor ships. |
+
+### Why ZTD Engine's VRAM and KV-cache design shapes optimal topologies
+
+- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-e4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v1`) co-reside inside `~9–10.5 GiB` on a single 16 GB GPU with zero evictions.
+- **Proactive live-VRAM admission control (`ensureVRAMHeadroom`):** Before loading weights, ZTD Engine reads exact GGUF `KVBytesPerToken` geometry against live free VRAM. Inside one Operator (`--inference-llamacpp-models-max=2`), it drains active calls, flushes signed KV prefix trees to its `4 GiB` RAM / `16 GiB` Ed25519-signed disk cache (`.ztd/engine-prompt-cache`), and evicts LRU models cleanly; across separate Operators sharing one GPU, it fails closed rather than triggering CUDA OOM or silent host-RAM paging.
+- **In-VRAM decision prefix reuse (`llama_memory_seq_cp`):** Consecutive same-state decision calls — all 5 seats of an L2 Tribunal round, or all rubric criteria for one evaluation cell — share prefilled prompt KV cells in VRAM. Keeping Tribunal and per-run Judge traffic sticky to GPU Operators delivers **`8.5×–10.4×` faster** scoring than CPU while eliminating workstation CPU spikes:
+  - **5-seat L2 Tribunal (`ztd-arbiter-e2b-v1`, per vote):** **`123 ms` p50** (`0.3%` median host CPU) on RTX 4070 Ti SUPER GPU vs. `1,279 ms` p50 (`61.2%` p95 / `100%` max CPU) on Core i9-13900K CPU (`n = 20,252` GPU / `9,540` CPU warm calls).
+  - **Eval Criterion Judge (`decider-v3`, per criterion):** **`235 ms` p50** (`~0%` median host CPU) on an 8 GB GTX 1070 GPU vs. `769 ms` p50 on Core i9-13900K CPU and `2,007 ms` p50 on Core i7-8700 CPU.
+- **Configurable GPU vs. CPU placement and ephemeral cloud offload:** Offload is selected per Operator at startup (`--inference-llamacpp-gpu-layers=all` for GPU; `CUDA_VISIBLE_DEVICES="" --inference-llamacpp-gpu-layers=0 --inference-llamacpp-device=none` for strict CPU isolation). Persistent local GPU hosts capture ZTD Engine's 3-tier prefix cache across runs, while ephemeral Daytona CPU sandboxes (`scripts/daytona_operator.py`) fit stateless Data Operators, Hosted API proxies, or overflow CPU Judges when local GPUs are dedicated elsewhere.
+
+For full model role contracts, co-residency guardrails, and workflow topology matrices, see [ZTD Post-Trained Models and Inference Topologies](docs/architecture/models.md), [In-Process Inference Engine Architecture](docs/architecture/engine.md), and [Evaluation Programs](docs/architecture/evals.md).
+
+---
+
 ## Operating the stack
 
 Run `./ztd <command> --help` for authoritative flags and defaults on any command:
@@ -439,7 +462,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 - **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
 - **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
-- **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
+- **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [ZTD Post-Trained Models & Topologies](docs/architecture/models.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
 - **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 

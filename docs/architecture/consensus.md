@@ -4,7 +4,7 @@ title: Consensus Architecture
 audience: maintainers and coding agents
 status: current
 version: v1.19.0
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owners:
   - internal/services/governance/l2_consensus.go
   - internal/services/governance/l4_warden.go
@@ -26,6 +26,8 @@ related:
   - auth.md
   - encryption.md
   - network.md
+  - engine.md
+  - models.md
 when_to_read: Understanding L2 machine consensus, the application and Gateway-hosted Tribunal providers, enrolling and binding consensus members, Tribunal member votes, L4 Warden signature verification, and deterministic execution evidence.
 do_not_use_for:
   - Five-layer governance verification pipeline overview (governance.md)
@@ -276,7 +278,7 @@ Each member asks fixed atomic yes/no questions over the decoded envelope and its
 
 The wire contract supports typed `noul`, `choice`, and `score` requests and results. Chat and decision fields are mutually exclusive at Gateway admission and Operator execution. Validation rejects invalid schemas, incomplete or mismatched answers, nonfinite probabilities, mixed generation controls, and bodies larger than 64 KiB; input is never truncated. In-process `EngineBackend.Decide` evaluates logit-head System One GGUF models natively inside **ZTD Engine** (`ztd-engine-systemone`, capped at an 8K decision context window) after verifying pre- and post-inference SHA-256 digests; `OllamaBackend.Decide` verifies the model digest before posting to `/v1/systemone` for the Ollama local provider. The Operator scrubs decision state and question text before provider dispatch. Completion validation binds typed answers and any hosted egress attestation to the signed inference result. Generative no-think L2 voting remains the default (`vote_kind: generative`) due to lower DFIR false-denial rates on calibrated benchmarks, while System One decision voting offers sub-second deterministic scoring for latency-sensitive bindings.
 
-A dedicated outbound Inference Operator declares its decision models with `operator start --decision-model`; `--decision-only` excludes it from ordinary chat selection. Enrollment uses `consensus enroll tribunal --vote-kind decision --model <tag> --inference-operator <stable-id>`. Evaluation preflight (`ValidateConsensusProviderIsolation`, `internal/services/evaluation/consensus_provider_isolation.go`) refuses a decision binding whose Inference Operator is the campaign's Operator or whose endpoint matches the campaign provider's canonical endpoint, and fails closed on an unknown endpoint (`ErrEvaluationConsensusProviderShared`). Different URLs cannot prove physical separation behind aliases, so that still requires operator verification.
+A dedicated outbound Inference Operator declares its decision models with `operator start --decision-model`; `--decision-only` excludes it from ordinary chat selection. Enrollment uses `consensus enroll tribunal --vote-kind decision --model <tag> --inference-operator <stable-id>`. Pinning the 5-seat Tribunal to a GPU-offloaded ZTD Engine Operator (`--inference-llamacpp-gpu-layers=all`) caps KV allocation at `8192` tokens (`~2.4 GiB` VRAM for `ztd-arbiter-e2b-v1-Q4_K_M`), reuses the prefilled envelope prefix across all five seats via `llama_memory_seq_cp`, achieves `~10.4x` lower per-vote p50 latency than CPU (`123 ms` vs. `1,279 ms` on measured consumer hardware), and avoids `60–100%` workstation CPU spikes (see [ZTD Post-Trained Models and Inference Topologies](models.md#measured-cpu-vs-gpu-performance-benchmarks) and [In-Process Inference Engine Architecture](engine.md)). Evaluation preflight (`ValidateConsensusProviderIsolation`, `internal/services/evaluation/consensus_provider_isolation.go`) refuses a decision binding whose Inference Operator is the campaign's Operator or whose endpoint matches the campaign provider's canonical endpoint, and fails closed on an unknown endpoint (`ErrEvaluationConsensusProviderShared`). Different URLs cannot prove physical separation behind aliases, so that still requires operator verification.
 
 Hosted Jev additionally requires `--allow-hosted-decision` on the Operator and `--allow-hosted` on the binding. Both default off. The backend reads the sealed runtime keystore entry `typesafe_jev_api_key` at execution time; it accepts no API key through request fields, environment variables or CLI flags. Without a provisioned vault credential, execution fails closed. Requests use only `https://api.typesafe.ai/v1/systemone` with redirects disabled. Signed result metadata records the origin, version, normalized outbound request hash, explicit consent and `hosted-unpinned` provenance; a version string is not a locally verified weight digest.
 
@@ -349,5 +351,7 @@ When L4 verification concludes, the Warden emits deterministic stage evidence, a
 - [Operator Architecture](operator.md): Outbound pub/sub execution, L4 Warden verification, and L5 Actuator receipts.
 - [Authentication Architecture](auth.md): SPIFFE workload identities, trusted signers, and L3 human proofs.
 - [Evaluation Architecture](evals.md): Native evaluation campaigns executed under the frozen governance posture.
+- [In-Process Inference Engine Architecture](engine.md): Built-in ZTD Engine (`--inference-engine`), `8K` decision KV cap, and `llama_memory_seq_cp` prefix reuse for System One Tribunal voting.
+- [ZTD Post-Trained Models and Inference Topologies](models.md): Canonical System One Tribunal model (`ztd-arbiter-e2b-v1-Q4_K_M`), GPU vs. CPU placement benchmarks, and multi-host topologies.
 - [Storage Architecture](storage.md): Canonical SQLite document store and encrypted persistence boundaries.
 - [Network Architecture](network.md): TLS 1.3, mTLS enforcement, and WebSocket pub/sub routing.

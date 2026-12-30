@@ -4,7 +4,7 @@ title: Operator Architecture
 audience: maintainers and coding agents
 status: current
 version: v1.19.0
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owners:
   - internal/services/ztdo.go
   - internal/services/operatorcapability/
@@ -22,6 +22,7 @@ related:
   - agents.md
   - evals.md
   - engine.md
+  - models.md
   - model-provenance.md
 when_to_read: Understanding the Governed Operator (PEP) architecture, outbound-only mTLS connections, L4 Warden verification, L5 Actuator execution boundary, multi-operator coexistence, and local-first audit persistence.
 do_not_use_for:
@@ -422,5 +423,6 @@ A rejected transaction produces a rejection receipt instead of executing. The re
 - [AI Agents and Governance Boundary](agents.md): Agent integration patterns and tool interception.
 - [Evaluations](evals.md): Evaluation suites, campaign orchestration, and witness verification.
 - [In-Process Inference Engine Architecture](engine.md): Built-in `llama.cpp` provider (`--inference-engine`), standalone `ztd engine serve`, and single-binary GPU builds.
+- [ZTD Post-Trained Models and Inference Topologies](models.md): Complementary post-trained local models, GPU vs. CPU placement flags and measured benchmarks, and multi-Operator VRAM/KV-cache topologies.
 - [Model Provenance](model-provenance.md): Model weight attestation and supply-chain verification.
 - [Run an Autochthon](../guides/autochthon.md): Guide to running, reading, and recovering Autochthon roots.

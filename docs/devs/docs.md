@@ -4,7 +4,7 @@ title: Documentation Guide
 audience: maintainers and coding agents
 status: current
 version: v1.19.0
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owners:
   - docs/
   - protocol/docs/
@@ -199,6 +199,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Evaluation Architecture](../architecture/evals.md): Native evaluation framework, campaign specifications, scoring, and evidence capture.
 - [Encryption Architecture](../architecture/encryption.md): Cryptographic primitives, key derivation, envelope encryption, and key management.
 - [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in ZTD Engine (`llama.cpp`) covering the in-process Operator provider (`--inference-engine`), opt-in decode-time guard (`--inference-engine-decode-guard`), native System One decision scoring, standalone `ztd engine serve` four-point tool-call governance, `tool-policy-v1` Ed25519 decision ledger, and single-binary CPU/GPU build linkage.
+- [ZTD Post-Trained Models and Inference Topologies](../architecture/models.md): Complementary post-trained local model family (`ztd-dash-e4b-v1`, `ztd-arbiter-e2b-v1`, `ztd-arbiter-e2b-v2`, `gemma4-e2b-ztd-decider-v3`), GPU vs. CPU placement configurability and measured benchmarks, and optimal multi-host VRAM/KV-cache topologies under ZTD Engine.
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.
