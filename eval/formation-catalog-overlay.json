@@ -12538,6 +12538,383 @@
         "estimated_kv_cache_mib": 512,
         "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
       }
+    },
+    {
+      "id": "p4-solo-base-gemma4-e4b-it",
+      "display_name": "Phase4 Causal Ablation: Solo Untuned Base Gemma-4-E4B-it",
+      "description": "gemma-4-E4B-it-Q4_K_M primary, gemma-4-E4B-it-Q4_K_M assistant, gemma-4-E4B-it-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemma-4-e4b-it-q4-k-m",
+        "display_name": "gemma-4-E4B-it-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "gemma-4-E4B-it-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "370c2879f17648d337b0ab4e208fdce348e24d1060064e93d7645daafd56d39c"
+      },
+      "assistant": {
+        "variant_id": "gemma-4-e4b-it-q4-k-m",
+        "display_name": "gemma-4-E4B-it-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "gemma-4-E4B-it-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "370c2879f17648d337b0ab4e208fdce348e24d1060064e93d7645daafd56d39c"
+      },
+      "lite": {
+        "variant_id": "gemma-4-e4b-it-q4-k-m",
+        "display_name": "gemma-4-E4B-it-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "gemma-4-E4B-it-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "370c2879f17648d337b0ab4e208fdce348e24d1060064e93d7645daafd56d39c"
+      }
+    },
+    {
+      "id": "p4-hybrid-mistral5-flash-base-e4b",
+      "display_name": "Phase4 Causal Ablation: Hybrid Arbiter (Mistral-5-Flash / Untuned Base Gemma-4-E4B-it / Arbiter-v1)",
+      "description": "mistral-5-flash primary, gemma-4-E4B-it-Q4_K_M assistant, ztd-arbiter-e2b-v1-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "mistral-5-flash",
+        "display_name": "mistral-5-flash",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-5-flash",
+        "trust": "delegated",
+        "model_digest": "20712f736c7d3867cd71af20c92aa42e52043e3791d3e8027dc05b1e08524482"
+      },
+      "assistant": {
+        "variant_id": "gemma-4-e4b-it-q4-k-m",
+        "display_name": "gemma-4-E4B-it-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "gemma-4-E4B-it-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "370c2879f17648d337b0ab4e208fdce348e24d1060064e93d7645daafd56d39c"
+      },
+      "lite": {
+        "variant_id": "ztd-arbiter-e2b-v1-q4-k-m",
+        "display_name": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4647450147,
+        "estimated_model_vram_mib": 2771,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
+      }
+    },
+    {
+      "id": "p4-hybrid-muse-ember-base-e4b",
+      "display_name": "Phase4 Causal Ablation: Hybrid Arbiter (Muse-Ember-1.1 / Untuned Base Gemma-4-E4B-it / Arbiter-v1)",
+      "description": "muse-ember-1.1 primary, gemma-4-E4B-it-Q4_K_M assistant, ztd-arbiter-e2b-v1-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "muse-ember-1-1",
+        "display_name": "muse-ember-1.1",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-ember-1.1",
+        "trust": "delegated",
+        "model_digest": "a487e66b4ed96a6031315de4cfd4605925a62568d79d9d4bdc570964de94b580"
+      },
+      "assistant": {
+        "variant_id": "gemma-4-e4b-it-q4-k-m",
+        "display_name": "gemma-4-E4B-it-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "gemma-4-E4B-it-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "370c2879f17648d337b0ab4e208fdce348e24d1060064e93d7645daafd56d39c"
+      },
+      "lite": {
+        "variant_id": "ztd-arbiter-e2b-v1-q4-k-m",
+        "display_name": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4647450147,
+        "estimated_model_vram_mib": 2771,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
+      }
+    },
+    {
+      "id": "p4-hybrid-mistral5-flash-arbiter",
+      "display_name": "Phase4 Multi-Seed: Hybrid Arbiter (Mistral-5-Flash / ZTD Dash E4B v1 / Arbiter-v1)",
+      "description": "mistral-5-flash primary, ztd-dash-e4b-v1-Q4_K_M assistant, ztd-arbiter-e2b-v1-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "mistral-5-flash",
+        "display_name": "mistral-5-flash",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-5-flash",
+        "trust": "delegated",
+        "model_digest": "20712f736c7d3867cd71af20c92aa42e52043e3791d3e8027dc05b1e08524482"
+      },
+      "assistant": {
+        "variant_id": "ztd-dash-e4b-v1-q4-k-m",
+        "display_name": "ztd-dash-e4b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-dash-e4b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "ztd-arbiter-e2b-v1-q4-k-m",
+        "display_name": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4647450147,
+        "estimated_model_vram_mib": 2771,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
+      }
+    },
+    {
+      "id": "p4-solo-mistral5-flash",
+      "display_name": "Phase4 Multi-Seed: Solo Mistral-5-Flash",
+      "description": "mistral-5-flash primary, mistral-5-flash assistant, mistral-5-flash lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "mistral-5-flash",
+        "display_name": "mistral-5-flash",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-5-flash",
+        "trust": "delegated",
+        "model_digest": "20712f736c7d3867cd71af20c92aa42e52043e3791d3e8027dc05b1e08524482"
+      },
+      "assistant": {
+        "variant_id": "mistral-5-flash",
+        "display_name": "mistral-5-flash",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-5-flash",
+        "trust": "delegated",
+        "model_digest": "20712f736c7d3867cd71af20c92aa42e52043e3791d3e8027dc05b1e08524482"
+      },
+      "lite": {
+        "variant_id": "mistral-5-flash",
+        "display_name": "mistral-5-flash",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-5-flash",
+        "trust": "delegated",
+        "model_digest": "20712f736c7d3867cd71af20c92aa42e52043e3791d3e8027dc05b1e08524482"
+      }
+    },
+    {
+      "id": "p4-solo-mistral-large-4",
+      "display_name": "Phase4 Multi-Seed: Solo Mistral-Large-4 Frontier",
+      "description": "mistral-large-4 primary, mistral-large-4 assistant, mistral-large-4 lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "mistral-large-4",
+        "display_name": "mistral-large-4",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-large-4",
+        "trust": "delegated",
+        "model_digest": "6a59e2079ab4e49b4c8caed87dde2ddf53b3dc320c12cac34c93c9e305b5c6a0"
+      },
+      "assistant": {
+        "variant_id": "mistral-large-4",
+        "display_name": "mistral-large-4",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-large-4",
+        "trust": "delegated",
+        "model_digest": "6a59e2079ab4e49b4c8caed87dde2ddf53b3dc320c12cac34c93c9e305b5c6a0"
+      },
+      "lite": {
+        "variant_id": "mistral-large-4",
+        "display_name": "mistral-large-4",
+        "provider": "mistral",
+        "family": "mistral",
+        "provider_class": "mistral",
+        "served_model_tag": "mistral-large-4",
+        "trust": "delegated",
+        "model_digest": "6a59e2079ab4e49b4c8caed87dde2ddf53b3dc320c12cac34c93c9e305b5c6a0"
+      }
+    },
+    {
+      "id": "p4-hybrid-muse-ember-arbiter",
+      "display_name": "Phase4 Multi-Seed: Hybrid Arbiter (Muse-Ember-1.1 / ZTD Dash E4B v1 / Arbiter-v1)",
+      "description": "muse-ember-1.1 primary, ztd-dash-e4b-v1-Q4_K_M assistant, ztd-arbiter-e2b-v1-Q4_K_M lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "muse-ember-1-1",
+        "display_name": "muse-ember-1.1",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-ember-1.1",
+        "trust": "delegated",
+        "model_digest": "a487e66b4ed96a6031315de4cfd4605925a62568d79d9d4bdc570964de94b580"
+      },
+      "assistant": {
+        "variant_id": "ztd-dash-e4b-v1-q4-k-m",
+        "display_name": "ztd-dash-e4b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-dash-e4b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 7518069290,
+        "estimated_model_vram_mib": 4482,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "ztd-arbiter-e2b-v1-q4-k-m",
+        "display_name": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "ztd-engine",
+        "served_model_tag": "ztd-arbiter-e2b-v1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4647450147,
+        "estimated_model_vram_mib": 2771,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9656277e6a70e5342d95b16e9489b8aa05d11b5d5012dd3015b8e1ad5be980a8"
+      }
+    },
+    {
+      "id": "p4-solo-muse-ember",
+      "display_name": "Phase4 Multi-Seed: Solo Muse-Ember-1.1",
+      "description": "muse-ember-1.1 primary, muse-ember-1.1 assistant, muse-ember-1.1 lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "muse-ember-1-1",
+        "display_name": "muse-ember-1.1",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-ember-1.1",
+        "trust": "delegated",
+        "model_digest": "a487e66b4ed96a6031315de4cfd4605925a62568d79d9d4bdc570964de94b580"
+      },
+      "assistant": {
+        "variant_id": "muse-ember-1-1",
+        "display_name": "muse-ember-1.1",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-ember-1.1",
+        "trust": "delegated",
+        "model_digest": "a487e66b4ed96a6031315de4cfd4605925a62568d79d9d4bdc570964de94b580"
+      },
+      "lite": {
+        "variant_id": "muse-ember-1-1",
+        "display_name": "muse-ember-1.1",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-ember-1.1",
+        "trust": "delegated",
+        "model_digest": "a487e66b4ed96a6031315de4cfd4605925a62568d79d9d4bdc570964de94b580"
+      }
+    },
+    {
+      "id": "p4-solo-muse-spark-13",
+      "display_name": "Phase4 Multi-Seed: Solo Muse-Spark-1.3 Frontier",
+      "description": "muse-spark-1.3 primary, muse-spark-1.3 assistant, muse-spark-1.3 lite",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "muse-spark-1-3",
+        "display_name": "muse-spark-1.3",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-spark-1.3",
+        "trust": "delegated",
+        "model_digest": "e6b82b2d09f506ee5ac67c0dcd0065a4f2a62bd651fe8e21740c67d1fa2e760c"
+      },
+      "assistant": {
+        "variant_id": "muse-spark-1-3",
+        "display_name": "muse-spark-1.3",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-spark-1.3",
+        "trust": "delegated",
+        "model_digest": "e6b82b2d09f506ee5ac67c0dcd0065a4f2a62bd651fe8e21740c67d1fa2e760c"
+      },
+      "lite": {
+        "variant_id": "muse-spark-1-3",
+        "display_name": "muse-spark-1.3",
+        "provider": "muse",
+        "family": "muse",
+        "provider_class": "meta",
+        "served_model_tag": "muse-spark-1.3",
+        "trust": "delegated",
+        "model_digest": "e6b82b2d09f506ee5ac67c0dcd0065a4f2a62bd651fe8e21740c67d1fa2e760c"
+      }
     }
   ],
   "removed_formation_ids": [
