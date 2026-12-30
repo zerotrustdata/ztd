@@ -60,6 +60,38 @@ describe.each([
   });
 });
 
+describe('visualize stage themes', () => {
+  const darkViz = themeTokens('\\[data-theme="dark"\\] \\.viz');
+  const lightViz = themeTokens('\\[data-theme="light"\\] \\.viz');
+  const surfaces = ['viz-stage', 'viz-panel', 'viz-panel-deep', 'viz-seat-fill'] as const;
+  const tones = [
+    'viz-ink', 'viz-ink-dim', 'viz-cyan', 'viz-cyan-soft', 'viz-ok', 'viz-deny', 'viz-fail',
+    'viz-info', 'viz-pending', 'viz-violet', 'viz-amber', 'viz-pink', 'viz-mint', 'viz-sky',
+  ] as const;
+
+  it('defines matching --viz-* tokens for both dark and light themes with distinct stage surfaces', () => {
+    expect(Object.keys(lightViz).sort()).toEqual(Object.keys(darkViz).sort());
+    expect(luminance(darkViz['viz-stage']!)).toBeLessThan(0.05);
+    expect(luminance(lightViz['viz-stage']!)).toBeGreaterThan(0.75);
+  });
+
+  describe.each([
+    ['dark', darkViz],
+    ['light', lightViz],
+  ])('%s visualize contrast', (theme, tokens) => {
+    it.each(tones)('%s holds 4.5:1 on every stage surface', (tone) => {
+      for (const surface of surfaces) {
+        expect(contrast(tokens[tone]!, tokens[surface]!), `${theme} ${tone} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it('gateway title and subtitle hold 4.5:1 on the gateway core', () => {
+      expect(contrast(tokens['viz-ink']!, tokens['viz-core']!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(tokens['viz-cyan-soft']!, tokens['viz-core']!)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+});
+
 describe('explorer design system', () => {
   it('builds hierarchy from hairlines rather than shadows or gradients', () => {
     expect(matches(/box-shadow|text-shadow|backdrop-filter|gradient\(/)).toEqual([]);

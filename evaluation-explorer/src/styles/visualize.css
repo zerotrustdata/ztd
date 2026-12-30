@@ -1,8 +1,9 @@
 /* Copyright (c) 2026 Lateralus Labs, LLC.
    SPDX-License-Identifier: Apache-2.0 */
 
-/* Live view, Visualize mode. The scene is a fixed dark stage in both themes so
-   glow and motion read the same; the HUD, controls and ticker follow the theme. */
+/* Live view, Visualize mode. The stage, HUD, controls and ticker follow the
+   active theme; light mode trades dark-stage glow for crisp drafting-paper
+   contrast. */
 
 .viz {
   display: flex;
@@ -298,3 +299,84 @@
 .viz-core-stop-inner { stop-color: var(--viz-cyan); stop-opacity: 0.95; }
 .viz-core-stop-mid { stop-color: var(--viz-info); stop-opacity: 0.45; }
 .viz-core-stop-outer { stop-color: var(--viz-core); stop-opacity: 0; }
+
+/* Technical paper adjustments for light theme: keep lines, cards, labels and
+   motion crisp on a bright drafting surface without dark-mode neon haze. */
+[data-theme="light"] .viz-grid-line {
+  stroke: color-mix(in srgb, var(--viz-info) 9%, transparent);
+}
+[data-theme="light"] .viz-wires line {
+  stroke: color-mix(in srgb, var(--viz-info) 24%, transparent);
+}
+[data-theme="light"] .viz-wires line.status-running {
+  stroke: color-mix(in srgb, var(--viz-info) 52%, transparent);
+}
+[data-theme="light"] .viz-wires line.status-failed {
+  stroke: color-mix(in srgb, var(--viz-fail) 45%, transparent);
+}
+
+[data-theme="light"] .viz-core-stop-inner { stop-opacity: 0.22; }
+[data-theme="light"] .viz-core-stop-mid { stop-opacity: 0.08; }
+[data-theme="light"] .viz-gateway-core { filter: none; }
+[data-theme="light"] .viz-layer-ring {
+  stroke: color-mix(in srgb, var(--viz-cyan) 28%, transparent);
+}
+[data-theme="light"] .viz-layer-spin {
+  stroke: color-mix(in srgb, var(--viz-cyan) 68%, transparent);
+}
+[data-theme="light"] .viz-layer-label {
+  font-weight: 500;
+  paint-order: stroke;
+  stroke: var(--viz-stage);
+  stroke-width: 3px;
+}
+
+[data-theme="light"] .viz-node-halo {
+  fill: color-mix(in srgb, var(--viz-info) 10%, transparent);
+}
+[data-theme="light"] .viz-node:focus-visible .viz-node-halo,
+[data-theme="light"] .viz-node.is-selected .viz-node-halo {
+  fill: color-mix(in srgb, var(--viz-cyan) 18%, transparent);
+}
+[data-theme="light"] .viz-node.is-flash.tone-ok .viz-node-halo {
+  fill: color-mix(in srgb, var(--viz-ok) 26%, transparent);
+}
+[data-theme="light"] .viz-node.is-flash.tone-deny .viz-node-halo {
+  fill: color-mix(in srgb, var(--viz-deny) 28%, transparent);
+}
+[data-theme="light"] .viz-node.is-flash.tone-fail .viz-node-halo {
+  fill: color-mix(in srgb, var(--viz-fail) 26%, transparent);
+}
+[data-theme="light"] .viz-node.is-flash.tone-pending .viz-node-halo,
+[data-theme="light"] .viz-node.is-flash.tone-info .viz-node-halo {
+  fill: color-mix(in srgb, var(--viz-info) 24%, transparent);
+}
+
+[data-theme="light"] .viz-seat.vote-approve .viz-seat-core {
+  fill: color-mix(in srgb, var(--viz-ok) 14%, var(--viz-panel));
+}
+[data-theme="light"] .viz-seat.vote-deny .viz-seat-core {
+  fill: color-mix(in srgb, var(--viz-deny) 14%, var(--viz-panel));
+}
+
+[data-theme="light"] .viz-capability.is-idle { opacity: 0.58; }
+[data-theme="light"] .viz-capability.is-flash .viz-capability-shape { filter: none; }
+
+[data-theme="light"] .viz-assignment-card {
+  fill: var(--viz-panel);
+  stroke: color-mix(in srgb, var(--viz-info) 42%, transparent);
+}
+[data-theme="light"] .viz-gov-box {
+  stroke: color-mix(in srgb, var(--viz-cyan) 42%, transparent);
+}
+[data-theme="light"] .viz-graders-box {
+  stroke: color-mix(in srgb, var(--viz-ok) 68%, transparent);
+}
+
+[data-theme="light"] .viz-pulse circle { filter: none; }
+[data-theme="light"] .viz-pulse-trail { opacity: 0.72; }
+
+[data-theme="light"] .viz-detail {
+  border-color: color-mix(in srgb, var(--viz-cyan) 55%, transparent);
+  background: color-mix(in srgb, var(--viz-panel) 97%, transparent);
+}

@@ -591,6 +591,43 @@ export function yLogDomain(minVal: number, maxVal: number, cap?: number): { lo: 
   return { lo, hi, ticks };
 }
 
+/** Zero-based linear Y domain fitted to `maxVal` (or fixed 0–100 for percentage metrics). */
+export function yLinearDomain(maxVal: number, isPercent = false): { lo: number; hi: number; ticks: number[] } {
+  if (isPercent) {
+    return { lo: 0, hi: 100, ticks: [...AXIS_TICKS] };
+  }
+  const top = Math.max(0, Number.isFinite(maxVal) ? maxVal : 0);
+  const step = top <= 0 ? 5 : top <= 10 ? 2 : top <= 25 ? 5 : top <= 50 ? 10 : 20;
+  const hi = Math.max(step * 2, Math.ceil(top / step) * step);
+  const count = Math.round(hi / step);
+  const ticks = Array.from({ length: count + 1 }, (_, index) => index * step);
+  return { lo: 0, hi, ticks };
+}
+
+/** Zero-based linear X domain with clean 1–2–5 tick spacing. */
+export function xLinearDomain(maxVal: number): { lo: number; hi: number; ticks: number[] } {
+  const high = Number.isFinite(maxVal) && maxVal > 0 ? maxVal : 1;
+  const rawStep = high / 4;
+  const base = 10 ** Math.floor(Math.log10(rawStep));
+  const candidates = [1, 2, 5, 10].map((m) => Number((m * base).toPrecision(6)));
+  const step = candidates.find((candidate) => Math.ceil(high / candidate) <= 5) ?? candidates[candidates.length - 1]!;
+  const count = Math.max(2, Math.ceil(high / step));
+  const ticks = Array.from({ length: count + 1 }, (_, index) => Number((index * step).toPrecision(6)));
+  return { lo: 0, hi: ticks[ticks.length - 1]!, ticks };
+}
+
+function formatLinearCostTick(usd: number): string {
+  if (!Number.isFinite(usd) || usd < 0) return '';
+  if (usd === 0) return '$0';
+  if (usd < 0.01) return `$${Number(usd.toPrecision(2))}`;
+  if (usd < 1) {
+    const rounded2 = Number(usd.toFixed(2));
+    return Math.abs(usd - rounded2) < 1e-6 ? `$${usd.toFixed(2)}` : `$${Number(usd.toPrecision(2))}`;
+  }
+  if (usd < 1000) return `$${Number(usd.toPrecision(3))}`;
+  return `$${Number((usd / 1000).toPrecision(3))}k`;
+}
+
 /** 2D Pareto upper envelope: walking up in X (lower is better), each row setting a strictly
  *  higher Y (higher is better) enters the frontier. */
 function pareto2DKeys(
@@ -740,6 +777,8 @@ function ParetoFrontier({
 
   const [preferredAxis, setPreferredAxis] = useState<ParetoXAxis>('cost');
   const [preferredYView, setPreferredYView] = useState<ParetoYView>('score');
+  const [logX, setLogX] = useState<boolean>(true);
+  const [logY, setLogY] = useState<boolean>(false);
   const [preferredColorBy, setPreferredColorBy] = useState<ParetoColorBy | null>(null);
   const [hostingFilter, setHostingFilter] = useState<'all' | FormationHosting>('all');
   const [compositionFilter, setCompositionFilter] = useState<'all' | FormationComposition>('all');
@@ -942,31 +981,51 @@ function ParetoFrontier({
     let sx: (value: number) => number;
     let xTicks: Array<{ x: number; label: string }>;
 
-    if (xAxis === 'cost') {
-      const { lowExp, highExp, values } = costLogTicks(Math.min(...xValues), Math.max(...xValues));
-      sx = (usd: number) => MARGIN.left + ((Math.log10(usd) - lowExp) / (highExp - lowExp)) * plotW;
-      xTicks = values.map((usd) => ({ x: sx(usd), label: formatCostAxisTick(usd) }));
+    if (logX) {
+      if (xAxis === 'cost') {
+        const { lowExp, highExp, values } = costLogTicks(Math.min(...xValues), Math.max(...xValues));
+        sx = (usd: number) => MARGIN.left + ((Math.log10(usd) - lowExp) / (highExp - lowExp)) * plotW;
+        xTicks = values.map((usd) => ({ x: sx(usd), label: formatCostAxisTick(usd) }));
+      } else {
+        const billions = xValues.map((value) => value / 1e9);
+        let lowExp = Math.floor(Math.log2(Math.min(...billions)));
+        let highExp = Math.ceil(Math.log2(Math.max(...billions)));
+        if (highExp <= lowExp) { lowExp -= 1; highExp += 1; }
+        sx = (params: number) => MARGIN.left + ((Math.log2(params / 1e9) - lowExp) / (highExp - lowExp)) * plotW;
+        xTicks = Array.from({ length: highExp - lowExp + 1 }, (_, index) => {
+          const params = 2 ** (lowExp + index) * 1e9;
+          return { x: sx(params), label: formatParameterCount(params) ?? '' };
+        });
+      }
     } else {
-      const billions = xValues.map((value) => value / 1e9);
-      let lowExp = Math.floor(Math.log2(Math.min(...billions)));
-      let highExp = Math.ceil(Math.log2(Math.max(...billions)));
-      if (highExp <= lowExp) { lowExp -= 1; highExp += 1; }
-      sx = (params: number) => MARGIN.left + ((Math.log2(params / 1e9) - lowExp) / (highExp - lowExp)) * plotW;
-      xTicks = Array.from({ length: highExp - lowExp + 1 }, (_, index) => {
-        const params = 2 ** (lowExp + index) * 1e9;
-        return { x: sx(params), label: formatParameterCount(params) ?? '' };
-      });
+      const { lo, hi, ticks } = xLinearDomain(Math.max(...xValues));
+      sx = (value: number) => MARGIN.left + ((Math.max(lo, value) - lo) / (hi - lo)) * plotW;
+      xTicks = ticks.map((val) => ({
+        x: sx(val),
+        label: xAxis === 'cost'
+          ? formatLinearCostTick(val)
+          : val === 0 ? '0' : (formatParameterCount(val) ?? ''),
+      }));
     }
 
-    // Log₁₀ Y fitted to the plotted range so the points spread over the whole plot height.
     const isPercentY = yView !== 'score';
     const yValues = domainRows.map((row) => yMetricOf(row, yView)!);
-    const { lo, hi, ticks } = yLogDomain(Math.min(...yValues), Math.max(...yValues), 100);
-    const logLo = Math.log10(lo);
-    const logSpan = Math.log10(hi) - logLo;
-    const sy = (value: number) =>
-      MARGIN.top + (1 - (Math.log10(Math.max(Y_LOG_FLOOR, value)) - logLo) / logSpan) * plotH;
-    const yTicks = ticks.map((val) => ({ y: sy(val), label: isPercentY ? `${val}%` : String(val) }));
+    let sy: (value: number) => number;
+    let yTicks: Array<{ y: number; label: string }>;
+
+    if (logY) {
+      // Log₁₀ Y fitted to the plotted range so the points spread over the whole plot height.
+      const { lo, hi, ticks } = yLogDomain(Math.min(...yValues), Math.max(...yValues), 100);
+      const logLo = Math.log10(lo);
+      const logSpan = Math.log10(hi) - logLo;
+      sy = (value: number) =>
+        MARGIN.top + (1 - (Math.log10(Math.max(Y_LOG_FLOOR, value)) - logLo) / logSpan) * plotH;
+      yTicks = ticks.map((val) => ({ y: sy(val), label: isPercentY ? `${val}%` : String(val) }));
+    } else {
+      const { lo, hi, ticks } = yLinearDomain(Math.max(...yValues), isPercentY);
+      sy = (value: number) => MARGIN.top + (1 - (Math.max(lo, value) - lo) / (hi - lo)) * plotH;
+      yTicks = ticks.map((val) => ({ y: sy(val), label: isPercentY ? `${val}%` : String(val) }));
+    }
 
     const points: FramePoint[] = visibleRows.map((row) => {
       const xValue = xMetricOf(row, xAxis)!;
@@ -1050,6 +1109,8 @@ function ParetoFrontier({
     svgHeight,
     xAxis,
     yView,
+    logX,
+    logY,
     ringMode,
     activeMinSecurity,
     envelopeKeys,
@@ -1097,8 +1158,10 @@ function ParetoFrontier({
     ? `${yLabel} against estimated cost per 1,000 tasks for ${visibleRows.length} ${itemPlural}. Cost frontier, cheapest first: ${frontierSummary.join('; ')}.`
     : `${yLabel} against total parameters for ${visibleRows.length} ${itemPlural}. Size frontier, smallest first: ${frontierSummary.join('; ')}.`;
 
-  const xAxisCaption = xAxis === 'cost' ? 'est. cost / 1k tasks (log scale) →' : 'total parameters (log scale) →';
-  const yAxisCaption = `↑ ${yLabel.toLowerCase()} (log scale)`;
+  const xAxisCaption = xAxis === 'cost'
+    ? `est. cost / 1k tasks (${logX ? 'log scale' : 'linear'}) →`
+    : `total parameters (${logX ? 'log scale' : 'linear'}) →`;
+  const yAxisCaption = `↑ ${yLabel.toLowerCase()} (${logY ? 'log scale' : 'linear'})`;
   const hiddenProviderCount = providerSegments.filter((seg) => hiddenProviders.has(seg.key)).length;
   const hiddenFamilyCount = showFamilyControls ? familySegments.filter((seg) => hiddenFamilies.has(seg.key)).length : 0;
   const activeRingOffset = ringMode === 'dual' ? 12.5 : 11;
@@ -1271,6 +1334,32 @@ function ParetoFrontier({
             </button>
           </div>
         ) : null}
+
+        <div className="glance-segmented" role="group" aria-label="Logarithmic scale">
+          <span className="glance-seg-label">Log scale</span>
+          <button
+            type="button"
+            className={`glance-seg-btn${logX ? ' is-active' : ''}`}
+            aria-pressed={logX}
+            title={logX
+              ? `Switch ${xAxis === 'cost' ? 'cost' : 'size'} (X axis) to linear scale`
+              : `Switch ${xAxis === 'cost' ? 'cost' : 'size'} (X axis) to logarithmic scale`}
+            onClick={() => setLogX((value) => !value)}
+          >
+            X · {xAxis === 'cost' ? 'Cost' : 'Size'}
+          </button>
+          <button
+            type="button"
+            className={`glance-seg-btn${logY ? ' is-active' : ''}`}
+            aria-pressed={logY}
+            title={logY
+              ? `Switch ${yLabel.toLowerCase()} (Y axis) to linear scale`
+              : `Switch ${yLabel.toLowerCase()} (Y axis) to logarithmic scale`}
+            onClick={() => setLogY((value) => !value)}
+          >
+            Y · {yLabel}
+          </button>
+        </div>
       </div>
 
       <div className="glance-segment-rows">
