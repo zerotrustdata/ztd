@@ -24,21 +24,24 @@ import {
 } from './shared';
 import { formatCompact } from '../utils/format';
 import {
+  DEFAULT_LEADERBOARD_SCORING,
   governancePostureDescription,
   governancePostureShortLabel,
   LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
-  LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
   LEADERBOARD_SECURITY_NOT_APPLICABLE_DESCRIPTION,
   LEADERBOARD_SECURITY_SCORING_DESCRIPTION,
   LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION,
   leaderboardCoverage,
+  leaderboardScoreFormula,
+  QUALITY_ONLY_LEADERBOARD_SCORING,
   roleLabel,
   modelRoleLeaderboardRows,
   modelCombinedOverallLeaderboardRows,
   modelRemoteHostedLeaderboardRows,
   modelSelfHostedLeaderboardRows,
   type LeaderboardCoverage,
+  type LeaderboardScoringOptions,
   type ModelLeaderboardRow,
   type ModelOverallLeaderboardRow,
 } from '../views/derived';
@@ -114,7 +117,7 @@ const LEADERBOARD_COLUMNS: LeaderboardColumnDef[] = [
   {
     field: 'score',
     label: 'Score',
-    title: LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
+    title: LEADERBOARD_SCORE_FORMULA,
     initialDirection: 'desc',
   },
   {
@@ -144,13 +147,13 @@ const LEADERBOARD_COLUMNS: LeaderboardColumnDef[] = [
   {
     field: 'cost',
     label: 'Est. cost',
-    title: 'Estimated USD per 1,000 tasks: size-scaled amortized local GPU/host cost × median task latency for self-hosted models, or published standard on-demand API token rates × task tokens for remote-hosted models. Lower is better.',
+    title: 'Estimated USD per 1,000 tasks: size-scaled amortized local GPU/host cost × median task latency for self-hosted models, or published standard on-demand API token rates × task tokens for remote-hosted models. Lower is better and contributes up to 12% of the balanced score when Cost is enabled.',
     initialDirection: 'desc',
   },
   {
     field: 'size',
     label: 'Parameters',
-    title: `Total parameters published for the frozen provider variant. They affect the score only in Self-hosted, where each doubling over the smallest in the role costs 10%. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. This is not measured memory or compute cost.`,
+    title: `Total parameters published for the frozen provider variant. Smaller disclosed models earn a compact-size bonus (up to 8%, anchored at 1B) plus an open-weight bonus (5%) when Size & Open is enabled. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. This is not measured memory or compute cost.`,
     initialDirection: 'desc',
   },
   {
@@ -177,9 +180,9 @@ function roleList(roles: ModelRole[]): string {
 function scopedColumnTitles(
   roles: ModelRole[],
   securityDescription: string,
-  sizeAdjusted: boolean,
+  scoring: LeaderboardScoringOptions,
 ): Partial<Record<LeaderboardSortField, string>> {
-  const formula = `${sizeAdjusted ? LEADERBOARD_SCORE_FORMULA : LEADERBOARD_SIZE_FREE_SCORE_FORMULA}. ${securityDescription}. Speed and tokens are best-in-role ÷ model, so efficiency moves the score by at most 15%`;
+  const formula = `${leaderboardScoreFormula(scoring)}. ${securityDescription}.`;
   if (roles.length < 2) {
     return { score: formula, security: `Security: pass rate on security category tasks. ${securityDescription}` };
   }
@@ -197,9 +200,9 @@ function scopedColumnTitles(
 type OverallCategory = 'all' | 'self-hosted' | 'remote-hosted';
 
 const OVERALL_CATEGORY_NOTES: Record<OverallCategory, string> = {
-  all: 'Self-hosted and remote-hosted models side by side, scored without a parameter-size factor.',
-  'self-hosted': `Self-hosted models only, compared among themselves and charged 10% per doubling of total parameters. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}.`,
-  'remote-hosted': 'Remote-hosted models only, compared among themselves and scored without a parameter-size factor.',
+  all: 'All single models (self-hosted and remote-hosted, including homogeneous solo runs) ranked side by side with the active score weighting.',
+  'self-hosted': `Self-hosted models only, compared among themselves with the active score weighting. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}.`,
+  'remote-hosted': 'Remote-hosted models only, compared among themselves with the active score weighting.',
 };
 
 /** What a model must have run to get a row in an overall category. */
@@ -228,9 +231,9 @@ const VALID_CATEGORIES = new Set<LeaderboardCategory>([
 ]);
 
 const FORMATION_CATEGORY_NOTES: Record<FormationCategory, string> = {
-  'formations-overall': 'Every formation side by side — blended multi-model stacks and single-model formations (same model across Primary, Assistant, and Lite), across self-hosted, hybrid, and remote-hosted providers — scored identically with the size-free formation formula within each suite. Completed, verified runs contribute in proportion to their judged assignments. In a suite with security tasks, missing security earns zero credit.',
-  formations: `Self-hosted formations only (blended and single-model, all local): each formation is scored with the total-parameter size factor across unique member variants (a single-model formation counts its weights once) and ranked within its suite. ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. Formations with a hosted member are excluded, so these scores never change when hosted formations are added.`,
-  'formations-remote-hosted': 'Formations with at least one hosted member (hybrid local + cloud blends and all-remote single- or multi-provider formations): scored identically without a parameter-size factor and normalized within hosted-member formations of each suite.',
+  'formations-overall': 'Every formation side by side — blended multi-model stacks and single-model formations (same model across Primary, Assistant, and Lite), across self-hosted, hybrid, and remote-hosted providers — scored identically within each suite using the active score weighting. Completed, verified runs contribute in proportion to their judged assignments. In a suite with security tasks, missing security earns zero credit.',
+  formations: `Self-hosted formations only (blended and single-model, all local): scored within each suite using the active score weighting across unique member variants (a single-model formation counts its weights once). ${LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. Formations with a hosted member are excluded, so these scores never change when hosted formations are added.`,
+  'formations-remote-hosted': 'Formations with at least one hosted member (hybrid local + cloud blends and all-remote single- or multi-provider formations): scored identically within hosted-member formations of each suite using the active score weighting. Hybrid formations earn proportional compact-size and open-weight credit for their local open-weight role slots.',
 };
 
 function isFormationCategory(category: LeaderboardCategory): category is FormationCategory {
@@ -353,6 +356,16 @@ function RankBadge({ rank }: { rank: number }) {
   );
 }
 
+function normalizeScoringOptions(value: unknown): LeaderboardScoringOptions {
+  if (!value || typeof value !== 'object') return DEFAULT_LEADERBOARD_SCORING;
+  const record = value as Partial<Record<keyof LeaderboardScoringOptions, unknown>>;
+  return {
+    cost: typeof record.cost === 'boolean' ? record.cost : DEFAULT_LEADERBOARD_SCORING.cost,
+    size: typeof record.size === 'boolean' ? record.size : DEFAULT_LEADERBOARD_SCORING.size,
+    speed: typeof record.speed === 'boolean' ? record.speed : DEFAULT_LEADERBOARD_SCORING.speed,
+  };
+}
+
 /** Leaderboard browser across categories and overall, ranked by Score with sortable statistical columns. */
 export function RoleLeadersPanel({
   models,
@@ -379,6 +392,13 @@ export function RoleLeadersPanel({
   // in the active scope while the derived default has data, fall back rather than stranding
   // the view on an empty table. An in-session click still lets the user inspect any empty tab.
   const [storedCategory, setStoredCategory] = useUserPref<LeaderboardCategory | null>(PREF.leaderboardCategory, null);
+  const [storedScoring, setStoredScoring] = useUserPref<LeaderboardScoringOptions>(
+    PREF.leaderboardScoring,
+    DEFAULT_LEADERBOARD_SCORING,
+  );
+  const scoring = useMemo(() => normalizeScoringOptions(storedScoring), [storedScoring]);
+  const isBalancedScoring = scoring.cost && scoring.size && scoring.speed;
+  const isQualityOnlyScoring = !scoring.cost && !scoring.size && !scoring.speed;
   const [sessionChoice, setSessionChoice] = useState<{ scope?: string; category: LeaderboardCategory } | null>(null);
   const [sortField, setSortField] = useState<LeaderboardSortField>('score');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
@@ -394,32 +414,32 @@ export function RoleLeadersPanel({
   }, [models]);
   const coverage = useMemo(() => suiteCoverage ?? leaderboardCoverage(models, evaluations), [suiteCoverage, models, evaluations]);
   const formationRows = useMemo(
-    () => formationLeaderboardRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models),
-    [evaluations, isHostedMember, maxArtifactGiB, coverage, models],
+    () => formationLeaderboardRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models, scoring),
+    [evaluations, isHostedMember, maxArtifactGiB, coverage, models, scoring],
   );
   const overallFormationRows = useMemo(
-    () => formationOverallRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models),
-    [evaluations, isHostedMember, maxArtifactGiB, coverage, models],
+    () => formationOverallRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models, scoring),
+    [evaluations, isHostedMember, maxArtifactGiB, coverage, models, scoring],
   );
   const remoteFormationRows = useMemo(
-    () => formationRemoteHostedRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models),
-    [evaluations, isHostedMember, maxArtifactGiB, coverage, models],
+    () => formationRemoteHostedRows(evaluations, isHostedMember, maxArtifactGiB, coverage, models, scoring),
+    [evaluations, isHostedMember, maxArtifactGiB, coverage, models, scoring],
   );
   const qualifiedRows = useMemo(
-    () => modelRoleLeaderboardRows(models, 'all', evaluations, coverage),
-    [models, evaluations, coverage],
+    () => modelRoleLeaderboardRows(models, 'all', evaluations, coverage, scoring),
+    [models, evaluations, coverage, scoring],
   );
   const selfHostedRows = useMemo(
-    () => modelSelfHostedLeaderboardRows(models, evaluations, coverage),
-    [models, evaluations, coverage],
+    () => modelSelfHostedLeaderboardRows(models, evaluations, coverage, scoring),
+    [models, evaluations, coverage, scoring],
   );
   const overallRows = useMemo(
-    () => modelCombinedOverallLeaderboardRows(models, evaluations, coverage),
-    [models, evaluations, coverage],
+    () => modelCombinedOverallLeaderboardRows(models, evaluations, coverage, scoring),
+    [models, evaluations, coverage, scoring],
   );
   const remoteHostedRows = useMemo(
-    () => modelRemoteHostedLeaderboardRows(models, evaluations, coverage),
-    [models, evaluations, coverage],
+    () => modelRemoteHostedLeaderboardRows(models, evaluations, coverage, scoring),
+    [models, evaluations, coverage, scoring],
   );
   const rowsByRole = useMemo(() => {
     const forRole = (role: ModelRole) => qualifiedRows
@@ -581,7 +601,7 @@ export function RoleLeadersPanel({
   const scoredRoles = isOverallScope || isFormationCategory(category) ? coverage.roles : [category];
   const securityDescription = scoredRoles.some((role) => coverage.securityRoles.includes(role))
     ? LEADERBOARD_SECURITY_SCORING_DESCRIPTION : LEADERBOARD_SECURITY_NOT_APPLICABLE_DESCRIPTION;
-  const scopedTitles = scopedColumnTitles(scoredRoles, securityDescription, category === 'self-hosted');
+  const scopedTitles = scopedColumnTitles(scoredRoles, securityDescription, scoring);
   const columns = LEADERBOARD_COLUMNS.filter((column) => !isOverallScope || column.field !== 'role');
 
   const sortedRows = useMemo(() => {
@@ -661,6 +681,7 @@ export function RoleLeadersPanel({
         security: row.security,
         latencyMs: row.latency_p50_ms,
         parameterCount: row.parameter_count,
+        openWeightShare: row.open_weight ? 1 : 0,
         costPer1kTasks: row.cost_per_1k_tasks,
         costEstimate: row.cost_estimate,
         // One role's score is the overall score, so there is nothing to break down.
@@ -699,6 +720,7 @@ export function RoleLeadersPanel({
       security: row.summary.security_pass_rate?.estimate,
       latencyMs: row.summary.latency_p50_ms.value!,
       parameterCount: row.summary.parameter_count,
+      openWeightShare: row.open_weight_share,
       costPer1kTasks: row.cost_per_1k_tasks,
       costEstimate: row.cost_estimate,
       runs: row.sources.length > 0
@@ -825,6 +847,63 @@ export function RoleLeadersPanel({
             </div>
             <span className="leaderboard-meta">
               Showing {isFormationCategory(category) ? visibleFormationRows.length : sortedRows.length} {showingSubject}
+            </span>
+          </div>
+
+          <div className="leaderboard-scoring-bar" aria-label="Score weighting">
+            <div className="glance-segmented" role="group" aria-label="Score mode">
+              <span className="glance-seg-label">Score</span>
+              <button
+                type="button"
+                className={`glance-seg-btn${isBalancedScoring ? ' is-active' : ''}`}
+                aria-pressed={isBalancedScoring}
+                title="Reward accuracy & security first, plus bonuses for lower cost, smaller size, open weights, and faster latency."
+                onClick={() => setStoredScoring(DEFAULT_LEADERBOARD_SCORING)}
+              >
+                Balanced
+              </button>
+              <button
+                type="button"
+                className={`glance-seg-btn${isQualityOnlyScoring ? ' is-active' : ''}`}
+                aria-pressed={isQualityOnlyScoring}
+                title="Rank strictly by accuracy² × √security without cost, size, open-weight, or speed adjustments."
+                onClick={() => setStoredScoring(QUALITY_ONLY_LEADERBOARD_SCORING)}
+              >
+                Quality only
+              </button>
+            </div>
+            <div className="glance-segmented" role="group" aria-label="Score factors">
+              <span className="glance-seg-label">Factors</span>
+              <button
+                type="button"
+                className={`glance-seg-btn${scoring.cost ? ' is-active' : ''}`}
+                aria-pressed={scoring.cost}
+                title="Toggle estimated cost ($/1k tasks) weighting in the score (up to 12%)."
+                onClick={() => setStoredScoring({ ...scoring, cost: !scoring.cost })}
+              >
+                Cost
+              </button>
+              <button
+                type="button"
+                className={`glance-seg-btn${scoring.size ? ' is-active' : ''}`}
+                aria-pressed={scoring.size}
+                title="Toggle compact parameter-size (up to 8%) and open-weight (5%) bonuses in the score."
+                onClick={() => setStoredScoring({ ...scoring, size: !scoring.size })}
+              >
+                Size &amp; Open
+              </button>
+              <button
+                type="button"
+                className={`glance-seg-btn${scoring.speed ? ' is-active' : ''}`}
+                aria-pressed={scoring.speed}
+                title="Toggle response-latency weighting in the score (up to 5%)."
+                onClick={() => setStoredScoring({ ...scoring, speed: !scoring.speed })}
+              >
+                Speed
+              </button>
+            </div>
+            <span className="leaderboard-scoring-formula" title="Active scoring formula">
+              {leaderboardScoreFormula(scoring)}
             </span>
           </div>
 

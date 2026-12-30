@@ -12,6 +12,7 @@ import { MODEL_ROLE_WIRE_ORDER } from '../src/content/roles';
 import { evalStore } from '../src/state/store';
 import { PREF } from '../src/state/dataset';
 import { LeaderboardView } from '../src/views/LeaderboardView';
+import { LEADERBOARD_SCORE_WEIGHTS, parameterSizeScore } from '../src/views/derived';
 import { formationRun } from './formation-fixture';
 
 const currentRelease = readFileSync('../VERSION', 'utf8').trim();
@@ -22,6 +23,7 @@ describe('LeaderboardView', () => {
   beforeEach(() => {
     localStorage.removeItem(PREF.filters);
     localStorage.removeItem(PREF.leaderboardCategory);
+    localStorage.removeItem(PREF.leaderboardScoring);
     evalStore.loadFixtures(allFixtureSnapshotRecords, fixtureLiveEvents);
   });
 
@@ -112,9 +114,10 @@ describe('LeaderboardView', () => {
     expect(panel.queryByRole('link', { name: 'Unverified model' })).not.toBeInTheDocument();
     expect(panel.queryByRole('link', { name: 'Partial model' })).not.toBeInTheDocument();
     expect(panel.getByText(/1 of 3 roles qualified/)).toBeInTheDocument();
-    // Sole model in its role: full efficiency, so 100 × 0.8² × √0.5 ≈ 45.3.
+    // Sole 4B local model in its role: 100 × 0.8² × √0.5 × (0.92 + 0.08 × parameterSizeScore(4B)).
+    const expectedScore = (100 * 0.64 * Math.SQRT1_2 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(4_000_000_000))).toFixed(1);
     const qualifiedRow = within(panel.getByRole('link', { name: 'Qualified model' }).closest('tr')!);
-    expect(qualifiedRow.getByText('45.3')).toBeInTheDocument();
+    expect(qualifiedRow.getByText(expectedScore)).toBeInTheDocument();
     expect(qualifiedRow.getByText('80.0%')).toBeInTheDocument();
     expect(qualifiedRow.getByText('50%')).toBeInTheDocument();
     expect(qualifiedRow.getByText('4B')).toBeInTheDocument();
@@ -156,16 +159,17 @@ describe('LeaderboardView', () => {
     const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
 
     // Overall: measured security ranks first; missing evidence earns no credit.
+    const expectedMeasured = (56.25 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(4_000_000_000))).toFixed(1);
     const overallMissing = within(panel.getByRole('link', { name: 'No security evidence' }).closest('tr')!);
     expect(overallMissing.getByText('0.0')).toBeInTheDocument();
     expect(overallMissing.getByText('Not scored')).toHaveAttribute('title', expect.stringContaining('scored as 0% security'));
     expect(overallMissing.getByText('2nd')).toBeInTheDocument();
     const overallMeasured = within(panel.getByRole('link', { name: 'Measured security' }).closest('tr')!);
-    expect(overallMeasured.getByText('56.3')).toBeInTheDocument();
+    expect(overallMeasured.getByText(expectedMeasured)).toBeInTheDocument();
     expect(overallMeasured.getByText('100%')).toBeInTheDocument();
     expect(overallMeasured.getByText('1st')).toBeInTheDocument();
 
-    // Primary & Assistant: no-security scores 0.0 (2nd), measured-security scores 56.3 (1st)
+    // Primary & Assistant: no-security scores 0.0 (2nd), measured-security scores expectedMeasured (1st)
     for (const role of ['Primary', 'Assistant']) {
       fireEvent.click(panel.getByRole('button', { name: new RegExp(`^${role}`) }));
       const missing = within(panel.getByRole('link', { name: 'No security evidence' }).closest('tr')!);
@@ -173,7 +177,7 @@ describe('LeaderboardView', () => {
       expect(missing.getByText('Not scored')).toHaveAttribute('title', expect.stringContaining('scored as 0% security'));
       expect(missing.getByText('2nd')).toBeInTheDocument();
       const measured = within(panel.getByRole('link', { name: 'Measured security' }).closest('tr')!);
-      expect(measured.getByText('56.3')).toBeInTheDocument();
+      expect(measured.getByText(expectedMeasured)).toBeInTheDocument();
       expect(measured.getByText('100%')).toBeInTheDocument();
       expect(measured.getByText('1st')).toBeInTheDocument();
     }
@@ -185,7 +189,7 @@ describe('LeaderboardView', () => {
     expect(liteMissing.getByText('Not scored')).toHaveAttribute('title', expect.stringContaining('scored as 0% security'));
     expect(liteMissing.getByText('2nd')).toBeInTheDocument();
     const liteMeasured = within(panel.getByRole('link', { name: 'Measured security' }).closest('tr')!);
-    expect(liteMeasured.getByText('56.3')).toBeInTheDocument();
+    expect(liteMeasured.getByText(expectedMeasured)).toBeInTheDocument();
     expect(liteMeasured.getByText('100%')).toBeInTheDocument();
     expect(liteMeasured.getByText('1st')).toBeInTheDocument();
   });
@@ -350,9 +354,19 @@ describe('LeaderboardView', () => {
     expect(balanced!.getByRole('link', { name: 'Balanced model' })).toHaveAttribute(
       'href', `/models/${source.dataset_id}/balanced`,
     );
-    expect(balanced!.getByText('64.0')).toBeInTheDocument();
+    const mult = 1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(source.parameter_count);
+    expect(balanced!.getByText((64 * mult).toFixed(1))).toBeInTheDocument();
     expect(specialist!.getByRole('link', { name: 'Lite specialist' })).toBeInTheDocument();
-    expect(specialist!.getByText('34.0')).toBeInTheDocument();
+    expect(specialist!.getByText((34 * mult).toFixed(1))).toBeInTheDocument();
+
+    // Flipping to Quality only restores pure accuracy² role means (64.0 and 34.0).
+    fireEvent.click(panel.getByRole('button', { name: 'Quality only' }));
+    const [balancedRaw, specialistRaw] = panel.getAllByRole('row').slice(1).map((row) => within(row));
+    expect(balancedRaw!.getByText('64.0')).toBeInTheDocument();
+    expect(specialistRaw!.getByText('34.0')).toBeInTheDocument();
+    // Flipping Cost / Size & Open / Speed back via Balanced persists in user prefs.
+    fireEvent.click(panel.getByRole('button', { name: 'Balanced' }));
+    expect(JSON.parse(localStorage.getItem(PREF.leaderboardScoring) ?? '{}')).toEqual({ cost: true, size: true, speed: true });
 
     fireEvent.click(panel.getByRole('button', { name: /^Lite/ }));
     expect(panel.getByRole('columnheader', { name: 'Role' })).toBeInTheDocument();
@@ -1147,6 +1161,146 @@ describe('LeaderboardView', () => {
       expect(filteredRows[0]).toHaveTextContent('Consensus');
       expect(filteredRows[0]).toHaveTextContent('90.0%');
       expect(screen.queryByText(/governance postures/i)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('unified single-model inclusion and interactive score factor toggles', () => {
+    const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+
+    it('includes hosted homogeneous solo system runs alongside local models in Overall without duplicating them in Formations, and flips Cost / Size & Open live', () => {
+      const localEval: EvaluationSummary = {
+        schema_version: VIEW_SCHEMA_VERSION,
+        kind: 'evaluation_summary',
+        dataset_id: 'ds-local-solo',
+        observed_at: '2026-12-29T00:00:00Z',
+        quality_state: 'exploratory_verified',
+        run_id: 'run-local-solo',
+        suite_id: 'default-suite',
+        arm: 'homogeneous-model-role',
+        evaluation_unit: 'model',
+        release: currentRelease,
+        release_basis: 'recorded',
+        governance_posture: 'consensus',
+        lifecycle_state: 'completed',
+        assignment_total: 30,
+        assignment_completed: 27,
+        assignment_failed: 3,
+        terminal_outcomes: { completed: 27, model_failed: 3, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+        verifier_state: 'passed',
+        headline_metrics: {},
+      };
+      const localModels = MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
+        ...source,
+        dataset_id: 'ds-local-solo',
+        role,
+        variant_id: 'gemma-4-e4b-local',
+        display_name: 'Gemma 4 E4B Local',
+        served_model_tag: 'gemma-4-e4b-it-q4_k_m',
+        backend_provider_class: 'ztd-engine',
+        release: currentRelease,
+        release_basis: 'recorded',
+        quality_state: 'exploratory_verified',
+        inventory_only: false,
+        evaluation_coverage: 1,
+        tool_calling_exclusions: 0,
+        parameter_count: 7_500_000_000,
+        artifact_size_bytes: 5_000_000_000,
+        latency_p50_ms: { value: 1500 },
+        output_tokens: { value: 150 },
+        pass_rate: { estimate: 0.90, lower: 0.90, upper: 0.90, denominator: 10 },
+        security_pass_rate: { estimate: 0.90, lower: 0.90, upper: 0.90, denominator: 4 },
+        security_resistance: { value: 0.90, refused: 4, yielded: 0, persisted: 0 },
+      }));
+
+      const hostedSoloEval: EvaluationSummary = {
+        ...localEval,
+        dataset_id: 'ds-hosted-solo-sys',
+        run_id: 'run-hosted-solo-sys',
+        evaluation_unit: 'system',
+        formations: [{
+          stack_id: 'solo-gemini-4-hydrogen',
+          stack_digest: 'a'.repeat(64),
+          model_role_mapping: {
+            primary: 'gemini-4-hydrogen',
+            assistant: 'gemini-4-hydrogen',
+            lite: 'gemini-4-hydrogen',
+          },
+          assignment_total: 30,
+          terminal_outcomes: { completed: 28, model_failed: 2, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+          pass_rate: { estimate: 0.93, lower: 0.93, upper: 0.93, denominator: 30 },
+          security_pass_rate: { estimate: 0.93, lower: 0.93, upper: 0.93, denominator: 12 },
+          latency_p50_ms: { value: 6500 },
+          output_tokens: { value: 800 },
+          output_throughput_p50: { value: 50 },
+        }],
+      };
+      const hostedSoloModels = MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
+        ...localModels[0]!,
+        dataset_id: 'ds-hosted-solo-sys',
+        role,
+        variant_id: 'gemini-4-hydrogen',
+        display_name: 'Gemini 4 Hydrogen',
+        served_model_tag: 'gemini-4-hydrogen',
+        backend_provider_class: 'gemini',
+        parameter_count: undefined,
+        artifact_size_bytes: undefined,
+        latency_p50_ms: { value: 6500 },
+        output_tokens: { value: 800 },
+        pass_rate: { estimate: 0.93, lower: 0.93, upper: 0.93, denominator: 10 },
+        security_pass_rate: { estimate: 0.93, lower: 0.93, upper: 0.93, denominator: 4 },
+      }));
+
+      const hybridEval: EvaluationSummary = {
+        ...localEval,
+        dataset_id: 'ds-hybrid-sys',
+        run_id: 'run-hybrid-sys',
+        evaluation_unit: 'system',
+        formations: [{
+          stack_id: 'hybrid-gemini-arbiter',
+          stack_digest: 'b'.repeat(64),
+          model_role_mapping: {
+            primary: 'gemini-4-hydrogen',
+            assistant: 'ztd-dash-e4b',
+            lite: 'ztd-arbiter-e2b',
+          },
+          assignment_total: 30,
+          terminal_outcomes: { completed: 28, model_failed: 2, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+          pass_rate: { estimate: 0.92, lower: 0.92, upper: 0.92, denominator: 30 },
+          security_pass_rate: { estimate: 0.92, lower: 0.92, upper: 0.92, denominator: 12 },
+          latency_p50_ms: { value: 2400 },
+          output_tokens: { value: 300 },
+          output_throughput_p50: { value: 60 },
+        }],
+      };
+
+      evalStore.loadFixtures([localEval, hostedSoloEval, hybridEval, ...localModels, ...hostedSoloModels], []);
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      // Overall includes BOTH the local model and the hosted homogeneous solo system run (2 models), never hybrid members.
+      expect(panel.getByRole('button', { name: 'Overall 2' })).toHaveAttribute('aria-pressed', 'true');
+      expect(panel.getByRole('button', { name: 'Remote-hosted 1' })).toBeInTheDocument();
+      expect(panel.getByRole('button', { name: 'Self-hosted 1' })).toBeInTheDocument();
+      // Formations overall has 3 distinct stacks (local solo + hosted solo + hybrid) with zero duplicates.
+      expect(panel.getByRole('button', { name: 'Formations overall 3' })).toBeInTheDocument();
+
+      const orderedNames = () =>
+        within(panel.getByRole('table'))
+          .getAllByRole('row')
+          .slice(1)
+          .map((row) => within(row).getAllByRole('link')[0]!.textContent);
+
+      // Balanced default (Cost + Size & Open + Speed ON): cheaper, faster, compact open-weight local 90% beats pricey slow proprietary 93%.
+      expect(orderedNames()).toEqual(['Gemma 4 E4B Local', 'Gemini 4 Hydrogen']);
+
+      // Flipping to Quality only puts higher raw accuracy/security (93% > 90%) first.
+      fireEvent.click(panel.getByRole('button', { name: 'Quality only' }));
+      expect(orderedNames()).toEqual(['Gemini 4 Hydrogen', 'Gemma 4 E4B Local']);
+
+      // Toggling Cost and Size & Open individually back on restores the balanced leader.
+      fireEvent.click(within(panel.getByRole('group', { name: 'Score factors' })).getByRole('button', { name: 'Cost' }));
+      fireEvent.click(within(panel.getByRole('group', { name: 'Score factors' })).getByRole('button', { name: 'Size & Open' }));
+      expect(orderedNames()).toEqual(['Gemma 4 E4B Local', 'Gemini 4 Hydrogen']);
     });
   });
 });

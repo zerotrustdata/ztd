@@ -62,6 +62,8 @@ export interface GlanceRow {
   security?: number;
   latencyMs: number;
   parameterCount?: number;
+  /** Open-weight share in [0, 1] (1 = open-weight, 0 = proprietary, fractional for hybrids). */
+  openWeightShare?: number;
   costPer1kTasks?: number;
   costEstimate?: FormationCostEstimate;
   /** Scores of the roles the suite covers, whose mean is `score`; present for overall categories only. */
@@ -745,10 +747,11 @@ function ParetoFrontier({
   const [hiddenFamilies, setHiddenFamilies] = useState<ReadonlySet<string>>(() => new Set());
   const [minSecurity, setMinSecurity] = useState<number>(0);
 
-  // Focus on Cost whenever enough entries have a cost estimate; fall back to Size only when Cost cannot draw.
-  const xAxis: ParetoXAxis = preferredAxis === 'size' && sizeEligibleCount >= 3
+  // Focus on Cost whenever enough entries have a cost estimate; allow switching to Size
+  // whenever at least one entry publishes a parameter count so the Cost/Size flip stays available.
+  const xAxis: ParetoXAxis = preferredAxis === 'size' && sizeEligibleCount >= 1
     ? 'size'
-    : costEligibleCount >= 3
+    : costEligibleCount >= 1
       ? 'cost'
       : 'size';
   const yView: ParetoYView = !hasSecurity && preferredYView === 'security' ? 'score' : preferredYView;
@@ -1121,26 +1124,28 @@ function ParetoFrontier({
                 </button>
               ))}
           </div>
-          {costEligibleCount >= 3 && sizeEligibleCount >= 3 ? (
-            <div className="glance-segmented" role="group" aria-label="Pareto X axis">
-              <button
-                type="button"
-                className={`glance-seg-btn${xAxis === 'cost' ? ' is-active' : ''}`}
-                aria-pressed={xAxis === 'cost'}
-                onClick={() => setPreferredAxis('cost')}
-              >
-                Cost
-              </button>
-              <button
-                type="button"
-                className={`glance-seg-btn${xAxis === 'size' ? ' is-active' : ''}`}
-                aria-pressed={xAxis === 'size'}
-                onClick={() => setPreferredAxis('size')}
-              >
-                Size
-              </button>
-            </div>
-          ) : null}
+          <div className="glance-segmented" role="group" aria-label="Pareto X axis">
+            <button
+              type="button"
+              className={`glance-seg-btn${xAxis === 'cost' ? ' is-active' : ''}`}
+              aria-pressed={xAxis === 'cost'}
+              disabled={costEligibleCount === 0}
+              title={costEligibleCount === 0 ? 'No entries in this view have a cost estimate' : 'Plot estimated USD per 1,000 tasks on the X axis'}
+              onClick={() => setPreferredAxis('cost')}
+            >
+              Cost
+            </button>
+            <button
+              type="button"
+              className={`glance-seg-btn${xAxis === 'size' ? ' is-active' : ''}`}
+              aria-pressed={xAxis === 'size'}
+              disabled={sizeEligibleCount === 0}
+              title={sizeEligibleCount === 0 ? 'No entries in this view publish parameter counts' : 'Plot disclosed parameter count on the X axis'}
+              onClick={() => setPreferredAxis('size')}
+            >
+              Size
+            </button>
+          </div>
           <button
             type="button"
             className={`glance-maximize-btn${maximized ? ' is-active' : ''}`}

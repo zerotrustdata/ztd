@@ -17,6 +17,7 @@
 //     observed; model_failed assignments have no pass metric and are
 //     reported separately, not silently dropped.
 
+import { isOpenWeightModel } from '../content/framework-catalog';
 import { estimateModelCost, type ModelCostEstimate } from '../content/model-cost';
 import { isHostedProviderClass } from '../content/provider';
 import { CURRENT_PLATFORM_RELEASE, newestAdmittedRelease, toReleaseSeries } from '../content/release';
@@ -1481,13 +1482,54 @@ export function recentCampaignRows(
   return [...running, ...settled.slice(0, limit)];
 }
 
-/** Largest share of a role score each efficiency axis can move. Accuracy, security,
- *  and total parameters set the score; speed and token cost only separate models of similar quality. */
-export const LEADERBOARD_EFFICIENCY_WEIGHTS = { speed: 0.10, tokens: 0.05 } as const;
+/** Factor weights for the leaderboard efficiency & pragmatism multiplier.
+ *  Quality (accuracy² × √security) always supplies at least 70% of the score;
+ *  the remaining 30% rewards cheaper, smaller, open-weight, and faster models. */
+export const LEADERBOARD_SCORE_WEIGHTS = {
+  cost: 0.12,
+  size: 0.08,
+  openWeight: 0.05,
+  speed: 0.05,
+} as const;
 
-/** Share of a Self-hosted role score lost per doubling of parameters over the role's smallest model.
- *  At 0.10 a model twice the size needs 11% higher accuracy to tie, ten times the size 42%. */
+/** User-toggleable scoring factors for the Leaderboard. All three default on so the default
+ *  ranking rewards accuracy and security first while crediting cheaper, smaller, open-weight,
+ *  and faster models; turning all three off ranks strictly by pure accuracy² × √security. */
+export interface LeaderboardScoringOptions {
+  /** Include estimated cost ($/1k tasks) efficiency in the score (weight 12%). */
+  cost: boolean;
+  /** Include compact parameter-size (8%) and open-weight (5%) bonuses in the score. */
+  size: boolean;
+  /** Include response-latency efficiency in the score (weight 5%). */
+  speed: boolean;
+}
+
+export const DEFAULT_LEADERBOARD_SCORING: LeaderboardScoringOptions = {
+  cost: true,
+  size: true,
+  speed: true,
+};
+
+export const QUALITY_ONLY_LEADERBOARD_SCORING: LeaderboardScoringOptions = {
+  cost: false,
+  size: false,
+  speed: false,
+};
+
+/** Parameter-size retention per doubling above 1B parameters in the compact-size bonus. */
 export const LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY = 0.10;
+
+/** Reference anchor (1B parameters) for the compact-size score: <=1B earns 1.0,
+ *  each doubling above 1B multiplies by 0.90 (4B ≈ 0.81, 8B ≈ 0.73, 12B ≈ 0.69, 35B ≈ 0.58).
+ *  Undisclosed parameter counts earn 0 so withholding size never grants a bonus. */
+export const LEADERBOARD_SIZE_ANCHOR_PARAMS = 1_000_000_000;
+
+export function parameterSizeScore(parameters?: number): number {
+  const value = positive(parameters);
+  if (value === undefined) return 0;
+  const doublings = Math.max(0, Math.log2(value / LEADERBOARD_SIZE_ANCHOR_PARAMS));
+  return (1 - LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY) ** doublings;
+}
 
 /** A suite that holds security tasks demands evidence from them: a missing rate stays unavailable
  *  in the UI but earns no credit. A suite that holds none has nothing to weigh. */
@@ -1500,7 +1542,7 @@ export const LEADERBOARD_SECURITY_NOT_APPLICABLE_DESCRIPTION =
 
 /** How the size factor treats a model or formation that publishes no parameter count. */
 export const LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION =
-  'An undisclosed parameter count is charged as the largest known one, so withholding it never helps';
+  'An undisclosed parameter count earns no compact-size bonus, so withholding it never helps';
 
 /** Leaderboard accuracy counts each provider failure as a missed assignment, so a model
  *  whose provider fails tasks cannot rank on the few tasks it answered. */
@@ -1520,13 +1562,29 @@ export function leaderboardAccuracy(
   return attempted > 0 ? passRate.estimate * passRate.denominator / attempted : 0;
 }
 
-/** Display form of the size-adjusted score, used only by the Self-hosted leaderboards. */
+/** Display form of the default balanced score (accuracy, security, cost, compact size, open-weight, speed). */
 export const LEADERBOARD_SCORE_FORMULA =
-  'Score = 100 × accuracy² × √security × 0.9^log2(total parameters ÷ smallest in role) × (0.85 + 0.10 × speed + 0.05 × tokens)';
+  'Score = 100 × accuracy² × √security × (0.70 + 0.12 × cost + 0.08 × size + 0.05 × open + 0.05 × speed)';
 
-/** Display form of the size-free score, used by every other leaderboard. */
-export const LEADERBOARD_SIZE_FREE_SCORE_FORMULA =
-  'Score = 100 × accuracy² × √security × (0.85 + 0.10 × speed + 0.05 × tokens)';
+/** Display form of the pure quality score (accuracy and security only). */
+export const LEADERBOARD_QUALITY_SCORE_FORMULA =
+  'Score = 100 × accuracy² × √security';
+
+/** Build the exact human-readable formula string matching the active scoring toggles. */
+export function leaderboardScoreFormula(scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING): string {
+  const terms: Array<{ weight: number; label: string }> = [];
+  if (scoring.cost) terms.push({ weight: LEADERBOARD_SCORE_WEIGHTS.cost, label: 'cost' });
+  if (scoring.size) {
+    terms.push({ weight: LEADERBOARD_SCORE_WEIGHTS.size, label: 'size' });
+    terms.push({ weight: LEADERBOARD_SCORE_WEIGHTS.openWeight, label: 'open' });
+  }
+  if (scoring.speed) terms.push({ weight: LEADERBOARD_SCORE_WEIGHTS.speed, label: 'speed' });
+  if (terms.length === 0) return LEADERBOARD_QUALITY_SCORE_FORMULA;
+  const totalWeight = terms.reduce((sum, term) => sum + term.weight, 0);
+  const base = (1 - totalWeight).toFixed(2);
+  const parts = terms.map((term) => `${term.weight.toFixed(2)} × ${term.label}`).join(' + ');
+  return `Score = 100 × accuracy² × √security × (${base} + ${parts})`;
+}
 
 /** A model is the stable registry variant. Runs, roles and frozen weight versions
  * remain inspectable source evidence rather than separate model identities; runs
@@ -1651,8 +1709,10 @@ export interface ModelLeaderboardRow {
   security?: number;
   latency_p50_ms: number;
   output_tokens: number;
-  /** Published total parameter count; undefined when undisclosed, whatever size the score charged. */
+  /** Published total parameter count; undefined when undisclosed. */
   parameter_count?: number;
+  /** True when the model weights are open (self-hosted or open-weight hosted family). */
+  open_weight: boolean;
   /** Estimated USD per 1,000 tasks across both self-hosted and remote-hosted models. */
   cost_per_1k_tasks?: number;
   /** Full basis for cost_per_1k_tasks (local hardware rate or hosted token pricing). */
@@ -1668,12 +1728,31 @@ export interface ModelOverallLeaderboardRow extends ModelLeaderboardRow {
   role_scores: Partial<Record<ModelRole, number>>;
 }
 
-/** A dataset with a single homogeneous run has an unambiguous run time.
- *  Multi-run and heterogeneous datasets cannot supply a per-model duration. */
+/** When a non-native system evaluation runs the exact same model variant across all three roles
+ *  (a solo / homogeneous formation), returns that sole variant_id; otherwise returns undefined. */
+export function homogeneousSystemVariant(run: EvaluationSummary): string | undefined {
+  if (run.evaluation_unit !== 'system' || run.native_result) return undefined;
+  const formations = run.formations;
+  if (!formations || formations.length === 0) return undefined;
+  let soleVariant: string | undefined;
+  for (const summary of formations) {
+    const mapped = new Set(MODEL_ROLE_WIRE_ORDER.map((role) => summary.model_role_mapping[role]));
+    if (mapped.size !== 1) return undefined;
+    const candidate = Array.from(mapped)[0]!;
+    if (!candidate) return undefined;
+    if (soleVariant === undefined) soleVariant = candidate;
+    else if (soleVariant !== candidate) return undefined;
+  }
+  return soleVariant;
+}
+
+/** A dataset with a single homogeneous run (either model-unit or solo system-unit) has an
+ *  unambiguous run time. Multi-run and blended formation datasets cannot supply a per-model duration. */
 export function modelRunSeconds(model: ModelSummary, evaluations: EvaluationSummary[]): number | undefined {
   const runs = evaluations.filter((run) => run.dataset_id === model.dataset_id);
   const run = runs[0];
-  if (runs.length !== 1 || !run || run.evaluation_unit !== 'model' || run.lifecycle_state !== 'completed') return undefined;
+  if (runs.length !== 1 || !run || run.lifecycle_state !== 'completed') return undefined;
+  if (run.evaluation_unit !== 'model' && homogeneousSystemVariant(run) !== model.variant_id) return undefined;
   const seconds = run.run_seconds;
   return seconds !== undefined && Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
@@ -1728,10 +1807,26 @@ function hasLeaderboardEvidence(model: ModelSummary): boolean {
     model.security_resistance?.unavailable_reason === 'source_unavailable';
 }
 
-/** Model summaries measured on their own: those of a formation dataset describe its members. */
-function standaloneModels(models: ModelSummary[], evaluations: EvaluationSummary[]): ModelSummary[] {
-  const formationDatasets = new Set(evaluations.filter((run) => run.evaluation_unit === 'system').map((run) => run.dataset_id));
-  return models.filter((model) => !formationDatasets.has(model.dataset_id));
+/** Model summaries representing single-model evaluations: standalone model-unit runs plus
+ *  homogeneous solo system runs where the same variant fills Primary, Assistant, and Lite.
+ *  Blended multi-model formation runs stay exclusively in the Formation leaderboards. */
+export function standaloneModels(models: ModelSummary[], evaluations: EvaluationSummary[]): ModelSummary[] {
+  const systemDatasets = new Map<string, string | null>();
+  for (const run of evaluations) {
+    if (run.evaluation_unit !== 'system') continue;
+    const solo = homogeneousSystemVariant(run);
+    const existing = systemDatasets.get(run.dataset_id);
+    if (existing === undefined) {
+      systemDatasets.set(run.dataset_id, solo ?? null);
+    } else if (existing !== (solo ?? null)) {
+      systemDatasets.set(run.dataset_id, null);
+    }
+  }
+  return models.filter((model) => {
+    const soloVariant = systemDatasets.get(model.dataset_id);
+    if (soloVariant === undefined) return true;
+    return soloVariant !== null && model.variant_id === soloVariant;
+  });
 }
 
 /** Model summaries with a place in a role table: standalone, with complete evidence, and not
@@ -1812,43 +1907,80 @@ export interface LeaderboardMeasurement {
   tokens: number;
   /** Published total parameter count, if disclosed. */
   parameters?: number;
+  /** Optional pre-computed compact-size score in [0, 1] (used by hybrid formations so local
+   *  open-weight roles earn proportional small-model credit). Defaults to parameterSizeScore(parameters). */
+  sizeScore?: number;
+  /** Estimated USD per 1,000 tasks across self-hosted, hybrid, and remote-hosted entries. */
+  cost?: number;
+  /** Share of the model or formation that uses open weights in [0, 1] (1 = open-weight / local,
+   *  0 = closed proprietary, fractional for hybrid formations). */
+  openWeightShare?: number;
 }
 
-/** Scores one comparable population (a role's models, or a suite's formations), in priority order
- *  accuracy → security → size → speed → token cost:
- *  100 × accuracy² × √security × 0.9^log2(size ÷ smallest) × (0.85 + 0.10 × speed + 0.05 × tokens),
- *  where smallest, speed and tokens compare against the population's best (lowest) parameter count,
- *  p50 latency and output tokens per task.
- *  Squaring accuracy gives it dominant weight; √security gives security secondary pull while a zero
- *  still zeroes the score. Efficiency can cost at most 15%, so it only separates entries of similar
- *  quality. Two factors apply only where they mean something:
- *  - security, when the suite holds security tasks for this population. A missing rate then earns no
- *    credit; without such tasks there is nothing to earn and the factor is dropped.
- *  - size, when every entry is one the reader could host. An undisclosed count is charged as the
- *    largest known one; with none known, size cannot separate anyone. */
+/** Scores one comparable population (a role's models, or a suite's formations) on a bounded 0–100
+ *  scale, rewarding accuracy and security first (at least 70% floor) while granting up to 30%
+ *  efficiency & pragmatism credit for cheaper, smaller, open-weight, and faster entries:
+ *
+ *    Score = 100 × accuracy² × √security × ((1 − W) + Σ w_k × s_k)
+ *
+ *  Active toggleable terms (all on by default; any subset may be flipped off):
+ *  - cost (0.12): 1 / (1 + log₁₀(cost ÷ bestCost)) — smooth across orders of magnitude; missing cost earns 0.
+ *  - size (0.08): 0.90^max(0, log₂(params ÷ 1B)) — fixed 1B anchor so adding a tiny model never distorts
+ *    the field; undisclosed sizes earn 0; hybrid formations earn slot-weighted credit for local roles.
+ *  - open-weight (0.05, paired with size): 1 for open-weight models, slot-weighted for hybrids, 0 for closed.
+ *  - speed (0.05): 1 / (1 + 0.5 × log₂(latency ÷ bestLatency)) — smooth latency scaling.
+ *
+ *  If a population has zero known costs, zero disclosed sizes, or zero open-weight entries, that
+ *  term drops out of W cleanly so scores are never compressed when no entry can earn that factor. */
 export function leaderboardScores(
   population: LeaderboardMeasurement[],
-  { securityApplies, sizeAdjusted }: { securityApplies: boolean; sizeAdjusted: boolean },
+  {
+    securityApplies,
+    scoring = DEFAULT_LEADERBOARD_SCORING,
+  }: {
+    securityApplies: boolean;
+    scoring?: LeaderboardScoringOptions;
+  },
 ): number[] {
-  const { speed, tokens } = LEADERBOARD_EFFICIENCY_WEIGHTS;
+  if (population.length === 0) return [];
   const bestLatency = Math.min(...population.map((entry) => entry.latency));
-  const bestTokens = Math.min(...population.map((entry) => entry.tokens));
-  const knownSizes = population.flatMap((entry) => positive(entry.parameters) ?? []);
-  const smallest = Math.min(...knownSizes);
-  const largest = Math.max(...knownSizes);
-  return population.map((entry) => {
+  const knownCosts = population.flatMap((entry) => positive(entry.cost) ?? []);
+  const bestCost = knownCosts.length > 0 ? Math.min(...knownCosts) : undefined;
+  const resolvedSizeScores = population.map((entry) =>
+    entry.sizeScore !== undefined ? Math.max(0, Math.min(1, entry.sizeScore)) : parameterSizeScore(entry.parameters),
+  );
+  const resolvedOpenShares = population.map((entry) =>
+    entry.openWeightShare !== undefined ? Math.max(0, Math.min(1, entry.openWeightShare)) : 0,
+  );
+  const hasAnySize = resolvedSizeScores.some((value) => value > 0);
+  const hasAnyOpen = resolvedOpenShares.some((value) => value > 0);
+
+  const wCost = scoring.cost && bestCost !== undefined ? LEADERBOARD_SCORE_WEIGHTS.cost : 0;
+  const wSize = scoring.size && hasAnySize ? LEADERBOARD_SCORE_WEIGHTS.size : 0;
+  const wOpen = scoring.size && hasAnyOpen ? LEADERBOARD_SCORE_WEIGHTS.openWeight : 0;
+  const wSpeed = scoring.speed ? LEADERBOARD_SCORE_WEIGHTS.speed : 0;
+  const totalWeight = wCost + wSize + wOpen + wSpeed;
+  const baseWeight = 1 - totalWeight;
+
+  return population.map((entry, index) => {
     const security = securityApplies ? entry.security ?? 0 : 1;
-    const efficiency = 1 - speed - tokens + speed * bestLatency / entry.latency + tokens * bestTokens / entry.tokens;
-    const doublings = sizeAdjusted && knownSizes.length > 0
-      ? Math.log2((positive(entry.parameters) ?? largest) / smallest) : 0;
-    return 100 * entry.accuracy ** 2 * Math.sqrt(security) * efficiency *
-      (1 - LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY) ** doublings;
+    const quality = 100 * entry.accuracy ** 2 * Math.sqrt(security);
+    const speedScore = wSpeed > 0
+      ? 1 / (1 + 0.5 * Math.log2(Math.max(1, entry.latency / bestLatency)))
+      : 0;
+    const entryCost = positive(entry.cost);
+    const costScore = wCost > 0 && bestCost !== undefined && entryCost !== undefined
+      ? 1 / (1 + Math.log10(Math.max(1, entryCost / bestCost)))
+      : 0;
+    const sizeScore = wSize > 0 ? resolvedSizeScores[index]! : 0;
+    const openScore = wOpen > 0 ? resolvedOpenShares[index]! : 0;
+    const multiplier = baseWeight + wCost * costScore + wSize * sizeScore + wOpen * openScore + wSpeed * speedScore;
+    return quality * multiplier;
   });
 }
 
 /** Which models a ranking compares. Minimums are taken within the population, so a self-hosted
- *  score never depends on a hosted model and the reverse. Only Self-hosted is size-adjusted:
- *  hosted providers do not disclose parameter counts. */
+ *  score never depends on a hosted model and the reverse. */
 export type LeaderboardPopulation = 'all' | 'self-hosted' | 'remote-hosted';
 
 /** Every model with complete evidence, scored within its role and population and sorted by score;
@@ -1858,6 +1990,7 @@ function scoredRoleRows(
   evaluations: EvaluationSummary[],
   coverage: LeaderboardCoverage,
   population: LeaderboardPopulation,
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): ModelLeaderboardRow[] {
   const groups = modelSummaryGroups(
     leaderboardEvidence(models, evaluations).filter((model) =>
@@ -1865,19 +1998,11 @@ function scoredRoleRows(
     evaluations,
   );
   return MODEL_ROLE_WIRE_ORDER.flatMap((role) => {
-    const measured = groups.filter(({ model }) => model.role === role).map(({ model, sources, posture }) => ({
-      model, sources, posture,
-      accuracy: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
-      security: resolveModelSecurity(model),
-      latency: model.latency_p50_ms!.value!,
-      tokens: model.output_tokens!.value!,
-      parameters: positive(model.parameter_count),
-    }));
-    const scores = leaderboardScores(measured, {
-      securityApplies: coverage.securityRoles.includes(role), sizeAdjusted: population === 'self-hosted',
-    });
-    return measured.map(({ model, sources, posture, accuracy, security, latency, tokens, parameters }, index): ModelLeaderboardRow => {
-      const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
+    const measured = groups.filter(({ model }) => model.role === role).map(({ model, sources, posture }) => {
+      const latency = model.latency_p50_ms!.value!;
+      const tokens = model.output_tokens!.value!;
+      const parameters = positive(model.parameter_count);
+      const openWeight = isOpenWeightModel(model);
       const costEstimate = estimateModelCost({
         backendProviderClass: model.backend_provider_class,
         servedModelTag: model.served_model_tag,
@@ -1890,6 +2015,27 @@ function scoredRoleRows(
         artifactSizeBytes: model.artifact_size_bytes,
       });
       return {
+        model,
+        sources,
+        posture,
+        accuracy: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
+        security: resolveModelSecurity(model),
+        latency,
+        tokens,
+        parameters,
+        openWeight,
+        openWeightShare: openWeight ? 1 : 0,
+        cost: costEstimate?.usdPer1kTasks,
+        costEstimate,
+      };
+    });
+    const scores = leaderboardScores(measured, {
+      securityApplies: coverage.securityRoles.includes(role),
+      scoring,
+    });
+    return measured.map(({ model, sources, posture, accuracy, security, latency, tokens, parameters, openWeight, costEstimate }, index): ModelLeaderboardRow => {
+      const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
+      return {
         rank: 0,
         model,
         posture,
@@ -1901,6 +2047,7 @@ function scoredRoleRows(
         latency_p50_ms: latency,
         output_tokens: tokens,
         parameter_count: parameters,
+        open_weight: openWeight,
         cost_per_1k_tasks: costEstimate?.usdPer1kTasks,
         cost_estimate: costEstimate,
         throughput_p50: model.output_throughput_p50?.value,
@@ -1910,15 +2057,16 @@ function scoredRoleRows(
   }).sort(compareModelLeaderboardScores);
 }
 
-/** Role leaderboards: every model with complete evidence, hosted or not, ranked side by side with
- *  the size-free score. Overall is the mean of these same scores. */
+/** Role leaderboards: every model with complete evidence, hosted or not, ranked side by side.
+ *  Overall is the mean of these same scores. */
 export function modelRoleLeaderboardRows(
   models: ModelSummary[],
   role: ModelRole | 'all' = 'all',
   evaluations: EvaluationSummary[] = [],
   coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): ModelLeaderboardRow[] {
-  return scoredRoleRows(models, evaluations, coverage, 'all')
+  return scoredRoleRows(models, evaluations, coverage, 'all', scoring)
     .filter((row) => role === 'all' || row.model.role === role)
     .map((row, index) => ({ ...row, rank: index + 1 }));
 }
@@ -1947,8 +2095,9 @@ function overallRows(
   evaluations: EvaluationSummary[],
   coverage: LeaderboardCoverage,
   population: LeaderboardPopulation,
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): ModelOverallLeaderboardRow[] {
-  const roleRows = scoredRoleRows(models, evaluations, coverage, population);
+  const roleRows = scoredRoleRows(models, evaluations, coverage, population, scoring);
   const byVariantPosture = new Map<string, Map<ModelRole, ModelLeaderboardRow>>();
   for (const row of roleRows) {
     const key = JSON.stringify([row.model.variant_id, row.posture ?? '']);
@@ -1999,6 +2148,7 @@ function overallRows(
       latency_p50_ms: meanLatency,
       output_tokens: meanOutputTokens,
       parameter_count: overallParamCount,
+      open_weight: contributors[0]!.open_weight,
       cost_per_1k_tasks: costEstimate?.usdPer1kTasks,
       cost_estimate: costEstimate,
       throughput_p50: throughputs.every((value) => value !== undefined) ? mean(throughputs) : undefined,
@@ -2008,31 +2158,34 @@ function overallRows(
   return rows.sort(compareModelLeaderboardScores).map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-/** Combined Overall leaderboard: self-hosted and remote-hosted models side by side, size-free. */
+/** Combined Overall leaderboard: self-hosted and remote-hosted models side by side. */
 export function modelCombinedOverallLeaderboardRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[] = [],
   coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): ModelOverallLeaderboardRow[] {
-  return overallRows(models, evaluations, coverage, 'all');
+  return overallRows(models, evaluations, coverage, 'all', scoring);
 }
 
-/** Self-hosted Overall leaderboard: size-adjusted, normalized within the self-hosted population. */
+/** Self-hosted Overall leaderboard: normalized within the self-hosted population. */
 export function modelSelfHostedLeaderboardRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[] = [],
   coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): ModelOverallLeaderboardRow[] {
-  return overallRows(models, evaluations, coverage, 'self-hosted');
+  return overallRows(models, evaluations, coverage, 'self-hosted', scoring);
 }
 
-/** Remote-hosted Overall leaderboard: size-free, normalized within the remote-hosted population. */
+/** Remote-hosted Overall leaderboard: normalized within the remote-hosted population. */
 export function modelRemoteHostedLeaderboardRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[] = [],
   coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): ModelOverallLeaderboardRow[] {
-  return overallRows(models, evaluations, coverage, 'remote-hosted');
+  return overallRows(models, evaluations, coverage, 'remote-hosted', scoring);
 }
 
 export interface LeaderboardDimensionOption {

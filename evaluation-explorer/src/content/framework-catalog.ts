@@ -1067,6 +1067,8 @@ export interface ResolvedModelProfile {
   family_group_key: string;
   /** True when a real model family was identified (false for unclassified fallback). */
   family_known: boolean;
+  /** True when the model weights are open (all self-hosted deployments and hosted open-weight families). */
+  open_weight: boolean;
   /** Model creator / developer organization (e.g. "Google", "NVIDIA", "DeepSeek"). */
   provider: string;
   backend_provider_class?: string;
@@ -1097,6 +1099,72 @@ function normalizeModelFamilySlug(rawFamily?: string): string | undefined {
   if (compact === "qwen3.5" || compact === "qwen3-5") return "qwen35";
   if (compact === "gpt-oss" || compact === "gptoss") return "gpt_oss";
   return compact;
+}
+
+/** Model families whose weights are publicly released (open-weight), even when served via a hosted API. */
+const OPEN_WEIGHT_FAMILY_KEYS: ReadonlySet<string> = new Set([
+  "gemma",
+  "gemma2",
+  "gemma3",
+  "gemma3n",
+  "gemma4",
+  "qwen",
+  "qwen2",
+  "qwen3",
+  "qwen35",
+  "qwen35moe",
+  "qwen36",
+  "qwen38",
+  "qwen4",
+  "deepseek",
+  "deepseek2",
+  "deepseek_r1",
+  "deepseek_v3",
+  "deepseek_v4",
+  "llama",
+  "nemotron",
+  "nemotron_h",
+  "granite",
+  "granitehybrid",
+  "granite42",
+  "glm",
+  "glm4",
+  "glm4moelite",
+  "glm5",
+  "kimi",
+  "minimax",
+  "gpt_oss",
+  "hermes",
+  "phi3",
+  "phi4",
+  "smollm2",
+  "smollm3",
+  "lfm2",
+  "lfm2moe",
+  "lfm3",
+  "minicpm",
+  "olmo3",
+  "ministral",
+  "mistral3",
+  "spark2_5",
+]);
+
+/** True when a model is open-weight: any self-hosted deployment, or a hosted deployment of an
+ *  open-weight family (e.g. Qwen, DeepSeek, Gemma, GLM, Kimi, Nemotron, Llama, Granite, Ministral). */
+export function isOpenWeightModel(
+  model: Pick<
+    ModelSummary,
+    "variant_id" | "display_name" | "served_model_tag" | "model_family" | "backend_provider_class"
+  >,
+): boolean {
+  if (!isHostedProviderClass(model.backend_provider_class)) return true;
+  const identity = `${model.served_model_tag ?? ""} ${model.variant_id} ${model.display_name}`.toLowerCase();
+  const inferred = inferFamilyKey(identity);
+  const declared = normalizeModelFamilySlug(model.model_family);
+  const key = inferred ?? declared;
+  if (key && OPEN_WEIGHT_FAMILY_KEYS.has(key)) return true;
+  if (/\bmistral[-_\s]?small\b|\bmistral:7b\b|\bmistral[-_]7b\b/.test(identity)) return true;
+  return false;
 }
 
 export function resolveModelProfile(
@@ -1201,6 +1269,7 @@ export function resolveModelProfile(
     family_group: familyGroup,
     family_group_key: familyGroupKey,
     family_known: familyKnown,
+    open_weight: isOpenWeightModel(model),
     provider: creator,
     backend_provider_class: model.backend_provider_class,
     is_hosted: isHostedProviderClass(model.backend_provider_class),

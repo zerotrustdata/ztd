@@ -316,8 +316,46 @@ describe('LeaderboardGlance', () => {
 
     const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 3 models');
-    // No Size axis button because no remote model discloses parameters.
-    expect(frontier.queryByRole('button', { name: 'Size' })).not.toBeInTheDocument();
+    // The Cost / Size axis toggle stays visible with Size disabled when no entry discloses parameters.
+    expect(frontier.getByRole('button', { name: 'Size' })).toBeDisabled();
+    expect(frontier.getByRole('button', { name: 'Cost' })).toBeEnabled();
+  });
+
+  it('keeps the Cost / Size flip enabled even when only 1 entry discloses parameters alongside hosted models', () => {
+    renderGlance([
+      row(1, 80, {
+        key: 'gpt',
+        model: model('GPT-5.4', { backend_provider_class: 'openai' }),
+        parameterCount: undefined,
+        costPer1kTasks: 11.0,
+        accuracy: 0.94,
+        security: 0.92,
+      }),
+      row(2, 70, {
+        key: 'gem',
+        model: model('Gemini 3.6 Flash', { backend_provider_class: 'gemini' }),
+        parameterCount: undefined,
+        costPer1kTasks: 3.1,
+        accuracy: 0.88,
+        security: 0.90,
+      }),
+      row(3, 55, {
+        key: 'local',
+        model: model('Gemma 4 E2B', { backend_provider_class: 'ztd-engine' }),
+        parameterCount: 4_650_000_000,
+        costPer1kTasks: 0.55,
+        accuracy: 0.66,
+        security: 0.63,
+      }),
+    ]);
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
+    const sizeBtn = frontier.getByRole('button', { name: 'Size' });
+    expect(sizeBtn).toBeEnabled();
+    fireEvent.click(sizeBtn);
+    const sizeCard = within(screen.getByRole('article', { name: 'Pareto · Score by size' }));
+    expect(sizeCard.getByRole('img').getAttribute('aria-label')).toContain('Score against total parameters for 1 models.');
+    expect(sizeCard.getByText('2 models with undisclosed size not plotted.')).toBeInTheDocument();
   });
 });
 

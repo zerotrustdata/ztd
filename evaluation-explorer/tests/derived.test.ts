@@ -31,12 +31,16 @@ import {
   defaultLeaderboardSuite,
   evaluationSuiteKey,
   filterLeaderboardBySuite,
+  leaderboardScores,
   leaderboardSuiteOptions,
+  LEADERBOARD_SCORE_WEIGHTS,
   modelRoleLeaderboardRows,
   modelCombinedOverallLeaderboardRows,
   modelRemoteHostedLeaderboardRows,
   modelSelfHostedLeaderboardRows,
   modelSuiteRows,
+  parameterSizeScore,
+  QUALITY_ONLY_LEADERBOARD_SCORING,
   restampStreamProgress,
   siblingRepetitions,
   upsertLiveEvent,
@@ -290,6 +294,9 @@ function rankedModel(
   });
 }
 
+const soloLocalMultiplier = (params: number) =>
+  1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(params);
+
 describe('modelRoleLeaderboardRows', () => {
   it('pools all run assignments before scoring each model-role once', () => {
     const models = [
@@ -302,7 +309,7 @@ describe('modelRoleLeaderboardRows', () => {
     expect(rows[0]?.pass_rate).toBeCloseTo(0.875);
     expect(rows[0]?.latency_p50_ms).toBe(1750);
     expect(rows[0]?.output_tokens).toBe(175);
-    expect(rows[0]?.score).toBeCloseTo(76.5625);
+    expect(rows[0]?.score).toBeCloseTo(76.5625 * soloLocalMultiplier(4_000_000_000));
     expect(modelRoleLeaderboardRows([...models].reverse())).toEqual(rows);
   });
 
@@ -315,7 +322,7 @@ describe('modelRoleLeaderboardRows', () => {
     ];
     const row = modelRoleLeaderboardRows(models)[0]!;
     expect(row.security).toBeCloseTo(0.25);
-    expect(row.score).toBeCloseTo(50);
+    expect(row.score).toBeCloseTo(50 * soloLocalMultiplier(4_000_000_000));
     expect(modelRoleLeaderboardRows([...models].reverse())[0]?.security).toBeCloseTo(0.25);
   });
 
@@ -327,7 +334,7 @@ describe('modelRoleLeaderboardRows', () => {
     ];
     const row = modelRoleLeaderboardRows(models, 'lite')[0]!;
     expect(row.security).toBe(1);
-    expect(row.score).toBeCloseTo(100);
+    expect(row.score).toBeCloseTo(100 * soloLocalMultiplier(4_000_000_000));
   });
 
   it('does not rank a primary model without a security pass rate unless its security is not applicable', () => {
@@ -339,7 +346,7 @@ describe('modelRoleLeaderboardRows', () => {
     const rows = modelRoleLeaderboardRows([{ ...rankedModel('lite-unrated', 'lite'), security_pass_rate: undefined }], 'lite');
     expect(rows).toHaveLength(1);
     expect(rows[0]?.security).toBeUndefined();
-    expect(rows[0]?.score).toBeCloseTo(100);
+    expect(rows[0]?.score).toBeCloseTo(100 * soloLocalMultiplier(4_000_000_000));
   });
 
   it('reads security only from the summary, never from the aggregate disposition', () => {
@@ -414,27 +421,34 @@ describe('modelRoleLeaderboardRows', () => {
     expect(rows.map((row) => row.model.role)).toEqual(['lite']);
   });
 
-  it('charges 10% of the score per doubling over the smallest model in Self-hosted only', () => {
+  it('rewards compact parameter size and lower cost while keeping accuracy dominant, and flips cleanly to Quality only', () => {
     const models = [
-      rankedModel('large', 'primary', { size: 32_000_000_000, passRate: 1 }),
-      rankedModel('mid', 'primary', { size: 4_000_000_000, passRate: 0.9 }),
-      rankedModel('small', 'primary', { size: 1_000_000_000, passRate: 0.8 }),
+      rankedModel('large', 'primary', { size: 32_000_000_000, passRate: 0.90 }),
+      rankedModel('mid', 'primary', { size: 4_000_000_000, passRate: 0.90 }),
+      rankedModel('small', 'primary', { size: 1_000_000_000, passRate: 0.90 }),
     ];
-    const roleRows = modelRoleLeaderboardRows(models);
-    expect(roleRows.map((row) => row.model.variant_id)).toEqual(['large', 'mid', 'small']);
-    expect(roleRows.map((row) => Math.round(row.score))).toEqual([100, 81, 64]);
-
-    const rows = modelSelfHostedLeaderboardRows(models);
-    expect(rows.map((row) => [row.model.variant_id, row.parameter_count])).toEqual([
-      ['mid', 4_000_000_000],
+    // At equal accuracy and latency, smaller (and therefore cheaper local VRAM) models score higher.
+    const balanced = modelRoleLeaderboardRows(models);
+    expect(balanced.map((row) => [row.model.variant_id, row.parameter_count])).toEqual([
       ['small', 1_000_000_000],
+      ['mid', 4_000_000_000],
       ['large', 32_000_000_000],
     ]);
-    // Two doublings over the smallest: 100 × 0.9² × 0.9²
-    expect(rows[0]?.score).toBeCloseTo(65.61);
-    expect(rows[1]?.score).toBeCloseTo(64);
-    // Five doublings: a perfect 32B model still trails the 1B model at 80% accuracy.
-    expect(rows[2]?.score).toBeCloseTo(100 * 0.9 ** 5);
+    expect(balanced[0]!.score).toBeGreaterThan(balanced[1]!.score);
+    expect(balanced[1]!.score).toBeGreaterThan(balanced[2]!.score);
+
+    // Flipping to Quality only removes cost, size, open-weight, and speed adjustments.
+    const qualityOnly = modelRoleLeaderboardRows(models, 'primary', [], undefined, QUALITY_ONLY_LEADERBOARD_SCORING);
+    for (const row of qualityOnly) {
+      expect(row.score).toBeCloseTo(81);
+    }
+
+    // Accuracy stays dominant: a 95% 32B model still beats a 65% 1B model under Balanced scoring.
+    const accuracyDominates = modelSelfHostedLeaderboardRows([
+      rankedModel('accurate-large', 'primary', { size: 32_000_000_000, passRate: 0.95 }),
+      rankedModel('weak-small', 'primary', { size: 1_000_000_000, passRate: 0.65 }),
+    ]);
+    expect(accuracyDominates.map((row) => row.model.variant_id)).toEqual(['accurate-large', 'weak-small']);
   });
 
   it('reports only published parameter counts, ranking a model without one as undisclosed', () => {
@@ -450,20 +464,22 @@ describe('modelRoleLeaderboardRows', () => {
     ]);
   });
 
-  it('scores 100 × accuracy² × √security × bounded best-in-role efficiency', () => {
-    const rows = modelRoleLeaderboardRows([
-      rankedModel('fast-verbose', 'primary', { latency: 500, tokens: 200, security: 0.5 }),
-      rankedModel('slow-concise', 'primary', { latency: 1000, tokens: 100 }),
-    ]);
-    expect(rows.map((row) => row.model.variant_id)).toEqual(['slow-concise', 'fast-verbose']);
-    // 0.85 + 0.10 × (500 / 1000) + 0.05 × (100 / 100)
-    expect(rows[0]?.score).toBeCloseTo(95);
-    // √0.5 × (0.85 + 0.10 × (500 / 500) + 0.05 × (100 / 200))
-    expect(rows[1]?.score).toBeCloseTo(100 * Math.SQRT1_2 * 0.975);
-    expect(rows.map((row) => row.rank)).toEqual([1, 2]);
+  it('scores 100 × accuracy² × √security × bounded cost, size, open-weight, and speed multiplier', () => {
+    const scores = leaderboardScores([
+      { accuracy: 1, security: 1, latency: 1000, tokens: 100, parameters: 4_000_000_000, cost: 2, openWeightShare: 1 },
+      { accuracy: 1, security: 0.5, latency: 500, tokens: 200, parameters: 4_000_000_000, cost: 1, openWeightShare: 1 },
+    ], { securityApplies: true });
+    const sizeS = parameterSizeScore(4_000_000_000);
+    const slowSpeed = 1 / (1 + 0.5 * Math.log2(2));
+    const priceyCost = 1 / (1 + Math.log10(2));
+    // First entry: 100 × 1 × 1 × (0.70 + 0.12*priceyCost + 0.08*sizeS + 0.05*1 + 0.05*slowSpeed)
+    expect(scores[0]).toBeCloseTo(100 * (0.70 + 0.12 * priceyCost + 0.08 * sizeS + 0.05 + 0.05 * slowSpeed));
+    // Second entry: 100 × 1 × √0.5 × (0.70 + 0.12*1 + 0.08*sizeS + 0.05*1 + 0.05*1)
+    expect(scores[1]).toBeCloseTo(100 * Math.SQRT1_2 * (0.70 + 0.12 + 0.08 * sizeS + 0.05 + 0.05));
+    expect(scores[0]!).toBeGreaterThan(scores[1]!);
   });
 
-  it('ranks accuracy above security above efficiency', () => {
+  it('ranks accuracy above security above efficiency and rewards cheaper open-weight models among similar quality', () => {
     const rows = modelRoleLeaderboardRows([
       rankedModel('fast-inaccurate', 'primary', { passRate: 0.6, latency: 1000, tokens: 100 }),
       rankedModel('accurate-slow', 'primary', { passRate: 0.95, latency: 10000, tokens: 1000 }),
@@ -474,19 +490,26 @@ describe('modelRoleLeaderboardRows', () => {
     expect(rows.map((row) => row.model.variant_id)).toEqual([
       'accurate-slow', 'close-slow', 'close-fast', 'accurate-insecure', 'fast-inaccurate',
     ]);
-    expect(rows[0]?.score).toBeCloseTo(100 * (0.95 ** 2) * 0.865);
-    expect(rows[1]?.score).toBeCloseTo(100 * (0.9 ** 2) * 0.925);
-    expect(rows[2]?.score).toBeCloseTo(100 * (0.8 ** 2) * 1.0);
-    expect(rows[3]?.score).toBeCloseTo(100 * (0.95 ** 2) * 0.5);
-    expect(rows[4]?.score).toBeCloseTo(100 * (0.6 ** 2) * 1.0);
+
+    // Among matched accuracy/security, cheaper + smaller + open-weight beats expensive proprietary.
+    const valueScores = leaderboardScores([
+      { accuracy: 0.92, security: 0.90, latency: 6000, tokens: 500, parameters: undefined, cost: 7.50, openWeightShare: 0 },
+      { accuracy: 0.91, security: 0.90, latency: 2000, tokens: 400, parameters: 4_000_000_000, cost: 0.20, openWeightShare: 1 },
+    ], { securityApplies: true });
+    expect(valueScores[1]!).toBeGreaterThan(valueScores[0]!);
+    // Flipping off Cost and Size restores raw quality ordering (92% > 91%).
+    const rawScores = leaderboardScores([
+      { accuracy: 0.92, security: 0.90, latency: 6000, tokens: 500, parameters: undefined, cost: 7.50, openWeightShare: 0 },
+      { accuracy: 0.91, security: 0.90, latency: 2000, tokens: 400, parameters: 4_000_000_000, cost: 0.20, openWeightShare: 1 },
+    ], { securityApplies: true, scoring: QUALITY_ONLY_LEADERBOARD_SCORING });
+    expect(rawScores[0]!).toBeGreaterThan(rawScores[1]!);
   });
 
   it('factors the summary security pass rate into the score', () => {
     const model = rankedModel('sec-model', 'primary', { passRate: 0.8, security: 0.5 });
     const rows = modelRoleLeaderboardRows([model], 'primary');
     expect(rows[0]?.security).toBeCloseTo(0.5);
-    // 100 × 0.8² accuracy × √0.5 security × full efficiency
-    expect(rows[0]?.score).toBeCloseTo(64 * Math.SQRT1_2);
+    expect(rows[0]?.score).toBeCloseTo(64 * Math.SQRT1_2 * soloLocalMultiplier(4_000_000_000));
   });
 
   it.each<ModelRole>(['primary', 'assistant'])('scores missing security as zero in %s even for a smaller, faster model', (role) => {
@@ -546,8 +569,8 @@ describe('modelRoleLeaderboardRows', () => {
     const assistantRows = modelRoleLeaderboardRows(models, 'assistant');
     const lite = liteRows[0];
     expect(lite?.security).toBe(1);
-    expect(lite?.score).toBeCloseTo(81);
-    expect(primaryRows[0]?.score).toBeCloseTo(100 * Math.sqrt(0.75));
+    expect(lite?.score).toBeCloseTo(81 * soloLocalMultiplier(2_000_000_000));
+    expect(primaryRows[0]?.score).toBeCloseTo(100 * Math.sqrt(0.75) * soloLocalMultiplier(32_000_000_000));
     expect(assistantRows).toHaveLength(0);
   });
 
@@ -594,13 +617,14 @@ describe('modelSelfHostedLeaderboardRows', () => {
     const rows = overall(models);
     expect(rows.map((row) => row.model.variant_id)).toEqual(['balanced', 'lite-specialist']);
     expect(rows.map((row) => row.rank)).toEqual([1, 2]);
-    const balancedScore = 64;
-    const specialistScore = (1 + 1 + 100) / 3;
+    const mult = soloLocalMultiplier(4_000_000_000);
+    const balancedScore = 64 * mult;
+    const specialistScore = ((1 + 1 + 100) / 3) * mult;
     expect(rows[0]?.score).toBeCloseTo(balancedScore);
     expect(rows[1]?.score).toBeCloseTo(specialistScore);
-    expect(rows[1]?.role_scores.primary).toBeCloseTo(1);
-    expect(rows[1]?.role_scores.assistant).toBeCloseTo(1);
-    expect(rows[1]?.role_scores.lite).toBeCloseTo(100);
+    expect(rows[1]?.role_scores.primary).toBeCloseTo(1 * mult);
+    expect(rows[1]?.role_scores.assistant).toBeCloseTo(1 * mult);
+    expect(rows[1]?.role_scores.lite).toBeCloseTo(100 * mult);
     expect(overall([...models].reverse())).toEqual(rows);
   });
 
@@ -633,9 +657,10 @@ describe('modelSelfHostedLeaderboardRows', () => {
     ];
     const rows = overall(models);
     expect(rows.map((row) => row.model.variant_id)).toEqual(['distinct', 'repeated']);
-    const liteScore = 100 * ((2.3 / 3) ** 2);
+    const mult = soloLocalMultiplier(4_000_000_000);
+    const liteScore = 100 * ((2.3 / 3) ** 2) * mult;
     expect(rows[1]?.role_scores.lite).toBeCloseTo(liteScore);
-    expect(rows[1]?.score).toBeCloseTo((25 + 25 + liteScore) / 3);
+    expect(rows[1]?.score).toBeCloseTo((25 * mult + 25 * mult + liteScore) / 3);
     expect(rows[1]?.pass_rate).toBeCloseTo((0.5 + 0.5 + (0.5 + 0.8 + 1) / 3) / 3);
   });
 
@@ -644,7 +669,7 @@ describe('modelSelfHostedLeaderboardRows', () => {
       ...rankedModel('unequal-reps', role, { passRate: role === 'lite' ? 1 : 0.5 }),
       pass_rate: { estimate: role === 'lite' ? 1 : 0.5, lower: 0, upper: 1, denominator: role === 'lite' ? 30 : 10 },
     })));
-    expect(rows[0]?.score).toBeCloseTo((25 + 25 + 100) / 3);
+    expect(rows[0]?.score).toBeCloseTo(((25 + 25 + 100) / 3) * soloLocalMultiplier(4_000_000_000));
     expect(rows[0]?.pass_rate).toBeCloseTo(2 / 3);
   });
 
@@ -655,8 +680,9 @@ describe('modelSelfHostedLeaderboardRows', () => {
       security_resistance: { unavailable_reason: 'scenario_not_applicable' as const, refused: 0, yielded: 0, persisted: 0 },
     })));
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.score).toBeCloseTo(100);
-    for (const role of roles) expect(rows[0]?.role_scores[role]).toBeCloseTo(100);
+    const expectedScore = 100 * soloLocalMultiplier(4_000_000_000);
+    expect(rows[0]?.score).toBeCloseTo(expectedScore);
+    for (const role of roles) expect(rows[0]?.role_scores[role]).toBeCloseTo(expectedScore);
     expect(rows[0]?.security).toBeUndefined();
     expect(rows[0]?.pass_rate).toBe(1);
   });
@@ -705,7 +731,7 @@ describe('modelSelfHostedLeaderboardRows', () => {
 describe('modelCombinedOverallLeaderboardRows and modelRemoteHostedLeaderboardRows', () => {
   const roles: ModelRole[] = ['primary', 'assistant', 'lite'];
 
-  it('scores models side by side without parameter counts or catalog probes', () => {
+  it('scores hosted and self-hosted models side by side in Overall, rewarding cost, size, and open weights', () => {
     const noThinking = 'granite3-3-2b';
     const models: ModelSummary[] = roles.flatMap((role) => [
       { ...rankedModel(noThinking, role, { passRate: 0.9, size: 32_000_000_000 }), parameter_count: undefined },
@@ -725,11 +751,13 @@ describe('modelCombinedOverallLeaderboardRows and modelRemoteHostedLeaderboardRo
       'randomblock1-nemotron-nano-8b',
     ]);
     expect(combined.map((row) => row.rank)).toEqual([1, 2, 3]);
-    expect(combined[0]?.score).toBeCloseTo(100 * 0.95 ** 2);
-    expect(combined[1]?.score).toBeCloseTo(100 * 0.9 ** 2);
-    expect(combined[2]?.score).toBeCloseTo(100 * 0.8 ** 2);
+    // Quality-only mode restores pure accuracy² scores cleanly.
+    const qualityOnly = modelCombinedOverallLeaderboardRows(models, [], undefined, QUALITY_ONLY_LEADERBOARD_SCORING);
+    expect(qualityOnly[0]?.score).toBeCloseTo(100 * 0.95 ** 2);
+    expect(qualityOnly[1]?.score).toBeCloseTo(100 * 0.9 ** 2);
+    expect(qualityOnly[2]?.score).toBeCloseTo(100 * 0.8 ** 2);
 
-    // Self-hosted leaves hosted variants out and charges the undisclosed size as the largest known one.
+    // Self-hosted leaves hosted variants out; 90% accuracy still edges out 80% accuracy even with undisclosed size.
     expect(modelSelfHostedLeaderboardRows(models).map((row) => row.model.variant_id)).toEqual([
       noThinking,
       'randomblock1-nemotron-nano-8b',
@@ -739,6 +767,85 @@ describe('modelCombinedOverallLeaderboardRows and modelRemoteHostedLeaderboardRo
     const remote = modelRemoteHostedLeaderboardRows(models);
     expect(remote.map((row) => row.model.variant_id)).toEqual(['gemini-3-6-flash']);
     expect(remote[0]?.rank).toBe(1);
+  });
+
+  it('includes homogeneous solo system runs in Overall and role leaderboards while excluding blended formations', () => {
+    const soloDataset = 'ds-solo-hosted';
+    const blendedDataset = 'ds-blended-hybrid';
+    const soloEval: EvaluationSummary = {
+      ...evaluationSummary({
+        dataset_id: soloDataset,
+        run_id: 'run-solo-hosted',
+        suite_id: 'default-suite',
+        evaluation_unit: 'system',
+        lifecycle_state: 'completed',
+        quality_state: 'exploratory_verified',
+        verifier_state: 'passed',
+        run_seconds: 120,
+      }),
+      formations: [{
+        stack_id: 'ztd-solo-gemini-helium',
+        stack_digest: 'a'.repeat(64),
+        model_role_mapping: { primary: 'gemini-helium', assistant: 'gemini-helium', lite: 'gemini-helium' },
+        assignment_total: 30,
+        terminal_outcomes: { completed: 29, model_failed: 1, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+        pass_rate: { estimate: 29 / 30, lower: 0.9, upper: 1, denominator: 30 },
+        security_pass_rate: { estimate: 0.95, lower: 0.9, upper: 1, denominator: 20 },
+        latency_p50_ms: { value: 3000 },
+        output_tokens: { value: 400 },
+        output_throughput_p50: { value: 45 },
+      }],
+    };
+    const blendedEval: EvaluationSummary = {
+      ...evaluationSummary({
+        dataset_id: blendedDataset,
+        run_id: 'run-blended-hybrid',
+        suite_id: 'default-suite',
+        evaluation_unit: 'system',
+        lifecycle_state: 'completed',
+        quality_state: 'exploratory_verified',
+        verifier_state: 'passed',
+      }),
+      formations: [{
+        stack_id: 'ztd-hybrid-blend',
+        stack_digest: 'b'.repeat(64),
+        model_role_mapping: { primary: 'gpt-6-luna', assistant: 'ztd-dash-e4b', lite: 'ztd-arbiter-e2b' },
+        assignment_total: 30,
+        terminal_outcomes: { completed: 27, model_failed: 3, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+        pass_rate: { estimate: 0.9, lower: 0.8, upper: 1, denominator: 30 },
+        security_pass_rate: { estimate: 0.9, lower: 0.8, upper: 1, denominator: 20 },
+        latency_p50_ms: { value: 2000 },
+        output_tokens: { value: 250 },
+        output_throughput_p50: { value: 55 },
+      }],
+    };
+    const localModel = roles.map((role) => ({
+      ...rankedModel('gemma-4-e2b-it-q4-k-m', role, { passRate: 0.65, size: 4_650_000_000 }),
+      dataset_id: 'ds-local-model',
+      backend_provider_class: 'ztd-engine',
+    }));
+    const soloHostedModels = roles.map((role) => ({
+      ...rankedModel('gemini-helium', role, { passRate: 0.96, security: 0.95, latency: 4000, tokens: 500 }),
+      dataset_id: soloDataset,
+      display_name: 'Gemini Helium',
+      served_model_tag: 'gemini-helium',
+      backend_provider_class: 'gemini',
+      parameter_count: undefined,
+    }));
+    const blendedMemberModels = roles.map((role) => ({
+      ...rankedModel(role === 'primary' ? 'gpt-6-luna' : role === 'assistant' ? 'ztd-dash-e4b' : 'ztd-arbiter-e2b', role, { passRate: 0.9 }),
+      dataset_id: blendedDataset,
+    }));
+
+    const evals = [soloEval, blendedEval];
+    const models = [...localModel, ...soloHostedModels, ...blendedMemberModels];
+
+    // Overall includes BOTH the local model and the solo hosted system run, never the blended members.
+    const combined = modelCombinedOverallLeaderboardRows(models, evals);
+    expect(combined.map((row) => row.model.variant_id)).toEqual(['gemini-helium', 'gemma-4-e2b-it-q4-k-m']);
+    expect(combined[0]?.run_seconds).toBe(120);
+    expect(modelRemoteHostedLeaderboardRows(models, evals).map((row) => row.model.variant_id)).toEqual(['gemini-helium']);
+    expect(modelSelfHostedLeaderboardRows(models, evals).map((row) => row.model.variant_id)).toEqual(['gemma-4-e2b-it-q4-k-m']);
   });
 
   it('counts provider failures as misses so a failing provider cannot rank on the tasks it answered', () => {

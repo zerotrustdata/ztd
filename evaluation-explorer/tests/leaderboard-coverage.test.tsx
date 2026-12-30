@@ -15,6 +15,7 @@ import { fixtureEvaluationSummaries, fixtureModelSummaries } from '../src/fixtur
 import { PREF } from '../src/state/dataset';
 import { evalStore } from '../src/state/store';
 import { LeaderboardView } from '../src/views/LeaderboardView';
+import { LEADERBOARD_SCORE_WEIGHTS, parameterSizeScore } from '../src/views/derived';
 
 const release = readFileSync('../VERSION', 'utf8').trim();
 
@@ -84,6 +85,7 @@ describe('Leaderboard suite coverage', () => {
   beforeEach(() => {
     localStorage.removeItem(PREF.filters);
     localStorage.removeItem(PREF.leaderboardCategory);
+    localStorage.removeItem(PREF.leaderboardScoring);
   });
 
   it('ranks a Primary-only suite of hosted models with undisclosed sizes and no security tasks', () => {
@@ -115,10 +117,17 @@ describe('Leaderboard suite coverage', () => {
       ...publishedRun({ ...hosted, variant: 'hosted-peer', suite, roles, accuracy: 0.9, security: 1 }),
     ]);
 
+    const localSoloExpected = (64 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(8_000_000_000))).toFixed(1);
     openCategory(region, /^Overall 2$/);
+    const overallScores = tableScores(region);
+    expect(Object.keys(overallScores)).toEqual(['local-uncatalogued', 'hosted-peer']);
+    // Flipping to Quality only restores pure accuracy² scores (81.0 vs 64.0).
+    fireEvent.click(within(region).getByRole('button', { name: 'Quality only' }));
     expect(tableScores(region)).toEqual({ 'hosted-peer': '81.0', 'local-uncatalogued': '64.0' });
+    fireEvent.click(within(region).getByRole('button', { name: 'Balanced' }));
+
     openCategory(region, /^Self-hosted 1$/);
-    expect(tableScores(region)).toEqual({ 'local-uncatalogued': '64.0' });
+    expect(tableScores(region)).toEqual({ 'local-uncatalogued': localSoloExpected });
     openCategory(region, /^Remote-hosted 1$/);
     expect(tableScores(region)).toEqual({ 'hosted-peer': '81.0' });
   });
@@ -128,9 +137,10 @@ describe('Leaderboard suite coverage', () => {
       ...publishedRun({ ...local, variant: 'full', suite: 'default-suite', roles: MODEL_ROLE_WIRE_ORDER, accuracy: 0.8, security: 1 }),
       ...publishedRun({ ...local, variant: 'primary-only', suite: 'default-suite', roles: ['primary'], accuracy: 1, security: 1, judge: 'judge-b' }),
     ];
+    const localSoloExpected = (64 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(8_000_000_000))).toFixed(1);
     const { region, unmount } = renderLeaderboard(records, '?judge=all');
     openCategory(region, /^Overall 1$/);
-    expect(tableScores(region)).toEqual({ full: '64.0' });
+    expect(tableScores(region)).toEqual({ full: localSoloExpected });
     unmount();
 
     // Judge B scored no Assistant or Lite run; that does not make the suite a Primary-only one.
@@ -144,17 +154,18 @@ describe('Leaderboard suite coverage', () => {
       ...publishedRun({ variant: 'small', provider: 'llamacpp', parameters: 4_000_000_000, suite: 'default-suite', roles: MODEL_ROLE_WIRE_ORDER, accuracy: 0.8, security: 1 }),
       ...publishedRun({ variant: 'large', provider: 'llamacpp', parameters: 8_000_000_000, suite: 'default-suite', roles: MODEL_ROLE_WIRE_ORDER, accuracy: 0.82, security: 1 }),
     ]);
-    const expected = { large: '67.2', small: '64.0' };
-    for (const name of [/^Overall/, /^Primary/, /^Assistant/, /^Lite/]) {
+    openCategory(region, /^Overall/);
+    const expected = tableScores(region);
+    for (const name of [/^Primary/, /^Assistant/, /^Lite/, /^Self-hosted/]) {
       openCategory(region, name);
       expect(tableScores(region)).toEqual(expected);
     }
-    // Self-hosted alone charges 10% per doubling of parameters.
-    openCategory(region, /^Self-hosted/);
-    expect(tableScores(region)).toEqual({ small: '64.0', large: '60.5' });
+    // Flipping to Quality only puts the higher-accuracy larger model strictly at 67.2 vs 64.0.
+    fireEvent.click(within(region).getByRole('button', { name: 'Quality only' }));
+    expect(tableScores(region)).toEqual({ large: '67.2', small: '64.0' });
   });
 
-  it('charges an undisclosed local size as the largest known size instead of excluding the model', () => {
+  it('gives an undisclosed local size zero compact-size and cost bonus instead of excluding the model', () => {
     const shape = { suite: 'investigations', roles: ['primary'], provider: 'llamacpp', accuracy: 0.8 } as const;
     const { region, panel } = renderLeaderboard([
       ...publishedRun({ ...shape, variant: 'small', parameters: 4_000_000_000 }),
@@ -162,7 +173,10 @@ describe('Leaderboard suite coverage', () => {
       ...publishedRun({ ...shape, variant: 'unsized' }),
     ]);
     openCategory(region, /^Self-hosted 3$/);
-    expect(tableScores(region)).toEqual({ small: '64.0', large: '57.6', unsized: '57.6' });
+    const scores = tableScores(region);
+    expect(Object.keys(scores)).toEqual(['small', 'large', 'unsized']);
+    expect(Number(scores.small)).toBeGreaterThan(Number(scores.large));
+    expect(Number(scores.large)).toBeGreaterThan(Number(scores.unsized));
     const row = panel.getByRole('table').querySelector(`tr:has(a[href*="/unsized"]) .role-leader-size`)!;
     expect(row).not.toHaveTextContent('8');
   });
