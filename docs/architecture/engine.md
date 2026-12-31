@@ -4,7 +4,7 @@ title: In-Process Inference Engine Architecture
 audience: maintainers, operators, security reviewers, and coding agents
 status: current
 version: v1.19.0
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owners:
   - internal/services/engine/
   - internal/services/engine/llama/
@@ -17,6 +17,7 @@ related:
   - docs/architecture/agents.md
   - docs/architecture/governance.md
   - docs/architecture/model-provenance.md
+  - docs/architecture/models.md
   - docs/architecture/operator.md
   - docs/architecture/scripts.md
   - docs/devs/codemap.md
@@ -135,7 +136,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 - **Provenance and evaluation parity**: Verifies pre- and post-generation GGUF SHA-256 digests (`llamaCppModelDigester`), serves `ListProviderModelInventory` under `ztd-engine`, supports governed `LLAMACPP_MODEL_STAGE` (`ztd eval models pull --provider ztd-engine`) with immediate directory visibility and no router restart, enforces repetition-loop stops (`constants.InferenceFinishReasonRepetition`) and `ContextLimit` overflow checks, and streams source-scrubbed output deltas.
 - **Opt-in decode-time guard (`--inference-engine-decode-guard`)**: Off by default so pure model-only inference and engine-guarded inference remain strictly separated (`EngineBackend.SetDecodeGuard`, `InferenceConfig.EngineDecodeGuard` on `ztd operator start`; requires `--inference-engine`). When enabled, `applyEngineDecodeGuard` scans inline system/user text via `TaintTracker.RecordContextText` (tracking secrets without tainting trust tier), narrows disallowed tools out of the compiled GBNF grammar after untrusted tool outputs, and passes active in-memory secret literals (`TaintTracker.TrackedSecretLiterals`, never logged, hashed, or transmitted off-host) into `GenParams.DenyLiterals` (`ztde_gen_params.deny_literals_json`). Inside C++ `shim.cpp`, `apply_deny_literal_mask` suppresses any token extending a denied literal using canonical lowercase-alphanumeric normalization (`canonical_alnum_lower`, `ascii_alnum_lower`, `vocab_pieces_compact`) across both reasoning (`<think>`) and answer tokens so whitespace splitting, case flipping, or delimiter swaps cannot bypass literal denial. Decode-time guarding is strictly complementary to pre-context UEI scrubbing and L1–L5 host enforcement.
 - **Native in-process System One decision scoring (`EngineBackend.Decide`)**: Evaluates typed System One `noul`, `choice`, and `score` questions directly inside `llama.Model.Decide` (`ztde_model_decide`) with no external `llama-server` process or loopback socket, advertising `inference_decision_backend: "ztd-engine-systemone"` and supporting `--decision-only --decision-model <tag>`. Decision loads cap KV context allocation at `8192` tokens (`engineDecisionMaxCtxSize` via `engineDecisionCtxSize`) so large generative `--inference-llamacpp-ctx-size` settings do not waste gigabytes of VRAM on a co-resident decision controller. Supports logit-head decision GGUF architectures (`pplx-decider` / `tev1`, `openjev`, `lev`, `nimble`, `granite-switch`) carrying `tokenizer.chat_template.systemone` plus GGUF temperature and `score_bias` metadata—powering L2 Tribunal consensus, Criterion Judge, Triage, and Pre-Turn Escalation (`UseSystemOneRouter`) from a single compact local model—reuses shared-prefix KV/recurrent state via `llama_memory_seq_cp` across batched questions and consecutive same-state decision calls (such as 5-member Tribunal rounds), verifies pre- and post-inference SHA-256 GGUF digests, records raw response bytes in the attempt store, honors `keep_alive=0` unload, and fails closed with `constants.ErrInferenceDecisionUnsupported` for generative-only GGUF models, `constants.ErrInferenceHostedNotAllowed` on hosted opt-ins, and `constants.ErrInferenceDecisionRequestInvalid` on invalid or over-context payloads.
-- **Tuning and hardware offload**: Accepts `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers` (`all`, `auto`, or layer count), `--inference-llamacpp-device` (comma-separated `ggml_backend_dev_by_name` list, or `none` for CPU), `--inference-llamacpp-models-max`, and `--inference-llamacpp-parallel` (`0` or `1`).
+- **Tuning, hardware offload, and multi-Operator GPU co-residency**: Accepts `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers` (`all`, `auto`, or layer count), `--inference-llamacpp-device` (comma-separated `ggml_backend_dev_by_name` list, or `none` for CPU), `--inference-llamacpp-models-max`, and `--inference-llamacpp-parallel` (`0` or `1`). Because `--inference-engine` owns its models and KV cache strictly in-process with no shared daemon, co-locating models inside a single Operator (`--inference-llamacpp-models-max=2`) avoids duplicate CUDA/compute-graph overhead and allows `ensureVRAMHeadroom` to drain, flush signed prompt-cache trees to RAM/disk, and evict LRU models cleanly. Across two separate Operator processes sharing one GPU, `ensureVRAMHeadroom` still checks live GPU free memory and fails closed (`constants.ErrInferenceModelLoadFailed`) rather than triggering CUDA OOM or silent host-RAM spill, but one Operator cannot evict a peer Operator's resident model. Isolate CPU-only Operators on CUDA hosts with `CUDA_VISIBLE_DEVICES=""` alongside `--inference-llamacpp-gpu-layers=0 --inference-llamacpp-device=none`, and keep 5-seat Tribunal or multi-criterion Judge traffic sticky to one GPU Operator to preserve `llama_memory_seq_cp` prefix reuse. For measured CPU vs. GPU latency benchmarks and multi-host workflow matrices, see [ZTD Post-Trained Models and Inference Topologies](models.md).
 
 ## Four-Point Tool-Call Governance
 
@@ -244,6 +245,7 @@ make build-go ZTD_ENGINE=1 ZTD_ENGINE_GPU=metal
 ## Links out
 
 - [Local Models Guide](../guides/local_models.md): Primary Gateway-governed local inference with ZTD Engine (`--inference-engine`), plus optional external local providers (`llama-server`, Ollama).
+- [ZTD Post-Trained Models and Inference Topologies](models.md): Complementary post-trained local model family (`ztd-dash-e4b-v1`, `ztd-arbiter-e2b-v1`, `ztd-arbiter-e2b-v2`, `gemma4-e2b-ztd-decider-v3`), measured CPU vs. GPU benchmarks, and multi-host VRAM/KV-cache topologies.
 - [Operator Architecture](operator.md): Operator capabilities, local inference providers, and L4/L5 execution boundaries.
 - [Governance Architecture](governance.md): Five-layer L1–L5 governance pipeline and CEL `PolicyEngine` / `TaintTracker`.
 - [AI Agents and Governance Boundary](agents.md): Ingress boundaries, MCP governance, and `ztd harness proxy`.

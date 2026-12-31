@@ -8,7 +8,7 @@
             "name": "Apache-2.0",
             "url": "https://www.apache.org/licenses/LICENSE-2.0"
         },
-        "version": "1.19.0"
+        "version": "1.19.1"
     },
     "basePath": "/",
     "paths": {
@@ -607,7 +607,7 @@
                 "summary": "Generate JIT one-time device link key(s)",
                 "parameters": [
                     {
-                        "description": "Optional TTL and count",
+                        "description": "Optional TTL, count, and scope",
                         "name": "request",
                         "in": "body",
                         "schema": {
@@ -2142,6 +2142,66 @@
                         "description": "Gateway Timeout — request deadline exceeded; remote provider outcome unknown",
                         "schema": {
                             "$ref": "#/definitions/operatorv1.InferenceDispatchFailure"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/inference/invites": {
+            "post": {
+                "description": "Platform-internal app mTLS endpoint that mints one short-TTL, inference-only Device Link Key and compact invite token (`ztd_inv1_...`) optionally correlated by external_binding_id.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "inference"
+                ],
+                "summary": "Mint a scoped inference-only Operator invite token",
+                "parameters": [
+                    {
+                        "description": "Optional TTL, external_binding_id, and auto_approve",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.InferenceInviteCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/models.InferenceInviteCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -5410,8 +5470,23 @@
         "models.DeviceLinkKeyCreateRequest": {
             "type": "object",
             "properties": {
+                "allowed_capabilities": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/constants.OperatorCapability"
+                    }
+                },
+                "allowed_component_kind": {
+                    "$ref": "#/definitions/models.PlatformComponentKind"
+                },
+                "auto_approve": {
+                    "type": "boolean"
+                },
                 "count": {
                     "type": "integer"
+                },
+                "external_binding_id": {
+                    "type": "string"
                 },
                 "ttl_seconds": {
                     "type": "integer"
@@ -6393,6 +6468,70 @@
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "models.InferenceInviteCreateRequest": {
+            "type": "object",
+            "properties": {
+                "auto_approve": {
+                    "type": "boolean"
+                },
+                "endpoint": {
+                    "type": "string"
+                },
+                "external_binding_id": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "ttl_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.InferenceInviteCreateResponse": {
+            "type": "object",
+            "properties": {
+                "auto_approve": {
+                    "type": "boolean"
+                },
+                "capabilities": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/constants.OperatorCapability"
+                    }
+                },
+                "endpoint": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "external_binding_id": {
+                    "type": "string"
+                },
+                "invite_token": {
+                    "type": "string"
+                },
+                "join_command": {
+                    "type": "string"
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "link_key": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "root_ca_fingerprint": {
+                    "type": "string"
+                },
+                "ttl_seconds": {
+                    "type": "integer"
                 }
             }
         },
@@ -7389,6 +7528,9 @@
                 },
                 "device_link_key": {
                     "description": "Optional JIT one-time device link key for unenrolled remote workloads.",
+                    "type": "string"
+                },
+                "external_binding_id": {
                     "type": "string"
                 },
                 "hostname": {

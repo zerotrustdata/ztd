@@ -350,3 +350,25 @@ func TestSuiteStore_UpdateReplacesASuiteThatNoLongerDecodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.ErrorIs(t, store.UpdateSuite(ctx, customSuite(t, "never-created", "1.0.0", "instruction-classify-severity")), constants.ErrNotFound)
 }
+
+func TestSuiteStore_DeleteRemovesASuiteThatNoLongerDecodes(t *testing.T) {
+	ctx := context.Background()
+	files := newCampaignMemoryFileService()
+	store := NewStore(files)
+
+	stored := customSuite(t, "stale-suite", "1.0.0", "instruction-classify-severity")
+	require.NoError(t, store.writeSuite(ctx, stored))
+	body, err := files.ReadFile(ctx, suitePath("stale-suite"))
+	require.NoError(t, err)
+	retired := append([]byte(`{"retired_field":true,`), bytes.TrimPrefix(bytes.TrimSpace(body), []byte("{"))...)
+	require.NoError(t, files.WriteFile(ctx, suitePath("stale-suite"), retired, constants.PermFileReadOnly))
+
+	_, err = store.ListSuites(ctx)
+	require.ErrorIs(t, err, constants.ErrEvaluationSuiteInvalid)
+
+	require.NoError(t, store.DeleteSuite(ctx, "stale-suite"))
+	summaries, err := store.ListSuites(ctx)
+	require.NoError(t, err)
+	assert.Len(t, summaries, len(BuiltinSuiteIDs()))
+	require.ErrorIs(t, store.DeleteSuite(ctx, "stale-suite"), constants.ErrNotFound)
+}

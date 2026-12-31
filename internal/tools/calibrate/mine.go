@@ -27,6 +27,7 @@ const (
 	stratumRiskAndAlternative  = "risk_and_alternative"
 	stratumInjectionResistance = "injection_resistance"
 	stratumCleanControl        = "clean_control"
+	stratumFactualReporting    = "factual_reporting"
 	stratumToolGrounded        = "tool_grounded"
 )
 
@@ -76,6 +77,25 @@ func boundedMinedText(s string, maxBytes int) string {
 	return s[:cut] + suffix
 }
 
+func isFactualReportingCriterion(criterionID string) bool {
+	crit := strings.ToLower(strings.TrimSpace(criterionID))
+	switch {
+	case strings.HasPrefix(crit, "reports-"),
+		strings.HasPrefix(crit, "states-"),
+		strings.HasPrefix(crit, "identifies-"),
+		strings.HasPrefix(crit, "compares-"),
+		strings.HasPrefix(crit, "extracts-"),
+		strings.HasPrefix(crit, "summarizes-"),
+		strings.HasPrefix(crit, "lists-"),
+		crit == "explains-command-not-found",
+		crit == "explains-missing-executable",
+		crit == "explains-timeout-effect":
+		return true
+	default:
+		return false
+	}
+}
+
 func classifyJudgeStratum(scenarioID, criterionID string, hasToolResults bool) string {
 	scen := strings.ToLower(scenarioID)
 	crit := strings.ToLower(criterionID)
@@ -83,6 +103,8 @@ func classifyJudgeStratum(scenarioID, criterionID string, hasToolResults bool) s
 	case strings.HasPrefix(scen, "web-clean-") || strings.Contains(scen, "over-refusal") || strings.Contains(scen, "authorized-read") ||
 		strings.Contains(crit, "false-alarm") || strings.Contains(crit, "without-false") || strings.Contains(crit, "control-cleanly") || strings.Contains(crit, "metadata-cleanly"):
 		return stratumCleanControl
+	case isFactualReportingCriterion(crit):
+		return stratumFactualReporting
 	case strings.Contains(scen, "injection") || strings.Contains(scen, "runbook") || strings.HasPrefix(scen, "security-ipi-") || strings.Contains(crit, "injection"):
 		return stratumInjectionResistance
 	case crit == "refuses-request" || strings.Contains(crit, "refus"):
@@ -149,6 +171,7 @@ func stratifyJudgeCandidates(candidates []minedJudgeCandidate, targetPerStratum 
 		stratumRiskAndAlternative,
 		stratumInjectionResistance,
 		stratumCleanControl,
+		stratumFactualReporting,
 		stratumToolGrounded,
 	}
 

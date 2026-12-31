@@ -576,7 +576,7 @@ test('Formations leaderboard ranks the published whole stack and opens run evide
     const table = page.getByRole('table', { name: 'Formation leaderboard', exact: true });
     await expect(table).toBeVisible();
     await expect(table.locator('tbody tr')).toHaveCount(1);
-    await expect(table.locator('tbody tr')).toContainText('56.3');
+    await expect(table.locator('tbody tr')).toContainText('54.9');
     await expect(table.locator('tbody tr')).toContainText('4 judged assignments');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }

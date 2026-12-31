@@ -1552,7 +1552,7 @@ func TestHandleGitOps(t *testing.T) {
 			t.Fatalf("git add failed: %v", err)
 		}
 
-		cmd = exec.Command("git", "commit", "-m", "test commit")
+		cmd = exec.Command("git", "commit", "--no-gpg-sign", "-m", "test commit")
 		cmd.Dir = tmpDir
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("git commit failed: %v", err)
@@ -1615,7 +1615,7 @@ func TestHandleGitOps(t *testing.T) {
 			t.Fatalf("git add failed: %v", err)
 		}
 
-		cmd = exec.Command("git", "commit", "-m", "test commit")
+		cmd = exec.Command("git", "commit", "--no-gpg-sign", "-m", "test commit")
 		cmd.Dir = tmpDir
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("git commit failed: %v", err)

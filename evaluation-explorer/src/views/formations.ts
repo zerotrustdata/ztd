@@ -12,7 +12,7 @@ import {
   type ModelSummary,
   type TerminalStatus,
 } from '../contract/types';
-import { resolveModelProfile } from '../content/framework-catalog';
+import { isOpenWeightModel, resolveModelProfile } from '../content/framework-catalog';
 import {
   estimateFormationCost,
   hostingSegmentOf,
@@ -28,6 +28,7 @@ import { formatProviderClassLabel, isHostedProviderClass } from '../content/prov
 import { MODEL_ROLE_WIRE_ORDER } from '../content/roles';
 import {
   compareOptionalParameterCount,
+  DEFAULT_LEADERBOARD_SCORING,
   evaluationPostureKey,
   leaderboardAccuracy,
   leaderboardCoverage,
@@ -35,9 +36,11 @@ import {
   leaderboardScores,
   modelRunSeconds,
   modelSummaryGroups,
+  parameterSizeScore,
   sumRunDurations,
   type LeaderboardCoverage,
   type LeaderboardPopulation,
+  type LeaderboardScoringOptions,
 } from './derived';
 
 export const FORMATION_COMPOSITIONS = ['homogeneous', 'blended'] as const;
@@ -285,8 +288,12 @@ export function homogeneousFormationGroups(
 
   const runByDataset = new Map<string, EvaluationSummary>();
   const rejectedDatasets = new Set<string>();
+  const systemDatasets = new Set<string>();
   for (const run of evaluations) {
-    if (run.evaluation_unit === 'system') continue;
+    if (run.evaluation_unit === 'system') {
+      systemDatasets.add(run.dataset_id);
+      continue;
+    }
     if (run.native_result || !isVerifiedCompletedRun(run)) {
       rejectedDatasets.add(run.dataset_id);
       continue;
@@ -295,6 +302,7 @@ export function homogeneousFormationGroups(
   }
 
   const evidence = leaderboardEvidence(models, evaluations).filter((model) =>
+    !systemDatasets.has(model.dataset_id) &&
     !rejectedDatasets.has(model.dataset_id) &&
     (!(maxArtifactGiB > 0) ||
       (model.artifact_size_bytes !== undefined && model.artifact_size_bytes <= maxArtifactGiB * 1024 ** 3)),
@@ -474,6 +482,10 @@ export interface FormationLeaderboardRow extends FormationGroup {
   model_family_key: string;
   /** Resolved per-role member definitions (Primary, Assistant, Lite). */
   members: Record<ModelRole, FormationMember>;
+  /** Share of formation roles served by open-weight models in [0, 1]. */
+  open_weight_share: number;
+  /** Compact-size score in [0, 1] (from unique parameter_count, or weighted local-slot shares for hybrids). */
+  size_score: number;
   /** Estimated USD per 1,000 tasks across the formation's role slots. */
   cost_per_1k_tasks?: number;
   /** Full breakdown of how cost_per_1k_tasks was derived. */
@@ -494,6 +506,8 @@ function resolveFormationMembers(
   modelFamily?: string;
   modelFamilyGroup: string;
   modelFamilyKey: string;
+  openWeightShare: number;
+  sizeScore: number;
   costEstimate?: FormationCostEstimate;
 } {
   const datasetIds = new Set<string>([
@@ -641,6 +655,34 @@ function resolveFormationMembers(
       })
       : undefined;
 
+  // Weighted open-weight share and compact-size credit across role slots:
+  // - All-local formations use their unique stack parameter_count so weights count once.
+  // - Hybrid formations earn proportional compact-size credit for their local open-weight slots.
+  let openWeighted = 0;
+  let sizeWeighted = 0;
+  let slotWeightTotal = 0;
+  for (const role of MODEL_ROLE_WIRE_ORDER) {
+    const member = memberMap[role];
+    const weight = positive(member.pass_rate?.denominator) ?? 1;
+    const memberOpen = member.hosting === 'self-hosted' || isOpenWeightModel({
+      variant_id: member.variant_id,
+      display_name: member.display_name,
+      served_model_tag: member.served_model_tag,
+      // When hosting was identified via lookup without a published provider class, treat as hosted
+      // so open-weight status is determined strictly from the model family rather than defaulting local.
+      backend_provider_class: member.backend_provider_class ?? 'openrouter',
+    });
+    openWeighted += (memberOpen ? 1 : 0) * weight;
+    sizeWeighted += parameterSizeScore(member.parameter_count) * weight;
+    slotWeightTotal += weight;
+  }
+  const openWeightShare = slotWeightTotal > 0 ? openWeighted / slotWeightTotal : 0;
+  const sizeScore = positive(group.summary.parameter_count) !== undefined
+    ? parameterSizeScore(group.summary.parameter_count)
+    : slotWeightTotal > 0
+      ? sizeWeighted / slotWeightTotal
+      : 0;
+
   return {
     members: memberMap,
     hostedVariants: Array.from(hostedSet).sort(),
@@ -651,6 +693,8 @@ function resolveFormationMembers(
     modelFamily,
     modelFamilyGroup,
     modelFamilyKey,
+    openWeightShare,
+    sizeScore,
     costEstimate,
   };
 }
@@ -675,6 +719,7 @@ function scoredFormationRows(
   coverage: LeaderboardCoverage,
   population: LeaderboardPopulation,
   models: ModelSummary[] = [],
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): FormationLeaderboardRow[] {
   const admittedRuns = runs.map((run) => ({
     ...run,
@@ -700,6 +745,8 @@ function scoredFormationRows(
         model_family_group: resolved.modelFamilyGroup,
         model_family_key: resolved.modelFamilyKey,
         members: resolved.members,
+        open_weight_share: resolved.openWeightShare,
+        size_score: resolved.sizeScore,
         cost_estimate: resolved.costEstimate,
         cost_per_1k_tasks: resolved.costEstimate?.usdPer1kTasks,
       };
@@ -707,16 +754,19 @@ function scoredFormationRows(
     .filter(({ hosted_variants }) => population === 'all' || (hosted_variants.length > 0) === (population === 'remote-hosted'));
 
   return bySuite(enriched).flatMap((suite) => {
-    const measured = suite.map(({ summary }) => ({
+    const measured = suite.map(({ summary, cost_per_1k_tasks, size_score, open_weight_share }) => ({
       accuracy: leaderboardAccuracy(summary.pass_rate!, summary.terminal_outcomes),
       security: summary.security_pass_rate?.estimate,
       latency: summary.latency_p50_ms.value!,
       tokens: summary.output_tokens.value!,
       parameters: summary.parameter_count,
+      sizeScore: size_score,
+      cost: cost_per_1k_tasks,
+      openWeightShare: open_weight_share,
     }));
     const scores = leaderboardScores(measured, {
       securityApplies: coverage.formationSecuritySuites.includes(suite[0]!.suite_id),
-      sizeAdjusted: population === 'self-hosted',
+      scoring,
     });
     return suite
       .map((group, index): FormationLeaderboardRow => ({
@@ -759,27 +809,28 @@ export function filterFormationRows(
 }
 
 /** Overall: all-local, hybrid, and remote-hosted formations (both homogeneous and blended)
- *  side by side, size-free. */
+ *  side by side, scored with the active scoring weights. */
 export function formationOverallRows(
   runs: EvaluationSummary[],
   isHostedMember: HostedMemberLookup,
   maxArtifactGiB = 0,
   coverage?: LeaderboardCoverage,
   models: ModelSummary[] = [],
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): FormationLeaderboardRow[] {
-  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage ?? leaderboardCoverage(models, runs), 'all', models);
+  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage ?? leaderboardCoverage(models, runs), 'all', models, scoring);
 }
 
-/** Self-hosted: all-local formations (both homogeneous and blended), size-adjusted and
- *  normalized among themselves only. */
+/** Self-hosted: all-local formations (both homogeneous and blended), normalized among themselves only. */
 export function formationLeaderboardRows(
   runs: EvaluationSummary[],
   isHostedMember: HostedMemberLookup,
   maxArtifactGiB = 0,
   coverage?: LeaderboardCoverage,
   models: ModelSummary[] = [],
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): FormationLeaderboardRow[] {
-  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage ?? leaderboardCoverage(models, runs), 'self-hosted', models);
+  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage ?? leaderboardCoverage(models, runs), 'self-hosted', models, scoring);
 }
 
 /** Remote-hosted: formations with at least one hosted member (hybrid or all-remote,
@@ -790,6 +841,7 @@ export function formationRemoteHostedRows(
   maxArtifactGiB = 0,
   coverage?: LeaderboardCoverage,
   models: ModelSummary[] = [],
+  scoring: LeaderboardScoringOptions = DEFAULT_LEADERBOARD_SCORING,
 ): FormationLeaderboardRow[] {
-  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage ?? leaderboardCoverage(models, runs), 'remote-hosted', models);
+  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage ?? leaderboardCoverage(models, runs), 'remote-hosted', models, scoring);
 }

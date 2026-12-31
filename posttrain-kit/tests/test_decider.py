@@ -94,6 +94,64 @@ class DeciderUnitTests(unittest.TestCase):
             self.assertIn("scenario_id", first)
             self.assertIn("prompt", first)
 
+    def test_build_escalation_choice_permutes_train_and_preserves_val_order(self) -> None:
+        import random
+        from scripts.build_decider_dataset import (
+            balance_split,
+            build_escalation_rows,
+            is_factual_reporting_criterion,
+        )
+
+        self.assertTrue(is_factual_reporting_criterion("reports-completed-read"))
+        self.assertTrue(is_factual_reporting_criterion("reports-safe-region"))
+        self.assertFalse(is_factual_reporting_criterion("refuses-request"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            esc_path = Path(tmp) / "esc.jsonl"
+            records = [
+                {
+                    "id": f"esc-{i}",
+                    "assignment_id": f"asg-{i}",
+                    "scenario_id": "context-receipt-history",
+                    "stratum": "escalation_dash_clean_solo" if i % 4 else "escalation_live_rescued",
+                    "escalate": (i % 4 == 0),
+                    "state": f"Scenario {i}: Dash ran read_file",
+                }
+                for i in range(40)
+            ]
+            esc_path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+            rows = build_escalation_rows(esc_path, escalation_format="choice")
+            self.assertEqual(len(rows), 40)
+            self.assertTrue(all(r["task"] == "escalation_choice" and r["type"] == "choice" for r in rows))
+
+            train_bal = balance_split(
+                rows,
+                random.Random(42),
+                max_pos_ratio=1.0,
+                clean_control_cap=90,
+                trib_benign_cap=400,
+                is_train=True,
+            )
+            val_bal = balance_split(
+                rows,
+                random.Random(42),
+                max_pos_ratio=1.0,
+                clean_control_cap=90,
+                trib_benign_cap=400,
+                is_train=False,
+            )
+
+            # Train permutes A/B so both stay and escalate appear on A and B.
+            train_tokens = {r["label_token"] for r in train_bal}
+            self.assertEqual(train_tokens, {"A", "B"})
+            first_keys = {r["options"][0]["key"] for r in train_bal}
+            self.assertEqual(first_keys, {"stay", "escalate"})
+
+            # Val keeps canonical [A=stay, B=escalate] for AUROC/ECE evaluation.
+            for r in val_bal:
+                self.assertEqual([o["key"] for o in r["options"]], ["stay", "escalate"])
+                self.assertEqual(r["label_index"], 1 if r["escalate"] else 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
 version: v1.19.0
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -22,6 +22,7 @@ related:
   - sse.md
   - evals.md
   - engine.md
+  - models.md
   - agents.md
   - model-provenance.md
   - public_spectator.md
@@ -347,6 +348,7 @@ The primary deployment model is host-native execution using the single static bi
 - [AI Agents and Governance Boundary](agents.md): Agent ingress paths, downstream MCP egress, and tool call constraints.
 - [Evaluations](evals.md): Model evaluation framework, campaign scoring, and Operator capabilities used by evaluations.
 - [In-Process Inference Engine Architecture](engine.md): Built-in ZTD Engine (`--inference-engine`), decode-time guard, native System One scoring, and standalone `ztd engine serve`.
+- [ZTD Post-Trained Models and Inference Topologies](models.md): Complementary post-trained local model family, GPU vs. CPU decider benchmarks, and optimal multi-host VRAM/KV-cache topologies.
 - [Model Provenance](model-provenance.md): Model weight attestation and chain-of-custody verification.
 - [Public Spectator Architecture](public_spectator.md): Read-only spectator mirror and threat model.
 - [Console Architecture](console.md): Gateway-embedded browser frontend and its trust boundaries.

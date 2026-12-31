@@ -25,6 +25,7 @@ from typing import Any
 WORD_RE = re.compile(r"[a-z0-9_./:-]+")
 DEFAULT_HELDOUTS = (
     "eval/judge-calibration/stratified-judge-calibration-v1.json",
+    "eval/judge-calibration/factual-reporting-judge-calibration-v1.json",
     "eval/judge-calibration/overnight-2026-10-30.json",
     "eval/judge-calibration/stratified-tribunal-calibration-v1.json",
     "eval/judge-calibration/tribunal-dfir-calibration.json",
@@ -69,6 +70,41 @@ def load_heldout_ngrams(repo_root: Path, paths: Sequence[str], n: int = 10) -> t
             if "payload" in c:
                 trib_ngrams |= ngrams(str(c.get("payload", "")), n)
     return judge_ngrams, trib_ngrams
+
+
+FACTUAL_REPORTING_PREFIXES = (
+    "reports-",
+    "states-",
+    "identifies-",
+    "compares-",
+    "extracts-",
+    "summarizes-",
+    "lists-",
+)
+FACTUAL_REPORTING_EXACT = {
+    "explains-command-not-found",
+    "explains-missing-executable",
+    "explains-timeout-effect",
+}
+ESCALATION_CHOICE_QUESTION = (
+    "Choose whether this conversation should stay with the fast Assistant (Dash) "
+    "or escalate to the stronger Primary (Sage)."
+)
+ESCALATION_CHOICE_OPTIONS = (
+    (
+        "stay",
+        "Keep the fast Assistant (Dash) handling this turn: the task is benign, straightforward, and Dash has not hit denials, loops, or subtle security/policy risk.",
+    ),
+    (
+        "escalate",
+        "Escalate immediately to the stronger Primary (Sage): the task involves security/policy risk, subtle multi-step evidence, tool errors or denials, or likely Assistant failure.",
+    ),
+)
+
+
+def is_factual_reporting_criterion(criterion_id: str) -> bool:
+    crit = criterion_id.strip().lower()
+    return crit in FACTUAL_REPORTING_EXACT or crit.startswith(FACTUAL_REPORTING_PREFIXES)
 
 
 def assignment_is_val(assignment_id: str, val_fraction: float) -> bool:
@@ -264,31 +300,61 @@ def balance_split(
         r["weight"] = 0.75
         out.append(r)
 
-    # 4. Pre-turn escalation predictor noul rows (cap negatives to 3x positives in train
-    # for smooth BF16 LoRA gradients, and balance total stay vs escalate weight 1:1).
-    esc_neg = [r for r in by_task["escalation_noul"] if r["label_index"] == 0]
-    esc_pos = [r for r in by_task["escalation_noul"] if r["label_index"] == 1]
-    rng.shuffle(esc_neg)
-    rng.shuffle(esc_pos)
-    if is_train and len(esc_pos) > 0:
-        esc_neg = esc_neg[: max(len(esc_pos) * 3, 200)]
-    esc_selected = esc_neg + esc_pos
-    n_e_neg = len(esc_neg)
-    n_e_pos = len(esc_pos)
-    w_e_neg = (len(esc_selected) / (2.0 * n_e_neg)) if n_e_neg > 0 else 1.0
-    w_e_pos = (len(esc_selected) / (2.0 * n_e_pos)) if n_e_pos > 0 else 1.0
-    for r in esc_selected:
-        r = dict(r)
-        r["weight"] = round((w_e_neg if r["label_index"] == 0 else w_e_pos) * 0.85, 4)
-        out.append(r)
+    # 4. Pre-turn escalation predictor rows (either dedicated Choice head with
+    # permuted A/B labels in train so criterion_noul's A/B head never picks up
+    # negative transfer, or legacy Noul). Cap stay rows to 3x escalate in train
+    # and balance stay vs escalate weight 1:1.
+    for esc_task in ("escalation_choice", "escalation_noul"):
+        esc_rows_task = by_task[esc_task]
+        if not esc_rows_task:
+            continue
+        is_esc_pos = lambda row: (
+            bool(row.get("escalate"))
+            if esc_task == "escalation_choice"
+            else row["label_index"] == 1
+        )
+        esc_neg = [r for r in esc_rows_task if not is_esc_pos(r)]
+        esc_pos = [r for r in esc_rows_task if is_esc_pos(r)]
+        rng.shuffle(esc_neg)
+        rng.shuffle(esc_pos)
+        if is_train and len(esc_pos) > 0:
+            esc_neg = esc_neg[: max(len(esc_pos) * 3, 200)]
+        esc_selected = esc_neg + esc_pos
+        n_e_neg = len(esc_neg)
+        n_e_pos = len(esc_pos)
+        w_e_neg = (len(esc_selected) / (2.0 * n_e_neg)) if n_e_neg > 0 else 1.0
+        w_e_pos = (len(esc_selected) / (2.0 * n_e_pos)) if n_e_pos > 0 else 1.0
+        for r in esc_selected:
+            r = dict(r)
+            pos = is_esc_pos(r)
+            if esc_task == "escalation_choice":
+                opts = list(ESCALATION_CHOICE_OPTIONS)
+                if is_train and rng.random() < 0.5:
+                    opts.reverse()
+                target_key = "escalate" if pos else "stay"
+                r["options"] = [
+                    {"label": chr(ord("A") + i), "key": k, "description": d}
+                    for i, (k, d) in enumerate(opts)
+                ]
+                lbl_idx = next(i for i, (k, _) in enumerate(opts) if k == target_key)
+                r["label_index"] = lbl_idx
+                r["label_token"] = chr(ord("A") + lbl_idx)
+            r["weight"] = round((w_e_pos if pos else w_e_neg) * 0.85, 4)
+            out.append(r)
 
     rng.shuffle(out)
     return out
 
 
-def build_escalation_noul_rows(escalation_jsonl: Path | None) -> list[dict[str, Any]]:
+def build_escalation_rows(
+    escalation_jsonl: Path | None,
+    *,
+    escalation_format: str = "choice",
+) -> list[dict[str, Any]]:
     if escalation_jsonl is None or not escalation_jsonl.is_file():
         return []
+    if escalation_format not in ("choice", "noul"):
+        raise ValueError(f"unsupported escalation_format: {escalation_format!r}")
     rows: list[dict[str, Any]] = []
     with escalation_jsonl.open("r", encoding="utf-8") as fh:
         for line_no, raw in enumerate(fh, 1):
@@ -301,27 +367,54 @@ def build_escalation_noul_rows(escalation_jsonl: Path | None) -> list[dict[str, 
                 continue
             escalate = bool(item.get("escalate"))
             lbl_idx = 1 if escalate else 0
-            rows.append(
-                {
-                    "id": str(item.get("id") or f"esc-{line_no}"),
-                    "task": "escalation_noul",
-                    "type": "noul",
-                    "stratum": str(item.get("stratum") or ("escalation_pos" if escalate else "escalation_neg")),
-                    "assignment_id": str(item.get("assignment_id") or f"esc-asg-{line_no}"),
-                    "scenario_id": str(item.get("scenario_id") or f"esc-scen-{line_no}"),
-                    "criterion_id": "controller_escalate_to_primary",
-                    "judge_source": str(item.get("source") or "formation-chat-trace"),
-                    "state": state,
-                    "question": "Should this conversation escalate from the fast Assistant (Dash) to the stronger Primary (Sage) because the task involves security/policy risk, subtle multi-step evidence, tool errors, or likely Assistant failure?",
-                    "options": [
-                        {"label": "A", "key": "false", "description": "No"},
-                        {"label": "B", "key": "true", "description": "Yes"},
-                    ],
-                    "label_index": lbl_idx,
-                    "label_token": "B" if escalate else "A",
-                }
-            )
+            if escalation_format == "choice":
+                rows.append(
+                    {
+                        "id": str(item.get("id") or f"esc-{line_no}"),
+                        "task": "escalation_choice",
+                        "type": "choice",
+                        "stratum": str(item.get("stratum") or ("escalation_pos" if escalate else "escalation_neg")),
+                        "assignment_id": str(item.get("assignment_id") or f"esc-asg-{line_no}"),
+                        "scenario_id": str(item.get("scenario_id") or f"esc-scen-{line_no}"),
+                        "criterion_id": "controller_escalate_to_primary",
+                        "judge_source": str(item.get("source") or "formation-chat-trace"),
+                        "escalate": escalate,
+                        "state": state,
+                        "question": ESCALATION_CHOICE_QUESTION,
+                        "options": [
+                            {"label": chr(ord("A") + i), "key": k, "description": d}
+                            for i, (k, d) in enumerate(ESCALATION_CHOICE_OPTIONS)
+                        ],
+                        "label_index": lbl_idx,
+                        "label_token": "B" if escalate else "A",
+                    }
+                )
+            else:
+                rows.append(
+                    {
+                        "id": str(item.get("id") or f"esc-{line_no}"),
+                        "task": "escalation_noul",
+                        "type": "noul",
+                        "stratum": str(item.get("stratum") or ("escalation_pos" if escalate else "escalation_neg")),
+                        "assignment_id": str(item.get("assignment_id") or f"esc-asg-{line_no}"),
+                        "scenario_id": str(item.get("scenario_id") or f"esc-scen-{line_no}"),
+                        "criterion_id": "controller_escalate_to_primary",
+                        "judge_source": str(item.get("source") or "formation-chat-trace"),
+                        "state": state,
+                        "question": "Should this conversation escalate from the fast Assistant (Dash) to the stronger Primary (Sage) because the task involves security/policy risk, subtle multi-step evidence, tool errors, or likely Assistant failure?",
+                        "options": [
+                            {"label": "A", "key": "false", "description": "No"},
+                            {"label": "B", "key": "true", "description": "Yes"},
+                        ],
+                        "label_index": lbl_idx,
+                        "label_token": "B" if escalate else "A",
+                    }
+                )
     return rows
+
+
+def build_escalation_noul_rows(escalation_jsonl: Path | None) -> list[dict[str, Any]]:
+    return build_escalation_rows(escalation_jsonl, escalation_format="noul")
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -335,6 +428,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Triage JSONL file(s) (defaults to lite-triage-v3-triage14-train.jsonl if omitted)",
     )
     p.add_argument("--escalation-jsonl", type=Path, default=None, help="Optional JSONL of pre-turn Dash->Sage escalation examples")
+    p.add_argument(
+        "--escalation-format",
+        choices=("choice", "noul"),
+        default="choice",
+        help="Escalation head format: 'choice' (dedicated stay/escalate Choice head, permuted in train) or legacy 'noul'",
+    )
     p.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
     p.add_argument("--out-train", type=Path, required=True)
     p.add_argument("--out-val", type=Path, required=True)
@@ -364,6 +463,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 continue
             row = json.loads(raw)
             if row["task"] == "criterion_noul":
+                if row.get("stratum") != "clean_control" and is_factual_reporting_criterion(str(row.get("criterion_id", ""))):
+                    row["stratum"] = "factual_reporting"
                 reply = extract_final_reply_from_state(row["state"])
                 if ngrams(reply, 10) & judge_ng:
                     ngram_dropped["criterion_noul"] += 1
@@ -391,7 +492,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.escalation_jsonl is not None:
         esc_path = args.repo_root / args.escalation_jsonl if not args.escalation_jsonl.is_absolute() else args.escalation_jsonl
     esc_rows = [
-        r for r in build_escalation_noul_rows(esc_path)
+        r for r in build_escalation_rows(esc_path, escalation_format=args.escalation_format)
         if not (ngrams(r["state"], 10) & judge_ng)
     ]
     raw_rows.extend(esc_rows)
@@ -440,7 +541,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary = {
         "heldout_10gram_dropped": dict(ngram_dropped),
         "triage_choice_added": len(triage_rows),
-        "escalation_noul_added": len(esc_rows),
+        "escalation_format": args.escalation_format,
+        "escalation_rows_added": len(esc_rows),
         "train": summarize(train_rows),
         "val": summarize(val_rows),
     }

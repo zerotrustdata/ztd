@@ -115,9 +115,10 @@
   --series-multi: #3730a3;
 }
 
-/* Visualize stage (Live view): a fixed dark scene in both themes, so glow and
-   motion read the same. Status hues stay ok/deny/fail; the rest mark kinds of node. */
-.viz {
+/* Visualize stage (Live view): follows the active theme. Status hues stay
+   ok/deny/fail; the rest mark kinds of node. */
+.viz,
+[data-theme="dark"] .viz {
   --viz-stage: #050913;
   --viz-panel: #0c1d33;
   --viz-panel-deep: #0e1c3a;
@@ -137,5 +138,27 @@
   --viz-pink: #ff8fd0;
   --viz-mint: #6fffd6;
   --viz-sky: #4fd1ff;
+}
+
+[data-theme="light"] .viz {
+  --viz-stage: #f1efe9;
+  --viz-panel: #fbfaf7;
+  --viz-panel-deep: #ffffff;
+  --viz-core: #e4f0f2;
+  --viz-seat-fill: #f3eff9;
+  --viz-ink: #151513;
+  --viz-ink-dim: #55534d;
+  --viz-cyan: #0a6272;
+  --viz-cyan-soft: #084e5b;
+  --viz-ok: #17703f;
+  --viz-deny: #b3261e;
+  --viz-fail: #9a4d00;
+  --viz-info: #1d5fa7;
+  --viz-pending: #57606f;
+  --viz-violet: #6528c4;
+  --viz-amber: #9a5b00;
+  --viz-pink: #a61c5b;
+  --viz-mint: #0f766e;
+  --viz-sky: #0369a1;
 }
 

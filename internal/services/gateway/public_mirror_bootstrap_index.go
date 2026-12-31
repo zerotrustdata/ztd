@@ -64,26 +64,40 @@ func newPublicMirrorSnapshotIndex(sequence int64, feedEpoch uint64) *publicMirro
 	}
 }
 
-func parseIndexedTaskCandidate(key string, identity publicSnapshotIdentity, record models.PublicFeedRecord) publicMirrorIndexedTaskCandidate {
+type publicSnapshotNestedIndexRecord struct {
+	publicSnapshotIdentity
+	ScenarioID         string `json:"scenario_id"`
+	LifecycleStatus    string `json:"lifecycle_status"`
+	SummaryStatus      string `json:"summary_status"`
+	VerificationStatus string `json:"verification_status"`
+	CompletedAt        string `json:"completed_at"`
+}
+
+type publicSnapshotIndexEnvelope struct {
+	publicSnapshotIdentity
+	IdempotencyKey string                           `json:"idempotency_key"`
+	MessageType    string                           `json:"message_type"`
+	Record         *publicSnapshotNestedIndexRecord `json:"record"`
+}
+
+func buildIndexedTaskCandidate(key string, identity publicSnapshotIdentity, sequence int64, wire *publicSnapshotNestedIndexRecord) publicMirrorIndexedTaskCandidate {
 	candidate := publicMirrorIndexedTaskCandidate{
-		sequence: record.Sequence,
+		sequence: sequence,
 		key:      key,
 		identity: identity,
 	}
-	var envelope publicAssignmentResultEnvelope
-	if err := json.Unmarshal([]byte(record.RecordBytes), &envelope); err != nil {
-		candidate.parseErr = fmt.Errorf("mirror task index: decode assignment result %d: %w", record.Sequence, err)
+	if wire == nil {
+		candidate.parseErr = fmt.Errorf("mirror task index: assignment result %d scenario_id: %w", sequence, constants.ErrMissingRequiredField)
 		return candidate
 	}
-	wire := envelope.Record
 	taskID, _, _ := strings.Cut(wire.ScenarioID, "@")
 	if taskID == "" {
-		candidate.parseErr = fmt.Errorf("mirror task index: assignment result %d scenario_id: %w", record.Sequence, constants.ErrMissingRequiredField)
+		candidate.parseErr = fmt.Errorf("mirror task index: assignment result %d scenario_id: %w", sequence, constants.ErrMissingRequiredField)
 		return candidate
 	}
 	completedAt, err := time.Parse(time.RFC3339Nano, wire.CompletedAt)
 	if err != nil {
-		candidate.parseErr = fmt.Errorf("mirror task index: assignment result %d completed_at: %w", record.Sequence, err)
+		candidate.parseErr = fmt.Errorf("mirror task index: assignment result %d completed_at: %w", sequence, err)
 		return candidate
 	}
 	candidate.taskID = taskID
@@ -99,14 +113,58 @@ func parseIndexedTaskCandidate(key string, identity publicSnapshotIdentity, reco
 	return candidate
 }
 
-func (idx *publicMirrorSnapshotIndex) applyRecord(record models.PublicFeedRecord) error {
-	key, identity, event, err := parseSnapshotRecordIdentity(record)
+func mirrorIndexEnvelopeWithdrawn(withdrawn map[string]bool, env publicSnapshotIndexEnvelope) bool {
+	if len(withdrawn) == 0 {
+		return false
+	}
+	if env.DatasetID != "" && withdrawn[env.DatasetID] {
+		return true
+	}
+	if env.RunID != "" && withdrawn[campaignMirrorDatasetID(env.RunID)] {
+		return true
+	}
+	if env.Record != nil {
+		if env.Record.DatasetID != "" && withdrawn[env.Record.DatasetID] {
+			return true
+		}
+		if env.Record.RunID != "" && withdrawn[campaignMirrorDatasetID(env.Record.RunID)] {
+			return true
+		}
+	}
+	return mirrorIdempotencyKeyWithdrawn(withdrawn, env.IdempotencyKey)
+}
+
+func (idx *publicMirrorSnapshotIndex) applyRecordFiltered(record models.PublicFeedRecord, withdrawn map[string]bool) error {
+	if record.RecordType != models.PublicFeedRecordTypeProjection && record.RecordType != models.PublicFeedRecordTypeEvent {
+		return nil
+	}
+	var env publicSnapshotIndexEnvelope
+	if err := json.Unmarshal([]byte(record.RecordBytes), &env); err != nil {
+		return fmt.Errorf("mirror: decode snapshot record: %w", err)
+	}
+	if mirrorIndexEnvelopeWithdrawn(withdrawn, env) {
+		return nil
+	}
+	identity := env.publicSnapshotIdentity
+	if env.MessageType != "" {
+		if env.Record == nil {
+			return fmt.Errorf("mirror: decode snapshot record: %w", constants.ErrInvalidJSONBody)
+		}
+		assignment := env.Record.publicSnapshotIdentity
+		assignment.Kind = env.MessageType
+		assignment.DatasetID = campaignMirrorDatasetID(assignment.RunID)
+		identity = assignment
+	}
+	event := identity.EventID != ""
+	parts := []string{identity.Kind, identity.DatasetID, identity.RunID, identity.AssignmentID, identity.VariantID, identity.Role, identity.SuiteID}
+	if event {
+		parts = []string{"event", identity.DatasetID, identity.RunID, identity.AssignmentID, identity.EventID}
+	}
+	encodedKey, err := json.Marshal(parts)
 	if err != nil {
 		return fmt.Errorf("mirror: decode snapshot record: %w", err)
 	}
-	if key == "" {
-		return nil
-	}
+	key := string(encodedKey)
 	if resultKey := snapshotResultCompanionKey(identity); resultKey != "" {
 		if _, exists := idx.taskCandidates[resultKey]; exists {
 			return nil
@@ -117,7 +175,7 @@ func (idx *publicMirrorSnapshotIndex) applyRecord(record models.PublicFeedRecord
 	}
 	if identity.Kind == publicSnapshotAssignmentResultKind {
 		delete(idx.nonResults, key)
-		idx.taskCandidates[key] = parseIndexedTaskCandidate(key, identity, record)
+		idx.taskCandidates[key] = buildIndexedTaskCandidate(key, identity, record.Sequence, env.Record)
 		return nil
 	}
 	var item models.PublicFeedObject
@@ -147,6 +205,24 @@ func (idx *publicMirrorSnapshotIndex) applyRecord(record models.PublicFeedRecord
 	return nil
 }
 
+func (idx *publicMirrorSnapshotIndex) withdrawDataset(withdrawn map[string]bool, datasetID string, newFeedEpoch uint64) {
+	for k, rec := range idx.nonResults {
+		if rec.identity.DatasetID == datasetID ||
+			(rec.identity.RunID != "" && campaignMirrorDatasetID(rec.identity.RunID) == datasetID) ||
+			mirrorProjectionWithdrawn(withdrawn, rec.object) {
+			delete(idx.nonResults, k)
+		}
+	}
+	for k, c := range idx.taskCandidates {
+		if c.identity.DatasetID == datasetID ||
+			(c.identity.RunID != "" && campaignMirrorDatasetID(c.identity.RunID) == datasetID) ||
+			(c.result.RunID != "" && campaignMirrorDatasetID(c.result.RunID) == datasetID) {
+			delete(idx.taskCandidates, k)
+		}
+	}
+	idx.feedEpoch = newFeedEpoch
+}
+
 func (idx *publicMirrorSnapshotIndex) pruneEvents() {
 	type eventEntry struct {
 		key      string
@@ -171,10 +247,7 @@ func (idx *publicMirrorSnapshotIndex) pruneEvents() {
 
 func (idx *publicMirrorSnapshotIndex) applyRecords(records []models.PublicFeedRecord, withdrawn map[string]bool) error {
 	for _, record := range records {
-		if mirrorRecordWithdrawn(withdrawn, record) {
-			continue
-		}
-		if err := idx.applyRecord(record); err != nil {
+		if err := idx.applyRecordFiltered(record, withdrawn); err != nil {
 			return err
 		}
 	}
@@ -453,10 +526,7 @@ func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceI
 		// Cold-seed by streaming snapshot_records row-by-row without holding writeMu.
 		seeded := newPublicMirrorSnapshotIndex(startSeq, feedEpoch)
 		if err := m.store.streamSnapshotRecords(ctx, resolvedID, func(record models.PublicFeedRecord) error {
-			if mirrorRecordWithdrawn(withdrawnSnapshot, record) {
-				return nil
-			}
-			return seeded.applyRecord(record)
+			return seeded.applyRecordFiltered(record, withdrawnSnapshot)
 		}); err != nil {
 			return bootstrapSnapshotCapture{}, err
 		}
@@ -529,10 +599,7 @@ func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceI
 			m.writeMu.Unlock()
 
 			if err := m.store.streamSnapshotRecordsRange(ctx, resolvedID, covered, target, func(record models.PublicFeedRecord) error {
-				if mirrorRecordWithdrawn(withdrawnNow, record) {
-					return nil
-				}
-				return seeded.applyRecord(record)
+				return seeded.applyRecordFiltered(record, withdrawnNow)
 			}); err != nil {
 				return bootstrapSnapshotCapture{}, err
 			}

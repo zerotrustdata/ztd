@@ -981,6 +981,7 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			DeviceLinkKeySvc: ls.deviceLinkKeySvc,
 			UserSvc:          userSvc,
 			Responder:        ls.responder,
+			Posture:          cfg.Gateway.Posture,
 		},
 		UserControllerDeps: UserControllerDeps{
 			Cfg:       cfg,

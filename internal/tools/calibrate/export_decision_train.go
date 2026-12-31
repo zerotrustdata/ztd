@@ -722,6 +722,7 @@ func exportDecisionTrainingDataset(ctx context.Context, opts *calibrateOptions) 
 
 	defaultHeldOuts := []string{
 		"eval/judge-calibration/stratified-judge-calibration-v1.json",
+		"eval/judge-calibration/factual-reporting-judge-calibration-v1.json",
 		"eval/judge-calibration/overnight-2026-10-30.json",
 		"eval/judge-calibration/stratified-tribunal-calibration-v1.json",
 		"eval/judge-calibration/tribunal-dfir-calibration.json",

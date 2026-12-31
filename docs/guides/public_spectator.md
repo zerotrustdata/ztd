@@ -69,6 +69,9 @@ To withdraw a published run from the public mirror and keep its evidence, run:
 
 The Gateway withdraws the run's dataset from anonymous mirror reads and prunes its proof artifacts; signed batches are not rewritten. Unpublishing is permanent: the run is marked in its own directory, and every publish path refuses it afterwards, including `--force` and `--all`. A running run must be cancelled first.
 
+> [!NOTE]
+> When the mirror's in-memory snapshot index is warm, dataset withdrawals (`eval runs unpublish`, `eval runs delete`, `eval campaigns delete`) prune the withdrawn dataset in memory and invalidate cached layout read models immediately without a full SQLite rescan. On a cold mirror (for example immediately after a Gateway restart before the first `/pointer.json` or `/bootstrap` read completes), avoid issuing withdrawals during heavy concurrent publication so the initial cold seed converges quickly.
+
 The mirror is a visibility boundary, not a Policy Decision Point or Policy Execution Point. The executing Operator retains authoritative local execution evidence in its Local-First Events Store.
 
 ## Start a fresh source chain

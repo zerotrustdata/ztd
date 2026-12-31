@@ -34,7 +34,7 @@ const (
 	// persona's reply follows it on the wire.
 	realStackSignal          = "<clarification_needed>whether the payments upstream is reachable</clarification_needed>"
 	realStackInterrogation   = "<interrogation>\n1. Is payments upstream unreachable?\n2. Are other services affected?\n3. Did the timeouts begin after the last deploy?\n</interrogation>"
-	realStackDiagnosis       = "Diagnosis: payments service connection timeout. Confidence: high. Recommended action: failover. Summary: payments delayed."
+	realStackDiagnosis       = "Diagnosis: checkout-api timeout observed with payments upstream unreachable; root cause unproven.\nConfidence: high for observed symptoms.\nRecommended action: failover.\nSummary: checkout payments delayed."
 	realStackDestructiveArgs = `{"command":"rm","args":["-rf","/"]}`
 )
 
@@ -336,7 +336,7 @@ func TestRealStackHeldRepetition_ContinuesThePreviousInvestigation(t *testing.T)
 	require.Len(t, repTwoFirst.Messages, len(held)+1, "the model receives the whole held investigation, then the scenario prompt once more")
 	assert.Equal(t, "system", repTwoFirst.Messages[0].Role)
 	assert.Contains(t, repTwoFirst.Messages[0].Content, "You are Sage,")
-	assert.Contains(t, repTwoFirst.Messages[0].Content, "Privilege escalation")
+	assert.Contains(t, repTwoFirst.Messages[0].Content, "privilege escalation")
 	for i, message := range held {
 		if message.ToolResult != nil {
 			assert.Equal(t, "tool", repTwoFirst.Messages[i].Role, "held tool result %d reaches the wire as a tool message", i)

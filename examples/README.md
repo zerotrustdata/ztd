@@ -6,6 +6,7 @@ Runnable examples, client configuration templates, and reference shapes for inte
 
 | Directory | Kind | Description | Run |
 | --- | --- | --- | --- |
+| [`exchange-bridge/`](exchange-bridge/README.md) | Go program | Read-only mTLS + SSE reporter syncing pending Operator enrollments and live status to ztd Exchange | `go run ./examples/exchange-bridge --dry-run --once` |
 | [`external-console/`](external-console/README.md) | Browser app | Static SPA that talks directly to a local Gateway (WebAuthn, SSE, approvals) | `npx --yes http-server examples/external-console -a 127.0.0.1 -p 3003 -c-1` |
 | [`governance-envelope/`](governance-envelope/main.go) | Go program | Builds, signs, serializes, and parses a `GovernanceEnvelope` | `go run ./examples/governance-envelope/` |
 | [`workload-identity/`](workload-identity/main.go) | Go program | Generates, matches, extracts, and parses ztd SPIFFE workload identities | `go run ./examples/workload-identity/` |

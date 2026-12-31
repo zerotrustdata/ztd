@@ -27,6 +27,9 @@ import {
   ZTD_CORE_DOCS,
   ZTD_DEMOS_URL,
   ZTD_JOURNAL_URL,
+  ZTD_PAPER_DOI_LABEL,
+  ZTD_PAPER_DOI_URL,
+  ZTD_PAPER_PDF_URL,
   ZTD_RELEASES_URL,
   ZTD_REPO_URL,
   ZTD_SITE_URL,
@@ -84,7 +87,10 @@ export function AboutView() {
           ))}
         </ul>
         <p className="sys-platform-lede">
-          Explore the full platform at{' '}
+          Read the published 14-page study{' '}
+          <a href={ZTD_PAPER_PDF_URL} target="_blank" rel="noopener noreferrer">Zero-Tax Cryptographic Governance &amp; The Governed Scaling Inversion (PDF) ↗</a>
+          {' '}(<a href={ZTD_PAPER_DOI_URL} target="_blank" rel="noopener noreferrer">DOI {ZTD_PAPER_DOI_LABEL} ↗</a>),
+          {' '}explore the full platform at{' '}
           <a href={ZTD_SITE_URL} target="_blank" rel="noopener noreferrer">zerotrustdata.io ↗</a>,
           {' '}toggle live governed vs. ungoverned traces in the{' '}
           <a href={ZTD_VISUALIZER_URL} target="_blank" rel="noopener noreferrer">3D Attack Visualizer ↗</a>,

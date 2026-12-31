@@ -158,6 +158,46 @@ func (c *OperatorController) handleListOperators(w http.ResponseWriter, r *http.
 	c.responder.JSON(w, http.StatusOK, models.OperatorSlotResponse{Success: true, Operators: operators})
 }
 
+// GET /api/v1/inference/operators
+// Platform-internal app mTLS endpoint returning ONLY remote inference-capable
+// Operators owned by the app's delegated user, with certificate material
+// stripped so external orchestrators can track liveness and model inventory
+// using a single app identity.
+func (c *OperatorController) handleListInferenceOperators(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
+		return
+	}
+	_, userID, ok := requireAppIdentity(c.responder, w, r)
+	if !ok {
+		return
+	}
+	operators, err := c.reg.ListUserOperators(r.Context(), userID)
+	if err != nil {
+		c.responder.Error(w, http.StatusInternalServerError, constants.ErrInternal.Error())
+		return
+	}
+	filtered := make([]*operatorv1.OperatorDocument, 0, len(operators))
+	for _, op := range operators {
+		if op == nil || (op.IsSlot && !op.Claimed) {
+			continue
+		}
+		if constants.OperatorType(op.OperatorType) != constants.OperatorTypeRemote {
+			continue
+		}
+		caps := operatorcapability.GetOperatorCapabilities(op)
+		if !caps.Has(constants.OperatorCapabilityInference) {
+			continue
+		}
+		cloned := proto.Clone(op).(*operatorv1.OperatorDocument)
+		cloned.OperatorCapabilities = models.OperatorCapabilitiesToProto(caps)
+		cloned.OperatorCert = ""
+		cloned.OperatorCertChain = ""
+		filtered = append(filtered, cloned)
+	}
+	c.responder.JSON(w, http.StatusOK, models.OperatorSlotResponse{Success: true, Operators: filtered})
+}
+
 // withResolvedOperatorCapabilities fills operator_capabilities for browser and CLI listings so
 // every enrolled Operator reports its complete capability set, including
 // documents whose claim predates stored capabilities. Unclaimed slots have no runtime and keep no capabilities.

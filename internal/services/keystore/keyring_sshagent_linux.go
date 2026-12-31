@@ -123,13 +123,17 @@ func newSSHAgentKeyringAt(fileSvc fs.RuntimeFileService, relPath string, dial ss
 // XDG_RUNTIME_DIR is unset. Either way the process serving the socket must run
 // as this user or root.
 func dialSSHAgent() (agent.ExtendedAgent, func() error, error) {
+	return dialSSHAgentWithDefaultRuntimeDir(constants.UserRuntimeDirPrefix + strconv.Itoa(os.Geteuid()))
+}
+
+func dialSSHAgentWithDefaultRuntimeDir(defaultRuntimeDir string) (agent.ExtendedAgent, func() error, error) {
 	if sock := os.Getenv(string(constants.EnvVar.SSHAuthSock)); sock != "" {
 		return dialSSHAgentSocket(sock)
 	}
 	xdgRuntimeDir := os.Getenv(string(constants.EnvVar.XDGRuntimeDir))
 	runtimeDir := xdgRuntimeDir
 	if runtimeDir == "" {
-		runtimeDir = constants.UserRuntimeDirPrefix + strconv.Itoa(os.Geteuid())
+		runtimeDir = defaultRuntimeDir
 	}
 	candidates := []string{
 		filepath.Join(runtimeDir, constants.GcrSSHAgentSocketRelPath),

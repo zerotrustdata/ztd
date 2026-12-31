@@ -2858,6 +2858,7 @@ persists it; every other component reads it through this contract.
 | actuator_key_id | [string](#string) |  | actuator_key_id is the lowercase hex SHA-256 of the Actuator public key bytes. |
 | auditor_public_key | [string](#string) |  | auditor_public_key is the hex ML-DSA-65 public key of this Operator&#39;s Auditor, bound once at enrollment. Auditor attestations verify only against this key. |
 | auditor_key_id | [string](#string) |  | auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes. |
+| external_binding_id | [string](#string) |  | external_binding_id is an optional opaque correlation identifier minted onto a scoped Device Link Key and propagated onto the enrolled Operator so external systems (such as inference marketplaces) match Operators without relying on mutable hostnames. |
 
 
 

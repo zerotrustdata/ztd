@@ -148,18 +148,28 @@ func (s *DeviceLinkKeyService) MintOperatorDeployKeys(ctx context.Context, txID,
 	userID := grant.userID
 	s.mu.Unlock()
 
-	return s.generateWithTx(ctx, userID, txID, constants.DeviceLinkKeyDefaultTTL, count)
+	return s.generateScoped(ctx, userID, "", txID, constants.DeviceLinkKeyDefaultTTL, count, models.DeviceLinkKeyScope{}, constants.PostureDoctrine)
 }
 
 // Generate mints count one-time device link keys with the given TTL (0 selects
 // constants.DeviceLinkKeyDefaultTTL; count 0 selects 1).
 func (s *DeviceLinkKeyService) Generate(ctx context.Context, userID string, ttl time.Duration, count int) (*models.DeviceLinkKeyCreateResponse, error) {
-	return s.generateWithTx(ctx, userID, "", ttl, count)
+	return s.generateScoped(ctx, userID, "", "", ttl, count, models.DeviceLinkKeyScope{}, constants.PostureDoctrine)
 }
 
-func (s *DeviceLinkKeyService) generateWithTx(ctx context.Context, userID, txID string, ttl time.Duration, count int) (*models.DeviceLinkKeyCreateResponse, error) {
+// GenerateScoped mints count one-time device link keys pinned to an immutable
+// Gateway-enforced scope validated against posture.
+func (s *DeviceLinkKeyService) GenerateScoped(ctx context.Context, userID, issuedByAppID string, ttl time.Duration, count int, scope models.DeviceLinkKeyScope, posture constants.Posture) (*models.DeviceLinkKeyCreateResponse, error) {
+	return s.generateScoped(ctx, userID, issuedByAppID, "", ttl, count, scope, posture)
+}
+
+func (s *DeviceLinkKeyService) generateScoped(ctx context.Context, userID, issuedByAppID, txID string, ttl time.Duration, count int, scope models.DeviceLinkKeyScope, posture constants.Posture) (*models.DeviceLinkKeyCreateResponse, error) {
 	if s == nil || s.db == nil || s.pki == nil {
 		return nil, constants.ErrServiceUnavailable
+	}
+	normalizedScope, err := scope.NormalizeAndValidate(posture)
+	if err != nil {
+		return nil, err
 	}
 	if ttl == 0 {
 		ttl = constants.DeviceLinkKeyDefaultTTL
@@ -195,14 +205,16 @@ func (s *DeviceLinkKeyService) generateWithTx(ctx context.Context, userID, txID 
 			return nil, genErr
 		}
 		record := models.DeviceLinkKeyRecord{
-			KeyID:             parsed.KeyID(),
-			SecretHash:        parsed.SecretHashHex(),
-			RootCAFingerprint: rootFPHex,
-			CreatedByUserID:   userID,
-			TransactionID:     txID,
-			CreatedAt:         now,
-			ExpiresAt:         expiresAt,
-			Consumed:          false,
+			KeyID:              parsed.KeyID(),
+			SecretHash:         parsed.SecretHashHex(),
+			RootCAFingerprint:  rootFPHex,
+			CreatedByUserID:    userID,
+			IssuedByAppID:      issuedByAppID,
+			TransactionID:      txID,
+			DeviceLinkKeyScope: normalizedScope,
+			CreatedAt:          now,
+			ExpiresAt:          expiresAt,
+			Consumed:           false,
 		}
 		data, marshalErr := json.Marshal(record)
 		if marshalErr != nil {

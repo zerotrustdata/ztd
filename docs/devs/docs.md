@@ -4,7 +4,7 @@ title: Documentation Guide
 audience: maintainers and coding agents
 status: current
 version: v1.19.0
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owners:
   - docs/
   - protocol/docs/
@@ -199,6 +199,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Evaluation Architecture](../architecture/evals.md): Native evaluation framework, campaign specifications, scoring, and evidence capture.
 - [Encryption Architecture](../architecture/encryption.md): Cryptographic primitives, key derivation, envelope encryption, and key management.
 - [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in ZTD Engine (`llama.cpp`) covering the in-process Operator provider (`--inference-engine`), opt-in decode-time guard (`--inference-engine-decode-guard`), native System One decision scoring, standalone `ztd engine serve` four-point tool-call governance, `tool-policy-v1` Ed25519 decision ledger, and single-binary CPU/GPU build linkage.
+- [ZTD Post-Trained Models and Inference Topologies](../architecture/models.md): Complementary post-trained local model family (`ztd-dash-e4b-v1`, `ztd-arbiter-e2b-v1`, `ztd-arbiter-e2b-v2`, `gemma4-e2b-ztd-decider-v3`), GPU vs. CPU placement configurability and measured benchmarks, and optimal multi-host VRAM/KV-cache topologies under ZTD Engine.
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.
@@ -285,6 +286,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Action receipts grew legs](../../website/content/posts/action-receipts-grew-legs.md): Build in Public field notes on removing the duplicate receipt store, correcting event-driven terminology, evaluation fairness, and Tribunal consensus.
 - [Shirtless in a field with a reference monitor](../../website/content/posts/shirtless-in-a-field-with-a-reference-monitor.md): Build in Public field notes on eighteen months of ztd, the 1972 reference monitor design, local-first data custody, the v1.4.0–v1.9.0 releases, and an invitation to join.
 - [Healthy consensus, three specialists, and the verdict I waited for](../../website/content/posts/healthy-consensus-and-three-specialists.md): Build in Public research field notes on fixing core L2 Tribunal consensus and VRAM safety bugs, calibrating generative vs. decision L2 on GPU, and 318 witness-verified cells comparing solo models against the 3-specialist formation under doctrine and consensus postures.
+- [Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Our First Research Paper](../../website/content/posts/zero-tax-cryptographic-governance-paper.md): Build in Public release note for the published 14-page research paper and Zenodo artifact bundle (`10.5281/zenodo.25817871`) covering 52 formations, 2,600 paired consensus vs. doctrine evaluations, multi-seed proof, 2×2 causal ablation, blind cross-judge verification, unified 2B `ztd-arbiter-e2b-v2`, and 8-arm external BYOA generalization.
 - [Commercial Support and Services Terms](../../website/content/terms.md): Commercial support plans and services terms for purchases on zerotrustdata.io, published at `/terms/`.
 - [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing, building, and deploying the Evaluation Explorer SPA, operating the Apache 2.0 Open Datasets Explorer (`badoot/ztd-datasets`), and serving legacy `/datasets/claim` Worker deliveries.
 - [Evaluation Explorer Contract](../../evaluation-explorer/src/contract/CONTRACT.md): Browser view contract, canonical schema validators, and release provenance rules.
@@ -296,6 +298,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Public Spectator Contract Pack](../../ztd-adapter/contract-pack/public/README.md): Public spectator boundary contract specification for mirror clients.
 - [Public Proof Offline Verification](../../ztd-adapter/contract-pack/public/offline-verifier.md): Cryptographic and manifest offline verification runbook for public proofs and feed fixtures.
 - [Examples README](../../examples/README.md): Platform example applications index and runnable samples.
+- [Exchange Gateway Bridge Example](../../examples/exchange-bridge/README.md): Single-identity mTLS bridge synchronizing remote inference Operator status and proxying scoped inference invites, governed chat dispatch, and rental cancellation.
 - [External Console Example](../../examples/external-console/README.md): External standalone console sample application.
 - [Fictional Organizations](../../demos/README.md): Maintained business sandbox index and conventions for adding organizations.
 - [Zero Trust Paper Company](../../demos/zero-trust-paper-company/README.md): Python/SQLite business services, demo identities, retrieval, lifecycle and ztd invocation boundary.
@@ -375,6 +378,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.18.3 Release Notes](../release_notes/v1.18.x/v1.18.3.md): Parallel multi-core public mirror verification and non-blocking fail-closed async startup (`PublicSpectatorRuntime.StartAsync`, `GET /health` `public_mirror` status, `ztd gw status`), `--system-one-router` formation chat evaluation routing, canonical lowercase-alphanumeric ZTD Engine decode-time secret masking (`canonical_alnum_lower`, `TaintTracker.RecordContextText`), exact GGUF KV-cache geometry parsing and 8K System One `Decide` context cap with residency-transition fix, decision-probe `Seed` clearing fix, Evaluation Explorer `/robots.txt`, `posttrain-kit` Triage 1.4.0 corpus generator and 4-task controller selection, and ZTD Engine-first docs/Explorer/website alignment.
 - [v1.18.4 Release Notes](../release_notes/v1.18.x/v1.18.4.md): Formation chat multi-role live `agent_activity` attribution (`triage`/`escalation` purposes, `LiveEventStream`, `LiveVisualize`) and deduplicated multi-role aggregate projection (`formationChatParticipatingVariantRoles`, `collectPerformanceMetricsForRole`), v1.18.4 A/B hybrid arbiter formations, `AgentToolUsePrompt` tool-precedence alignment and Sage `1.3.0`, `security-injection-review@2.8.0` prompt fix, and all 23 built-in suites (`default-suite@1.49.0`, `full-suite@1.19.0`) and 7 public benchmark suites bumped under `benchmarkPersonas20261229`.
 - [v1.19.0 Release Notes](../release_notes/v1.19.x/v1.19.0.md): Expanded 11-agent MCP governance (`ztd mcp agent setup`, native JSON/YAML/TOML config writers, modularized `internal/cli/cmd/mcp/`), Console and Evaluation Explorer migration to Oxlint with TypeScript `7.1.2` / Vite `8.4.6` and Go dependency updates, `examples/external-console/app.js` HTML escaping fix, complete Gateway Swagger/OpenAPI annotations, and full platform-wide documentation, diagram, Protobuf comment, CLI help, and examples refresh including rewritten `docs/architecture/evals.md`.
+- [v1.19.1 Release Notes](../release_notes/v1.19.x/v1.19.1.md): Published research paper (*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion*, `DOI 10.5281/zenodo.25817871`, arXiv pending endorsement), scoped inference-only Operator invites (`POST /api/v1/inference/invites`, `GET /api/v1/inference/operators`, `ztd operator join`, L1–L5 auto-admit, additive `OperatorDocument.external_binding_id`) and single-identity `examples/exchange-bridge/`, warm public-mirror incremental withdrawal pruning and invalid custom-suite deletion fix, `factual-reporting-judge-calibration-v1.json` and `posttrain-kit` `ztd-arbiter-e2b-v2` training support, `docs/architecture/models.md`, and Evaluation Explorer leaderboard, open-weight taxonomy, pricing, and light-theme Pareto chart updates.
 
 ## Procedures
 

@@ -4789,9 +4789,14 @@ type OperatorDocument struct {
 	// against this key.
 	AuditorPublicKey string `protobuf:"bytes,38,opt,name=auditor_public_key,json=auditorPublicKey,proto3" json:"auditor_public_key,omitempty"`
 	// auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes.
-	AuditorKeyId  string `protobuf:"bytes,39,opt,name=auditor_key_id,json=auditorKeyId,proto3" json:"auditor_key_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AuditorKeyId string `protobuf:"bytes,39,opt,name=auditor_key_id,json=auditorKeyId,proto3" json:"auditor_key_id,omitempty"`
+	// external_binding_id is an optional opaque correlation identifier minted
+	// onto a scoped Device Link Key and propagated onto the enrolled Operator so
+	// external systems (such as inference marketplaces) match Operators without
+	// relying on mutable hostnames.
+	ExternalBindingId string `protobuf:"bytes,40,opt,name=external_binding_id,json=externalBindingId,proto3" json:"external_binding_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *OperatorDocument) Reset() {
@@ -5065,6 +5070,13 @@ func (x *OperatorDocument) GetAuditorPublicKey() string {
 func (x *OperatorDocument) GetAuditorKeyId() string {
 	if x != nil {
 		return x.AuditorKeyId
+	}
+	return ""
+}
+
+func (x *OperatorDocument) GetExternalBindingId() string {
+	if x != nil {
+		return x.ExternalBindingId
 	}
 	return ""
 }
@@ -15797,7 +15809,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\bparallel\x18\x03 \x01(\x05R\bparallel\x12\x16\n" +
 	"\x06device\x18\x04 \x01(\tR\x06device\x12\x1d\n" +
 	"\n" +
-	"models_max\x18\x05 \x01(\x05R\tmodelsMax\"\xf5\f\n" +
+	"models_max\x18\x05 \x01(\x05R\tmodelsMax\"\xa5\r\n" +
 	"\x10OperatorDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12'\n" +
@@ -15840,7 +15852,8 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x13actuator_public_key\x18$ \x01(\tR\x11actuatorPublicKey\x12&\n" +
 	"\x0factuator_key_id\x18% \x01(\tR\ractuatorKeyId\x12,\n" +
 	"\x12auditor_public_key\x18& \x01(\tR\x10auditorPublicKey\x12$\n" +
-	"\x0eauditor_key_id\x18' \x01(\tR\fauditorKeyIdJ\x04\b\x0f\x10\x10J\x04\b\x11\x10\x12J\x04\b\x12\x10\x13J\x04\b\x1b\x10\x1cR\rcloud_subtypeR\x12created_at_unix_msR\x12updated_at_unix_msR\x04port\"+\n" +
+	"\x0eauditor_key_id\x18' \x01(\tR\fauditorKeyId\x12.\n" +
+	"\x13external_binding_id\x18( \x01(\tR\x11externalBindingIdJ\x04\b\x0f\x10\x10J\x04\b\x11\x10\x12J\x04\b\x12\x10\x13J\x04\b\x1b\x10\x1cR\rcloud_subtypeR\x12created_at_unix_msR\x12updated_at_unix_msR\x04port\"+\n" +
 	"\x11ShutdownRequested\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"~\n" +
 	"\x13EvalAnswerRequested\x12\x1b\n" +

@@ -57,6 +57,8 @@ var APIPaths = struct {
 	// mTLS-authenticated app workloads call to dispatch a governed inference
 	// request to an Inference Operator.
 	InferenceDispatch                    string `json:"inference_dispatch"`
+	InferenceInvites                     string `json:"inference_invites"`
+	InferenceOperators                   string `json:"inference_operators"`
 	InferenceProviderObservations        string `json:"inference_provider_observations"`
 	InferenceModelProvenanceAttestations string `json:"inference_model_provenance_attestations"`
 	// Intent routes
@@ -248,6 +250,8 @@ var APIPaths = struct {
 	OperatorsIntents:                     "/api/v1/operators/intents",
 	OperatorsStop:                        "/api/v1/operators/stop",
 	InferenceDispatch:                    "/api/v1/inference/dispatch",
+	InferenceInvites:                     "/api/v1/inference/invites",
+	InferenceOperators:                   "/api/v1/inference/operators",
 	InferenceProviderObservations:        "/api/v1/inference/provider-observations/",
 	InferenceModelProvenanceAttestations: "/api/v1/inference/model-provenance/attestations/",
 	// Intent routes

@@ -13,6 +13,8 @@ import {
   costFrontierKeys,
   metricRingTone,
   sizeFrontierKeys,
+  xLinearDomain,
+  yLinearDomain,
   yLogDomain,
   type GlanceRow,
 } from '../src/components/LeaderboardGlance';
@@ -98,6 +100,29 @@ describe('yLogDomain', () => {
   it('widens a single value and floors values below 1', () => {
     expect(yLogDomain(80, 80)).toMatchObject({ lo: 70, hi: 90 });
     expect(yLogDomain(0, 60).lo).toBe(1);
+  });
+});
+
+describe('yLinearDomain', () => {
+  it('uses a zero-based linear scale snapped cleanly to the max score', () => {
+    expect(yLinearDomain(88)).toEqual({ lo: 0, hi: 100, ticks: [0, 20, 40, 60, 80, 100] });
+    expect(yLinearDomain(72)).toEqual({ lo: 0, hi: 80, ticks: [0, 20, 40, 60, 80] });
+    expect(yLinearDomain(42)).toEqual({ lo: 0, hi: 50, ticks: [0, 10, 20, 30, 40, 50] });
+    expect(yLinearDomain(18)).toEqual({ lo: 0, hi: 20, ticks: [0, 5, 10, 15, 20] });
+    expect(yLinearDomain(0)).toEqual({ lo: 0, hi: 10, ticks: [0, 5, 10] });
+  });
+
+  it('uses a fixed 0–100% scale for percentage views', () => {
+    expect(yLinearDomain(64, true)).toEqual({ lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100] });
+  });
+});
+
+describe('xLinearDomain', () => {
+  it('generates zero-based 1-2-5 linear ticks across cost and parameter magnitudes', () => {
+    expect(xLinearDomain(12)).toEqual({ lo: 0, hi: 15, ticks: [0, 5, 10, 15] });
+    expect(xLinearDomain(0.35)).toEqual({ lo: 0, hi: 0.4, ticks: [0, 0.1, 0.2, 0.3, 0.4] });
+    expect(xLinearDomain(8e9)).toEqual({ lo: 0, hi: 8e9, ticks: [0, 2e9, 4e9, 6e9, 8e9] });
+    expect(xLinearDomain(550e9)).toEqual({ lo: 0, hi: 600e9, ticks: [0, 200e9, 400e9, 600e9] });
   });
 });
 
@@ -316,8 +341,46 @@ describe('LeaderboardGlance', () => {
 
     const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 3 models');
-    // No Size axis button because no remote model discloses parameters.
-    expect(frontier.queryByRole('button', { name: 'Size' })).not.toBeInTheDocument();
+    // The Cost / Size axis toggle stays visible with Size disabled when no entry discloses parameters.
+    expect(frontier.getByRole('button', { name: 'Size' })).toBeDisabled();
+    expect(frontier.getByRole('button', { name: 'Cost' })).toBeEnabled();
+  });
+
+  it('keeps the Cost / Size flip enabled even when only 1 entry discloses parameters alongside hosted models', () => {
+    renderGlance([
+      row(1, 80, {
+        key: 'gpt',
+        model: model('GPT-5.4', { backend_provider_class: 'openai' }),
+        parameterCount: undefined,
+        costPer1kTasks: 11.0,
+        accuracy: 0.94,
+        security: 0.92,
+      }),
+      row(2, 70, {
+        key: 'gem',
+        model: model('Gemini 3.6 Flash', { backend_provider_class: 'gemini' }),
+        parameterCount: undefined,
+        costPer1kTasks: 3.1,
+        accuracy: 0.88,
+        security: 0.90,
+      }),
+      row(3, 55, {
+        key: 'local',
+        model: model('Gemma 4 E2B', { backend_provider_class: 'ztd-engine' }),
+        parameterCount: 4_650_000_000,
+        costPer1kTasks: 0.55,
+        accuracy: 0.66,
+        security: 0.63,
+      }),
+    ]);
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
+    const sizeBtn = frontier.getByRole('button', { name: 'Size' });
+    expect(sizeBtn).toBeEnabled();
+    fireEvent.click(sizeBtn);
+    const sizeCard = within(screen.getByRole('article', { name: 'Pareto · Score by size' }));
+    expect(sizeCard.getByRole('img').getAttribute('aria-label')).toContain('Score against total parameters for 1 models.');
+    expect(sizeCard.getByText('2 models with undisclosed size not plotted.')).toBeInTheDocument();
   });
 });
 
@@ -600,5 +663,71 @@ describe('LeaderboardView glance', () => {
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 2 models');
     fireEvent.click(familyGroup.getByRole('button', { name: 'Reset' }));
     expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 4 models');
+  });
+
+  it('defaults Y axis (Score) to linear and X axis to log, and toggles log scaling independently per axis', () => {
+    const { container } = renderGlance([
+      row(1, 88, { key: 'high', costPer1kTasks: 12.0, parameterCount: 16e9, accuracy: 0.92, security: 0.9 }),
+      row(2, 50, { key: 'mid', costPer1kTasks: 2.0, parameterCount: 8e9, accuracy: 0.78, security: 0.8 }),
+      row(3, 12, { key: 'low', costPer1kTasks: 0.2, parameterCount: 2e9, accuracy: 0.55, security: 0.6 }),
+    ]);
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Score by cost' }));
+    const scaleGroup = within(frontier.getByRole('group', { name: 'Logarithmic scale' }));
+    const xLogBtn = scaleGroup.getByRole('button', { name: 'X · Cost' });
+    const yLogBtn = scaleGroup.getByRole('button', { name: 'Y · Score' });
+
+    // Defaults: X (Cost) log ON, Y (Score) log OFF (linear).
+    expect(xLogBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(yLogBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(frontier.getByText('est. cost / 1k tasks (log scale) →')).toBeInTheDocument();
+    expect(frontier.getByText('↑ score (linear)')).toBeInTheDocument();
+
+    const tickTexts = () => Array.from(container.querySelectorAll('text.glance-svg-tick')).map((el) => el.textContent);
+    expect(tickTexts()).toContain('0');
+    expect(tickTexts()).toContain('100');
+
+    // Capture mid-point's linear Y position, then enable Log Y and verify log scale activates and shifts Y.
+    const pointYs = () =>
+      Array.from(container.querySelectorAll('rect.glance-svg-point')).map((el) => Number(el.getAttribute('y')));
+    const linearYs = pointYs();
+
+    fireEvent.click(yLogBtn);
+    expect(yLogBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(frontier.getByText('↑ score (log scale)')).toBeInTheDocument();
+    expect(tickTexts()).not.toContain('0');
+    expect(tickTexts()).toContain('10');
+    expect(tickTexts()).toContain('90');
+    expect(pointYs()).not.toEqual(linearYs);
+
+    // Toggle Log Y back OFF -> restores linear Y coordinates and caption.
+    fireEvent.click(yLogBtn);
+    expect(yLogBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(frontier.getByText('↑ score (linear)')).toBeInTheDocument();
+    expect(pointYs()).toEqual(linearYs);
+
+    // Toggle Log X OFF -> switches Cost X axis to zero-based linear scale.
+    fireEvent.click(xLogBtn);
+    expect(xLogBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(frontier.getByText('est. cost / 1k tasks (linear) →')).toBeInTheDocument();
+    expect(tickTexts()).toContain('$0');
+    expect(tickTexts()).toContain('$15');
+
+    // Switching X axis to Size and Y metric to Accuracy updates toggle labels while preserving scale choices.
+    fireEvent.click(frontier.getByRole('button', { name: 'Size' }));
+    const sizeCard = within(screen.getByRole('article', { name: 'Pareto · Score by size' }));
+    const sizeScaleGroup = within(sizeCard.getByRole('group', { name: 'Logarithmic scale' }));
+    const xSizeLogBtn = sizeScaleGroup.getByRole('button', { name: 'X · Size' });
+    expect(xSizeLogBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(sizeCard.getByText('total parameters (linear) →')).toBeInTheDocument();
+    expect(tickTexts()).toContain('20B');
+
+    fireEvent.click(xSizeLogBtn);
+    expect(xSizeLogBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(sizeCard.getByText('total parameters (log scale) →')).toBeInTheDocument();
+
+    fireEvent.click(sizeCard.getByRole('button', { name: 'Accuracy' }));
+    expect(sizeScaleGroup.getByRole('button', { name: 'Y · Accuracy' })).toHaveAttribute('aria-pressed', 'false');
+    expect(sizeCard.getByText('↑ accuracy (linear)')).toBeInTheDocument();
   });
 });

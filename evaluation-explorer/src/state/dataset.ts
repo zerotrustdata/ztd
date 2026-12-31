@@ -21,6 +21,7 @@ const PREF_KEYS = {
   filters: 'opendevops.filters.v3',
   sort: 'opendevops.sort',
   leaderboardCategory: 'opendevops.leaderboard.category',
+  leaderboardScoring: 'opendevops.leaderboard.scoring',
 } as const;
 
 export interface DatasetOption extends ReleaseProvenance {

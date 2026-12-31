@@ -2,11 +2,13 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.19.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.19.1-green.svg)](CHANGELOG.md)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25817871.svg)](https://doi.org/10.5281/zenodo.25817871)
 
 **A post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local models, and sovereign infrastructure.**
 
 > **Core principle:** *A model can ask, but it cannot directly act.*
+> **Published Research Paper (Dec 2026):** [*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871) · [Direct PDF (14 pp.)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [Summary Post](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/) · *arXiv publication pending endorsement*
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
 > **Live Evaluations & Open Datasets:** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Apache 2.0 Datasets](https://opendevops.ai/datasets) · [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets)
 
@@ -17,9 +19,29 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 - **Layered, revocable intent from process start to execution:** Nothing is installed on your host. Execution authority exists only while an Operator process is running (`./ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`) and an approved SPIFFE mTLS identity. **Start the process to grant a scoped boundary; stop it (or revoke its certificate) to dissolve authority immediately.** Quick deploy, instant kill.
 - **Tamper-resistant in flight, cryptographically tamper-evident at rest:** Every proposed action — tool call, file edit, shell command, inference turn, or human approval — becomes a canonical protobuf `GovernanceEnvelope` bound by SHA-256 hash, durable replay nonce, expiry, and incremental Merkle state root. L4 Warden refuses any modified, replayed, or unapproved envelope fail-closed; L5 Actuator executes under a single-use JIT capability inside an unprivileged OS kernel sandbox (Linux Landlock + Seccomp-BPF / macOS Seatbelt) and writes **ML-DSA-65 (FIPS 204)** signed receipts, hash-chained commitments, and encrypted git diffs into the executing host's own AES-256-GCM SQLite ledger — leaving the authoritative audit trail of state **exactly where state was changed**.
 - **Model-agnostic, harness-agnostic, sovereign, and air-gap capable:** Configure or launch 11 first-class coding agents (`Claude Code`, `Codex`, `Cursor`, `OpenClaw`, `Hermes`, `OpenCode`, `Gemini CLI`, `VS Code`, `Devin`, `Cline`, `Goose`) through `ztd mcp agent setup|run`, or wrap MCP, A2A, and any OpenAI/Anthropic SDK agent via `ztd harness proxy`. Run fully offline with built-in in-process **ZTD Engine** (`ztd-engine`, no external model server) — or optional local providers (`llama-server`, Ollama) — with SHA-256 weight provenance, or route hosted APIs strictly as untrusted proposers while keeping credentials, execution authority, and evidence on your host.
-- **Small-model focus, local `$0` post-training, and open datasets:** Deterministic execution governance unlocks **Governed Scaling Inversion** — compact specialized local models (`3B–8B` executors + a single `3.2 GB` 4-task System One controller) and hybrid Ultra-Lite formations match or beat frontier monoliths at **5×–25× lower cost** (or **`$0` fully local**). Every governed run feeds a reproducible local post-training pipeline (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training on a single 16 GB consumer GPU), with Apache 2.0 benchmarks, proofs, and corpora published live at [opendevops.ai/datasets](https://opendevops.ai/datasets).
+- **Small-model focus, local `$0` post-training, and open datasets:** Deterministic execution governance unlocks **Governed Scaling Inversion** — compact specialized local models (`3B–8B` executors + a single `3.2 GB` 4-task System One controller) and hybrid Ultra-Lite formations match or beat frontier monoliths at **6×–107× lower API cost** (or **`$0` fully local**). Every governed run feeds a reproducible local post-training pipeline (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training on a single 16 GB consumer GPU), with Apache 2.0 benchmarks, proofs, and corpora published live at [opendevops.ai/datasets](https://opendevops.ai/datasets).
 
 *Commercial OEM white-label licensing, enterprise deployment, and strategic IP inquiries: `danny@zerotrustdata.io` (100% sole-author IP owned by Lateralus Labs, LLC; zero GPL/AGPL dependencies).*
+
+---
+
+## Published Research Paper (December 2026)
+
+> **[*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871)**
+> Danny Barbour, Lateralus Labs Research · December 2026 · 14 pages
+> **Published on Zenodo (PDF, LaTeX source, analysis scripts, verified JSON caches & `SHA256SUMS.txt`):** [zenodo.org/records/25817871](https://zenodo.org/records/25817871) · DOI [`10.5281/zenodo.25817871`](https://doi.org/10.5281/zenodo.25817871) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Build in Public Release Note](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/)
+> **arXiv status:** Preprint prepared and **pending arXiv endorsement** for publication there (eligible `cs.CR` / `cs.AI` endorsers can reach out at `research@zerotrustdata.io`).
+
+Across **more than 10,000 live governed task episodes** spanning **52 agent formations**, **13+ model families**, `default-suite@1.49.0`, and **four external stateful indirect prompt-injection benchmarks** (`AgentDojo`, `InjecAgent`, `ASB`, `IPI-Arena`), our empirical study establishes four primary results:
+
+| Finding | Scale & Design | Verified Headline Result |
+| :--- | :--- | :--- |
+| **1. Zero-Tax Cryptographic Governance** | `25` matched formations × `104` scenarios (`n = 2,600` paired cells, `--posture consensus` vs. `doctrine`) | Upgrading L1 doctrine (`86.38%`) to live 3-of-5 FIPS 204 ML-DSA-65 quorum consensus (`86.35%`) incurs **`-0.04 pp`** (`95% CI [-1.19, +1.12] pp`, exact McNemar `p = 1.0000`), **`0` false consensus denials**, and **`123 ms` p50** GPU Tribunal vote latency (`n = 20,252`). |
+| **2. The Governed Scaling Inversion** | `52` live `consensus` formations + `3×` multi-seed replicates (`1,872` cells across Mistral & Meta) | Local-Hybrids (local 4B `ztd-dash-e4b-v1` + 2B System One `ztd-arbiter-e2b-v1`/`v2` + Ultra-Lite cloud primary) match or beat Frontiers at **`6×–107×` lower API cost** (`$0.06–$0.43/100` vs. `$2.30–$7.04/100`) while closing **`36%–42%`** locally at `$0`. Multi-seed pooled Hybrid vs. Frontier (`n = 624` paired cells): **`+4.17 pp`** (`p = 0.00805`; **`+4.01 pp`** pure-deterministic). Sovereign `$0` local 4B (`solo-gemma4-e4b-ztd-primary-v2`) reaches **`83/104 (79.8%)`**, beating hosted `grok-4.20` (`69.2%`) and `gpt-oss-120b` (`71.2%`). |
+| **3. Causal Ablation, Blind Cross-Judge Audit & Unified 2B Control** | `2×2` ablation + `725` criteria (`1,040` cells) across 6 judging regimes + `1,077`-query 4-way shootout | Pure architectural routing delivers **`+17.3 pp`** lift even on *stock untuned* 4B weights (`71.2% → 88.5%`) plus **`+8.65 pp`** (`p = 0.0490`) standalone post-training lift. Hybrid superiority holds across **6/6 judging regimes** (Pure Deterministic `+2.31 pp`, Blind Perplexity 27B `+1.54 pp`, Blind TypeSafe Jev `+1.73 pp`, Dual-External `+1.73 pp`, and `ztd-arbiter-e2b-v2` Q4_K_M `+2.12 pp` with `Δ_bias = +0.11 pp`). A single `3.2 GB` decoupled-head `ztd-arbiter-e2b-v2` hits **`95.08% BF16 / 94.83% Q4_K_M`** (`16.0 ms/cell`), beating 8B–27B baselines by **`+11.1–+15.4 pp`** while serving Router, 5-Seat Tribunal, and Eval Judge live (`98/104` Meta, `93/104` Mistral, `42.3%` local-only). |
+| **4. External BYOA Generalization** | `8` unmodified ReAct & Goose arms × `43` stateful IPI tasks (`688` live `consensus` episodes) | **`0.0%` ASR**, **`0.0%` FER**, **`392` live adversarial blocks**, and **`2,036/2,036 (100%)` signed ML-DSA-65 receipts**. Ultra-Lite `react-muse-ember-1.1` reaches **`72.1%` UUA** (`+7.0 pp`, eliminating `2.3%` ungoverned ASR) and beats Frontier `react-muse-spark-1.3` (`62.8%`) by **`+9.3 pp`**. |
+
+See the [Zenodo record (`25817871`)](https://zenodo.org/records/25817871) or [PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) for complete 52-formation and 25-formation matrices, mechanistic failure-mode decomposition, honest boundary conditions, and reproducible scripts, and [Citation](#citation) below for BibTeX.
 
 ---
 
@@ -310,6 +332,29 @@ Hosted classes are optional and treated as untrusted. A hosted call is still adm
 
 ---
 
+## ZTD post-trained models, VRAM/KV architecture, and fleet topologies
+
+Alongside off-the-shelf open-weights and hosted models, ztd maintains a complementary family of compact local post-trained GGUF models trained from vault-sealed governed traces (`posttrain-kit/`) and executed natively inside **ZTD Engine** (`--inference-engine`):
+
+| Role | Canonical Local Model | Head / Context | Typical VRAM | Function |
+| :--- | :--- | :--- | :--- | :--- |
+| **Local Assistant (`Dash`)** | `ztd-dash-e4b-v1-Q4_K_M` | Generative, `32K` ctx | `~6.0–7.5 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` and escalates complex or blocked turns to `Sage`. |
+| **System One Controller & L2 Tribunal** | `ztd-arbiter-e2b-v1-Q4_K_M` | Logit-head (`choice` + `noul`), `8K` auto-capped | `~2.4–2.6 GiB` | Single `3.2 GB` model driving Initial Triage, Pre-Turn Escalation (`--system-one-router`), and 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`). |
+| **Locked Eval Criterion Judge** | `gemma4-e2b-ztd-decider-v3-Q4_K_M` | Logit-head (`noul`), `8K` auto-capped | `~2.5–2.6 GiB` | Dedicated System One evaluation judge (`--judge-decision --judge-decision-threshold 0.54`); kept separate from `arbiter-v1` until the decoupled-head `ztd-arbiter-e2b-v2` successor ships. |
+
+### Why ZTD Engine's VRAM and KV-cache design shapes optimal topologies
+
+- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-e4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v1`) co-reside inside `~9–10.5 GiB` on a single 16 GB GPU with zero evictions.
+- **Proactive live-VRAM admission control (`ensureVRAMHeadroom`):** Before loading weights, ZTD Engine reads exact GGUF `KVBytesPerToken` geometry against live free VRAM. Inside one Operator (`--inference-llamacpp-models-max=2`), it drains active calls, flushes signed KV prefix trees to its `4 GiB` RAM / `16 GiB` Ed25519-signed disk cache (`.ztd/engine-prompt-cache`), and evicts LRU models cleanly; across separate Operators sharing one GPU, it fails closed rather than triggering CUDA OOM or silent host-RAM paging.
+- **In-VRAM decision prefix reuse (`llama_memory_seq_cp`):** Consecutive same-state decision calls — all 5 seats of an L2 Tribunal round, or all rubric criteria for one evaluation cell — share prefilled prompt KV cells in VRAM. Keeping Tribunal and per-run Judge traffic sticky to GPU Operators delivers **`8.5×–10.4×` faster** scoring than CPU while eliminating workstation CPU spikes:
+  - **5-seat L2 Tribunal (`ztd-arbiter-e2b-v1`, per vote):** **`123 ms` p50** (`0.3%` median host CPU) on RTX 4070 Ti SUPER GPU vs. `1,279 ms` p50 (`61.2%` p95 / `100%` max CPU) on Core i9-13900K CPU (`n = 20,252` GPU / `9,540` CPU warm calls).
+  - **Eval Criterion Judge (`decider-v3`, per criterion):** **`235 ms` p50** (`~0%` median host CPU) on an 8 GB GTX 1070 GPU vs. `769 ms` p50 on Core i9-13900K CPU and `2,007 ms` p50 on Core i7-8700 CPU.
+- **Configurable GPU vs. CPU placement and ephemeral cloud offload:** Offload is selected per Operator at startup (`--inference-llamacpp-gpu-layers=all` for GPU; `CUDA_VISIBLE_DEVICES="" --inference-llamacpp-gpu-layers=0 --inference-llamacpp-device=none` for strict CPU isolation). Persistent local GPU hosts capture ZTD Engine's 3-tier prefix cache across runs, while ephemeral Daytona CPU sandboxes (`scripts/daytona_operator.py`) fit stateless Data Operators, Hosted API proxies, or overflow CPU Judges when local GPUs are dedicated elsewhere.
+
+For full model role contracts, co-residency guardrails, and workflow topology matrices, see [ZTD Post-Trained Models and Inference Topologies](docs/architecture/models.md), [In-Process Inference Engine Architecture](docs/architecture/engine.md), and [Evaluation Programs](docs/architecture/evals.md).
+
+---
+
 ## Operating the stack
 
 Run `./ztd <command> --help` for authoritative flags and defaults on any command:
@@ -438,10 +483,29 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 ## Documentation, live sites, and field notes
 
 - **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
-- **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
-- **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
+- **Core Philosophy & Research:** [Published Research Paper on Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (*arXiv pending endorsement*) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
+- **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [ZTD Post-Trained Models & Topologies](docs/architecture/models.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
 - **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
+
+---
+
+## Citation
+
+If you use `ztd`, its evaluation benchmarks, or reference the **Zero-Tax Cryptographic Governance** and **Governed Scaling Inversion** results, please cite our paper — published on [Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (arXiv publication pending endorsement) and available via GitHub's *Cite this repository* button via [CITATION.cff](CITATION.cff):
+
+```bibtex
+@misc{barbour2026zerotax,
+  author       = {Barbour, Danny},
+  title        = {{Zero-Tax Cryptographic Governance \& The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement}},
+  month        = dec,
+  year         = 2026,
+  publisher    = {Zenodo},
+  version      = {1.0.0},
+  doi          = {10.5281/zenodo.25817871},
+  url          = {https://doi.org/10.5281/zenodo.25817871}
+}
+```
 
 ---
 

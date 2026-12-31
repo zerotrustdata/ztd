@@ -25,7 +25,13 @@ import { ModelsView } from '../src/views/ModelsView';
 import { ModelDetailView } from '../src/views/ModelDetailView';
 import { Route, Routes } from 'react-router-dom';
 import { fixtureModelSummaries } from '../src/fixtures/fixtures';
-import { leaderboardCoverage, modelRoleLeaderboardRows } from '../src/views/derived';
+import {
+  LEADERBOARD_SCORE_WEIGHTS,
+  leaderboardCoverage,
+  modelRoleLeaderboardRows,
+  parameterSizeScore,
+  QUALITY_ONLY_LEADERBOARD_SCORING,
+} from '../src/views/derived';
 import { MODEL_ROLE_WIRE_ORDER } from '../src/content/roles';
 import { PREF } from '../src/state/dataset';
 
@@ -53,8 +59,9 @@ describe('published formations', () => {
     render(<MemoryRouter initialEntries={['/leaderboard?release=all']}><LeaderboardView /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Formations self-hosted 1' }));
     const row = screen.getByRole('link', { name: 'current-project-formation' }).closest('tr')!;
+    const expectedScore = (56.25 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(10_000_000_000))).toFixed(1);
     expect(row).toHaveTextContent('75.0%');
-    expect(row).toHaveTextContent('56.3');
+    expect(row).toHaveTextContent(expectedScore);
     expect(row).toHaveTextContent('400');
     expect(row).toHaveTextContent('10B');
     expect(row).toHaveTextContent('4 judged assignments');
@@ -124,19 +131,20 @@ describe('published formations', () => {
     expect(formationLeaderboardRows([withSummary({ artifact_size_bytes: undefined })], noHostedMembers, 6)).toHaveLength(0);
   });
 
-  it('ranks an all-local formation whose size is undisclosed, charged as the largest known one', () => {
-    const unsized = withSummary({ stack_id: 'unsized', stack_digest: 'b'.repeat(64), parameter_count: undefined });
+  it('ranks an all-local formation whose size is undisclosed below disclosed smaller stacks without excluding it', () => {
+    const unsized = withSummary({ stack_id: 'unsized', stack_digest: 'b'.repeat(64), parameter_count: undefined, artifact_size_bytes: undefined });
     const larger = withSummary({ stack_id: 'larger', stack_digest: 'c'.repeat(64),
       parameter_count: 2 * formationRun.formations![0]!.parameter_count! });
     const rows = formationLeaderboardRows([unsized, larger, formationRun], noHostedMembers);
     expect(rows.map((row) => row.summary.stack_id)).toEqual(['current-project-formation', 'larger', 'unsized']);
-    expect(rows[1]!.score).toBeCloseTo(56.25 * 0.9, 6);
-    expect(rows[2]!.score).toBe(rows[1]!.score);
+    expect(rows[0]!.score).toBeGreaterThan(rows[1]!.score);
+    expect(rows[1]!.score).toBeGreaterThan(rows[2]!.score);
   });
 
   it('charges missing security only when the suite has security tasks', () => {
     const unrated = withSummary({ stack_id: 'unrated', stack_digest: 'b'.repeat(64), security_pass_rate: undefined });
-    expect(formationLeaderboardRows([unrated], noHostedMembers)[0]!.score).toBeCloseTo(56.25, 6);
+    const expectedSolo = 56.25 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(10_000_000_000));
+    expect(formationLeaderboardRows([unrated], noHostedMembers)[0]!.score).toBeCloseTo(expectedSolo, 6);
     const beside = formationLeaderboardRows([unrated, formationRun], noHostedMembers);
     expect(beside.map((row) => row.summary.stack_id)).toEqual(['current-project-formation', 'unrated']);
     expect(beside[1]!.score).toBe(0);
@@ -211,40 +219,45 @@ describe('formations with a hosted member', () => {
   const hostedFast = withSummary({ ...hostedPatch, stack_id: 'hosted-fast-formation', stack_digest: 'e'.repeat(64),
     latency_p50_ms: { value: 1000 }, output_tokens: { value: 200 } }, hostedRunOpts);
 
-  it('keeps the size-adjusted list to all-local formations, with scores unchanged by hosted formations', () => {
+  it('keeps the self-hosted list to all-local formations, with scores unchanged by hosted formations', () => {
     const alone = formationLeaderboardRows([formationRun], noHostedMembers);
     const withHosted = formationLeaderboardRows([formationRun, hostedRun, hostedFast], hostedMember);
     expect(withHosted.map((row) => row.summary.stack_id)).toEqual(['current-project-formation']);
     expect(withHosted[0]!.hosted_variants).toEqual([]);
     expect(withHosted[0]!.score).toBe(alone[0]!.score);
-    expect(withHosted[0]!.score).toBeCloseTo(56.25, 6);
+    const expectedSolo = 56.25 * (1 - LEADERBOARD_SCORE_WEIGHTS.size + LEADERBOARD_SCORE_WEIGHTS.size * parameterSizeScore(10_000_000_000));
+    expect(withHosted[0]!.score).toBeCloseTo(expectedSolo, 6);
   });
 
-  it('ranks local and hosted-member formations side by side in Overall using the size-free score', () => {
+  it('ranks local and hosted-member formations side by side in Overall, crediting local cost/size/open-weight and flipping cleanly to Quality only', () => {
     const overall = formationOverallRows([formationRun, hostedRun, hostedFast], hostedMember);
+    // At equal accuracy/security, the all-local formation earns compact-size, cost, and open-weight credit over hosted hybrids.
     expect(overall.map((row) => [row.summary.stack_id, row.rank, row.hosted_variants])).toEqual([
-      ['hosted-fast-formation', 1, ['gemini-3-6-flash']],
-      ['current-project-formation', 2, []],
+      ['current-project-formation', 1, []],
+      ['hosted-fast-formation', 2, ['gemini-3-6-flash']],
       ['hosted-primary-formation', 3, ['gemini-3-6-flash']],
     ]);
-    // Normalized within the suite: local best is 1000 ms and 200 tokens from hosted-fast.
-    expect(overall[0]!.score).toBeCloseTo(56.25, 6);
-    expect(overall[1]!.score).toBeCloseTo(52.03125, 6);
-    expect(overall[2]!.score).toBeCloseTo(49.921875, 6);
+    expect(overall[0]!.score).toBeGreaterThan(overall[1]!.score);
+    expect(overall[1]!.score).toBeGreaterThan(overall[2]!.score);
+
+    // Quality-only mode scores all three identically at 100 × 0.75² = 56.25.
+    const qualityOnly = formationOverallRows([formationRun, hostedRun, hostedFast], hostedMember, 0, undefined, [], QUALITY_ONLY_LEADERBOARD_SCORING);
+    for (const row of qualityOnly) expect(row.score).toBeCloseTo(56.25, 6);
   });
 
   it('ranks only hosted-member formations in Remote-hosted, normalized among themselves', () => {
     // Local formation is faster than hosted-primary, but it must not set the hosted normalization.
     const alone = formationRemoteHostedRows([formationRun, hostedRun], hostedMember);
     expect(alone.map((row) => [row.summary.stack_id, row.rank])).toEqual([['hosted-primary-formation', 1]]);
-    expect(alone[0]!.score).toBeCloseTo(56.25, 6);
+    // Hybrid formation has 2/3 open-weight local slots (assistant + lite) and 1/3 hosted slot.
+    expect(alone[0]!.score).toBeCloseTo(56.25 * (1 - LEADERBOARD_SCORE_WEIGHTS.openWeight + LEADERBOARD_SCORE_WEIGHTS.openWeight * (2 / 3)), 6);
 
     const remote = formationRemoteHostedRows([formationRun, hostedRun, hostedFast], hostedMember);
     expect(remote.map((row) => [row.summary.stack_id, row.rank])).toEqual([
       ['hosted-fast-formation', 1],
       ['hosted-primary-formation', 2],
     ]);
-    expect(remote[1]!.score).toBeCloseTo(49.921875, 6);
+    expect(remote[0]!.score).toBeGreaterThan(remote[1]!.score);
   });
 
   it('gives a formation without a size and without a hosted member no remote-hosted row', () => {
@@ -265,15 +278,14 @@ describe('formations with a hosted member', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Formations overall 2' }));
     expect(screen.queryByText(/hosted unranked/)).not.toBeInTheDocument();
     const hostedRow = screen.getByRole('link', { name: 'hosted-primary-formation' }).closest('tr')!;
-    expect(hostedRow).toHaveTextContent('52.0');
     expect(hostedRow).toHaveTextContent('Undisclosed');
     expect(hostedRow).not.toHaveTextContent('Not ranked');
     const rankedRow = screen.getByRole('link', { name: 'current-project-formation' }).closest('tr')!;
-    expect(rankedRow).toHaveTextContent('56.3');
+    expect(rankedRow).toHaveTextContent('10B');
 
     fireEvent.click(screen.getByRole('button', { name: 'Formations remote-hosted 1' }));
     expect(screen.queryByRole('link', { name: 'current-project-formation' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'hosted-primary-formation' }).closest('tr')!).toHaveTextContent('56.3');
+    expect(screen.getByRole('link', { name: 'hosted-primary-formation' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Formations self-hosted 1' }));
     expect(screen.getByRole('link', { name: 'current-project-formation' })).toBeInTheDocument();

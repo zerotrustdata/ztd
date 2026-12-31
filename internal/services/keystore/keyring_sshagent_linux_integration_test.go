@@ -113,12 +113,13 @@ func TestDialSSHAgent_UnsetAuthSockUsesZtdAgentSocket(t *testing.T) {
 
 	t.Run("fallback under HOME/.ssh when XDG_RUNTIME_DIR is unset", func(t *testing.T) {
 		homeDir := testutil.TempDir(t)
+		emptyRuntimeDir := testutil.TempDir(t)
 		serveTestSSHAgent(t, filepath.Join(homeDir, constants.SshDirname, constants.ZtdSSHAgentSocketRelPath))
 		t.Setenv(string(constants.EnvVar.SSHAuthSock), "")
 		t.Setenv(string(constants.EnvVar.XDGRuntimeDir), "")
 		t.Setenv(string(constants.EnvVar.Home), homeDir)
 
-		ag, closeAgent, err := dialSSHAgent()
+		ag, closeAgent, err := dialSSHAgentWithDefaultRuntimeDir(emptyRuntimeDir)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = closeAgent() })
 		_, err = sealingKey(ag)

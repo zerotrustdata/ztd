@@ -28,14 +28,15 @@ import {
   LEADERBOARD_JUDGE_ALL,
   LEADERBOARD_POSTURE_ALL,
   LEADERBOARD_ACCURACY_DESCRIPTION,
+  LEADERBOARD_QUALITY_SCORE_FORMULA,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SECURITY_SCORING_DESCRIPTION,
-  LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
   LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION,
   leaderboardCoverage,
   leaderboardJudgeOptions,
   leaderboardPostureOptions,
   leaderboardSuiteOptions,
+  standaloneModels,
   toolCapableVariants,
 } from './derived';
 
@@ -50,8 +51,7 @@ export function LeaderboardView() {
   const allModels = useStoreState((state) => Array.from(state.models.values()));
   const allEvaluations = useStoreState((state) => Array.from(state.evaluations.values()));
   const defaultRelease = useMemo(() => {
-    const formationDatasets = new Set(allEvaluations.filter((run) => run.evaluation_unit === 'system').map((run) => run.dataset_id));
-    return defaultLeaderboardRelease(allModels.filter((model) => !formationDatasets.has(model.dataset_id)), qualifiedFormationRuns(allEvaluations));
+    return defaultLeaderboardRelease(standaloneModels(allModels, allEvaluations), qualifiedFormationRuns(allEvaluations));
   }, [allModels, allEvaluations]);
   const release = toReleaseSeries(useSelectedRelease(defaultRelease));
 
@@ -161,34 +161,40 @@ export function LeaderboardView() {
   const scoreExplainer = (
     <details className="models-score-notes leaderboard-explainer">
       <summary>How the score works</summary>
-      <div className="models-score" role="math" aria-label={`${LEADERBOARD_SIZE_FREE_SCORE_FORMULA}. Self-hosted: ${LEADERBOARD_SCORE_FORMULA}`}>
+      <div className="models-score" role="math" aria-label={`${LEADERBOARD_SCORE_FORMULA}. Quality only: ${LEADERBOARD_QUALITY_SCORE_FORMULA}`}>
         <div className="models-score-equation" aria-hidden="true">
-          <span className="models-score-label">Role score = 100</span>
+          <span className="models-score-label">Score = 100</span>
           <span>× accuracy²</span>
           <span>× √security</span>
-          <span>× efficiency</span>
+          <span>× (0.70 + 0.12×cost + 0.08×size + 0.05×open + 0.05×speed)</span>
         </div>
         <div className="models-score-factors" aria-hidden="true">
           <span>
-            <strong>Efficiency</strong> = 0.85 + 0.10 × speed + 0.05 × tokens
+            <strong>Cost</strong> = 1 ÷ (1 + log₁₀(cost ÷ cheapest))
           </span>
           <span>
-            <strong>Self-hosted only</strong> × 0.9<sup>doublings</sup>
+            <strong>Size</strong> = 0.90<sup>max(0, log₂(params ÷ 1B))</sup>
+          </span>
+          <span>
+            <strong>Speed</strong> = 1 ÷ (1 + 0.5×log₂(latency ÷ fastest))
+          </span>
+          <span>
+            <strong>Open</strong> = open-weight share (0–1)
           </span>
         </div>
       </div>
       <ul>
+        <li>Accuracy and security always anchor at least 70% of the score, so an inaccurate or insecure model cannot outrank a strong, secure one. Up to 30% of the score rewards lower estimated cost (12%), compact disclosed size (8%), open weights (5%), and faster response latency (5%). Use the Score toggles above to flip between <strong>Balanced</strong> and <strong>Quality only</strong>, or turn <strong>Cost</strong>, <strong>Size &amp; Open</strong>, and <strong>Speed</strong> on or off individually.</li>
+        <li>Overall, Primary, Assistant, and Lite rank all single-model evaluations side by side — both standalone model runs and homogeneous solo formation runs (self-hosted and remote-hosted alike). Overall is the mean of those role scores over every role the suite runs; a model that skipped a covered role ranks only in the roles it ran.</li>
         <li>Primary and Assistant rank only models whose run&apos;s tool-calling probe excluded no task. A model that cannot call tools is not ranked there, however accurate its text answers. Lite has no tools and requires none.</li>
-        <li>Primary, Assistant, and Lite rank self-hosted and remote-hosted models side by side. Overall is the mean of those same scores over every role the suite runs, so a suite that runs only Primary ranks Overall on Primary alone. A model that skipped one of the suite&apos;s roles is ranked only in the roles it ran.</li>
-        <li>Self-hosted and Remote-hosted each compare their own models among themselves, so neither score depends on the other group.</li>
+        <li>Self-hosted and Remote-hosted each normalize cost and speed within their own population, so neither depends on the other group. If no entry in the active view discloses a parameter count, has a cost estimate, or uses open weights, that term drops out cleanly instead of compressing scores.</li>
         <li>{LEADERBOARD_ACCURACY_DESCRIPTION}. Model pass rates elsewhere exclude provider failures because they are not a verdict on an answer, but a ranking must not reward a model for tasks its provider failed to serve. Grader, harness, evidence, stop, and escalation outcomes stay excluded.</li>
         <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}. Where the suite has none, the security factor is left out of the score.</li>
-        <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted and Formations self-hosted, and nothing elsewhere, because hosted providers do not disclose parameter counts. {LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. This is not measured resource cost.</li>
-        <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>
-        <li>Estimated cost ($/1k tasks) places self-hosted, hybrid, and remote-hosted models and formations on one cost Pareto axis without altering the ranking score. Self-hosted cost scales with model memory footprint (artifact bytes when published, else ~0.65 GiB/B params, × 1.25 for KV cache/runtime, at $0.04/hr base + $0.03/GiB-hr) multiplied by median task latency. Remote-hosted cost applies published standard on-demand API token rates to observed output tokens and observed (or 2,500-token benchmark baseline) input tokens. Blended formations weight each role slot&apos;s own local or hosted cost by its judged assignment share.</li>
-        <li>The Pareto chart plots Score (default), Accuracy, or Security on a log₁₀ Y axis fitted to the plotted range against estimated cost: a model or formation is on the frontier when no cheaper visible entry has a higher value. On Score, concentric color-coded radial rings surround each dot to overlay Accuracy (inner arc) and Security (outer arc) on a ≥80% / 50–79% / &lt;50% scale; on Accuracy, the outer arc shows Security, and on Security, the outer arc shows Accuracy. Model family and inference provider are tracked separately (multi-model hosts such as Nebius, Baseten, and OpenRouter are providers only, never model families): use Color (Model family or Provider), the separate Family and Provider chips, Composition, Hosting, and Minimum security filters to slice or overlay entries, switch the X axis to Size to inspect parameter-size frontiers, or Maximize the chart to fill the top half of the screen above the table.</li>
+        <li>Compact size uses a fixed 1B-parameter anchor (≤1B earns 1.0, 4B ≈ 0.81, 8B ≈ 0.73, 12B ≈ 0.69, 35B ≈ 0.58) so adding or removing a tiny model never distorts the rest of the field. {LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. Hybrid formations earn slot-weighted size and open-weight credit for their local open-weight role slots.</li>
+        <li>Estimated cost ($/1k tasks) places self-hosted, hybrid, and remote-hosted models and formations on one unified scale for both scoring and the Pareto chart. Self-hosted cost scales with model memory footprint (artifact bytes when published, else ~0.65 GiB/B params, × 1.25 for KV cache/runtime, at $0.04/hr base + $0.03/GiB-hr) multiplied by median task latency. Remote-hosted cost applies published standard on-demand API token rates to observed output tokens and observed (or 2,500-token benchmark baseline) input tokens. Blended formations weight each role slot&apos;s own local or hosted cost by its judged assignment share.</li>
+        <li>The Pareto chart plots Score (default), Accuracy, or Security against estimated cost (or parameter size via the Cost / Size flip): a model or formation is on the frontier when no cheaper (or smaller) visible entry has a higher value. Logarithmic scaling can be toggled independently for each axis (on by default for Cost / Size on the X axis, off / linear by default for Score, Accuracy, and Security on the Y axis, with log₁₀ Y fitting to the plotted range when enabled). On Score, concentric color-coded radial rings surround each dot to overlay Accuracy (inner arc) and Security (outer arc) on a ≥80% / 50–79% / &lt;50% scale; on Accuracy, the outer arc shows Security, and on Security, the outer arc shows Accuracy. Model family and inference provider are tracked separately (multi-model hosts such as Nebius, Baseten, and OpenRouter are providers only, never model families).</li>
         <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
-        <li>Formations overall compares blended multi-model stacks and single-model formations (the same model assigned to Primary, Assistant, and Lite) side by side across self-hosted, hybrid, and remote-hosted providers using the same size-free whole-suite score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor across unique member variants (a single-model formation counts its parameters once), and hosted formations never change its scores. Formations remote-hosted ranks hybrid and all-remote formations normalized among themselves only.</li>
+        <li>Formations overall compares blended multi-model stacks and single-model formations (the same model assigned to Primary, Assistant, and Lite) side by side across self-hosted, hybrid, and remote-hosted providers within each suite. Formations self-hosted ranks only all-local formations (counting unique member weights once), and Formations remote-hosted ranks hybrid and all-remote formations normalized among themselves.</li>
         <li>Suite fairness: rankings include one evaluation suite at a time so every ranked entry is scored on the same scenario set. Each release series defaults to its most common suite; use the Suite filter to rank runs of another suite.</li>
         <li>Governance posture fairness: runs executed under different Gateway postures (Doctrine L1, Consensus L1+L2 Tribunal quorum, Ratify L1+L3 Notary, Notary L1+L2+L3) are tagged with their posture and never pooled into the same model or formation row. Use the Posture filter to compare entries strictly within one enforcement posture.</li>
         <li>Semantic judge fairness: the Leaderboard defaults to All judges so every verified run in the active suite appears together. Use the Judge filter to compare models scored under the same rubric and strictness by a single semantic judge.</li>
@@ -313,6 +319,7 @@ export function LeaderboardView() {
         maxArtifactGiB={artifactBudgetGiB}
         coverage={coverage}
         scoreExplainer={scoreExplainer}
+        scopeKey={release}
       />
     </div>
   );

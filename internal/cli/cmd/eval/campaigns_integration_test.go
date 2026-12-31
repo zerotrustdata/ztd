@@ -270,8 +270,8 @@ func TestCampaignsCreate_FromCatalogFormations(t *testing.T) {
 	assert.Equal(t, 1, payload.StackCount)
 	catalog, _, err := evaluation.LoadScenarioCatalog()
 	require.NoError(t, err)
-	assert.Equal(t, evaluation.FormationMatrixSize(catalog, 1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE), payload.CellsPerRun)
-	assert.Equal(t, evaluation.FormationMatrixSize(catalog, 1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS), payload.CellsPerRunL2)
+	assert.Equal(t, evaluation.FormationMatrixSizeForMode(catalog, 1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE, evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT), payload.CellsPerRun)
+	assert.Equal(t, evaluation.FormationMatrixSizeForMode(catalog, 1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT), payload.CellsPerRunL2)
 	assert.Greater(t, payload.ModelCount, 1)
 
 	spec, err := env.store(t).LoadCampaignSpec(context.Background(), "eval-system")

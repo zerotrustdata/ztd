@@ -386,6 +386,7 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 		OperatorSessionId:    operatorSessionID,
 		OperatorType:         string(constants.OperatorTypeRemote),
 		SystemFingerprint:    req.SystemFingerprint,
+		ExternalBindingId:    req.ExternalBindingID,
 		OperatorCapabilities: models.OperatorCapabilitiesToProto(req.Operator.Capabilities.WithDefault()),
 		// The Actuator key bound at enrollment. Receipts from this Operator
 		// verify against it alone (SignerStoreService.ReceiptSignerKey in the Gateway).

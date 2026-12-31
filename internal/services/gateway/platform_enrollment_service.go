@@ -225,6 +225,7 @@ func (s *PlatformEnrollmentService) CreateRequest(ctx context.Context, req model
 		InstanceID:        req.InstanceID,
 		Hostname:          req.Hostname,
 		SystemFingerprint: req.SystemFingerprint,
+		ExternalBindingID: req.ExternalBindingID,
 		App:               req.App,
 		Operator:          req.Operator,
 		Fingerprints:      fingerprints,

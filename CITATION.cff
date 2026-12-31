@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use ztd, its evaluation benchmarks, or reference the Governed Scaling Inversion findings, please cite our paper."
+type: software
+title: "ztd (Zero Trust Data)"
+authors:
+  - family-names: "Barbour"
+    given-names: "Danny"
+    affiliation: "Lateralus Labs Research"
+    email: "research@zerotrustdata.io"
+repository-code: "https://github.com/zerotrustdata/ztd"
+url: "https://zerotrustdata.io/"
+license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement"
+  authors:
+    - family-names: "Barbour"
+      given-names: "Danny"
+      affiliation: "Lateralus Labs Research"
+      email: "research@zerotrustdata.io"
+  year: 2026
+  month: 12
+  publisher:
+    name: "Zenodo"
+  doi: "10.5281/zenodo.25817871"
+  url: "https://doi.org/10.5281/zenodo.25817871"
