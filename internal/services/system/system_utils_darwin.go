@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +22,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"golang.org/x/sys/unix"
 )
+
+func GetNumCPU() int {
+	return runtime.NumCPU()
+}
 
 func GetUptime() string {
 	uptimeSeconds := GetUptimeSeconds()

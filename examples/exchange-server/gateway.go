@@ -167,13 +167,13 @@ func (d *AppInferenceDispatcher) Dispatch(ctx context.Context, req *operatorv1.I
 		return nil, fmt.Errorf("marshal inference dispatch request: %w", err)
 	}
 	targetURL := d.baseURL + constants.APIPaths.InferenceDispatch
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body)) //nolint:gosec // G704: targetURL is built from configured Gateway OperatorPublicURL + static API path
 	if err != nil {
 		return nil, fmt.Errorf("create inference dispatch request: %w", err)
 	}
 	httpReq.Header.Set(constants.HeaderContentType, constants.HeaderValueApplicationJSON)
 
-	resp, err := d.httpClient.Do(httpReq)
+	resp, err := d.httpClient.Do(httpReq) //nolint:gosec // G704: targetURL is built from configured Gateway OperatorPublicURL + static API path
 	if err != nil {
 		return nil, err
 	}

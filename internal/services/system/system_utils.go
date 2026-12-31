@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,6 +21,83 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 )
+
+const defaultCgroupRoot = "/sys/fs/cgroup"
+
+// GetNumCPU returns the container cgroup CPU quota when running inside a
+// CPU-constrained Linux container (cgroup v2 cpu.max or cgroup v1 cfs_quota_us),
+// falling back to runtime.NumCPU() on unconstrained hosts.
+func GetNumCPU() int {
+	hostCPUs := runtime.NumCPU()
+	if quotaCPUs, ok := readCgroupCPUQuota(defaultCgroupRoot); ok && quotaCPUs > 0 && quotaCPUs < hostCPUs {
+		return quotaCPUs
+	}
+	return hostCPUs
+}
+
+func readCgroupCPUQuota(cgroupRoot string) (int, bool) {
+	// cgroup v2: "<quota> <period>" or "max <period>"
+	if raw, err := os.ReadFile(filepath.Join(cgroupRoot, "cpu.max")); err == nil {
+		fields := strings.Fields(string(raw))
+		if len(fields) >= 2 && fields[0] != "max" {
+			quota, errQ := strconv.ParseInt(fields[0], 10, 64)
+			period, errP := strconv.ParseInt(fields[1], 10, 64)
+			if errQ == nil && errP == nil && quota > 0 && period > 0 {
+				cpus := int(math.Ceil(float64(quota) / float64(period)))
+				if cpus < 1 {
+					cpus = 1
+				}
+				return cpus, true
+			}
+		}
+	}
+	// cgroup v1: cpu/cpu.cfs_quota_us + cpu/cpu.cfs_period_us
+	rawQ, errQ := os.ReadFile(filepath.Join(cgroupRoot, "cpu", "cpu.cfs_quota_us"))
+	rawP, errP := os.ReadFile(filepath.Join(cgroupRoot, "cpu", "cpu.cfs_period_us"))
+	if errQ == nil && errP == nil {
+		quota, err1 := strconv.ParseInt(strings.TrimSpace(string(rawQ)), 10, 64)
+		period, err2 := strconv.ParseInt(strings.TrimSpace(string(rawP)), 10, 64)
+		if err1 == nil && err2 == nil && quota > 0 && period > 0 {
+			cpus := int(math.Ceil(float64(quota) / float64(period)))
+			if cpus < 1 {
+				cpus = 1
+			}
+			return cpus, true
+		}
+	}
+	return 0, false
+}
+
+func readCgroupMemory(cgroupRoot string) (limitBytes, usedBytes int64, ok bool) {
+	// cgroup v2: memory.max + memory.current
+	if rawMax, err := os.ReadFile(filepath.Join(cgroupRoot, "memory.max")); err == nil {
+		trimmed := strings.TrimSpace(string(rawMax))
+		if trimmed != "" && trimmed != "max" {
+			if limit, parseErr := strconv.ParseInt(trimmed, 10, 64); parseErr == nil && limit > 0 {
+				var used int64
+				if rawCur, curErr := os.ReadFile(filepath.Join(cgroupRoot, "memory.current")); curErr == nil {
+					if v, vErr := strconv.ParseInt(strings.TrimSpace(string(rawCur)), 10, 64); vErr == nil && v >= 0 {
+						used = v
+					}
+				}
+				return limit, used, true
+			}
+		}
+	}
+	// cgroup v1: memory/memory.limit_in_bytes + memory/memory.usage_in_bytes
+	if rawMax, err := os.ReadFile(filepath.Join(cgroupRoot, "memory", "memory.limit_in_bytes")); err == nil {
+		if limit, parseErr := strconv.ParseInt(strings.TrimSpace(string(rawMax)), 10, 64); parseErr == nil && limit > 0 {
+			var used int64
+			if rawCur, curErr := os.ReadFile(filepath.Join(cgroupRoot, "memory", "memory.usage_in_bytes")); curErr == nil {
+				if v, vErr := strconv.ParseInt(strings.TrimSpace(string(rawCur)), 10, 64); vErr == nil && v >= 0 {
+					used = v
+				}
+			}
+			return limit, used, true
+		}
+	}
+	return 0, 0, false
+}
 
 func GetUptime() string {
 	data, err := os.ReadFile(constants.PathProcUptime)
@@ -128,33 +206,11 @@ func readCPUStat() (*cpuStat, error) {
 }
 
 func GetMemoryPercent() float64 {
-	data, err := os.ReadFile(constants.PathProcMemInfo)
-	if err != nil {
+	details := GetMemoryDetails()
+	if details.TotalMB == 0 {
 		return 0.0
 	}
-
-	lines := strings.Split(string(data), "\n")
-	var memTotal, memAvailable int64
-
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 {
-			switch fields[0] {
-			case "MemTotal:":
-				memTotal, _ = strconv.ParseInt(fields[1], 10, 64)
-			case "MemAvailable:":
-				memAvailable, _ = strconv.ParseInt(fields[1], 10, 64)
-			}
-		}
-	}
-
-	if memTotal == 0 {
-		return 0.0
-	}
-
-	memUsed := memTotal - memAvailable
-	memoryPercent := float64(memUsed) / float64(memTotal) * 100.0
-	return float64(int(memoryPercent*100+0.5)) / 100
+	return details.Percent
 }
 
 func GetDiskPercent() float64 {
@@ -267,6 +323,31 @@ func GetMemoryDetails() models.HeartbeatMemoryDetails {
 		memAvailable = memFree + buffers + cached
 	}
 
+	// Prefer Linux cgroup memory limit and usage when running inside a
+	// memory-constrained container (Docker, Kubernetes, Daytona).
+	hostTotalBytes := memTotal * 1024
+	if limitBytes, usedBytes, ok := readCgroupMemory(defaultCgroupRoot); ok && (hostTotalBytes <= 0 || limitBytes < hostTotalBytes) {
+		if usedBytes > limitBytes {
+			usedBytes = limitBytes
+		}
+		totalMB := limitBytes / (1024 * 1024)
+		usedMB := usedBytes / (1024 * 1024)
+		availableMB := totalMB - usedMB
+		if availableMB < 0 {
+			availableMB = 0
+		}
+		percent := 0.0
+		if limitBytes > 0 {
+			percent = float64(usedBytes) / float64(limitBytes) * 100.0
+		}
+		return models.HeartbeatMemoryDetails{
+			TotalMB:     totalMB,
+			AvailableMB: availableMB,
+			UsedMB:      usedMB,
+			Percent:     math.Round(percent*10) / 10,
+		}
+	}
+
 	totalMB := memTotal / 1024
 	availableMB := memAvailable / 1024
 	usedMB := totalMB - availableMB
@@ -304,20 +385,7 @@ func detectInitSystem() string {
 }
 
 func GetMemoryMB() int {
-	data, err := os.ReadFile(constants.PathProcMemInfo)
-	if err != nil {
-		return 0
-	}
-	lines := strings.Split(string(data), "\n")
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "MemTotal:" {
-			if memKB, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
-				return int(memKB / 1024)
-			}
-		}
-	}
-	return 0
+	return int(GetMemoryDetails().TotalMB)
 }
 
 func getTimezone(tz string) string {

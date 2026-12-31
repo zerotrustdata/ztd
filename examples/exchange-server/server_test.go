@@ -266,3 +266,35 @@ func TestExchangeServer_RateLimitAndPasscode(t *testing.T) {
 	r3.Body.Close()
 	assert.Equal(t, http.StatusTooManyRequests, r3.StatusCode)
 }
+
+func TestEnrichListing_PendingReconnectOverridesStaleOperator(t *testing.T) {
+	t.Parallel()
+
+	rec := ListingRecord{
+		ID:           "listing-reconnect",
+		Name:         "Reconnecting Node",
+		Model:        "SmolLM2-135M-Instruct-Q4_K_M",
+		Capabilities: []string{"inference"},
+		OperatorID:   "op-old-stale",
+	}
+	snap := GatewaySnapshot{
+		PendingByBinding: map[string]PendingView{
+			"listing-reconnect": {
+				RequestID:      "req-reconnect-1",
+				Hostname:       "node-1",
+				ApproveCommand: "ztd auth enroll approve req-reconnect-1 --yes",
+			},
+		},
+		OperatorByID: map[string]OperatorView{
+			"op-old-stale": {
+				OperatorID: "op-old-stale",
+				Status:     "stale",
+			},
+		},
+	}
+
+	view := enrichListing(rec, snap)
+	assert.Equal(t, "pending_approval", view.State)
+	require.NotNil(t, view.Pending)
+	assert.Equal(t, "req-reconnect-1", view.Pending.RequestID)
+}

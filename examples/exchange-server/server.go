@@ -647,24 +647,25 @@ func enrichListing(rec ListingRecord, snap GatewaySnapshot) ListingView {
 		view.Pending = &p
 		view.State = "pending_approval"
 	}
-	if op, ok := snap.OperatorByBinding[rec.ID]; ok {
-		o := op
+	applyOperator := func(o OperatorView, updateID bool) {
 		view.Operator = &o
-		view.OperatorID = o.OperatorID
-		view.State = o.Status
-		if o.Status == "online" {
-			view.Pending = nil
+		if updateID {
+			view.OperatorID = o.OperatorID
 		}
+		if o.Status == "online" {
+			view.State = "online"
+			view.Pending = nil
+		} else if view.Pending == nil {
+			view.State = o.Status
+		}
+	}
+	if op, ok := snap.OperatorByBinding[rec.ID]; ok {
+		applyOperator(op, true)
 		return view
 	}
 	if rec.OperatorID != "" {
 		if op, ok := snap.OperatorByID[rec.OperatorID]; ok {
-			o := op
-			view.Operator = &o
-			view.State = o.Status
-			if o.Status == "online" {
-				view.Pending = nil
-			}
+			applyOperator(op, false)
 		}
 	}
 	return view
