@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -245,6 +246,9 @@ func (s *PlatformEnrollmentService) CreateRequest(ctx context.Context, req model
 		return nil, err
 	}
 	if existing != nil {
+		if !operatorEnrollmentBindingsMatch(existing.Operator, req.Operator) {
+			return nil, constants.ErrPlatformEnrollmentTokenConflict
+		}
 		if req.DeploymentID != "" {
 			s.approvals.EnrollmentRequested(ctx, existing.ID, req.DeploymentID)
 		}
@@ -325,10 +329,11 @@ func (s *PlatformEnrollmentService) rejectConflictingAppSigningKey(ctx context.C
 }
 
 // HasResumableRequest reports whether req.TokenHash already owns an existing
-// enrollment request for the same component kind, instance ID, and CSR/key
-// fingerprints so a redialing client can resume its in-flight enrollment
-// without consuming a second one-time Device Link Key. If the token hash exists
-// with different component, instance, or key fingerprints,
+// enrollment request for the same component kind, instance ID, CSR/key
+// fingerprints, and (for Operators) capabilities and hosted providers so a
+// redialing client can resume its in-flight enrollment without consuming a
+// second one-time Device Link Key. If the token hash exists with different
+// component, instance, key fingerprints, capabilities, or hosted providers,
 // ErrPlatformEnrollmentTokenConflict is returned.
 func (s *PlatformEnrollmentService) HasResumableRequest(ctx context.Context, req models.PlatformEnrollmentCreateRequest) (bool, error) {
 	fingerprints, err := validatePlatformEnrollmentRequest(req)
@@ -345,10 +350,24 @@ func (s *PlatformEnrollmentService) HasResumableRequest(ctx context.Context, req
 	if existing.ComponentKind != req.ComponentKind ||
 		!constantTimeEqual(existing.InstanceID, req.InstanceID) ||
 		!fingerprintsMatch(existing.Fingerprints, fingerprints) ||
-		!constantTimeEqual(existing.Fingerprints.AuditorKey, fingerprints.AuditorKey) {
+		!constantTimeEqual(existing.Fingerprints.AuditorKey, fingerprints.AuditorKey) ||
+		!operatorEnrollmentBindingsMatch(existing.Operator, req.Operator) {
 		return false, constants.ErrPlatformEnrollmentTokenConflict
 	}
 	return true, nil
+}
+
+// operatorEnrollmentBindingsMatch reports whether two Operator CSR payloads
+// declare the same canonical capabilities and hosted provider classes.
+func operatorEnrollmentBindingsMatch(existing, incoming *models.PlatformOperatorCSRPayload) bool {
+	if existing == nil && incoming == nil {
+		return true
+	}
+	if existing == nil || incoming == nil {
+		return false
+	}
+	return slices.Equal(existing.Capabilities.WithDefault(), incoming.Capabilities.WithDefault()) &&
+		slices.Equal(existing.HostedProviders, incoming.HostedProviders)
 }
 
 // ResumeRequest returns the creation response of the request the token

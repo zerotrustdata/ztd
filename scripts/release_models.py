@@ -19,15 +19,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import ssl
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 DEFAULT_MANIFEST_REL_PATH = Path("internal/services/inference/model_manifest.json")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -63,10 +65,13 @@ class _HTTPSOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         if self._redirects > self._max_redirects:
             raise urllib.error.HTTPError(newurl, code, f"exceeded {self._max_redirects} redirects", headers, fp)
         resolved = urllib.parse.urljoin(req.full_url, newurl)
-        parsed = urllib.parse.urlparse(resolved)
-        if parsed.scheme != "https":
-            raise ValueError(f"insecure redirect to non-https URL: {resolved}")
-        return super().redirect_request(req, fp, code, msg, headers, resolved)
+        url_err = _validate_https_url(resolved)
+        if url_err:
+            raise ValueError(f"disallowed redirect target: {url_err}")
+        new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
+        if new_req is not None:
+            new_req.method = req.get_method()
+        return new_req
 
 
 def _is_valid_gpu_layers(value: Any) -> bool:
@@ -74,15 +79,21 @@ def _is_valid_gpu_layers(value: Any) -> bool:
         return False
     if value in ("auto", "all"):
         return True
-    return value.isdigit()
+    return value.isascii() and value.isdigit()
 
 
 def _validate_https_url(url: str) -> str | None:
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return "mirror url must not embed credentials"
+    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname:
         return f"mirror url {url!r} must use https with a host"
-    if parsed.username is not None or parsed.password is not None:
-        return f"mirror url {url!r} must not embed credentials"
+    try:
+        port = parsed.port
+    except ValueError:
+        return f"mirror url {url!r} has an invalid port"
+    if port is not None and not (1 <= port <= 65535):
+        return f"mirror url {url!r} has port out of range (1..65535)"
     lowered = url.lower()
     for forbidden in FORBIDDEN_MIRROR_SUBSTRINGS:
         if forbidden in lowered:
@@ -201,11 +212,14 @@ def validate_manifest_data(manifest: Any) -> list[str]:
             errors.append(f"duplicate profile id: {pid!r}")
             continue
         seen_profiles.add(pid)
+        display_name = prof.get("display_name")
+        if not isinstance(display_name, str) or not display_name.strip():
+            errors.append(f"profile {pid!r}: display_name is required")
         ctx_size = prof.get("ctx_size")
         dec_ctx = prof.get("decision_ctx_size")
-        if not isinstance(ctx_size, int) or ctx_size <= 0:
+        if not isinstance(ctx_size, int) or isinstance(ctx_size, bool) or ctx_size <= 0:
             errors.append(f"profile {pid!r}: ctx_size must be positive")
-        if not isinstance(dec_ctx, int) or dec_ctx <= 0 or dec_ctx > MAX_DECISION_CTX_SIZE:
+        if not isinstance(dec_ctx, int) or isinstance(dec_ctx, bool) or dec_ctx <= 0 or dec_ctx > MAX_DECISION_CTX_SIZE:
             errors.append(f"profile {pid!r}: decision_ctx_size must be in 1..{MAX_DECISION_CTX_SIZE}")
         if prof.get("kv_cache_type") not in VALID_KV_TYPES:
             errors.append(f"profile {pid!r}: unsupported kv_cache_type {prof.get('kv_cache_type')!r}")
@@ -214,7 +228,7 @@ def validate_manifest_data(manifest: Any) -> list[str]:
         if not _is_valid_gpu_layers(prof.get("gpu_layers")):
             errors.append(f"profile {pid!r}: invalid gpu_layers {prof.get('gpu_layers')!r}")
         models_max = prof.get("models_max")
-        if not isinstance(models_max, int) or models_max <= 0:
+        if not isinstance(models_max, int) or isinstance(models_max, bool) or models_max <= 0:
             errors.append(f"profile {pid!r}: models_max must be positive")
         supported_modes = prof.get("supported_modes")
         if not isinstance(supported_modes, list) or not supported_modes or any(m not in VALID_MODES for m in supported_modes):
@@ -280,11 +294,12 @@ def probe_mirror_head(url: str, timeout: float = 20.0) -> MirrorHeadResult:
     with opener.open(req, timeout=timeout) as resp:
         status = getattr(resp, "status", resp.getcode())
         cl_raw = resp.headers.get("Content-Length")
-        cl = int(cl_raw) if cl_raw is not None and cl_raw.isdigit() else None
+        cl = int(cl_raw) if cl_raw is not None and cl_raw.isascii() and cl_raw.isdigit() else None
         linked_sha = _extract_linked_sha256(resp.headers)
         final_url = resp.geturl()
-        if urllib.parse.urlparse(final_url).scheme != "https":
-            raise ValueError(f"insecure final URL scheme: {final_url}")
+        final_err = _validate_https_url(final_url)
+        if final_err:
+            raise ValueError(f"disallowed final URL: {final_err}")
         return MirrorHeadResult(
             url=url,
             final_url=final_url,
@@ -296,6 +311,10 @@ def probe_mirror_head(url: str, timeout: float = 20.0) -> MirrorHeadResult:
 
 def _probe_hf_initial_linked_sha256(url: str, timeout: float = 20.0) -> str | None:
     """Inspect a non-redirected HEAD on Hugging Face Hub for X-Linked-Etag."""
+    url_err = _validate_https_url(url)
+    if url_err:
+        raise ValueError(url_err)
+
     class _NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
             return None
@@ -308,9 +327,15 @@ def _probe_hf_initial_linked_sha256(url: str, timeout: float = 20.0) -> str | No
         with opener.open(req, timeout=timeout) as resp:
             return _extract_linked_sha256(resp.headers)
     except urllib.error.HTTPError as exc:
-        if exc.code in (301, 302, 303, 307, 308):
-            return _extract_linked_sha256(exc.headers)
-        return None
+        with exc:
+            if exc.code in (301, 302, 303, 307, 308):
+                return _extract_linked_sha256(exc.headers)
+            raise
+
+
+def _is_huggingface_host(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host == "huggingface.co" or host.endswith(".huggingface.co")
 
 
 def verify_mirrors(
@@ -319,7 +344,7 @@ def verify_mirrors(
     head_fn: Callable[[str], MirrorHeadResult] | None = None,
     hf_etag_fn: Callable[[str], str | None] | None = None,
 ) -> list[str]:
-    """Verify every manifest artifact's primary HTTPS mirror is live and byte/SHA-exact."""
+    """Verify every manifest artifact's compiled-in HTTPS mirrors are live and byte/SHA-exact."""
     probe = head_fn or probe_mirror_head
     probe_etag = hf_etag_fn or _probe_hf_initial_linked_sha256
 
@@ -329,8 +354,10 @@ def verify_mirrors(
         want_size = art["size_bytes"]
         want_sha = art["sha256"]
         mirrors = art["mirrors"]
+        if not mirrors:
+            failures.append(f"{aid}: no mirrors configured")
+            continue
 
-        mirror_ok = False
         mirror_errs: list[str] = []
         for mirror in mirrors:
             murl = mirror["url"]
@@ -344,25 +371,29 @@ def verify_mirrors(
                         f"{mirror['name']} ({murl}): Content-Length {head.content_length} != pinned {want_size}"
                     )
                     continue
+                is_hf = _is_huggingface_host(murl)
                 linked_sha = head.linked_sha256
-                if linked_sha is None and "huggingface.co" in urllib.parse.urlparse(murl).netloc.lower():
+                if linked_sha is None and is_hf:
                     linked_sha = probe_etag(murl)
+                if is_hf and linked_sha is None:
+                    mirror_errs.append(
+                        f"{mirror['name']} ({murl}): missing required remote LFS SHA-256 (X-Linked-Etag)"
+                    )
+                    continue
                 if linked_sha is not None and linked_sha != want_sha:
                     mirror_errs.append(
                         f"{mirror['name']} ({murl}): remote LFS SHA-256 {linked_sha} != pinned {want_sha}"
                     )
                     continue
-                mirror_ok = True
-                break
             except Exception as exc:  # noqa: BLE001 - aggregated fail-closed report
                 mirror_errs.append(f"{mirror['name']} ({murl}): {exc}")
 
-        if not mirror_ok:
-            failures.append(f"{aid}: no verified mirror ({'; '.join(mirror_errs)})")
+        if mirror_errs:
+            failures.append(f"{aid}: mirror verification failed ({'; '.join(mirror_errs)})")
     return failures
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--manifest",
@@ -374,8 +405,20 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("validate-manifest", help="Offline schema, SHA-256, GGUF, license, and profile check")
     p_verify = sub.add_parser("verify-mirrors", help="Validate manifest and verify public HTTPS mirrors")
     p_verify.add_argument("--timeout", type=float, default=20.0, help="Per-request HTTP timeout in seconds")
+    return parser
 
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "verify-mirrors":
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            print(
+                f"release-models: invalid --timeout {args.timeout!r}: must be a finite positive number",
+                file=sys.stderr,
+            )
+            return 2
+
     try:
         manifest = load_manifest(args.manifest)
     except Exception as exc:  # noqa: BLE001
@@ -391,7 +434,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate-manifest":
         print(
             f"release-models: manifest OK ({len(manifest['artifacts'])} artifacts, "
-            f"{len(manifest['profiles'])} profiles, release {manifest['release']})"
+            f"{len(manifest['profiles'])} profiles, release {manifest['release']})",
+            file=sys.stderr,
         )
         return 0
 
@@ -407,7 +451,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(
             f"release-models: verified {len(manifest['artifacts'])} public HTTPS model mirror(s) "
-            f"(release {manifest['release']})"
+            f"(release {manifest['release']})",
+            file=sys.stderr,
         )
         return 0
 

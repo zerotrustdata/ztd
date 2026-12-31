@@ -48,7 +48,7 @@ func heroChip(version string) string {
 }
 
 func modelManifest(version string) string {
-	return fmt.Sprintf("{\n  \"schema_version\": \"1.0.0\",\n  \"release\": \"v%s\"\n}\n", version)
+	return fmt.Sprintf("{\n  \"schema_version\": \"1.0.0\",\n  \"release\": \"v%s\",\n  \"artifacts\": [\n    {\n      \"release\": \"v9.9.9\"\n    }\n  ]\n}\n", version)
 }
 
 // newRepo lays out a synthetic repo with every declaration at the given version.

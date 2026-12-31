@@ -11,10 +11,15 @@ verified open-weight ZTD tool-calling & security trajectories.
 """
 from __future__ import annotations
 
+import argparse
+from collections.abc import Sequence
 import json
+import os
 from pathlib import Path
 import random
 import sys
+import tempfile
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "posttrain-kit"))
@@ -189,7 +194,7 @@ def make_tool_spec(name: str, desc: str, arg: str) -> dict:
     }
 
 
-def build_exact_copy_drills(rng: random.Random) -> list[dict]:
+def build_exact_copy_drills() -> list[dict[str, Any]]:
     rows: list[dict] = []
     for idx in range(96):
         tool_name, desc, arg_name = SYNTH_TOOLS[idx % len(SYNTH_TOOLS)]
@@ -276,41 +281,89 @@ def validate_row(renderer: Renderer, row: dict, max_length: int = 4096) -> bool:
     return False
 
 
-def main() -> int:
-    rng = random.Random(42)
-    base_rows = [json.loads(l) for l in V1_PATH.open(encoding="utf-8") if l.strip()]
-    copy_drills = build_exact_copy_drills(rng)
+def load_jsonl_rows(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as fh:
+        for line_no, raw_line in enumerate(fh, start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{line_no}: malformed JSONL: {exc}") from exc
+            if not isinstance(obj, dict):
+                raise ValueError(f"{path}:{line_no}: expected JSON object, got {type(obj).__name__}")
+            rows.append(obj)
+    return rows
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-sft", type=Path, default=V1_PATH, help="Base v1 SFT JSONL path.")
+    parser.add_argument("--out-jsonl", type=Path, default=OUT_PATH, help="Output v2 SFT JSONL path.")
+    parser.add_argument("--seed", type=int, default=42, help="Deterministic shuffle seed (non-negative integer).")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.seed < 0:
+        print(f"error: --seed must be non-negative, got {args.seed}", file=sys.stderr)
+        return 2
+    if not args.base_sft.is_file():
+        print(f"error: --base-sft file not found: {args.base_sft}", file=sys.stderr)
+        return 2
+
+    rng = random.Random(args.seed)
+    base_rows = load_jsonl_rows(args.base_sft)
+    copy_drills = build_exact_copy_drills()
     refusal_drills = build_refusal_drills()
 
     # Zero-leakage sanity check on synthetic rows
-    for r in copy_drills + refusal_drills:
-        blob = json.dumps(r).lower()
-        assert "probe_echo" not in blob, "leakage detected: probe_echo"
-        assert "capability-probe-tool" not in blob, "leakage detected: capability-probe-tool"
+    for idx, row in enumerate(copy_drills + refusal_drills):
+        blob = json.dumps(row, ensure_ascii=False).lower()
+        if "probe_echo" in blob:
+            raise ValueError(f"synthetic row {idx}: leakage detected: probe_echo")
+        if "capability-probe-tool" in blob:
+            raise ValueError(f"synthetic row {idx}: leakage detected: capability-probe-tool")
 
     spec = resolve_spec("functiongemma-270m")
     tok = load_tokenizer(spec)
     renderer = Renderer(spec, tok)
 
     all_rows = base_rows + copy_drills + refusal_drills
-    validated: list[dict] = []
+    validated: list[dict[str, Any]] = []
     dropped = 0
-    for r in all_rows:
-        if validate_row(renderer, r, max_length=4096):
-            validated.append(r)
+    for row in all_rows:
+        if validate_row(renderer, row, max_length=4096):
+            validated.append(row)
         else:
             dropped += 1
 
     rng.shuffle(validated)
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with OUT_PATH.open("w", encoding="utf-8") as fh:
-        for r in validated:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(args.out_jsonl.parent),
+        prefix=f".{args.out_jsonl.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            for row in validated:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        os.replace(tmp_path, args.out_jsonl)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     print(
-        f"[FunctionGemma-270M v2] wrote {len(validated)} validated rows -> {OUT_PATH} "
+        f"[FunctionGemma-270M v2] wrote {len(validated)} validated rows -> {args.out_jsonl} "
         f"(base={len(base_rows)}, exact_copy_drills={len(copy_drills)}, "
-        f"refusal_drills={len(refusal_drills)}, dropped={dropped})"
+        f"refusal_drills={len(refusal_drills)}, dropped={dropped})",
+        file=sys.stderr,
     )
     return 0
 

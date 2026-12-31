@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -90,27 +91,29 @@ func (r *APIGatewayReader) MintDeviceLinkKey(ctx context.Context, req models.Dev
 
 // BridgeConfig tunes Bridge behavior.
 type BridgeConfig struct {
-	SyncInterval      time.Duration
-	MaxStoppedAge     time.Duration
-	UnmatchedCooldown time.Duration
-	NotifyWebhookURL  string
-	NotifyHTTPClient  *http.Client
-	Logger            *slog.Logger
-	Now               func() time.Time
+	SyncInterval       time.Duration
+	MaxStoppedAge      time.Duration
+	UnmatchedCooldown  time.Duration
+	NotifyWebhookURL   string
+	NotifyHTTPClient   *http.Client
+	AllowInsecureLocal bool
+	Logger             *slog.Logger
+	Now                func() time.Time
 }
 
 // Bridge watches ztd Gateway state and pushes pending enrollments and operator
 // status/heartbeats to ztd Exchange.
 type Bridge struct {
-	reader            GatewayReader
-	poster            EventPoster
-	clock             *MonotonicClock
-	syncInterval      time.Duration
-	maxStoppedAge     time.Duration
-	unmatchedCooldown time.Duration
-	notifyWebhookURL  string
-	notifyHTTPClient  *http.Client
-	logger            *slog.Logger
+	reader             GatewayReader
+	poster             EventPoster
+	clock              *MonotonicClock
+	syncInterval       time.Duration
+	maxStoppedAge      time.Duration
+	unmatchedCooldown  time.Duration
+	notifyWebhookURL   string
+	notifyHTTPClient   *http.Client
+	allowInsecureLocal bool
+	logger             *slog.Logger
 
 	mu                 sync.Mutex
 	sentPending        map[string]string    // request_id -> accepted digest
@@ -143,6 +146,7 @@ func NewBridge(reader GatewayReader, poster EventPoster, cfg BridgeConfig) *Brid
 		unmatchedCooldown:  cfg.UnmatchedCooldown,
 		notifyWebhookURL:   strings.TrimSpace(cfg.NotifyWebhookURL),
 		notifyHTTPClient:   cfg.NotifyHTTPClient,
+		allowInsecureLocal: cfg.AllowInsecureLocal,
 		logger:             cfg.Logger,
 		sentPending:        make(map[string]string),
 		notifiedPending:    make(map[string]bool),
@@ -158,10 +162,7 @@ func NewBridge(reader GatewayReader, poster EventPoster, cfg BridgeConfig) *Brid
 func (b *Bridge) SyncOnce(ctx context.Context) error {
 	pendingErr := b.SyncPending(ctx)
 	opErr := b.SyncOperators(ctx)
-	if pendingErr != nil {
-		return pendingErr
-	}
-	return opErr
+	return errors.Join(pendingErr, opErr)
 }
 
 // SyncPending fetches pending operator enrollments and posts any new or changed
@@ -365,7 +366,7 @@ func (b *Bridge) Run(ctx context.Context, sseClient *sse.Client) {
 					signal(pendingTrigger)
 				case ev.Type == string(constants.EventOperatorHeartbeatReceived):
 					signal(operatorTrigger)
-				case strings.HasPrefix(ev.Type, "ztd.v1.operator.status.updated."):
+				case isOperatorStatusUpdatedEvent(ev.Type):
 					signal(operatorTrigger)
 				}
 			})
@@ -467,12 +468,11 @@ func (b *Bridge) notifyNewPending(ctx context.Context, ev PendingEnrollmentEvent
 		return
 	}
 	b.mu.Lock()
-	if b.notifiedPending[ev.RequestID] {
-		b.mu.Unlock()
+	alreadyNotified := b.notifiedPending[ev.RequestID]
+	b.mu.Unlock()
+	if alreadyNotified {
 		return
 	}
-	b.notifiedPending[ev.RequestID] = true
-	b.mu.Unlock()
 
 	approveCmd := fmt.Sprintf("./ztd auth enroll approve %s --yes", ev.RequestID)
 	statusNote := "unmatched listing"
@@ -500,8 +500,25 @@ func (b *Bridge) notifyNewPending(ctx context.Context, ev PendingEnrollmentEvent
 		CapabilitiesMatch: resp.CapabilitiesMatch,
 		ApproveCommand:    approveCmd,
 	}
-	if err := PostNotification(ctx, b.notifyHTTPClient, b.notifyWebhookURL, note); err != nil {
+	if err := PostNotification(ctx, b.notifyHTTPClient, b.notifyWebhookURL, b.allowInsecureLocal, note); err != nil {
 		b.logger.Warn("owner notification webhook failed", "request_id", ev.RequestID, "error", err)
+		return
+	}
+	b.mu.Lock()
+	b.notifiedPending[ev.RequestID] = true
+	b.mu.Unlock()
+}
+
+func isOperatorStatusUpdatedEvent(evType string) bool {
+	switch constants.EventType(evType) {
+	case constants.EventOperatorStatusUpdatedActive,
+		constants.EventOperatorStatusUpdatedOffline,
+		constants.EventOperatorStatusUpdatedStale,
+		constants.EventOperatorStatusUpdatedStopped,
+		constants.EventOperatorStatusUpdatedTerminated:
+		return true
+	default:
+		return false
 	}
 }
 

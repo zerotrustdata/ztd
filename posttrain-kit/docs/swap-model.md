@@ -26,18 +26,17 @@ models:
     lora_targets: all-linear                      # use a decoder-only regex for VLMs
     lora_targets_mlp: '.*layers\.\d+\.mlp\.(gate|up|down)_proj$'
     serve_args: [--enable-auto-tool-choice, --tool-call-parser, hermes]
+    # trust_remote_code: true       # opt-in for pinned-SHA models loading via HF auto_map (e.g. k2-horizon-4b)
+    # require_reasoning_field: true # opt-in when chat template requires a reasoning field on every assistant turn
 ```
 
 Checklist for the fields:
 
-- **`end_of_turn`**: Every token that closes an assistant turn (and tool-call turn if different). The last
-  trained token must be in this list, and generation stops on all of them.
-- **`auto_class` & `lora_targets`**: If `transformers` only loads the checkpoint via
-  `AutoModelForImageTextToText` (e.g. Gemma 4, Ministral 3), set `auto_class: image-text-to-text` and use a
-  regex for `lora_targets` and `lora_targets_mlp` so vision/audio towers never receive LoRA adapters. Never
-  match `lm_head` (TRL GRPO rejects it).
-- **`supports`**: List only capabilities the shipped chat template renders faithfully without dropping text
-  or rewriting the prompt prefix.
+- **`end_of_turn`**: Every token that closes an assistant turn (and tool-call turn if different). The last trained token must be in this list, and generation stops on all of them.
+- **`auto_class` & `lora_targets`**: If `transformers` only loads the checkpoint via `AutoModelForImageTextToText` (e.g. Gemma 4, Ministral 3), set `auto_class: image-text-to-text` and use a regex for `lora_targets` and `lora_targets_mlp` so vision/audio towers never receive LoRA adapters. Never match `lm_head` (TRL GRPO rejects it).
+- **`supports`**: List only capabilities the shipped chat template renders faithfully without dropping text or rewriting the prompt prefix.
+- **`trust_remote_code`**: Optional opt-in boolean (default `false`), validated as a boolean in `src/adapter.py` and propagated through `ModelSpec.pretrained_kwargs`, `src/serve.py` (`--trust-remote-code`), and `eval/engines.py`. Enable it only for checkpoints pinned to an immutable 40-character commit SHA whose architecture or tokenizer requires Hugging Face `auto_map` code (for example `k2-horizon-4b`).
+- **`require_reasoning_field`**: Optional opt-in boolean (default `false`), validated in `src/adapter.py` and applied in `src/render.py` when a model's chat template requires an explicit reasoning field on every assistant turn. When enabled, `src/render.py` injects empty `reasoning` and `reasoning_content` strings (`""`) on assistant turns that carry no reasoning (used by `k2-horizon-4b` to match `llama.cpp`'s `k2-horizon` parser).
 
 ## 3. Generate goldens and verify tokenization + serving parity
 

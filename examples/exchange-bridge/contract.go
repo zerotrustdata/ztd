@@ -106,26 +106,34 @@ type BridgeClient struct {
 	out        io.Writer
 }
 
-// NewBridgeClient validates endpoint security and returns a configured poster.
-func NewBridgeClient(endpoint, secret string, allowInsecureLocal, dryRun bool, httpClient *http.Client, out io.Writer) (*BridgeClient, error) {
-	trimmed := strings.TrimSpace(endpoint)
+func validateEndpointURL(rawURL, label string, allowInsecureLocal bool) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
-		return nil, errors.New("bridge URL is required")
+		return nil, fmt.Errorf("%s is required", label)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Host == "" {
-		return nil, fmt.Errorf("invalid bridge URL %q", trimmed)
+		return nil, fmt.Errorf("invalid %s %q", label, trimmed)
 	}
 	switch parsed.Scheme {
 	case "https":
-		// Allowed.
+		return parsed, nil
 	case "http":
 		host := strings.ToLower(parsed.Hostname())
-		if !allowInsecureLocal || (host != "localhost" && host != "127.0.0.1" && host != "::1") {
-			return nil, fmt.Errorf("bridge URL must use https (got %q)", parsed.Scheme)
+		if allowInsecureLocal && (host == "localhost" || host == "127.0.0.1" || host == "::1") {
+			return parsed, nil
 		}
+		return nil, fmt.Errorf("%s must use https (got %q)", label, parsed.Scheme)
 	default:
-		return nil, fmt.Errorf("bridge URL must use https (got %q)", parsed.Scheme)
+		return nil, fmt.Errorf("%s must use https (got %q)", label, parsed.Scheme)
+	}
+}
+
+// NewBridgeClient validates endpoint security and returns a configured poster.
+func NewBridgeClient(endpoint, secret string, allowInsecureLocal, dryRun bool, httpClient *http.Client, out io.Writer) (*BridgeClient, error) {
+	parsed, err := validateEndpointURL(endpoint, "bridge URL", allowInsecureLocal)
+	if err != nil {
+		return nil, err
 	}
 	if !dryRun && strings.TrimSpace(secret) == "" {
 		return nil, errors.New("GATEWAY_BRIDGE_SECRET is required unless --dry-run is set")
@@ -134,7 +142,7 @@ func NewBridgeClient(endpoint, secret string, allowInsecureLocal, dryRun bool, h
 		httpClient = &http.Client{Timeout: 15 * time.Second}
 	}
 	return &BridgeClient{
-		endpoint:   trimmed,
+		endpoint:   parsed.String(),
 		secret:     secret,
 		httpClient: httpClient,
 		dryRun:     dryRun,
@@ -192,15 +200,16 @@ func (c *BridgeClient) PostEvent(ctx context.Context, payload any) (BridgeRespon
 }
 
 // PostNotification sends a best-effort JSON alert to an owner-configured
-// webhookURL. Never includes bridge secrets or link-keys.
-func PostNotification(ctx context.Context, httpClient *http.Client, webhookURL string, note OwnerNotification) error {
+// webhookURL. Never includes bridge secrets or link-keys. Requires https://
+// unless allowInsecureLocal is true and the host is loopback.
+func PostNotification(ctx context.Context, httpClient *http.Client, webhookURL string, allowInsecureLocal bool, note OwnerNotification) error {
 	trimmed := strings.TrimSpace(webhookURL)
 	if trimmed == "" {
 		return nil
 	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return fmt.Errorf("invalid notification webhook URL %q", trimmed)
+	parsed, err := validateEndpointURL(trimmed, "notification webhook URL", allowInsecureLocal)
+	if err != nil {
+		return err
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}

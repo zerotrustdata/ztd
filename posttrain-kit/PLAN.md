@@ -4,8 +4,7 @@ A post-training kit you own outright: SFT, then a preference stage, then GRPO, t
 Everything runs from local code, local data and pinned open-weight models. No hosted LLM is called
 at any point, and no closed-model output is used as training data or as a target.
 
-Today's target is Gemma 4 E4B with LoRA on one RTX 4070 Ti SUPER (16 GB). Changing the base model
-means adding one entry to `configs/models.yaml`.
+Primary local targets include Gemma 4 E4B/E2B (plus pinned open-weight bases such as `functiongemma-270m` and `k2-horizon-4b`) with LoRA on one RTX 4070 Ti SUPER (16 GB). Changing the base model means adding one entry to `configs/models.yaml`.
 
 ## Layout
 
@@ -32,7 +31,9 @@ src/
   decider.py              single-position `logits_to_keep=1` System One decision-head trainer
   rewards/                pure reward functions
 eval/                     suites, metrics, contamination check, gate
-scripts/                  show_mask.py, sweep.py, toy_data.py, export_ztd_grpo.py, build_decider_dataset.py, fit_gguf_temperature.py
+scripts/                  show_mask.py, sweep.py, toy_data.py, export_ztd_grpo.py, build_decider_dataset.py,
+                          mine_escalation_traces.py, build_primary_v3_grpo.py, build_functiongemma_v2_sft.py,
+                          fit_gguf_temperature.py
 tests/                    tokenization/ (milestone 1), training/ (milestones 2 and 3), rewards/ (milestone 3)
 docs/                     architecture, tokenizer, optimizer, rl, failure modes, swap runbook
 ```

@@ -1,7 +1,29 @@
 /* Copyright (c) 2026 Lateralus Labs, LLC.
    SPDX-License-Identifier: Apache-2.0 */
 
+.evidence-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.evidence-panel-header h2 {
+  margin: 0;
+}
+
+.evidence-panel-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .exchange-view {
+  display: grid;
+  gap: 16px;
   grid-template-columns: minmax(0, 1fr);
   max-width: 1180px;
   padding-bottom: 56px;
@@ -35,10 +57,16 @@
   font-family: var(--mono);
   font-size: var(--text-sm);
   cursor: pointer;
+  transition: background-color 100ms, color 100ms;
 }
 
 .exchange-tab-btn:last-child {
   border-right: 0;
+}
+
+.exchange-tab-btn:hover:not(.is-active) {
+  background: var(--bg-elev2);
+  color: var(--fg);
 }
 
 .exchange-tab-btn.is-active {
@@ -165,6 +193,12 @@
   background: var(--bg-elev2);
 }
 
+@media (max-width: 480px) {
+  .exchange-hw-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .exchange-hw-grid dt {
   font-family: var(--mono);
   font-size: var(--fs-label);
@@ -176,6 +210,7 @@
   margin: 2px 0 0;
   font-size: var(--text-sm);
   color: var(--fg);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -308,6 +343,11 @@
   gap: 8px;
 }
 
+.exchange-chat-form .exchange-input {
+  flex: 1;
+  min-width: 0;
+}
+
 .exchange-connect-stack {
   display: grid;
   gap: 16px;
@@ -328,6 +368,7 @@
 .exchange-field {
   display: grid;
   gap: 6px;
+  align-content: start;
 }
 
 .exchange-field > span {
@@ -335,6 +376,12 @@
   font-size: var(--fs-label);
   text-transform: uppercase;
   letter-spacing: var(--tracking-label);
+  color: var(--fg-dim);
+}
+
+.exchange-field-note {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
   color: var(--fg-dim);
 }
 
@@ -357,6 +404,7 @@
   font-size: var(--text-sm);
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 100ms, border-color 100ms, opacity 100ms;
 }
 
 .exchange-btn-primary {
@@ -364,6 +412,11 @@
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
+}
+
+.exchange-btn-primary:hover:not(:disabled) {
+  background: var(--accent-dim);
+  border-color: var(--accent-dim);
 }
 
 .exchange-btn-primary:disabled {
@@ -375,6 +428,16 @@
   border: 1px solid var(--border-strong);
   background: var(--bg-elev);
   color: var(--fg);
+}
+
+.exchange-btn-ghost:hover:not(:disabled) {
+  background: var(--bg-elev2);
+  border-color: var(--fg-muted);
+}
+
+.exchange-btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .exchange-cmd-block {
@@ -399,7 +462,16 @@
 .exchange-cmd-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+.exchange-fingerprint {
+  margin: 8px 0 0;
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .exchange-cmd-inline {
@@ -416,6 +488,12 @@
   font-size: var(--text-xs);
 }
 
+.exchange-cmd-inline code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  min-width: 0;
+}
+
 .exchange-pending-inline {
   padding: 10px;
   border: 1px solid var(--tone-warn);
@@ -424,7 +502,8 @@
 }
 
 .exchange-pending-inline p,
-.exchange-online-box p {
+.exchange-online-box p,
+.exchange-state-box p {
   margin: 0;
 }
 
@@ -435,6 +514,23 @@
   display: grid;
   gap: 10px;
   justify-items: start;
+}
+
+.exchange-state-box {
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev2);
+  font-size: var(--text-sm);
+  display: grid;
+  gap: 6px;
+}
+
+.exchange-state-box.is-warn {
+  border-color: var(--tone-warn);
+}
+
+.exchange-state-box.is-critical {
+  border-color: var(--tone-critical);
 }
 
 .exchange-countdown {
@@ -464,6 +560,37 @@
 .exchange-alert.is-critical {
   border-color: var(--tone-critical);
   color: var(--tone-critical);
+}
+
+.exchange-alert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.exchange-copy-status {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.exchange-copy-status.is-error {
+  color: var(--tone-warn);
+}
+
+.exchange-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .exchange-tracker {

@@ -111,6 +111,8 @@ class HFEngine(AbstractContextManager["HFEngine"]):
             options.update(self._spec.pretrained_kwargs)
         else:
             options["local_files_only"] = True
+            if self._spec.trust_remote_code:
+                options["trust_remote_code"] = True
         if cuda:
             options["device_map"] = {"": 0}
         if self._load_in_4bit:

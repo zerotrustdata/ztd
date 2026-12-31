@@ -91,6 +91,9 @@ def load_specs(path: Path = MODELS_FILE) -> dict[str, ModelSpec]:
             raise ConfigError(f"{where}: unknown feature in supports: {sorted(unknown)}")
         if entry.get("auto_class", "causal-lm") not in AUTO_CLASSES:
             raise ConfigError(f"{where}: auto_class must be one of {', '.join(AUTO_CLASSES)}")
+        for bool_field in ("trust_remote_code", "require_reasoning_field"):
+            if bool_field in entry and not isinstance(entry[bool_field], bool):
+                raise ConfigError(f"{where}: {bool_field} must be a boolean, got {entry[bool_field]!r}")
         if entry.get("reasoning"):
             entry["reasoning"] = build(ReasoningMarks, entry["reasoning"], f"{where}: reasoning")
         elif "reasoning" in entry.get("supports", ()):

@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,8 +84,8 @@ func (c *DeviceLinkKeyController) handleCreateDeviceLinkKeys(w http.ResponseWrit
 		c.responder.Error(w, http.StatusBadRequest, constants.ErrInvalidJSONBody.Error())
 		return
 	}
-	if len(body) > 0 {
-		if err := json.Unmarshal(body, &req); err != nil {
+	if len(bytes.TrimSpace(body)) > 0 {
+		if err := decodeStrictJSON(body, &req); err != nil {
 			c.responder.Error(w, http.StatusBadRequest, constants.ErrInvalidJSONBody.Error())
 			return
 		}
@@ -144,7 +145,7 @@ func (c *DeviceLinkKeyController) handleCreateOperatorDeployLinkKeys(w http.Resp
 		return
 	}
 	var req models.OperatorDeployLinkKeysRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := decodeStrictJSON(body, &req); err != nil {
 		c.responder.Error(w, http.StatusBadRequest, constants.ErrInvalidJSONBody.Error())
 		return
 	}
@@ -156,6 +157,19 @@ func (c *DeviceLinkKeyController) handleCreateOperatorDeployLinkKeys(w http.Resp
 	}
 	w.Header().Set(constants.HeaderCacheControl, "no-store")
 	c.responder.JSON(w, http.StatusCreated, resp)
+}
+
+func decodeStrictJSON[T any](body []byte, dst *T) error {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var trailing json.RawMessage
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return constants.ErrInvalidJSONBody
+	}
+	return nil
 }
 
 func (c *DeviceLinkKeyController) requireActiveFirstUser(ctx context.Context, userID string) error {

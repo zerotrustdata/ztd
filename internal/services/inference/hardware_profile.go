@@ -38,7 +38,7 @@ func (h HardwareInfo) EffectiveVRAMMiB() uint64 {
 		gpuMiB = h.GPUTotalBytes / bytesPerMiB
 	}
 	if h.UnifiedMemory && h.HostRAMTotalBytes > 0 {
-		unifiedCapMiB := (h.HostRAMTotalBytes * 5 / 8) / bytesPerMiB
+		unifiedCapMiB := (h.HostRAMTotalBytes / bytesPerMiB) * 5 / 8
 		if gpuMiB == 0 || gpuMiB > unifiedCapMiB {
 			return unifiedCapMiB
 		}
@@ -179,19 +179,10 @@ func SelectHardwareProfile(
 	}
 
 	var totalDownload int64
-	var estVRAMMiB uint64
 	for _, a := range artifacts {
 		totalDownload += a.SizeBytes
-		if chosen.GPULayers != "0" {
-			estVRAMMiB += a.EstVRAMMiB
-			// When a dedicated 5-seat Tribunal Operator runs alongside the
-			// Engine Operator, the arbiter model is co-resident in both
-			// processes for strict provider isolation (INV-MOD-ROLE-04).
-			if chosen.DedicatedTribunal && a.Role == LocalModelRoleArbiter {
-				estVRAMMiB += a.EstVRAMMiB
-			}
-		}
 	}
+	estVRAMMiB := estimateCoResidentVRAMMiB(chosen, artifacts)
 
 	// On local-16g in sovereign mode, models_max=2 means Dash and Primary swap
 	// cleanly via EngineBackend's KV flush rather than all 3 sitting hot at once.
@@ -204,7 +195,7 @@ func SelectHardwareProfile(
 	}
 	if hw.GPUDetected && hw.GPUFreeBytes > 0 && chosen.GPULayers != "0" {
 		freeMiB := hw.GPUFreeBytes / bytesPerMiB
-		if freeMiB < estVRAMMiB && (chosen.ID != HardwareProfileLocal16G || mode != LocalStackModeSovereign) {
+		if freeMiB < estVRAMMiB {
 			warnings = append(warnings, fmt.Sprintf("live free GPU VRAM (%d MiB) is currently below estimated co-resident footprint (%d MiB); close other GPU workloads before starting", freeMiB, estVRAMMiB))
 		}
 	}
@@ -226,4 +217,55 @@ func SelectHardwareProfile(
 		SelectionReason:    reason,
 		Warnings:           warnings,
 	}, nil
+}
+
+// estimateCoResidentVRAMMiB computes the peak concurrent GPU VRAM footprint in
+// MiB across the Engine Operator (capped at chosen.ModelsMax resident models:
+// arbiter plus the top ModelsMax-1 remaining models by EstVRAMMiB) and, when
+// chosen.DedicatedTribunal is enabled, the isolated 5-seat Tribunal Operator's
+// arbiter copy (INV-MOD-ROLE-04).
+func estimateCoResidentVRAMMiB(chosen HardwareProfileSpec, artifacts []ModelArtifactSpec) uint64 {
+	if chosen.GPULayers == "0" || len(artifacts) == 0 {
+		return 0
+	}
+	maxResident := chosen.ModelsMax
+	if maxResident <= 0 {
+		maxResident = 1
+	}
+
+	var arbiter *ModelArtifactSpec
+	others := make([]uint64, 0, len(artifacts))
+	for i := range artifacts {
+		a := artifacts[i]
+		if a.Role == LocalModelRoleArbiter && arbiter == nil {
+			arb := a
+			arbiter = &arb
+			continue
+		}
+		others = append(others, a.EstVRAMMiB)
+	}
+	slices.SortFunc(others, func(a, b uint64) int {
+		switch {
+		case a > b:
+			return -1
+		case a < b:
+			return 1
+		default:
+			return 0
+		}
+	})
+
+	var total uint64
+	remainingSlots := maxResident
+	if arbiter != nil {
+		total += arbiter.EstVRAMMiB
+		remainingSlots--
+		if chosen.DedicatedTribunal {
+			total += arbiter.EstVRAMMiB
+		}
+	}
+	for i := 0; i < len(others) && i < remainingSlots; i++ {
+		total += others[i]
+	}
+	return total
 }

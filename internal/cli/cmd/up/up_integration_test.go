@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
@@ -48,8 +49,30 @@ func TestUpAndDown_RealGatewayAndOutboundOperatorIntegration(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = agent.Close() })
 
-	childEnv := append(os.Environ(), agent.Env()...)
+	homeDir := testutil.TempDir(t)
+	appData := filepath.Join(homeDir, "AppData", "Roaming")
+	localAppData := filepath.Join(homeDir, "AppData", "Local")
+	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
+	t.Setenv("APPDATA", appData)
+	t.Setenv("LOCALAPPDATA", localAppData)
+
+	var childEnv []string
+	for _, kv := range cliconfig.WithoutUserEnv(os.Environ()) {
+		key, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(key) {
+		case "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+			string(constants.EnvVar.Display), string(constants.EnvVar.WaylandDisplay), string(constants.EnvVar.Browser):
+			continue
+		}
+		childEnv = append(childEnv, kv)
+	}
+	childEnv = append(childEnv, agent.Env()...)
 	childEnv = append(childEnv,
+		"HOME="+homeDir,
+		"USERPROFILE="+homeDir,
+		"APPDATA="+appData,
+		"LOCALAPPDATA="+localAppData,
 		string(constants.EnvVar.Display)+"=",
 		string(constants.EnvVar.WaylandDisplay)+"=",
 		string(constants.EnvVar.Browser)+"=true",

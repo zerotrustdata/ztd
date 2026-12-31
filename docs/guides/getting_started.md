@@ -3,8 +3,8 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - docs/guides/getting_started.md
   - Makefile
@@ -107,6 +107,7 @@ Every step reuses existing state, so `make quickstart` is idempotent and safe to
 
 | Goal | Command |
 | :--- | :--- |
+| Start a zero-config local-first stack with pinned models and 5-seat Tribunal | `./ztd up` (stop with `./ztd down`; inspect models with `./ztd models status`) |
 | Watch governance live in the terminal | `./ztd tui` |
 | Use the browser console | `./ztd login web`, then open `https://localhost:8443/console/` |
 | Inspect the evidence for what ran | `./ztd gw data audit list --operator-session-id <id>` |
@@ -124,6 +125,17 @@ The headless identity drives the CLI and the TUI. The browser console uses passk
 **macOS first run, what to expect:** (1) The first Gateway start (and the first run after upgrading or rebuilding `ztd`) shows a Keychain prompt for the `ztd-platform` item. That dialog wants your **Mac login password**, not a ztd account. The item is the vault master key and it stays in the login keychain. Choose **Always Allow**. It needs a GUI session, so run the first start from a GUI terminal rather than SSH. `start.sh` and `make quickstart` print this before the Gateway start, so the dialog is not a silent hang. (2) `./ztd login web` prints the Gateway CA fingerprint and asks before it installs that CA into your **login keychain** as an HTTPS trust root, for your account only. It is not trusted for code signing. Other accounts on the Mac are unchanged, and this step does not use sudo. macOS may show its own confirmation. The CA private key stays in the local vault. Decline the prompt, or pass `--no-system-trust`, to skip it. A CA left in the System keychain by an older install is listed on its own; removing that one uses sudo, affects every account, and runs only after you agree. If trust installation fails, the error includes the `security` command output. A failed install (a cancelled confirmation, or an SSH session with no GUI to show it) leaves no copy of the CA in the keychain, so rerunning `./ztd login web` from a GUI terminal retries it. (3) The start script clears Gatekeeper quarantine (`com.apple.quarantine`) only after the checksum matches. A binary you downloaded in a browser yourself is still quarantined until you verify it and run `xattr -d com.apple.quarantine ./ztd` (or right-click → Open).
 
 **Linux without a desktop keyring:** The Gateway seals its vault key with an ssh-agent key when no Secret Service keyring is available. On a fresh SSH, server, WSL, or container installation, start an ssh-agent with a passphrase-protected Ed25519 or RSA key loaded before running `make quickstart` or `start.sh`: `eval "$(ssh-agent -s)" && ssh-add`. Generate a passphrase-protected key with `ssh-keygen -t ed25519` first only if this is a fresh installation with no key. On headless Linux, the CLI private key stays in memory inside the `SO_PEERCRED`-verified `ztd auth key-agent` session process by default (pass `--persist-cli-key` to `ztd login` / `ztd auth enroll user` to seal the CLI seed at `.ztd/secrets/.cli_identity.sealed` instead); run follow-up `./ztd` commands from the same user account and, when `ssh-agent` seals the vault or identity key, the same agent. For an existing vault, `gw start` and `gw restart` identify the original sealing key and print exact copy-and-paste recovery commands; in a terminal they can ask to load a matching local key into the current agent for 24 hours, with OpenSSH asking for that key's passphrase. A new key cannot open an existing seal. Keep the runtime and original key. See [Key Recovery](../devs/troubleshooting.md#vault-validation-and-key-recovery) and [Encryption Architecture](../architecture/encryption.md#master-key-and-keyring-providers).
+
+### Zero-config local-first stack (`ztd up`, `ztd down`, `ztd models`)
+
+To bootstrap a complete co-resident local zero-trust stack—Gateway, isolated outbound local Operators (`local-data`, `local-engine`, and a dedicated 5-seat `local-tribunal` when VRAM permits), SHA-256-pinned GGUF models in `.ztd/models/`, frozen model provenance, and automatic 5-seat ML-DSA-65 Tribunal binding—run:
+
+```bash
+./ztd models status
+./ztd up
+```
+
+`ztd up` probes local GPU VRAM and host RAM, selects a zero-swap hardware profile (`local-pro`, `local-16g`, `local-8g`, or `local-edge`), verifies or downloads pinned GGUF artifacts (`./ztd models pull` / `./ztd models verify`), and starts the stack cleanly. Stop every local Operator and the loopback Gateway started by `ztd up` with `./ztd down`. Run `./ztd up --help`, `./ztd down --help`, and `./ztd models --help` for authoritative options, and see [Local Models Guide](local_models.md) for `hybrid` vs. `sovereign` modes and [Air-Gapped Deployment](air_gap.md) for offline sovereign bundles.
 
 ### Configure `.env`
 
@@ -278,7 +290,7 @@ The download route does not verify signatures. For production use, verify a rele
 
 ### Verify a release binary
 
-Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.19.0`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
+Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.19.2`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
 
 Run the checksum check on Linux:
 
@@ -305,7 +317,7 @@ Then verify the signer identity with `cosign`. On macOS the binary name is `ztd-
 ```bash
 cosign verify-blob \
   --bundle ztd-linux-amd64.sigstore.json \
-  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.19.0' \
+  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.19.2' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ztd-linux-amd64
 ```
@@ -456,7 +468,7 @@ make down
 To import the ztd wire protocol, constants, or protobuf definitions into custom clients or services, add the module from inside your own Go module (`go mod init` first if you have none):
 
 ```bash
-go get github.com/zerotrustdata/ztd@v1.19.0
+go get github.com/zerotrustdata/ztd@v1.19.2
 ```
 
 Import in Go code, then run `go mod tidy` to record the protobuf runtime dependencies:

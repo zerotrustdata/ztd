@@ -43,6 +43,10 @@ func (s *stringSliceFlag) Set(v string) error {
 }
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	var (
 		listenAddr       string
 		projectRoot      string
@@ -78,8 +82,17 @@ func main() {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: logLevel}))
 
+	validatedPublicEndpoint, endpointErr := formatCLIEndpointArg(publicEndpoint)
+	if endpointErr != nil {
+		logger.Error("invalid --public-endpoint value", "endpoint", publicEndpoint, "error", endpointErr)
+		return 2
+	}
+
 	if strings.TrimSpace(providerPasscode) == "" {
 		providerPasscode = strings.TrimSpace(os.Getenv("EXCHANGE_PROVIDER_PASSCODE"))
+	}
+	if providerPasscode == "" {
+		logger.Warn("provider passcode is unset (--provider-passcode / EXCHANGE_PROVIDER_PASSCODE); listing creation is unauthenticated (for local development only)")
 	}
 	if strings.TrimSpace(gatewayEndpoint) != "" {
 		config.SetEndpointOverride(strings.TrimSpace(gatewayEndpoint))
@@ -91,19 +104,24 @@ func main() {
 	cfg, err := config.Load(projectRoot)
 	if err != nil {
 		logger.Error("failed to load ztd CLI config", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	fileSvc, err := fs.NewRuntimeFileService(projectRoot, logger)
 	if err != nil {
 		logger.Error("failed to initialize ztd runtime file service", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	if strings.TrimSpace(dbPath) == "" {
-		base := projectRoot
-		if strings.TrimSpace(base) == "" {
-			base, _ = os.Getwd()
+		base := strings.TrimSpace(projectRoot)
+		if base == "" {
+			cwd, cwdErr := os.Getwd()
+			if cwdErr != nil {
+				logger.Error("failed to determine working directory for default db path", "error", cwdErr)
+				return 1
+			}
+			base = cwd
 		}
 		dbPath = filepath.Join(base, ".ztd", "exchange.db")
 	}
@@ -111,7 +129,7 @@ func main() {
 	store, err := OpenStore(dbPath)
 	if err != nil {
 		logger.Error("failed to open exchange sqlite store", "db_path", dbPath, "error", err)
-		os.Exit(1)
+		return 1
 	}
 	defer func() { _ = store.Close() }()
 
@@ -122,12 +140,12 @@ func main() {
 		parts := strings.SplitN(rawSeed, "|", 3)
 		if len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
 			logger.Error("invalid --seed-operator value (expected operator_id|name|model)", "value", rawSeed)
-			os.Exit(2)
+			return 2
 		}
 		seedID, uidErr := uuid.NewString()
 		if uidErr != nil {
 			logger.Error("failed generating seed listing ID", "error", uidErr)
-			os.Exit(1)
+			return 1
 		}
 		now := time.Now().UTC()
 		if err := store.UpsertSeededOperator(ctx, ListingRecord{
@@ -138,18 +156,19 @@ func main() {
 			Engine:       "ztd-engine",
 			ModelsDir:    "/workspace/models",
 			OperatorID:   strings.TrimSpace(parts[0]),
+			Seeded:       true,
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}); err != nil {
 			logger.Error("failed seeding operator listing", "operator_id", parts[0], "error", err)
-			os.Exit(1)
+			return 1
 		}
 	}
 
 	creds, credErr := auth.LoadCredentials(fileSvc, cfg)
 	if credErr != nil || creds == nil {
 		logger.Error("not authenticated to ztd Gateway; run 'ztd auth enroll user' first", "error", credErr)
-		os.Exit(1)
+		return 1
 	}
 	if renewed, renewErr := auth.RenewCLIIdentityIfDue(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, time.Now); renewErr != nil {
 		logger.Warn("startup CLI certificate renewal check returned warning", "error", renewErr)
@@ -160,7 +179,7 @@ func main() {
 	apiClient, clientErr := api.NewClientWithTimeout(fileSvc, cfg, 15*time.Second)
 	if clientErr != nil {
 		logger.Error("failed to create Gateway mTLS API client", "error", clientErr)
-		os.Exit(1)
+		return 1
 	}
 	control := NewAPIGatewayControl(apiClient, creds.UserID)
 	sseClient := apiClient.NewSSEClient()
@@ -175,7 +194,7 @@ func main() {
 
 	live := NewLiveState(control, store, syncInterval, logger)
 	server := NewExchangeServer(store, control, appDispatcher, live, ServerConfig{
-		PublicEndpoint:   publicEndpoint,
+		PublicEndpoint:   validatedPublicEndpoint,
 		ProviderPasscode: providerPasscode,
 		AppEnrolled:      appEnrolled,
 		Logger:           logger,
@@ -205,7 +224,7 @@ func main() {
 		logger.Info("ztd exchange-server listening",
 			"addr", listenAddr,
 			"gateway", cfg.OperatorPublicURL(),
-			"public_endpoint", publicEndpoint,
+			"public_endpoint", validatedPublicEndpoint,
 			"app_name", appName,
 			"app_enrolled", appEnrolled,
 			"db_path", dbPath)
@@ -221,4 +240,5 @@ func main() {
 	cancel()
 	wg.Wait()
 	fmt.Fprintln(os.Stderr, "ztd exchange-server stopped cleanly.")
+	return 0
 }

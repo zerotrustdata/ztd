@@ -3,8 +3,8 @@ doc_id: codemap
 title: ztd Code Map
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -28,8 +28,11 @@ owners:
   - internal/services/ztdo.go
   - internal/services/pubsub/mode_deps.go
   - internal/services/fs/file_service.go
+  - internal/services/inference/model_manifest.json
   - internal/services/mcp/native_tool_registry.go
   - internal/constants/paths.go
+  - scripts/release_models.py
+  - scripts/build-sovereign-bundle.sh
   - buf.gen.yaml
   - protocol/node/buf.gen.yaml
   - Makefile
@@ -186,7 +189,7 @@ To enable deterministic multi-agent delegation, parallel execution without merge
 | **Frontends, Adapters & Web Distribution** (`surface-frontend`) | `console/`, `evaluation-explorer/`, `ztd-adapter/`, `website/`, `internal/services/gateway/console/static/`, `internal/services/gateway/explorer/static/` | Frontend engineer | Browser SPAs (React + TypeScript + Vite), observe-frontend contract pack, Cloudflare Worker + Astro website, and Gateway-embedded production asset builds. Hand edits in frontend source trees; static embed trees refreshed exclusively via build targets (`INV-DOC-GEN-04`, `INV-DOC-GEN-06`). | `make console-lint console-test console-embed-check && make explorer-lint explorer-test explorer-embed && make website-test website-build` |
 | **Evaluation, Conformance & Benchmarks** (`surface-eval`) | `eval/`, `posttrain-kit/`, `internal/services/evaluation/`, `internal/cli/cmd/eval/`, `internal/tools/calibrate/`, `examples/eval/` | Evaluation & Benchmark Engineer / Eval Qualification Agent | Evaluation campaign schemas, test scenarios, benchmark datasets, model tournament logic, split-aware judge/Tribunal calibration harness, local post-training kit, cross-process eval loop qualification, and governance conformance runner. | `./ztd test eval-loop`, `./ztd test conformance-loop` |
 | **Integrations, Plugins & Examples** (`surface-examples`) | `examples/` (`examples/external-console/`, `examples/governance-envelope/`, `examples/mcp-client-configs/`, `examples/workload-identity/`), `demos/`, `claude-plugin/` | Integrations & Plugins Agent | Standalone runnable reference code, Claude Code integration hooks and skills, external client configurations, and sample application demonstrations. | `make claude-plugin-test`, targeted example execution |
-| **Release Orchestration & CI/CD** (`surface-release-ci`) | `VERSION`, `Makefile`, `.github/workflows/`, `scripts/`, `internal/tools/versionsync/`, `internal/tools/ztdbinaries/`, `internal/tools/treehash/`, `release-evidence/` | Release engineer | Platform version synchronization, GitHub Actions workflow definitions, release verification and preflight scripts, and smoke test harness orchestration (`INV-REL-DUTY`, `INV-REL-VER`, `INV-REL-SMOKE`). | `make version-sync-check && make test-release-scripts && ./ztd test release-smoke` |
+| **Release Orchestration & CI/CD** (`surface-release-ci`) | `VERSION`, `Makefile`, `.github/workflows/`, `scripts/`, `internal/tools/versionsync/`, `internal/tools/ztdbinaries/`, `internal/tools/treehash/`, `release-evidence/` | Release engineer | Platform version synchronization, GitHub Actions workflow definitions, release verification and preflight scripts, compiled-in model manifest checks (`scripts/release_models.py`), deterministic sovereign offline bundle packaging (`scripts/build-sovereign-bundle.sh`), and smoke test harness orchestration (`INV-REL-DUTY`, `INV-REL-VER`, `INV-REL-SMOKE`, `INV-REL-MOD`). | `make version-sync-check && make models-check && make test-release-scripts && ./ztd test release-smoke` |
 | **Test Suites & Fixtures** (`surface-tests`) | `test/` (`test/e2e/`, `test/fixtures/`, `test/capacity/`), `internal/tools/chaos/` | Quality & Test Engineer | Cross-package Tier 2 integration suites, Tier 3 e2e suites, test fixtures, fault injection, and chaos harnesses. | `./ztd test integration`, `./ztd test e2e`, `./ztd test chaos` |
 
 ### Process entry
@@ -370,7 +373,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/gateway/` | Gateway HTTP and control plane, including child packages in HTTP boundary table. |
 | `internal/services/gateway/embedded/` | In-process Operator substrate (`INV-MODE-02`). |
 | `internal/services/governance/` | L1, L2, L3, L4, L5, `DataFlowPolicyGuard` (dynamic taint ledger, pre-taint capability scope, deterministic CEL policy engine, opaque secret handles), governance interfaces, state-root providers, signer stores, and public-key export. |
-| `internal/services/inference/` | Inference dispatch (`internal/services/inference/dispatch/`), provider backends, and attempt storage. `hosted_backend.go` owns `HostedBackend`, `NewHostedBackends`, and `NewHostedBackend`; `hosted_response.go` owns shared SSE framing, bounded capture, reroute checks, and egress attestation assembly (`provider_http.go` provides raw HTTP transport without redirects); `gemini_backend.go`, `anthropic_backend.go` (`anthropic_messages.go`, `anthropic_stream.go`), and `openai_backend.go` (`openai_responses.go`, `openai_stream.go`) implement the hosted clients. `systemone.go` (local Ollama) and `typesafe_backend.go` (explicitly opted-in hosted Jev) implement typed decision backends. `dispatch/dispatch.go` owns hosted routing and `recordHostedProvenance`. `dispatch/retry.go` owns `TransientRetry`, the 5 s, 20 s, and 40 s policy for provider-requested retries. `llamacpp_server.go` owns `LlamaCppServer`, the supervisor of the managed llama.cpp `llama-server` router (`--inference-llamacpp-managed`); its `Restart` replaces the router after a model stage. `engine_backend.go` (`engine_loader_llama.go`, `engine_loader_stub.go`) owns `EngineBackend`, the in-process native ZTD Engine `Provider` (`constants.InferenceProviderZTDEngine`, `"ztd-engine"`, `--inference-engine`) backed by `internal/services/engine/llama` and `.ztd/engine-prompt-cache`. `inferencetest/` holds llama.cpp router test support: `FakeLlamaCppRouter` and `inferencetest/llamaserver`, a fake `llama-server` executable and `Managed`, a managed runtime over it for lifecycle tests. |
+| `internal/services/inference/` | Inference dispatch (`internal/services/inference/dispatch/`), provider backends, local model catalog, and attempt storage. `model_manifest.json` and `model_manifest.go` own the compiled-in SHA-256-pinned Apache 2.0 GGUF catalog; `hardware_profile.go` owns host VRAM/RAM probing and co-residency profile resolution (`local-pro`, `local-16g`, `local-8g`, `local-edge`); `local_model_store.go` owns verified staging, offline sovereign bundle import, and pruning under `.ztd/models/`. `hosted_backend.go` owns `HostedBackend`, `NewHostedBackends`, and `NewHostedBackend`; `hosted_response.go` owns shared SSE framing, bounded capture, reroute checks, and egress attestation assembly (`provider_http.go` provides raw HTTP transport without redirects); `gemini_backend.go`, `anthropic_backend.go` (`anthropic_messages.go`, `anthropic_stream.go`), and `openai_backend.go` (`openai_responses.go`, `openai_stream.go`) implement the hosted clients. `systemone.go` (local Ollama) and `typesafe_backend.go` (explicitly opted-in hosted Jev) implement typed decision backends. `dispatch/dispatch.go` owns hosted routing and `recordHostedProvenance`. `dispatch/retry.go` owns `TransientRetry`, the 5 s, 20 s, and 40 s policy for provider-requested retries. `llamacpp_server.go` owns `LlamaCppServer`, the supervisor of the managed llama.cpp `llama-server` router (`--inference-llamacpp-managed`); its `Restart` replaces the router after a model stage. `engine_backend.go` (`engine_loader_llama.go`, `engine_loader_stub.go`) owns `EngineBackend`, the in-process native ZTD Engine `Provider` (`constants.InferenceProviderZTDEngine`, `"ztd-engine"`, `--inference-engine`) backed by `internal/services/engine/llama` and `.ztd/engine-prompt-cache`. `inferencetest/` holds llama.cpp router test support: `FakeLlamaCppRouter` and `inferencetest/llamaserver`, a fake `llama-server` executable and `Managed`, a managed runtime over it for lifecycle tests. |
 | `internal/services/inference/provider_observer/` | Provider-boundary GPU and RAM sampling. |
 | `internal/services/inference/model_provenance/` | Storage-side model weight attestation. `hosted.go` derives the hosted attestation window (`HOSTED_PROVIDER_REPORTED`) from the Inference Operator's signed hosted egress attestation. |
 | `internal/services/keystore/` | Encrypted key storage for Gateway secrets and PKI. |
@@ -487,6 +490,8 @@ Go module and packaging rules are governed by `INV-ENV-01` and [Developer Guidel
 | `make console-test`, `make website-test` | Console and website checks. |
 | `make fips-build`, `make fips-verify` | Pinned Linux AMD64 FIPS variant. Reference: `docs/reference/fips140-3.md`. |
 | `make doctrines-validate` | Doctrine JSON under `protocol/constants/doctrine/`. |
+| `make models-check`, `make models-verify-mirrors` | Offline validation (`INV-REL-MOD-01`) and anonymous HTTPS mirror `Content-Length`/LFS SHA-256 verification (`INV-REL-MOD-02`) of `internal/services/inference/model_manifest.json` via `scripts/release_models.py`. |
+| `make release-sovereign-bundle` | Deterministic air-gapped sovereign offline bundle (`.tar.gz` + `.sha256`) packing `./ztd`, verified profile GGUFs, `bundle-manifest.json`, and `SHA256SUMS` via `scripts/build-sovereign-bundle.sh`. |
 | `make swagger-generate` | Gateway OpenAPI from Swagger annotations. |
 
 The Go tools under `internal/tools/` are catalogued in [Automation Scripts](../architecture/scripts.md#go-tools-directory).

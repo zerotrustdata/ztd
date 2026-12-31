@@ -3,15 +3,19 @@ doc_id: local_models
 title: Local Models Guide
 audience: new users running ztd with local open-weights models
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - docs/guides/local_models.md
   - internal/constants/inference.go
+  - internal/services/inference/model_manifest.json
+  - internal/cli/cmd/models/
+  - internal/cli/cmd/up/
 related:
   - docs/guides/getting_started.md
   - docs/guides/unified_stack.md
   - docs/guides/air_gap.md
+  - docs/architecture/models.md
   - docs/architecture/operator.md
   - docs/architecture/engine.md
   - docs/architecture/model-provenance.md
@@ -39,6 +43,7 @@ Hosted providers (Gemini, Anthropic, OpenAI, and others) are a separate, optiona
 
 - [Local and hosted at a glance](#local-and-hosted-at-a-glance)
 - [Prerequisites](#prerequisites)
+- [Zero-config local stack and pinned model store (`ztd up` and `ztd models`)](#zero-config-local-stack-and-pinned-model-store-ztd-up-and-ztd-models)
 - [Path A: ZTD Engine (built-in, recommended)](#path-a-ztd-engine-built-in-recommended)
 - [Optional external local providers (llama-server and Ollama)](#optional-external-local-providers-llama-server-and-ollama)
 - [Run your first governed evaluation](#run-your-first-governed-evaluation)
@@ -72,6 +77,35 @@ In both cases, the governed call itself goes through the L1–L5 pipeline and ge
 - **For optional external local providers:** either a `llama-server` build with router mode (`--models-dir`) on `PATH` / `--inference-llamacpp-server-bin` for `llamacpp`, or a running Ollama server (default `http://127.0.0.1:11434`) for `ollama`.
 - Disk space for the models you plan to stage. The small models in the examples are under 1 GB each.
 - No `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY` in your shell or in `.env`. Any one of them enables that hosted class on the Inference Operator that starts with it. See [Verify the deployment is local-only](#verify-the-deployment-is-local-only).
+
+## Zero-config local stack and pinned model store (`ztd up` and `ztd models`)
+
+Native `ztd` binaries embed a SHA-256-pinned model manifest (`internal/services/inference/model_manifest.json`) covering four zero-swap hardware co-residency profiles: `local-pro` (24 GB+ VRAM), `local-16g` (16 GB VRAM), `local-8g` (8–12 GB VRAM), and `local-edge` (CPU-only, 8 GB+ host RAM). See [Compiled-In Sovereign Bundle Manifest and Hardware Profiles](../architecture/models.md#compiled-in-sovereign-bundle-manifest-and-hardware-profiles) for pinned artifact digests and VRAM budgets.
+
+Manage the local `.ztd/models/` store directly with `ztd models` (`catalog`, `status`, `pull`, `verify`, `import`, `prune`; run `./ztd models --help` for authoritative options):
+
+```bash
+./ztd models catalog      # print compiled-in pinned GGUF artifacts and hardware profiles
+./ztd models status       # detect GPU VRAM / host RAM profile and inspect .ztd/models/
+./ztd models pull         # download, resume, and SHA-256-verify required profile models
+./ztd models verify       # run full streaming SHA-256 and GGUF metadata verification
+./ztd models prune        # remove superseded or untracked files from .ztd/models/
+```
+
+Start the co-resident local Gateway, isolated outbound local Operators (`local-data`, `local-engine`, and dedicated `local-tribunal` on `local-pro` / `local-16g`), frozen model provenance, and 5-seat ML-DSA-65 consensus in one command with `ztd up` (run `./ztd up --help` for full options):
+
+```bash
+# Default hybrid mode (local Dash + Arbiter Router + 5-seat Tribunal; optional cloud primary escalation)
+./ztd up --mode hybrid
+
+# 100% sovereign mode (adds local Primary E4B v2 on local-pro / local-16g with zero external inference)
+./ztd up --mode sovereign
+
+# Graceful shutdown (preserves .ztd/ state and .ztd/models/)
+./ztd down
+```
+
+For air-gapped hosts, import verified weights offline with `./ztd models import <bundle>` or launch directly with `./ztd up --offline --bundle <path>` (see [Air-Gapped Deployment](air_gap.md#build-and-import-a-sovereign-offline-bundle)).
 
 ## Path A: ZTD Engine (built-in, recommended)
 
@@ -252,5 +286,6 @@ To enable a hosted class, set its key in the Inference Operator's environment or
 - [Air-Gapped Deployment](air_gap.md): running without network access.
 - [Operator Architecture](../architecture/operator.md): Inference capability rules and the managed llama.cpp runtime.
 - [In-Process Inference Engine Architecture](../architecture/engine.md): Built-in ZTD Engine (`--inference-engine`), decode-time guards, System One decision scoring, standalone `ztd engine serve`, and Ed25519 decision ledgers.
+- [ZTD Post-Trained Models and Inference Topologies](../architecture/models.md): Published benchmarked formations, compiled-in SHA-256 model manifest, hardware co-residency profiles (`local-pro`, `local-16g`, `local-8g`, `local-edge`), and multi-host VRAM topologies.
 - [Model Provenance Architecture](../architecture/model-provenance.md): local weight attestation and hosted identity records.
 - [Evaluation Programs](../architecture/evals.md): campaigns, suites, and the quickstart.

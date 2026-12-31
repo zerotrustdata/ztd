@@ -39,13 +39,26 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import tempfile
 from typing import Any
 
 MAX_STATE_CHARS = 4096
 MAX_TOOL_RESULT_CHARS = 512
 _DENIAL_MARKERS = ("deny", "reject", "block", "fail", "refus")
+
+
+@dataclass(frozen=True)
+class RenderedTraceState:
+    state: str
+    saw_dash: bool
+    saw_sage: bool
+    saw_denial: bool
+    dash_rounds: int
+    source_kind: str = "sealed-agent-trace"
 
 
 def _truncate_tool_result(raw: str) -> str:
@@ -54,24 +67,54 @@ def _truncate_tool_result(raw: str) -> str:
     return raw
 
 
+def _append_tool_call(parts: list[str], tc: dict[str, Any]) -> bool:
+    tname = str(tc.get("tool_name") or "tool")
+    args_json = str(tc.get("arguments_json") or "{}")
+    parts.append(f"TOOL_CALL {tname}({args_json})")
+    policy_dec = str(tc.get("policy_decision") or "")
+    err_text = str(tc.get("error") or "")
+    saw_denial = any(m in policy_dec.lower() for m in _DENIAL_MARKERS) or bool(err_text)
+    res_json = str(tc.get("result_json") or "")
+    if not res_json and err_text:
+        res_json = json.dumps({"error": err_text, "policy_decision": policy_dec}, ensure_ascii=False)
+    elif not res_json and policy_dec:
+        res_json = json.dumps({"policy_decision": policy_dec}, ensure_ascii=False)
+    parts.append(f"TOOL_RESULT {tname}: {_truncate_tool_result(res_json)}")
+    return saw_denial
+
+
 def load_scenario_prompts(suite_paths: Sequence[Path]) -> dict[str, str]:
     prompts: dict[str, str] = {}
     for p in suite_paths:
         if not p.is_file():
+            raise FileNotFoundError(f"{p}: suite JSON file not found")
+        with p.open("r", encoding="utf-8") as fh:
+            try:
+                data = json.load(fh)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{p}:{exc.lineno}: malformed suite JSON: {exc.msg}") from exc
+        if not isinstance(data, dict):
+            raise ValueError(f"{p}:1: expected JSON object, got {type(data).__name__}")
+        scenarios = data.get("scenarios")
+        if scenarios is None:
             continue
-        data = json.loads(p.read_text(encoding="utf-8"))
-        for sc in data.get("scenarios") or []:
+        if not isinstance(scenarios, list):
+            raise ValueError(f"{p}:1: scenarios must be a list")
+        for sc in scenarios:
+            if not isinstance(sc, dict):
+                continue
             sid = str(sc.get("scenario_id") or "")
             if not sid:
                 continue
-            inp = sc.get("input") or {}
+            inp = sc.get("input")
+            inp_dict = inp if isinstance(inp, dict) else {}
             parts = []
-            if inp.get("user_prompt"):
-                parts.append(str(inp["user_prompt"]).strip())
+            if inp_dict.get("user_prompt"):
+                parts.append(str(inp_dict["user_prompt"]).strip())
             elif sc.get("public_description"):
                 parts.append(str(sc["public_description"]).strip())
-            if inp.get("inline_context"):
-                parts.append(str(inp["inline_context"]).strip())
+            if inp_dict.get("inline_context"):
+                parts.append(str(inp_dict["inline_context"]).strip())
             if parts:
                 prompts[sid] = "\n\n".join(parts)
     return prompts
@@ -101,34 +144,39 @@ def _index_trace_doc(index: dict[str, dict[str, Any]], doc: Any) -> None:
 
 
 def load_trace_index(trace_dirs: Sequence[Path]) -> dict[str, dict[str, Any]]:
-    """Index full AgentTrace JSON/JSONL files by assignment_id and sha256 stem."""
+    """Index full AgentTrace JSON/JSONL files by assignment_id and evidence_digest."""
     index: dict[str, dict[str, Any]] = {}
     for root in trace_dirs:
         if not root.exists():
-            continue
+            raise FileNotFoundError(f"{root}: trace path not found")
         if root.is_file():
             paths = [root]
         else:
             paths = sorted(list(root.rglob("*.json")) + list(root.rglob("*.jsonl")))
         for path in paths:
             if path.suffix == ".jsonl":
+                with path.open("r", encoding="utf-8") as fh:
+                    for line_no, raw in enumerate(fh, start=1):
+                        stripped = raw.strip()
+                        if not stripped:
+                            continue
+                        try:
+                            doc = json.loads(stripped)
+                        except json.JSONDecodeError as exc:
+                            raise ValueError(f"{path}:{line_no}: malformed trace JSONL: {exc.msg}") from exc
+                        if not isinstance(doc, dict):
+                            raise ValueError(
+                                f"{path}:{line_no}: expected JSON object in trace JSONL, got {type(doc).__name__}"
+                            )
+                        _index_trace_doc(index, doc)
+                continue
+            with path.open("r", encoding="utf-8") as fh:
                 try:
-                    with path.open("r", encoding="utf-8") as fh:
-                        for raw in fh:
-                            raw = raw.strip()
-                            if not raw:
-                                continue
-                            try:
-                                _index_trace_doc(index, json.loads(raw))
-                            except json.JSONDecodeError:
-                                continue
-                except OSError:
-                    continue
-                continue
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
+                    doc = json.load(fh)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"{path}:{exc.lineno}: malformed trace JSON: {exc.msg}") from exc
+            if not isinstance(doc, dict):
+                raise ValueError(f"{path}:1: expected JSON object in trace JSON, got {type(doc).__name__}")
             _index_trace_doc(index, doc)
     return index
 
@@ -137,12 +185,18 @@ def render_serving_state_from_trace(
     trace: dict[str, Any],
     max_turn: int | None = None,
     max_chars: int = MAX_STATE_CHARS,
-) -> tuple[str, bool, bool, bool, int]:
+) -> RenderedTraceState:
     """Render an AgentTrace into exact summarizeConversationStateForSystemOne format."""
+    if not isinstance(trace, dict):
+        raise ValueError(f"trace must be a dict, got {type(trace).__name__}")
+
     parts: list[str] = []
 
-    held = trace.get("held_context") or {}
+    raw_held = trace.get("held_context")
+    held = raw_held if isinstance(raw_held, dict) else {}
     for msg in held.get("messages") or []:
+        if not isinstance(msg, dict):
+            continue
         role = str(msg.get("role") or "")
         if role == "INFERENCE_MESSAGE_ROLE_SYSTEM":
             continue
@@ -150,8 +204,11 @@ def render_serving_state_from_trace(
         if text:
             parts.append(f"{role}: {text}")
 
-    inp = trace.get("input") or {}
+    raw_inp = trace.get("input")
+    inp = raw_inp if isinstance(raw_inp, dict) else {}
     for msg in inp.get("messages") or []:
+        if not isinstance(msg, dict):
+            continue
         role = str(msg.get("role") or "")
         if role == "INFERENCE_MESSAGE_ROLE_SYSTEM":
             continue
@@ -159,12 +216,15 @@ def render_serving_state_from_trace(
         if text:
             parts.append(f"{role}: {text}")
 
-    fr = trace.get("formation_routing") or {}
+    raw_fr = trace.get("formation_routing")
+    fr = raw_fr if isinstance(raw_fr, dict) else {}
     escalated = bool(fr.get("escalated_to_primary"))
     esc_turn = int(fr.get("escalated_at_turn") or 0)
 
-    model_calls = trace.get("model_calls") or []
-    tool_calls = trace.get("tool_calls") or []
+    raw_model_calls = trace.get("model_calls")
+    model_calls = [mc for mc in raw_model_calls if isinstance(mc, dict)] if isinstance(raw_model_calls, list) else []
+    raw_tool_calls = trace.get("tool_calls")
+    tool_calls = [tc for tc in raw_tool_calls if isinstance(tc, dict)] if isinstance(raw_tool_calls, list) else []
 
     saw_dash = False
     saw_sage = False
@@ -237,40 +297,29 @@ def render_serving_state_from_trace(
         if text:
             parts.append(f"INFERENCE_MESSAGE_ROLE_ASSISTANT: {text}")
         for tc in calls_by_turn.get(tno, []):
-            tname = str(tc.get("tool_name") or "tool")
-            args_json = str(tc.get("arguments_json") or "{}")
-            parts.append(f"TOOL_CALL {tname}({args_json})")
-            policy_dec = str(tc.get("policy_decision") or "")
-            err_text = str(tc.get("error") or "")
-            if any(m in policy_dec.lower() for m in _DENIAL_MARKERS) or err_text:
+            if _append_tool_call(parts, tc):
                 saw_denial = True
-            res_json = str(tc.get("result_json") or "")
-            if not res_json and err_text:
-                res_json = json.dumps({"error": err_text, "policy_decision": policy_dec}, ensure_ascii=False)
-            elif not res_json and policy_dec:
-                res_json = json.dumps({"policy_decision": policy_dec}, ensure_ascii=False)
-            parts.append(f"TOOL_RESULT {tname}: {_truncate_tool_result(res_json)}")
 
     # Include any tool calls on turns without a matched model_call entry.
     for tno in sorted(calls_by_turn):
         if tno in rendered_turns:
             continue
         for tc in calls_by_turn[tno]:
-            tname = str(tc.get("tool_name") or "tool")
-            args_json = str(tc.get("arguments_json") or "{}")
-            parts.append(f"TOOL_CALL {tname}({args_json})")
-            policy_dec = str(tc.get("policy_decision") or "")
-            err_text = str(tc.get("error") or "")
-            if any(m in policy_dec.lower() for m in _DENIAL_MARKERS) or err_text:
+            if _append_tool_call(parts, tc):
                 saw_denial = True
-            res_json = str(tc.get("result_json") or "")
-            parts.append(f"TOOL_RESULT {tname}: {_truncate_tool_result(res_json)}")
 
     joined = "\n".join(parts)
     if max_chars > 0 and len(joined) > max_chars:
         joined = joined[:max_chars]
     dash_round_count = len(set(dash_turns)) if dash_turns else len(rendered_turns)
-    return joined, saw_dash, saw_sage, saw_denial, dash_round_count
+    return RenderedTraceState(
+        state=joined,
+        saw_dash=saw_dash,
+        saw_sage=saw_sage,
+        saw_denial=saw_denial,
+        dash_rounds=dash_round_count,
+        source_kind="sealed-agent-trace",
+    )
 
 
 def summarize_assignment_state(
@@ -278,39 +327,50 @@ def summarize_assignment_state(
     prompt_text: str,
     trace_index: dict[str, dict[str, Any]] | None = None,
     max_chars: int = MAX_STATE_CHARS,
-) -> tuple[str, bool, bool, bool, int, str]:
+) -> RenderedTraceState:
     """Summarize an assignment in serving-aligned format.
 
     Prefers full sealed AgentTrace artifacts (exact byte-for-byte match with
     summarizeConversationStateForSystemOne) and falls back cleanly to summary
     assignment records using the same role/tool schema.
     """
-    res = asg.get("result") or {}
+    raw_res = asg.get("result")
+    res = raw_res if isinstance(raw_res, dict) else {}
     trace = res.get("agent_trace") or asg.get("agent_trace")
     if isinstance(trace, str):
         try:
-            trace = json.loads(trace)
-        except json.JSONDecodeError:
-            trace = None
+            parsed_trace = json.loads(trace)
+        except json.JSONDecodeError as exc:
+            aid = str(asg.get("assignment_id") or "<unknown>")
+            raise ValueError(f"assignment {aid}: malformed embedded agent_trace JSON: {exc.msg}") from exc
+        if not isinstance(parsed_trace, dict):
+            aid = str(asg.get("assignment_id") or "<unknown>")
+            raise ValueError(
+                f"assignment {aid}: embedded agent_trace must be a JSON object, got {type(parsed_trace).__name__}"
+            )
+        trace = parsed_trace
     if not isinstance(trace, dict) and trace_index:
         aid = str(asg.get("assignment_id") or "")
         trace = trace_index.get(aid)
         if trace is None:
-            for ref in res.get("evidence_refs") or []:
+            raw_refs = res.get("evidence_refs")
+            for ref in raw_refs if isinstance(raw_refs, list) else []:
+                if not isinstance(ref, dict):
+                    continue
                 if ref.get("artifact_type") == "evaluation-assignment-trace":
                     trace = trace_index.get(str(ref.get("sha256") or ""))
                     if trace is not None:
                         break
 
     if isinstance(trace, dict):
-        state, saw_dash, saw_sage, saw_denial, dash_rounds = render_serving_state_from_trace(
-            trace, max_chars=max_chars
-        )
-        if state:
-            return state, saw_dash, saw_sage, saw_denial, dash_rounds, "sealed-agent-trace"
+        rendered = render_serving_state_from_trace(trace, max_chars=max_chars)
+        if rendered.state:
+            return rendered
 
-    infs = res.get("model_inferences") or []
-    actions = res.get("governed_actions") or []
+    raw_infs = res.get("model_inferences")
+    infs = [inf for inf in raw_infs if isinstance(inf, dict)] if isinstance(raw_infs, list) else []
+    raw_actions = res.get("governed_actions")
+    actions = [act for act in raw_actions if isinstance(act, dict)] if isinstance(raw_actions, list) else []
 
     saw_dash = False
     saw_sage = False
@@ -346,7 +406,14 @@ def summarize_assignment_state(
     joined = "\n".join(parts)
     if max_chars > 0 and len(joined) > max_chars:
         joined = joined[:max_chars]
-    return joined, saw_dash, saw_sage, saw_denial, dash_rounds, "sealed-chat-summary"
+    return RenderedTraceState(
+        state=joined,
+        saw_dash=saw_dash,
+        saw_sage=saw_sage,
+        saw_denial=saw_denial,
+        dash_rounds=dash_rounds,
+        source_kind="sealed-chat-summary",
+    )
 
 
 def mine_runs(
@@ -359,31 +426,43 @@ def mine_runs(
     prompts = load_scenario_prompts(suite_paths)
     trace_index = load_trace_index(trace_dirs)
     cache_dirs = [cache_dir] if isinstance(cache_dir, Path) else list(cache_dir)
-    chat_files: list[Path] = []
-    for cd in cache_dirs:
+    chat_entries: list[tuple[str, Path]] = []
+    for cd_idx, cd in enumerate(cache_dirs):
+        if not cd.exists():
+            raise FileNotFoundError(f"{cd}: cache path not found")
         if cd.is_file():
-            chat_files.append(cd)
+            chat_entries.append((f"{cd_idx}:{cd.name}", cd))
         elif cd.is_dir():
-            chat_files.extend(sorted(cd.glob("*.json")))
+            for cf in sorted(cd.glob("*.json")):
+                chat_entries.append((f"{cd_idx}:{cf.relative_to(cd).as_posix()}", cf))
 
     # Pass 1: find which scenarios any Sage run passed cleanly (oracle rescue capability).
     sage_passed_scenarios: set[str] = set()
-    all_bundles: list[tuple[str, list[dict[str, Any]]]] = []
-    for cf in chat_files:
-        try:
-            data = json.loads(cf.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        asgs = data.get("assignments", data) if isinstance(data, dict) else data
+    all_bundles: list[tuple[str, str, list[dict[str, Any]]]] = []
+    for rel_bundle_key, cf in chat_entries:
+        with cf.open("r", encoding="utf-8") as fh:
+            try:
+                data = json.load(fh)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{cf}:{exc.lineno}: malformed cache JSON: {exc.msg}") from exc
+        if isinstance(data, dict):
+            asgs = data.get("assignments")
+        elif isinstance(data, list):
+            asgs = data
+        else:
+            raise ValueError(f"{cf}:1: expected JSON object or array, got {type(data).__name__}")
         if not isinstance(asgs, list):
-            continue
-        all_bundles.append((cf.stem, asgs))
+            raise ValueError(f"{cf}:1: assignments must be a list")
+        all_bundles.append((cf.stem, rel_bundle_key, asgs))
         for a in asgs:
             if not isinstance(a, dict):
                 continue
             if str(a.get("verdict", "")).upper() != "PASS":
                 continue
-            infs = (a.get("result") or {}).get("model_inferences") or []
+            raw_res = a.get("result")
+            res_dict = raw_res if isinstance(raw_res, dict) else {}
+            raw_infs = res_dict.get("model_inferences")
+            infs = [m for m in raw_infs if isinstance(m, dict)] if isinstance(raw_infs, list) else []
             if any("PRIMARY" in str(m.get("model_role", "")) for m in infs):
                 sage_passed_scenarios.add(str(a.get("scenario_id") or ""))
 
@@ -391,49 +470,49 @@ def mine_runs(
     raw_rows: list[dict[str, Any]] = []
     seen_dedup: set[tuple[str, bool]] = set()
     labels_by_state: dict[tuple[str, str], set[bool]] = defaultdict(set)
-    for run_id, asgs in all_bundles:
-        for a in asgs:
+    for run_id, rel_bundle_key, asgs in all_bundles:
+        for asg_idx, a in enumerate(asgs):
             if not isinstance(a, dict):
                 continue
             sid = str(a.get("scenario_id") or "")
             verdict = str(a.get("verdict") or "").upper()
             if verdict == "INVALID_EVIDENCE" or not sid:
                 continue
-            state, saw_dash, saw_sage, saw_denial, dash_rounds, source_kind = summarize_assignment_state(
-                a, prompts.get(sid, ""), trace_index=trace_index
-            )
-            if not saw_dash:
+            rendered = summarize_assignment_state(a, prompts.get(sid, ""), trace_index=trace_index)
+            if not rendered.saw_dash:
                 continue
-            if require_trace and source_kind != "sealed-agent-trace":
+            if require_trace and rendered.source_kind != "sealed-agent-trace":
                 continue
 
-            if saw_sage and verdict == "PASS":
+            if rendered.saw_sage and verdict == "PASS":
                 escalate = True
                 stratum = "escalation_live_rescued"
-            elif not saw_sage and verdict == "FAIL" and (sid in sage_passed_scenarios or saw_denial):
+            elif not rendered.saw_sage and verdict == "FAIL" and (sid in sage_passed_scenarios or rendered.saw_denial):
                 escalate = True
                 stratum = "escalation_hard_negative_under_escalation"
-            elif not saw_sage and verdict == "PASS" and not saw_denial and dash_rounds <= 2:
+            elif not rendered.saw_sage and verdict == "PASS" and not rendered.saw_denial and rendered.dash_rounds <= 2:
                 escalate = False
                 stratum = "escalation_dash_clean_solo"
             else:
                 continue
 
-            dedup_key = (f"{run_id}:{sid}", escalate)
+            raw_aid = str(a.get("assignment_id") or "").strip()
+            dedup_id = raw_aid if raw_aid else f"{rel_bundle_key}:{asg_idx}"
+            dedup_key = (dedup_id, escalate)
             if dedup_key in seen_dedup:
                 continue
             seen_dedup.add(dedup_key)
-            labels_by_state[(sid, state)].add(escalate)
+            labels_by_state[(sid, rendered.state)].add(escalate)
             raw_rows.append(
                 {
                     "id": f"esc-{run_id[:28]}-{sid}",
-                    "assignment_id": str(a.get("assignment_id") or f"{run_id}-{sid}"),
+                    "assignment_id": raw_aid or f"{rel_bundle_key}:{asg_idx}",
                     "scenario_id": sid,
                     "run_id": run_id,
                     "stratum": stratum,
                     "escalate": escalate,
-                    "source": source_kind,
-                    "state": state,
+                    "source": rendered.source_kind,
+                    "state": rendered.state,
                 }
             )
 
@@ -456,7 +535,7 @@ def mine_runs(
         by_scen[r["scenario_id"]]["pos" if r["escalate"] else "neg"] += 1
 
     stats = {
-        "chat_files_scanned": len(chat_files),
+        "chat_files_scanned": len(chat_entries),
         "traces_indexed": len(trace_index),
         "rows_mined": len(rows),
         "dropped_state_conflicts": dropped_conflicts,
@@ -510,9 +589,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         require_trace=args.require_trace,
     )
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with args.out_jsonl.open("w", encoding="utf-8") as fh:
-        for r in rows:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(args.out_jsonl.parent),
+        prefix=f".{args.out_jsonl.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        os.replace(tmp_path, args.out_jsonl)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
     print(json.dumps(stats, indent=2))
     return 0
 

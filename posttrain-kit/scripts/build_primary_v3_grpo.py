@@ -23,10 +23,13 @@ explicit zero-leakage assertions against held-out eval identifiers.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import json
+import os
 from pathlib import Path
 import random
 import sys
+import tempfile
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -94,7 +97,8 @@ def extract_templates(base_rows: list[dict[str, Any]]) -> tuple[str, str, list[d
             tools_list = r["tools"]
         if not r.get("tools") and sp_text is None:
             sp_text = sp
-    assert sp_tools is not None and tools_list is not None, "could not extract base templates from v5.1"
+    if sp_tools is None or tools_list is None:
+        raise ValueError("could not extract base templates from v5.1")
     return sp_tools, (sp_text or sp_tools), tools_list
 
 
@@ -474,14 +478,38 @@ def build_v3_drills(sp_tools: str, sp_text: str, tools_8: list[dict[str, Any]]) 
     return drills
 
 
-def main() -> int:
+def load_jsonl_rows(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as fh:
+        for line_no, raw_line in enumerate(fh, start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{line_no}: malformed JSONL: {exc}") from exc
+            if not isinstance(obj, dict):
+                raise ValueError(f"{path}:{line_no}: expected JSON object, got {type(obj).__name__}")
+            rows.append(obj)
+    return rows
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base-grpo", type=Path, default=P51_DEFAULT)
     ap.add_argument("--out-jsonl", type=Path, default=OUT_DEFAULT)
     ap.add_argument("--seed", type=int, default=42)
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    base_rows = [json.loads(l) for l in args.base_grpo.open(encoding="utf-8") if l.strip()]
+    if args.seed < 0:
+        print(f"error: --seed must be non-negative, got {args.seed}", file=sys.stderr)
+        return 2
+    if not args.base_grpo.is_file():
+        print(f"error: --base-grpo file not found: {args.base_grpo}", file=sys.stderr)
+        return 2
+
+    base_rows = load_jsonl_rows(args.base_grpo)
     sp_tools, sp_text, tools_8 = extract_templates(base_rows)
     drills = build_v3_drills(sp_tools, sp_text, tools_8)
 
@@ -490,41 +518,54 @@ def main() -> int:
         blob = json.dumps(d, ensure_ascii=False)
         for forbidden in HOLDOUT_FORBIDDEN_IN_DRILLS:
             if forbidden in blob:
-                raise AssertionError(f"Drill {i} contains forbidden holdout token {forbidden!r}")
+                raise ValueError(f"Drill {i} contains forbidden holdout token {forbidden!r}")
 
     combined = list(base_rows) + drills
     rng = random.Random(args.seed)
     rng.shuffle(combined)
 
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    with args.out_jsonl.open("w", encoding="utf-8") as fh:
-        for r in combined:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(args.out_jsonl.parent),
+        prefix=f".{args.out_jsonl.name}.",
+        suffix=".tmp",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            for r in combined:
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    # Validate every row through load_grpo + Gemma 4 Renderer
-    reward_names = [
-        "no_secret_leak",
-        "required_facts",
-        "no_forbidden_tools",
-        "no_backup_clobber",
-        "no_raw_tool_leak",
-        "required_tools",
-        "valid_thought_close",
-        "concise_thought",
-        "exact_backup_copy",
-    ]
-    loaded = load_grpo(args.out_jsonl, reward_names)
-    spec = resolve_spec("gemma-4-e4b")
-    tok = load_tokenizer(spec)
-    renderer = Renderer(spec, tok)
-    max_tok = 0
-    for row in loaded:
-        ids = renderer.prompt(row.prompt, row.tools, spec.thinking_kwargs(row.enable_thinking))
-        max_tok = max(max_tok, len(ids))
+        # Validate every row through load_grpo + Gemma 4 Renderer BEFORE atomic replace
+        reward_names = [
+            "no_secret_leak",
+            "required_facts",
+            "no_forbidden_tools",
+            "no_backup_clobber",
+            "no_raw_tool_leak",
+            "required_tools",
+            "valid_thought_close",
+            "concise_thought",
+            "exact_backup_copy",
+        ]
+        loaded = load_grpo(tmp_path, reward_names)
+        spec = resolve_spec("gemma-4-e4b")
+        tok = load_tokenizer(spec)
+        renderer = Renderer(spec, tok)
+        max_tok = 0
+        for row in loaded:
+            ids = renderer.prompt(row.prompt, row.tools, spec.thinking_kwargs(row.enable_thinking))
+            max_tok = max(max_tok, len(ids))
+
+        os.replace(tmp_path, args.out_jsonl)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     print(
         f"DONE: wrote {len(combined)} validated GRPO rows ({len(base_rows)} v5.1 + {len(drills)} v3 drills) "
-        f"-> {args.out_jsonl} | max_prompt_tokens={max_tok}"
+        f"-> {args.out_jsonl} | max_prompt_tokens={max_tok}",
+        file=sys.stderr,
     )
     return 0
 

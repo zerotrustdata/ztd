@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useFeedStatus, useConnection, useStoreState, evalStore } from './state/store';
 import { startFeed, stopFeed } from './state/startup';
 import {
@@ -145,12 +145,12 @@ function Shell() {
           </div>
           <div className="header-utilities">
             <ThemeToggle />
-            <Link className="header-cta" to="/exchange">
+            <NavLink className="header-cta" to="/exchange">
               Exchange
-            </Link>
-            <Link className="header-cta" to="/datasets">
+            </NavLink>
+            <NavLink className="header-cta" to="/datasets">
               Datasets
-            </Link>
+            </NavLink>
             {feedStatus ? <FreshnessBadge feedStatus={feedStatus} /> : null}
           </div>
         </div>

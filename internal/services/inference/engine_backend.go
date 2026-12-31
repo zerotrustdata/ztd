@@ -38,6 +38,7 @@ const (
 	enginePromptCacheRAMBytes      = 4 << 30  // 4 GiB RAM tier matching ztd engine serve
 	enginePromptCacheMinTokens     = 1024
 	engineDefaultKVSlots           = 4
+	engineDefaultKVCacheType       = "q8_0"
 	maxEngineDecisionResponseBytes = 1 << 20
 )
 
@@ -52,17 +53,19 @@ type engineModel interface {
 
 // engineLoadParams configures one in-process GGUF model load.
 type engineLoadParams struct {
-	Path      string
-	Name      string
-	Device    string
-	NCtx      int
-	NBatch    int
-	NThreads  int
-	GPULayers int
-	Verbose   bool
-	Slots     int
-	SWAFull   bool
-	FlashAttn int
+	Path       string
+	Name       string
+	Device     string
+	NCtx       int
+	NBatch     int
+	NThreads   int
+	GPULayers  int
+	Verbose    bool
+	Slots      int
+	SWAFull    bool
+	FlashAttn  int
+	CacheTypeK string
+	CacheTypeV string
 }
 
 type engineModelLoader func(ctx context.Context, p engineLoadParams) (engineModel, error)
@@ -877,15 +880,25 @@ func (b *EngineBackend) acquireModel(ctx context.Context, modelID string, ctxSiz
 			return nil, loadedModel{}, nil, err
 		}
 	}
+	flashAttn, err := parseEngineFlashAttn(b.tuning.FlashAttn)
+	if err != nil {
+		return nil, loadedModel{}, nil, fmt.Errorf("engine_backend: load model: %w", err)
+	}
+	kvCacheType := b.tuning.KVCacheType
+	if kvCacheType == "" && flashAttn != 0 {
+		kvCacheType = engineDefaultKVCacheType
+	}
 	loadedEngine, err := b.loader(ctx, engineLoadParams{
-		Path:      modelSpec.Shards[0],
-		Name:      modelID,
-		Device:    b.tuning.Device,
-		NCtx:      ctxSize,
-		GPULayers: gpuLayers,
-		Slots:     engineDefaultKVSlots,
-		SWAFull:   true,
-		FlashAttn: -1,
+		Path:       modelSpec.Shards[0],
+		Name:       modelID,
+		Device:     b.tuning.Device,
+		NCtx:       ctxSize,
+		GPULayers:  gpuLayers,
+		Slots:      engineDefaultKVSlots,
+		SWAFull:    true,
+		FlashAttn:  flashAttn,
+		CacheTypeK: kvCacheType,
+		CacheTypeV: kvCacheType,
 	})
 	if err != nil {
 		if errors.Is(err, constants.ErrInferenceEngineNotBuilt) {
@@ -1085,6 +1098,19 @@ func parseEngineGPULayers(value string) (int, error) {
 			return 0, fmt.Errorf("--inference-llamacpp-gpu-layers %q: %w", value, constants.ErrInferenceLlamaCppTuningInvalid)
 		}
 		return n, nil
+	}
+}
+
+func parseEngineFlashAttn(value string) (int, error) {
+	switch value {
+	case "", "auto":
+		return -1, nil
+	case "off":
+		return 0, nil
+	case "on":
+		return 1, nil
+	default:
+		return -1, fmt.Errorf("--inference-llamacpp-flash-attn %q: %w", value, constants.ErrInferenceLlamaCppTuningInvalid)
 	}
 }
 

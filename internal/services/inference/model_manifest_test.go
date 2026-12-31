@@ -58,12 +58,10 @@ func TestDefaultModelManifest_ValidatesEmbeddedPinsAndProfiles(t *testing.T) {
 }
 
 func TestValidateModelManifest_RejectsInvalidPinsAndInsecureMirrors(t *testing.T) {
-	base, err := DefaultModelManifest()
-	require.NoError(t, err)
-
 	tests := []struct {
-		name   string
-		mutate func(m *ModelManifest)
+		name    string
+		mutate  func(m *ModelManifest)
+		wantErr error
 	}{
 		{
 			name: "short sha256",
@@ -76,6 +74,21 @@ func TestValidateModelManifest_RejectsInvalidPinsAndInsecureMirrors(t *testing.T
 			mutate: func(m *ModelManifest) {
 				m.Artifacts[0].Mirrors[0].URL = "http://huggingface.co/badoot/model.gguf"
 			},
+			wantErr: constants.ErrModelStageInsecureRedirect,
+		},
+		{
+			name: "embedded credentials mirror",
+			mutate: func(m *ModelManifest) {
+				m.Artifacts[0].Mirrors[0].URL = "https://user:pass@huggingface.co/badoot/model.gguf"
+			},
+			wantErr: constants.ErrModelStageInsecureRedirect,
+		},
+		{
+			name: "empty hostname mirror",
+			mutate: func(m *ModelManifest) {
+				m.Artifacts[0].Mirrors[0].URL = "https://:443/badoot/model.gguf"
+			},
+			wantErr: constants.ErrModelStageInsecureRedirect,
 		},
 		{
 			name: "path traversal filename",
@@ -107,12 +120,20 @@ func TestValidateModelManifest_RejectsInvalidPinsAndInsecureMirrors(t *testing.T
 		t.Run(tt.name, func(t *testing.T) {
 			cloned, err := ParseModelManifest(embeddedModelManifestJSON)
 			require.NoError(t, err)
-			_ = base
 			tt.mutate(cloned)
 			err = ValidateModelManifest(cloned)
 			require.ErrorIs(t, err, constants.ErrModelManifestInvalid)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
 		})
 	}
+
+	t.Run("trailing JSON tokens rejected", func(t *testing.T) {
+		trailing := append(append([]byte(nil), embeddedModelManifestJSON...), []byte(` {"extra":true}`)...)
+		_, err := ParseModelManifest(trailing)
+		require.ErrorIs(t, err, constants.ErrModelManifestInvalid)
+	})
 }
 
 func TestVerifyGGUFExpectations_ValidatesHeaderAndFailsClosed(t *testing.T) {

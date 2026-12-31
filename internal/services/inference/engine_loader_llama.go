@@ -22,17 +22,19 @@ func defaultEngineModelLoader(ctx context.Context, p engineLoadParams) (engineMo
 		return nil, err
 	}
 	return llama.Load(llama.Params{
-		Path:      p.Path,
-		Name:      p.Name,
-		Device:    p.Device,
-		NCtx:      p.NCtx,
-		NBatch:    p.NBatch,
-		NThreads:  p.NThreads,
-		GPULayers: p.GPULayers,
-		Verbose:   p.Verbose,
-		Slots:     p.Slots,
-		SWAFull:   p.SWAFull,
-		FlashAttn: p.FlashAttn,
+		Path:       p.Path,
+		Name:       p.Name,
+		Device:     p.Device,
+		NCtx:       p.NCtx,
+		NBatch:     p.NBatch,
+		NThreads:   p.NThreads,
+		GPULayers:  p.GPULayers,
+		Verbose:    p.Verbose,
+		Slots:      p.Slots,
+		SWAFull:    p.SWAFull,
+		FlashAttn:  p.FlashAttn,
+		CacheTypeK: p.CacheTypeK,
+		CacheTypeV: p.CacheTypeV,
 	})
 }
 

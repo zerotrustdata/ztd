@@ -4,6 +4,7 @@
 package inference
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -185,4 +186,40 @@ func TestSelectHardwareProfile_FailsClosedOnUnsupportedModeOrHardware(t *testing
 
 	_, err = SelectHardwareProfile(manifest, HardwareInfo{}, LocalStackModeHybrid, HardwareProfileID("local-99g"))
 	require.ErrorIs(t, err, constants.ErrModelProfileUnsupported)
+}
+
+func TestSelectHardwareProfile_Local16GSovereignCoResidentVRAMAndLowFreeWarning(t *testing.T) {
+	manifest, err := DefaultModelManifest()
+	require.NoError(t, err)
+
+	// local-16g sovereign has models_max=2 + dedicated_tribunal=true:
+	// Engine holds arbiter (3277) + largest remaining model primary (6400) = 9677 MiB,
+	// plus dedicated Tribunal arbiter (3277) = 12954 MiB (NOT all 3 models at once = 16854 MiB).
+	clean16G, err := SelectHardwareProfile(manifest, HardwareInfo{
+		OS: "linux", Arch: "amd64",
+		GPUDetected: true, GPUTotalBytes: 16 * gib, GPUFreeBytes: 15 * gib,
+		HostRAMTotalBytes: 32 * gib, EngineBuilt: true,
+	}, LocalStackModeSovereign, HardwareProfileLocal16G)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3277+6400+3277), clean16G.EstimatedVRAMMiB)
+	for _, w := range clean16G.Warnings {
+		assert.NotContains(t, w, "live free GPU VRAM", "15 GiB free is above 12954 MiB co-resident footprint")
+	}
+
+	// When free GPU VRAM genuinely drops below 12954 MiB on local-16g sovereign,
+	// the live low-free-VRAM warning must fire (no exemption).
+	lowFree16G, err := SelectHardwareProfile(manifest, HardwareInfo{
+		OS: "linux", Arch: "amd64",
+		GPUDetected: true, GPUTotalBytes: 16 * gib, GPUFreeBytes: 10 * gib,
+		HostRAMTotalBytes: 32 * gib, EngineBuilt: true,
+	}, LocalStackModeSovereign, HardwareProfileLocal16G)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(12954), lowFree16G.EstimatedVRAMMiB)
+	var sawLowFreeWarning bool
+	for _, w := range lowFree16G.Warnings {
+		if strings.Contains(w, "live free GPU VRAM") {
+			sawLowFreeWarning = true
+		}
+	}
+	assert.True(t, sawLowFreeWarning, "expected live free GPU VRAM warning on local-16g sovereign with 10 GiB free, got: %v", lowFree16G.Warnings)
 }

@@ -17,6 +17,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// MaxListListings bounds the number of listings returned by Store.List.
+const MaxListListings = 500
+
 // ErrListingNotFound is returned when a listing ID does not exist.
 var ErrListingNotFound = errors.New("listing not found")
 
@@ -24,15 +27,17 @@ var ErrListingNotFound = errors.New("listing not found")
 // Listing.ID is used directly as external_binding_id when minting one-time
 // Device Link Keys so Gateway enrollments correlate deterministically.
 type ListingRecord struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Model        string    `json:"model"`
-	Capabilities []string  `json:"capabilities"`
-	Engine       string    `json:"engine"`
-	ModelsDir    string    `json:"models_dir"`
-	OperatorID   string    `json:"operator_id,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Model          string    `json:"model"`
+	Capabilities   []string  `json:"capabilities"`
+	Engine         string    `json:"engine"`
+	ModelsDir      string    `json:"models_dir"`
+	OperatorID     string    `json:"operator_id,omitempty"`
+	OwnerTokenHash string    `json:"-"`
+	Seeded         bool      `json:"seeded,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Store persists Exchange listings in a local SQLite database.
@@ -69,6 +74,8 @@ CREATE TABLE IF NOT EXISTS listings (
 	engine TEXT NOT NULL,
 	models_dir TEXT NOT NULL,
 	operator_id TEXT NOT NULL DEFAULT '',
+	owner_token_hash TEXT NOT NULL DEFAULT '',
+	seeded INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
@@ -95,9 +102,13 @@ func (s *Store) Create(ctx context.Context, rec ListingRecord) error {
 	if err != nil {
 		return fmt.Errorf("marshal listing capabilities: %w", err)
 	}
+	seeded := 0
+	if rec.Seeded {
+		seeded = 1
+	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO listings (id, name, model, capabilities_json, engine, models_dir, operator_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO listings (id, name, model, capabilities_json, engine, models_dir, operator_id, owner_token_hash, seeded, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.ID,
 		rec.Name,
 		rec.Model,
@@ -105,6 +116,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.Engine,
 		rec.ModelsDir,
 		rec.OperatorID,
+		rec.OwnerTokenHash,
+		seeded,
 		rec.CreatedAt.UTC().Format(time.RFC3339Nano),
 		rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
@@ -117,7 +130,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 // Get fetches one listing by ID.
 func (s *Store) Get(ctx context.Context, id string) (ListingRecord, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, name, model, capabilities_json, engine, models_dir, operator_id, created_at, updated_at
+SELECT id, name, model, capabilities_json, engine, models_dir, operator_id, owner_token_hash, seeded, created_at, updated_at
 FROM listings WHERE id = ?`, id)
 	rec, err := scanListingRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -129,11 +142,11 @@ FROM listings WHERE id = ?`, id)
 	return rec, nil
 }
 
-// List returns all listings ordered newest first.
+// List returns listings ordered newest first, bounded by MaxListListings.
 func (s *Store) List(ctx context.Context) ([]ListingRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, name, model, capabilities_json, engine, models_dir, operator_id, created_at, updated_at
-FROM listings ORDER BY created_at DESC`)
+SELECT id, name, model, capabilities_json, engine, models_dir, operator_id, owner_token_hash, seeded, created_at, updated_at
+FROM listings ORDER BY created_at DESC LIMIT ?`, MaxListListings)
 	if err != nil {
 		return nil, fmt.Errorf("list listings: %w", err)
 	}
@@ -175,22 +188,59 @@ WHERE id = ? AND operator_id != ?`,
 // UpsertSeededOperator ensures a pre-existing Gateway operator_id is listed
 // idempotently on startup (e.g. for featured demo Operators).
 func (s *Store) UpsertSeededOperator(ctx context.Context, rec ListingRecord) error {
+	rec.Seeded = true
+	rec.OwnerTokenHash = ""
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin seeded operator upsert tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var existingID string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM listings WHERE operator_id = ? LIMIT 1`, rec.OperatorID).Scan(&existingID)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM listings WHERE operator_id = ? LIMIT 1`, rec.OperatorID).Scan(&existingID)
 	if err == nil && existingID != "" {
-		_, updErr := s.db.ExecContext(ctx, `
-UPDATE listings SET name = ?, model = ?, updated_at = ? WHERE id = ?`,
+		if _, updErr := tx.ExecContext(ctx, `
+UPDATE listings SET name = ?, model = ?, seeded = 1, updated_at = ? WHERE id = ?`,
 			rec.Name,
 			rec.Model,
 			rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
 			existingID,
-		)
-		return updErr
+		); updErr != nil {
+			return fmt.Errorf("update seeded operator %s: %w", rec.OperatorID, updErr)
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return fmt.Errorf("commit seeded operator update %s: %w", rec.OperatorID, commitErr)
+		}
+		return nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("lookup seeded operator %s: %w", rec.OperatorID, err)
 	}
-	return s.Create(ctx, rec)
+
+	capsJSON, err := json.Marshal(rec.Capabilities)
+	if err != nil {
+		return fmt.Errorf("marshal seeded operator capabilities: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO listings (id, name, model, capabilities_json, engine, models_dir, operator_id, owner_token_hash, seeded, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, ?, ?)`,
+		rec.ID,
+		rec.Name,
+		rec.Model,
+		string(capsJSON),
+		rec.Engine,
+		rec.ModelsDir,
+		rec.OperatorID,
+		rec.CreatedAt.UTC().Format(time.RFC3339Nano),
+		rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+	); err != nil {
+		return fmt.Errorf("insert seeded operator %s: %w", rec.OperatorID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit seeded operator insert %s: %w", rec.OperatorID, err)
+	}
+	return nil
 }
 
 type rowScanner interface {
@@ -201,6 +251,7 @@ func scanListingRow(r rowScanner) (ListingRecord, error) {
 	var (
 		rec       ListingRecord
 		capsJSON  string
+		seededInt int
 		createdAt string
 		updatedAt string
 	)
@@ -212,15 +263,26 @@ func scanListingRow(r rowScanner) (ListingRecord, error) {
 		&rec.Engine,
 		&rec.ModelsDir,
 		&rec.OperatorID,
+		&rec.OwnerTokenHash,
+		&seededInt,
 		&createdAt,
 		&updatedAt,
 	); err != nil {
 		return ListingRecord{}, err
 	}
+	rec.Seeded = seededInt != 0
 	if err := json.Unmarshal([]byte(capsJSON), &rec.Capabilities); err != nil {
 		return ListingRecord{}, fmt.Errorf("decode capabilities_json: %w", err)
 	}
-	rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-	rec.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
+	parsedCreated, err := time.Parse(time.RFC3339Nano, createdAt)
+	if err != nil {
+		return ListingRecord{}, fmt.Errorf("parse created_at %q: %w", createdAt, err)
+	}
+	parsedUpdated, err := time.Parse(time.RFC3339Nano, updatedAt)
+	if err != nil {
+		return ListingRecord{}, fmt.Errorf("parse updated_at %q: %w", updatedAt, err)
+	}
+	rec.CreatedAt = parsedCreated
+	rec.UpdatedAt = parsedUpdated
 	return rec, nil
 }

@@ -38,6 +38,10 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	var (
 		bridgeURL          string
 		gatewayEndpoint    string
@@ -65,7 +69,7 @@ func main() {
 	flag.DurationVar(&inferenceTimeout, "inference-timeout", DefaultInferenceTimeout, "Per-request timeout for forwarded inference calls")
 	flag.BoolVar(&once, "once", false, "Run a single sync pass and exit")
 	flag.BoolVar(&dryRun, "dry-run", false, "Print mapped bridge-sync JSON payloads without posting")
-	flag.BoolVar(&allowInsecureLocal, "allow-insecure-local", false, "Allow http://localhost or http://127.0.0.1 bridge URLs for local testing")
+	flag.BoolVar(&allowInsecureLocal, "allow-insecure-local", false, "Allow http://localhost or http://127.0.0.1 bridge/webhook URLs for local testing")
 	flag.BoolVar(&verbose, "verbose", false, "Enable debug logging")
 	flag.Parse()
 
@@ -78,12 +82,18 @@ func main() {
 	if strings.TrimSpace(notifyWebhook) == "" {
 		notifyWebhook = strings.TrimSpace(os.Getenv("OWNER_NOTIFY_WEBHOOK_URL"))
 	}
+	if notifyWebhook != "" {
+		if _, err := validateEndpointURL(notifyWebhook, "notification webhook URL", allowInsecureLocal); err != nil {
+			logger.Error("notification webhook configuration invalid", "error", err)
+			return 2
+		}
+	}
 	secret := strings.TrimSpace(os.Getenv("GATEWAY_BRIDGE_SECRET"))
 
 	poster, err := NewBridgeClient(bridgeURL, secret, allowInsecureLocal, dryRun, nil, os.Stdout)
 	if err != nil {
 		logger.Error("bridge client configuration invalid", "error", err)
-		os.Exit(2)
+		return 2
 	}
 
 	if strings.TrimSpace(gatewayEndpoint) != "" {
@@ -96,13 +106,13 @@ func main() {
 	cfg, err := config.Load(projectRoot)
 	if err != nil {
 		logger.Error("failed to load ztd CLI config", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	fileSvc, err := fs.NewRuntimeFileService(projectRoot, logger)
 	if err != nil {
 		logger.Error("failed to initialize ztd runtime file service", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -111,7 +121,7 @@ func main() {
 	creds, credErr := auth.LoadCredentials(fileSvc, cfg)
 	if credErr != nil || creds == nil {
 		logger.Error("not authenticated to ztd Gateway; run './ztd auth enroll user' first", "error", credErr)
-		os.Exit(1)
+		return 1
 	}
 	if renewed, renewErr := auth.RenewCLIIdentityIfDue(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, time.Now); renewErr != nil {
 		logger.Warn("startup CLI certificate renewal check returned warning", "error", renewErr)
@@ -121,23 +131,17 @@ func main() {
 	apiClient, clientErr := api.NewClientWithTimeout(fileSvc, cfg, 15*time.Second)
 	if clientErr != nil {
 		logger.Error("failed to create Gateway mTLS API client", "error", clientErr)
-		os.Exit(1)
+		return 1
 	}
 
 	reader := NewAPIGatewayReader(apiClient, creds.UserID)
 	sseClient := apiClient.NewSSEClient()
 
-	var bgWG sync.WaitGroup
-	bgWG.Add(1)
-	go func() {
-		defer bgWG.Done()
-		auth.CLIRenewalLoop(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, logger)
-	}()
-
 	bridge := NewBridge(reader, poster, BridgeConfig{
-		SyncInterval:     syncInterval,
-		NotifyWebhookURL: notifyWebhook,
-		Logger:           logger,
+		SyncInterval:       syncInterval,
+		NotifyWebhookURL:   notifyWebhook,
+		AllowInsecureLocal: allowInsecureLocal,
+		Logger:             logger,
 	})
 
 	logger.Info("starting ztd Exchange bridge",
@@ -152,9 +156,9 @@ func main() {
 	if once {
 		if err := bridge.SyncOnce(ctx); err != nil {
 			logger.Error("one-shot sync failed", "error", err)
-			os.Exit(1)
+			return 1
 		}
-		return
+		return 0
 	}
 
 	var proxySrv *http.Server
@@ -164,7 +168,7 @@ func main() {
 			logger.Error("cannot start proxy: app identity not ready (enroll once with './ztd auth enroll app "+appName+"')",
 				"app_name", appName,
 				"error", appErr)
-			os.Exit(1)
+			return 1
 		}
 		proxy, proxyErr := NewInferenceProxy(appDispatcher, InferenceProxyConfig{
 			Secret:          secret,
@@ -175,7 +179,7 @@ func main() {
 		})
 		if proxyErr != nil {
 			logger.Error("inference proxy configuration invalid", "error", proxyErr)
-			os.Exit(2)
+			return 2
 		}
 		proxySrv = &http.Server{
 			Addr:              listenAddr,
@@ -183,10 +187,20 @@ func main() {
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       120 * time.Second,
 		}
+	}
+
+	var bgWG sync.WaitGroup
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		auth.CLIRenewalLoop(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, logger)
+	}()
+
+	if proxySrv != nil {
 		bgWG.Add(1)
 		go func() {
 			defer bgWG.Done()
-			logger.Info("exchange proxy listening", "addr", listenAddr, "app_name", appName)
+			logger.Info("exchange proxy listening", "addr", proxySrv.Addr, "app_name", appName)
 			if serveErr := proxySrv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 				logger.Error("exchange proxy server failed", "error", serveErr)
 				stop()
@@ -204,4 +218,5 @@ func main() {
 	}
 	bgWG.Wait()
 	fmt.Fprintln(os.Stderr, "ztd Exchange bridge stopped cleanly.")
+	return 0
 }

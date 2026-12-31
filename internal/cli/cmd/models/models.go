@@ -291,7 +291,10 @@ func verifyCmdWithDeps(deps modelsDeps) *cobra.Command {
 				if writeErr := output.WriteJSON(cmd.OutOrStdout(), inspection); writeErr != nil {
 					return writeErr
 				}
-				return verifyErr
+				if verifyErr != nil {
+					return fmt.Errorf("models verify: %w", verifyErr)
+				}
+				return nil
 			}
 			if inspection != nil {
 				for _, a := range inspection.Artifacts {
@@ -441,6 +444,9 @@ func resolveRequestedArtifacts(
 	manifest *inference.ModelManifest,
 	profileFlag, modeFlag, roleFlag, modelID string,
 ) ([]inference.ModelArtifactSpec, string, inference.LocalStackMode, error) {
+	if strings.TrimSpace(modelID) != "" && strings.TrimSpace(roleFlag) != "" {
+		return nil, "", "", fmt.Errorf("--model and --role are mutually exclusive: %w", constants.ErrModelStageRequestInvalid)
+	}
 	if strings.TrimSpace(modelID) != "" {
 		art, err := manifest.ArtifactByID(strings.TrimSpace(modelID))
 		if err != nil {

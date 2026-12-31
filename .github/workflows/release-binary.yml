@@ -137,7 +137,7 @@ jobs:
           scripts/release-artifacts.sh checksums bin
           scripts/release-artifacts.sh verify bin "$VERSION" "$(git rev-parse HEAD)"
           chmod +x bin/ztd-linux-amd64
-          ./bin/ztd-linux-amd64 --json models catalog >/dev/null
+          ./bin/ztd-linux-amd64 --json models catalog | jq -e --arg v "v${VERSION}" '.release == $v and (.artifacts | length) > 0' >/dev/null
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -303,5 +303,5 @@ jobs:
             $1 == "mod" && $2 == "github.com/zerotrustdata/ztd" && $3 == v { mod_ok = 1 }
             END { exit !(path_ok && mod_ok) }'
           "$BIN" --help >/dev/null
-          "$BIN" --json models catalog >/dev/null
+          "$BIN" --json models catalog | jq -e --arg v "v${VERSION}" '.release == $v and (.artifacts | length) > 0' >/dev/null
           echo "Fresh go install verified successfully (github.com/zerotrustdata/ztd/cmd/ztd v${VERSION})"

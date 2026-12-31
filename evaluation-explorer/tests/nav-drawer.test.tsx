@@ -14,6 +14,17 @@ const run = { ...fixtureEvaluationSummaries[0]!, run_status: 'running' as const 
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
   evalStore.loadFixtures([run], []);
+  vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('Navigation and runs drawer', () => {

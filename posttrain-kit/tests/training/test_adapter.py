@@ -125,3 +125,27 @@ def test_load_adapter_weights_rejects_mismatched_target_modules(tmp_path, tiny_s
     peft_mlp = get_peft_model(base_mlp, lora_config(tiny_spec, LoraSettings(r=4, alpha=8, targets="mlp")))
     with pytest.raises(ConfigError, match="targets"):
         load_adapter_weights(peft_mlp, saved)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "bad_value"),
+    [
+        ("trust_remote_code", '"false"'),
+        ("trust_remote_code", "1"),
+        ("require_reasoning_field", '"true"'),
+        ("require_reasoning_field", "0"),
+    ],
+)
+def test_load_specs_rejects_non_bool_security_flags(tmp_path, field_name: str, bad_value: str) -> None:
+    models_yaml = tmp_path / "models.yaml"
+    models_yaml.write_text(
+        "models:\n"
+        "  test-model:\n"
+        "    repo: org/test-model\n"
+        "    revision: '0123456789abcdef0123456789abcdef01234567'\n"
+        "    end_of_turn: ['</s>']\n"
+        f"    {field_name}: {bad_value}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=f"{field_name} must be a boolean"):
+        load_specs(models_yaml)

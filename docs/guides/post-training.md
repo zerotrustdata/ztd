@@ -3,8 +3,8 @@ doc_id: post-training
 title: Post-Training Guide
 audience: ML engineers, platform operators, and maintainers
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - docs/guides/post-training.md
   - internal/cli/cmd/eval/jobs.go
@@ -380,10 +380,10 @@ You can keep the Gateway and `.ztd/` store on a CPU Linux control-plane host whi
 
 For workflows beyond `scripts/lora.py` — specifically multi-stage SFT → preference (`src/pref.py`) → online GRPO (`src/grpo.py`) with verifiable anti-loop and CEL-mirroring security rewards (`src/rewards/ztd_security.py`), or System One decider/controller training (`src/decider.py`) — use the self-contained local toolkit under `posttrain-kit/`:
 
-- **Pinned model registry (`posttrain-kit/configs/models.yaml`)**: Pins exact Hugging Face commit SHAs, stop tokens, thinking switches, and text-decoder `lora_targets_mlp` regexes across Gemma 4 (`gemma-4-12b`, `gemma-4-e4b`, `gemma-4-e2b`), IBM Granite 4.2 (`granite-4.2-8b`, `granite-4.2-3b`), Qwen3/3.5 (`qwen3-0.6b`, `qwen3-1.7b`, `qwen3-4b`, `qwen3.5-4b`), Llama 3.1 8B, and Ministral 3 8B.
+- **Pinned model registry (`posttrain-kit/configs/models.yaml`)**: Pins exact Hugging Face commit SHAs, stop tokens, thinking switches, and text-decoder `lora_targets_mlp` regexes across Gemma 4 (`gemma-4-12b`, `gemma-4-e4b`, `gemma-4-e2b`), FunctionGemma (`functiongemma-270m`), K2 Horizon (`k2-horizon-4b`), IBM Granite 4.2 (`granite-4.2-8b`, `granite-4.2-3b`), Qwen3/3.5 (`qwen3-0.6b`, `qwen3-1.7b`, `qwen3-4b`, `qwen3.5-4b`), Llama 3.1 8B, and Ministral 3 8B.
 - **Prefix-diff masking and serving parity**: `posttrain-kit/src/render.py` computes loss masks by diffing the shipped chat template before and after each assistant turn so training prompts match serving prompts token-for-token ([Post-Training Kit Tokenizer Guide](../../posttrain-kit/docs/tokenizer.md)).
-- **Online GRPO and security rewards**: `posttrain-kit/src/grpo.py` and `posttrain-kit/scripts/build_pure_security_grpo.py` train security-boundary policies against deterministic reward functions without calling any hosted LLM ([Post-Training Kit RL Guide](../../posttrain-kit/docs/rl.md)).
-- **System One decider and controller datasets**: `posttrain-kit/scripts/build_decider_dataset.py`, `generate_triage_corpus.py`, and `mine_escalation_traces.py` build 4-task controller and triage datasets for `posttrain-kit/src/decider.py` (used with ZTD Engine's native System One decision scoring and `--system-one-router`).
+- **Online GRPO, security rewards, and specialist SFT builders**: `posttrain-kit/src/grpo.py`, `posttrain-kit/scripts/build_pure_security_grpo.py`, and `posttrain-kit/scripts/build_primary_v3_grpo.py` (receipt-verified online GRPO drills for `ztd-primary-e4b-v3` covering identifier-complete summaries, mechanism-naming refusals, and lossless backups) train security-boundary policies against deterministic reward functions without calling any hosted LLM ([Post-Training Kit RL Guide](../../posttrain-kit/docs/rl.md)). For ultra-lite edge tool calling, `posttrain-kit/scripts/build_functiongemma_v2_sft.py` builds the open-weight, zero-leakage synthetic SFT dataset for `functiongemma-270m-ztd-v2`.
+- **System One decider and controller datasets**: `posttrain-kit/scripts/build_decider_dataset.py`, `posttrain-kit/scripts/generate_triage_corpus.py`, and `posttrain-kit/scripts/mine_escalation_traces.py` (reconstructing Dash-to-Sage escalation labels in exact `SystemOneEscalationDecisionRequest` wire format from sealed formation chat runs) build 4-task controller and triage datasets for `posttrain-kit/src/decider.py` (used with ZTD Engine's native System One decision scoring and `--system-one-router`).
 
 Every adapter produced in `posttrain-kit/` merges through `scripts/lora_merge.py` and re-enters ztd's witnessed evaluation gate in [Step 5](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back). See [Post-Training Kit Plan](../../posttrain-kit/PLAN.md) and [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md).
 

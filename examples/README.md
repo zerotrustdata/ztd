@@ -6,7 +6,8 @@ Runnable examples, client configuration templates, and reference shapes for inte
 
 | Directory | Kind | Description | Run |
 | --- | --- | --- | --- |
-| [`exchange-bridge/`](exchange-bridge/README.md) | Go program | Read-only mTLS + SSE reporter syncing pending Operator enrollments and live status to ztd Exchange | `go run ./examples/exchange-bridge --dry-run --once` |
+| [`exchange-server/`](exchange-server/README.md) | Go program | Loopback mTLS Exchange API backend serving `/api/exchange/*` for Evaluation Explorer `/exchange` | `go build -o bin/ztd-exchange-server ./examples/exchange-server` |
+| [`exchange-bridge/`](exchange-bridge/README.md) | Go program | Dual-credential mTLS bridge (owner CLI + enrolled app) syncing Gateway SSE status and exposing `--proxy-listen` (`/v1/link-keys`, `/v1/inference/chat`, `/v1/rentals/revoke`) | `go build -o bin/ztd-exchange-bridge ./examples/exchange-bridge` |
 | [`external-console/`](external-console/README.md) | Browser app | Static SPA that talks directly to a local Gateway (WebAuthn, SSE, approvals) | `npx --yes http-server examples/external-console -a 127.0.0.1 -p 3003 -c-1` |
 | [`governance-envelope/`](governance-envelope/main.go) | Go program | Builds, signs, serializes, and parses a `GovernanceEnvelope` | `go run ./examples/governance-envelope/` |
 | [`workload-identity/`](workload-identity/main.go) | Go program | Generates, matches, extracts, and parses ztd SPIFFE workload identities | `go run ./examples/workload-identity/` |
@@ -15,6 +16,14 @@ Runnable examples, client configuration templates, and reference shapes for inte
 | [`eval/`](eval/) | JSON template | Minimal init-campaign queue shape | Reference only |
 
 Run the Go examples from the repository root: the governance envelope example imports the repository's internal transaction-hash implementation.
+
+## Exchange Server
+
+[`examples/exchange-server/README.md`](exchange-server/README.md) runs a first-party loopback HTTP backend (`127.0.0.1:8788` behind a reverse proxy such as Caddy) serving `/api/exchange/*` for the Evaluation Explorer `/exchange` view. It dials the Gateway over native ML-DSA-65 TLS 1.3 mTLS with two separated identities: the owner CLI mTLS identity streams live enrollment/Operator SSE updates and mints single-use, scoped Device Link Keys (`POST /api/v1/auth/device-link-keys`), while the enrolled `ztd-exchange` application mTLS identity dispatches rate-limited playground completions (`POST /api/v1/inference/dispatch`) and verifies returned L5 `EventReceipt` records. Listing metadata and SHA-256-hashed per-listing ownership tokens persist in a local SQLite database.
+
+## Exchange Bridge
+
+[`examples/exchange-bridge/README.md`](exchange-bridge/README.md) connects a `ztd` Gateway over ML-DSA-65 TLS 1.3 mTLS to ztd Exchange with the same owner-CLI and enrolled-app credential split: it streams Gateway SSE enrollment, heartbeat, and Operator status updates with periodic reconciliation, and exposes a shared-secret-authenticated server-to-server API (`--proxy-listen`, `X-Bridge-Secret`) implementing `/v1/link-keys` (scoped Device Link Key minting), `/v1/inference/chat` (governed app-mTLS inference dispatch with L5 receipt verification), and `/v1/rentals/revoke` (immediate cancellation of in-flight generations).
 
 ## Governance Envelope
 

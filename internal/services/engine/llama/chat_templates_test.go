@@ -324,12 +324,28 @@ func TestChatTemplate_FunctionGemma(t *testing.T) {
 	assert.Contains(t, sample.Prompt, "<start_of_turn>developer\n")
 	assert.Contains(t, sample.Prompt, "<start_function_declaration>declaration:probe_echo")
 	assert.NotEmpty(t, sample.Grammar)
+	assert.Contains(t, sample.Grammar, "root ::= tool-calls")
 	assert.NotContains(t, sample.Grammar, "AA_ARG_FST_AA")
 	require.Len(t, sample.Message.ToolCalls, 1)
 	assert.Equal(t, "probe_echo", sample.Message.ToolCalls[0].Function.Name)
 	var probeArgs map[string]string
 	require.NoError(t, json.Unmarshal([]byte(sample.Message.ToolCalls[0].Function.Arguments), &probeArgs))
 	assert.Equal(t, map[string]string{"message": "capability-probe-tool"}, probeArgs)
+
+	// 1b. tool_choice="required" compiles eager non-lazy grammar and parses cleanly.
+	requiredSample, err := parseChatTemplateSampleWithOptions(
+		functionGemmaTmpl,
+		probeMessagesJSON,
+		probeToolsJSON,
+		`<start_function_call>call:probe_echo{message:<escape>capability-probe-tool<escape>}<end_function_call>`,
+		false,
+		false,
+		`"required"`,
+	)
+	require.NoError(t, err)
+	assert.NotEmpty(t, requiredSample.Grammar)
+	require.Len(t, requiredSample.Message.ToolCalls, 1)
+	assert.Equal(t, "probe_echo", requiredSample.Message.ToolCalls[0].Function.Name)
 
 	// 2. Plain-text answer under tool_choice="auto" when no tool call is emitted.
 	plain, err := parseChatTemplateSample(

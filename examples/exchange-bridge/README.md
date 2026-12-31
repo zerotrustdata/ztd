@@ -11,10 +11,12 @@ A thin adapter connecting a `ztd` Gateway (over native ML-DSA-65 TLS 1.3 mTLS) t
 
 ## Security Properties
 
+- **Owner-CLI trust boundary:** The bridge authenticates to the Gateway with the owner's enrolled CLI mTLS identity so it can stream read-only status/pending SSE events and mint scoped, short-TTL Device Link Keys (`POST /api/v1/auth/device-link-keys`). Run the bridge only on a host trusted by the Gateway owner; it never auto-approves enrollments.
 - **Standard zero-trust enrollment:** Uses the exact same TLS 1.3 Root-CA-pinned one-time `ztd_dlk_...` Device Link Key and owner approval workflow (`ztd auth enroll approve` / Console) for every Operator capability (`inference`, `provenance`, `observer`).
-- **Capability guard:** `POST /v1/link-keys` permits only marketplace capabilities (`inference`, `provenance`, `observer`) and refuses `data` or `web`.
+- **Capability guard & strict input validation:** `POST /v1/link-keys` permits only marketplace capabilities (`inference`, `provenance`, `observer`), refuses `data` or `web`, enforces `Content-Type: application/json` and bounded body read deadlines on all POST routes, and rejects unsafe `models_dir` values (leading `-`, `..`, shell metacharacters) and unsafe endpoints.
 - **Cryptographic listing correlation (`external_binding_id`):** The Gateway stamps `external_binding_id` from the consumed Device Link Key onto both the pending enrollment and the persisted `OperatorDocument`, eliminating fragile hostname matching.
-- **Least-privileged inference dispatch:** Buyer inference executes via the separate enrolled `ztd-exchange` application identity (`POST /api/v1/inference/dispatch`), revocable independently on the Gateway.
+- **Least-privileged inference dispatch:** Buyer inference executes via the separate enrolled `ztd-exchange` application identity (`POST /api/v1/inference/dispatch`), revocable independently on the Gateway, and marks receipts verified only when signed with `EXECUTION_STATUS_COMPLETED` and a matching `transaction_id`.
+- **Transport security:** Both `--bridge-url` and `--notify-webhook` require `https://` (`http://localhost` / `127.0.0.1` / `::1` are allowed only when `--allow-insecure-local` is explicitly set).
 
 ## Quick Start
 

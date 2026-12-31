@@ -3,16 +3,18 @@ doc_id: operator
 title: Operator Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-30
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - internal/services/ztdo.go
   - internal/services/operatorcapability/
   - internal/cli/cmd/operator/
+  - internal/cli/cmd/up/
   - internal/cli/serve/
   - internal/services/operatordeploy/
   - internal/services/governance/
   - internal/services/execution/sandbox/
+  - internal/services/system/system_utils.go
 related:
   - gateway.md
   - governance.md
@@ -157,6 +159,8 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Operator staging and deployment (`operator deploy`, `OPERATOR_DEPLOY`) | `internal/services/operatordeploy/`, `internal/services/pubsub/operator_deploy_service.go`, `internal/cli/cmd/operator/operator_deploy.go` | `internal/cli/cmd/operator/operator_deploy_events_test.go`, `internal/services/pubsub/operator_deploy_service_test.go` |
 | Capability set and witness validation | `internal/constants/operator_capabilities.go`, `internal/services/operatorcapability/` | `internal/constants/operator_capabilities_test.go` |
 | Operator fingerprint calculation | `internal/cli/serve/operator.go` | `operatorFingerprintOptions` unit tests |
+| Linux cgroup v1/v2 CPU and memory telemetry | `internal/services/system/system_utils.go` | `./ztd test unit --pkg ./internal/services/system` |
+| Zero-config local Operator fleet lifecycle (`ztd up` / `ztd down`) | `internal/cli/cmd/up/` | `./ztd up --help`, `./ztd down --help` |
 | Certificate renewal service | `internal/cli/serve/operator_cert_renewal.go` | Integration tests in `internal/cli/serve/` |
 | Git-backed file ledger | `internal/services/storage/ledger.go` | `internal/services/storage/ledger_test.go` |
 | OS kernel sandbox and workspace snapshots | `internal/services/execution/sandbox/`, `internal/services/execution/execution.go`, `cmd/ztd/main.go` (`__ztd-sandbox-exec`) | `./ztd test unit --pkg ./internal/services/execution/sandbox`, `./ztd test unit --pkg ./internal/services/execution` |
@@ -191,6 +195,8 @@ The same staging runs as the governed `OPERATOR_DEPLOY` action (`ActionTypeOpera
 A governed localhost hostname (`local`, `localhost`, or `127.0.0.1`) stages under the executing runtime's `.ztd/operators/<deployment ID>`, using the directory from `operatordeploy.LocalOperatorsDir`, never the home directory. A remote host stages in the SSH user's home directory. Each host receives its own `operatordeploy.HostLaunch` aligned with its position in the host list; a misaligned or missing launch fails with `ErrOperatorDeployFailed` before any host is reached. Test-only local stand-ins are injected through `operatordeploy.LocalTargets`.
 
 The `internal/services/operatordeploy/` package holds the staging, start, and watch logic that the CLI and the governed action share. `internal/cli/cmd/operator/operator_deploy.go` keeps flag validation and the approval step. Operator-facing usage is in [Connect an Operator to the Gateway](../guides/connect_operator_to_gateway.md).
+
+For single-host zero-config deployments, `ztd up` and `ztd down` (`internal/cli/cmd/up/`) orchestrate a co-resident local Operator fleet automatically—starting isolated outbound mTLS Operators (`local-data`, `local-engine`, and a dedicated 5-seat `local-tribunal` Operator when detected VRAM supports `local-pro` or `local-16g`) with zero inbound Operator ports, frozen SHA-256 model provenance, and automatic ML-DSA-65 Tribunal binding. See [Local Models Guide](../guides/local_models.md) and run `./ztd up --help` / `./ztd down --help` for authoritative options.
 
 ### Capabilities Model and Enforcement Boundaries
 
@@ -299,6 +305,7 @@ The canonical `system_fingerprint` is a SHA-256 hash combining immutable host at
 ### Liveness, Heartbeats, and Staleness Derivation
 
 - **Heartbeat Transmission**: Outbound Operators publish heartbeat frames every 30 seconds (configurable via `--heartbeat-interval 0-300`) to the Gateway pub/sub broker. Heartbeats are observed-tier telemetry that do not alter the Bound State Merkle root.
+- **Linux Cgroup-Aware Resource Telemetry**: On Linux, `internal/services/system/system_utils.go` (`GetNumCPU`, `readCgroupCPUQuota`, `readCgroupMemory`) resolves `/proc/self/cgroup` (`0::<rel>`) and walks upward from the process cgroup leaf to `/sys/fs/cgroup` to find the tightest finite cgroup v2 `cpu.max` and `memory.max` limits (falling back to cgroup v1 `cpu/cpu.cfs_quota_us` and `memory/memory.limit_in_bytes`). In cgroup v2, `readCgroupV2InactiveFile` subtracts reclaimable `inactive_file` bytes from `memory.stat` so container and VM Operator heartbeats report allocated CPU/memory quotas and active working set rather than raw host totals.
 - **Requested Heartbeats**: Governed heartbeat requests dispatch through the `HEARTBEAT` action handler. Heartbeat result events are telemetry and are rejected on the command dispatch path.
 - **Heartbeat Decoding**: The Gateway decodes binary heartbeat payloads first, using `protojson` for `intent_data` when payload bytes are absent. A nonempty result `operator_id` must match the envelope `operator_id`; a conflicting result is rejected before telemetry is stored.
 - **Staleness Window**: Twice the declared interval (`constants.OperatorHeartbeatStaleMultiplier`), with a floor of 60 seconds and a ceiling of 10 minutes.
@@ -424,5 +431,6 @@ A rejected transaction produces a rejection receipt instead of executing. The re
 - [Evaluations](evals.md): Evaluation suites, campaign orchestration, and witness verification.
 - [In-Process Inference Engine Architecture](engine.md): Built-in `llama.cpp` provider (`--inference-engine`), standalone `ztd engine serve`, and single-binary GPU builds.
 - [ZTD Post-Trained Models and Inference Topologies](models.md): Complementary post-trained local models, GPU vs. CPU placement flags and measured benchmarks, and multi-Operator VRAM/KV-cache topologies.
+- [Local Models Guide](../guides/local_models.md): Zero-config local Operator fleet (`ztd up` / `ztd down`) and local ZTD Engine model management (`ztd models`).
 - [Model Provenance](model-provenance.md): Model weight attestation and supply-chain verification.
 - [Run an Autochthon](../guides/autochthon.md): Guide to running, reading, and recovering Autochthon roots.

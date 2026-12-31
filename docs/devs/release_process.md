@@ -3,8 +3,8 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - VERSION
   - Makefile
@@ -132,7 +132,7 @@ make release
 
 It then tags `vX.Y.Z` and pushes. The tag triggers `release-binary.yml`, which runs these jobs in order. Nothing public changes until `publish`:
 
-1. `validate` and `credentials`: check the tag against `VERSION` and probe R2 with the publish credential.
+1. `validate` and `credentials`: run `scripts/release-preflight.sh` (checking tag/VERSION/revision agreement, clean checkout, release notes, and offline `scripts/release_models.py validate-manifest`) and probe R2 with the publish credential.
 2. `build`: build, checksum, and sign every target, then store the signed set as a workflow artifact.
 3. `verify-download`: run the full publication procedure against a temporary GitHub draft and an isolated R2 prefix, then clean up.
 4. `publish`: publish the GitHub release, upload the versioned R2 set, and promote website downloads.

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -248,6 +249,14 @@ func StageModelPack(
 		if err := validateHTTPSMirrorURL(opts.MirrorOverride); err != nil {
 			return nil, fmt.Errorf("local models: mirror override: %w", err)
 		}
+		parsedOverride, err := url.Parse(opts.MirrorOverride)
+		if err != nil {
+			return nil, fmt.Errorf("local models: mirror override: %w", err)
+		}
+		if len(opts.Artifacts) > 1 && strings.HasSuffix(strings.ToLower(parsedOverride.Path), ".gguf") {
+			return nil, fmt.Errorf("local models: mirror override %q points to a single .gguf file but %d artifacts were requested: %w",
+				parsedOverride.Redacted(), len(opts.Artifacts), constants.ErrModelStageRequestInvalid)
+		}
 	}
 	if err := fileSvc.MkdirAll(ctx, constants.LocalModelsDirname, constants.PermDirStandard); err != nil {
 		return nil, fmt.Errorf("local models: create models dir: %w", err)
@@ -369,11 +378,46 @@ func PruneLocalModels(
 	if err != nil {
 		return nil, err
 	}
+	stagingPrefix := path.Join(constants.LocalModelsDirname, constants.LocalModelsStagingDirname) + "/"
 	result := &PruneLocalModelsResult{
 		DryRun:  dryRun,
 		Removed: make([]string, 0, len(untracked)),
 	}
 	for _, rel := range untracked {
+		// Never RemoveAll .staging/ itself while concurrent staging locks may be held.
+		if rel == path.Join(constants.LocalModelsDirname, constants.LocalModelsStagingDirname) {
+			continue
+		}
+		if !dryRun && strings.HasPrefix(rel, stagingPrefix) {
+			rest := strings.TrimPrefix(rel, stagingPrefix)
+			if modelID, _, hasSub := strings.Cut(rest, "/"); hasSub && modelID != "" {
+				lock, lockErr := fileSvc.TryLock(ctx, localModelLockRelPath(modelID), constants.PermFilePrivate)
+				if errors.Is(lockErr, constants.ErrRuntimeFileLocked) {
+					continue
+				}
+				if lockErr != nil {
+					return nil, fmt.Errorf("local models: prune lock %s: %w", modelID, lockErr)
+				}
+				size, szErr := runtimeTreeSize(ctx, fileSvc, rel)
+				if szErr != nil {
+					_ = lock.Close()
+					return nil, szErr
+				}
+				if _, statErr := fileSvc.Lstat(ctx, rel); errors.Is(statErr, constants.ErrNotFound) {
+					_ = lock.Close()
+					continue
+				}
+				rmErr := fileSvc.RemoveAll(ctx, rel)
+				_ = lock.Close()
+				if rmErr != nil {
+					return nil, fmt.Errorf("local models: prune %s: %w", rel, rmErr)
+				}
+				result.Removed = append(result.Removed, rel)
+				result.ReclaimedBytes += size
+				continue
+			}
+		}
+
 		size, err := runtimeTreeSize(ctx, fileSvc, rel)
 		if err != nil {
 			return nil, err
@@ -504,9 +548,6 @@ func stageSingleModel(
 	partRel := localModelPartRelPath(spec)
 	mirrors := buildMirrorCandidates(spec, mirrorOverride)
 	var mirrorErrs []error
-	var resumedBytes int64
-	var usedMirror string
-	downloaded := false
 
 	// Check if a complete .part file already sits in staging from a previous
 	// interrupted verification; verify before hitting the network.
@@ -529,39 +570,41 @@ func stageSingleModel(
 	}
 
 	for _, mirror := range mirrors {
-		if err := ctx.Err(); err != nil {
-			return StageModelResult{}, err
-		}
-		resumed, err := downloadWithResume(ctx, fileSvc, httpClient, mirror, spec, partRel, progress)
-		if err != nil {
-			mirrorErrs = append(mirrorErrs, fmt.Errorf("mirror %s: %w", mirror.Name, err))
-			// Do not silently retry another mirror on context cancellation or
-			// insecure redirect violations.
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, constants.ErrModelStageInsecureRedirect) {
+		for freshAttempt := 0; freshAttempt < 2; freshAttempt++ {
+			if err := ctx.Err(); err != nil {
 				return StageModelResult{}, err
 			}
-			continue
+			resumed, err := downloadWithResume(ctx, fileSvc, httpClient, mirror, spec, partRel, progress)
+			if err != nil {
+				mirrorErrs = append(mirrorErrs, fmt.Errorf("mirror %s: %w", mirror.Name, err))
+				// Do not silently retry another mirror on context cancellation or
+				// insecure redirect violations.
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, constants.ErrModelStageInsecureRedirect) {
+					return StageModelResult{}, err
+				}
+				break
+			}
+			if err := verifyPartAndPromote(ctx, fileSvc, partRel, spec, progress); err != nil {
+				// verifyPartAndPromote already removed partRel. If we resumed
+				// from a stale pre-existing .part, retry this same mirror once
+				// from offset 0 before falling back to the next mirror.
+				if resumed > 0 && freshAttempt == 0 {
+					continue
+				}
+				mirrorErrs = append(mirrorErrs, fmt.Errorf("mirror %s: %w", mirror.Name, err))
+				break
+			}
+			return StageModelResult{
+				ArtifactID:   spec.ID,
+				RelPath:      LocalModelRelPath(spec),
+				SizeBytes:    spec.SizeBytes,
+				SHA256:       spec.SHA256,
+				ResumedBytes: resumed,
+				Source:       mirror.Name,
+			}, nil
 		}
-		resumedBytes = resumed
-		usedMirror = mirror.Name
-		downloaded = true
-		break
 	}
-	if !downloaded {
-		return StageModelResult{}, fmt.Errorf("local models: stage %s failed across %d mirror(s): %w", spec.ID, len(mirrors), errors.Join(mirrorErrs...))
-	}
-
-	if err := verifyPartAndPromote(ctx, fileSvc, partRel, spec, progress); err != nil {
-		return StageModelResult{}, err
-	}
-	return StageModelResult{
-		ArtifactID:   spec.ID,
-		RelPath:      LocalModelRelPath(spec),
-		SizeBytes:    spec.SizeBytes,
-		SHA256:       spec.SHA256,
-		ResumedBytes: resumedBytes,
-		Source:       usedMirror,
-	}, nil
+	return StageModelResult{}, fmt.Errorf("local models: stage %s failed across %d mirror(s): %w", spec.ID, len(mirrors), errors.Join(mirrorErrs...))
 }
 
 func downloadWithResume(
@@ -666,11 +709,10 @@ func downloadWithResume(
 			return resumed, fmt.Errorf("close staged part: %w", closeOutErr)
 		}
 		if offset+written != spec.SizeBytes {
-			// Delete oversized or truncated non-matching payload only on
-			// oversize; keep short interrupted downloads only when copyErr != nil.
-			if offset+written > spec.SizeBytes {
-				_ = fileSvc.Remove(ctx, partRel)
-			}
+			// Server closed the stream cleanly (copyErr == nil) with the wrong
+			// byte length (short or oversized). Always discard partRel so
+			// corrupt short responses never poison subsequent Range resumes.
+			_ = fileSvc.Remove(ctx, partRel)
 			return resumed, fmt.Errorf("got %d bytes, want %d bytes: %w", offset+written, spec.SizeBytes, constants.ErrModelDigestMismatch)
 		}
 		return resumed, nil
@@ -727,6 +769,11 @@ func verifyPartAndPromote(
 	return nil
 }
 
+const (
+	maxDirectoryBundleDepth   = 2
+	maxTarBundleOverheadBytes = 512 << 20
+)
+
 func importFromDirectory(
 	ctx context.Context,
 	fileSvc fs.RuntimeFileService,
@@ -735,8 +782,15 @@ func importFromDirectory(
 	resultsByID map[string]StageModelResult,
 	progress func(ModelStageProgress),
 ) error {
-	// Walk at most two levels deep (bundleDir/<file>.gguf or bundleDir/<sub...>/<file>.gguf)
-	// rejecting symlinks to avoid arbitrary filesystem reads outside the bundle.
+	root, err := os.OpenRoot(bundleDir)
+	if err != nil {
+		return fmt.Errorf("local models: open bundle directory %q: %w: %w", bundleDir, constants.ErrModelBundleInvalid, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	// Walk at most two levels deep (bundleDir/<file>.gguf or bundleDir/<subdir>/<file>.gguf),
+	// skipping non-regular entries (symlinks, FIFOs, sockets, devices) and opening
+	// through os.OpenRoot to prevent symlink TOCTOU escapes outside bundleDir.
 	return filepath.WalkDir(bundleDir, func(entryPath string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -744,10 +798,24 @@ func importFromDirectory(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		rel, err := filepath.Rel(bundleDir, entryPath)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
 			return nil
 		}
+		depth := strings.Count(filepath.ToSlash(rel), "/") + 1
 		if d.IsDir() {
+			if depth >= maxDirectoryBundleDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if depth > maxDirectoryBundleDepth {
+			return nil
+		}
+		if !d.Type().IsRegular() {
 			return nil
 		}
 		spec, wanted := wantedByFilename[filepath.Base(entryPath)]
@@ -758,7 +826,24 @@ func importFromDirectory(
 			return nil
 		}
 		res, err := stageFromReader(ctx, fileSvc, spec, entryPath, func() (io.ReadCloser, error) {
-			return os.Open(entryPath) //nolint:gosec // user-supplied offline bundle path outside .ztd/
+			f, openErr := root.Open(rel)
+			if openErr != nil {
+				return nil, fmt.Errorf("open confined bundle file %q: %w: %w", rel, constants.ErrModelBundleInvalid, openErr)
+			}
+			fi, statErr := f.Stat()
+			if statErr != nil {
+				_ = f.Close()
+				return nil, statErr
+			}
+			if !fi.Mode().IsRegular() {
+				_ = f.Close()
+				return nil, fmt.Errorf("bundle entry %q is not a regular file: %w", rel, constants.ErrModelBundleInvalid)
+			}
+			if fi.Size() != spec.SizeBytes {
+				_ = f.Close()
+				return nil, fmt.Errorf("bundle entry %q has size %d, want %d: %w", rel, fi.Size(), spec.SizeBytes, constants.ErrModelDigestMismatch)
+			}
+			return f, nil
 		}, progress)
 		if err != nil {
 			return err
@@ -782,6 +867,13 @@ func importFromTarArchive(
 	}
 	defer func() { _ = f.Close() }()
 
+	var maxDecompressedBytes int64 = maxTarBundleOverheadBytes
+	for _, spec := range wantedByFilename {
+		if spec.SizeBytes > 0 {
+			maxDecompressedBytes += spec.SizeBytes
+		}
+	}
+
 	var reader io.Reader = f
 	lower := strings.ToLower(archivePath)
 	if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
@@ -790,7 +882,7 @@ func importFromTarArchive(
 			return fmt.Errorf("local models: open gzip bundle: %w: %w", constants.ErrModelBundleInvalid, err)
 		}
 		defer func() { _ = gz.Close() }()
-		reader = gz
+		reader = io.LimitReader(gz, maxDecompressedBytes)
 	} else if !strings.HasSuffix(lower, ".tar") {
 		return fmt.Errorf("local models: unsupported bundle format %q (want directory, .tar, .tar.gz, or .tgz): %w", filepath.Base(archivePath), constants.ErrModelBundleInvalid)
 	}
@@ -817,6 +909,9 @@ func importFromTarArchive(
 		}
 		if _, already := resultsByID[spec.ID]; already {
 			continue
+		}
+		if hdr.Size != spec.SizeBytes {
+			return fmt.Errorf("local models: tar entry %q has size %d, want %d: %w", hdr.Name, hdr.Size, spec.SizeBytes, constants.ErrModelDigestMismatch)
 		}
 		res, err := stageFromReader(ctx, fileSvc, spec, archivePath+":"+hdr.Name, func() (io.ReadCloser, error) {
 			return io.NopCloser(tr), nil
@@ -939,7 +1034,15 @@ func listUntrackedModelEntries(ctx context.Context, fileSvc fs.RuntimeFileServic
 		name := entry.Name()
 		rel := path.Join(constants.LocalModelsDirname, name)
 		if name == constants.LocalModelsStagingDirname {
-			untracked = append(untracked, rel)
+			if !entry.IsDir() {
+				untracked = append(untracked, rel)
+				continue
+			}
+			staleStaging, err := listStaleStagingEntries(ctx, fileSvc, rel)
+			if err != nil {
+				return nil, err
+			}
+			untracked = append(untracked, staleStaging...)
 			continue
 		}
 		spec, ok := known[name]
@@ -960,6 +1063,68 @@ func listUntrackedModelEntries(ctx context.Context, fileSvc fs.RuntimeFileServic
 	}
 	slices.Sort(untracked)
 	return untracked, nil
+}
+
+// listStaleStagingEntries inspects .ztd/models/.staging/ without reporting
+// .staging/ itself or per-artifact .lock files. Only stale unlocked .part
+// (or stray non-lock) files are reported so clean pulls report zero untracked
+// entries and concurrent staging operations are never disrupted.
+func listStaleStagingEntries(ctx context.Context, fileSvc fs.RuntimeFileService, stagingRel string) ([]string, error) {
+	entries, err := fileSvc.ReadDir(ctx, stagingRel)
+	if err != nil {
+		if errors.Is(err, constants.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var stale []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, constants.LocalModelsLockSuffix) {
+			continue
+		}
+		childRel := path.Join(stagingRel, name)
+		if !entry.IsDir() {
+			stale = append(stale, childRel)
+			continue
+		}
+		// Per-model staging subdirectory (.staging/<id>/): skip if locked.
+		locked, err := isStagingArtifactLocked(ctx, fileSvc, name)
+		if err != nil {
+			return nil, err
+		}
+		if locked {
+			continue
+		}
+		subEntries, err := fileSvc.ReadDir(ctx, childRel)
+		if err != nil {
+			if errors.Is(err, constants.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		for _, sub := range subEntries {
+			stale = append(stale, path.Join(childRel, sub.Name()))
+		}
+	}
+	return stale, nil
+}
+
+func isStagingArtifactLocked(ctx context.Context, fileSvc fs.RuntimeFileService, modelID string) (bool, error) {
+	lockRel := localModelLockRelPath(modelID)
+	exists, err := fileSvc.FileExists(ctx, lockRel)
+	if err != nil || !exists {
+		return false, err
+	}
+	lock, err := fileSvc.TryLock(ctx, lockRel, constants.PermFilePrivate)
+	if errors.Is(err, constants.ErrRuntimeFileLocked) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_ = lock.Close()
+	return false, nil
 }
 
 func runtimeTreeSize(ctx context.Context, fileSvc fs.RuntimeFileService, relPath string) (int64, error) {
@@ -1047,9 +1212,15 @@ func buildMirrorCandidates(spec ModelArtifactSpec, override string) []DownloadMi
 	if override == "" {
 		return append([]DownloadMirrorSpec(nil), spec.Mirrors...)
 	}
-	overrideURL := strings.TrimSuffix(override, "/")
-	if !strings.HasSuffix(overrideURL, ".gguf") {
-		overrideURL = overrideURL + "/" + spec.Filename
+	overrideURL := override
+	if u, err := url.Parse(override); err == nil {
+		if !strings.HasSuffix(strings.ToLower(u.Path), ".gguf") {
+			u.Path = strings.TrimSuffix(u.Path, "/") + "/" + spec.Filename
+			if u.RawPath != "" {
+				u.RawPath = strings.TrimSuffix(u.RawPath, "/") + "/" + url.PathEscape(spec.Filename)
+			}
+		}
+		overrideURL = u.String()
 	}
 	out := make([]DownloadMirrorSpec, 0, len(spec.Mirrors)+1)
 	out = append(out, DownloadMirrorSpec{Name: "custom-mirror", URL: overrideURL})
@@ -1061,13 +1232,14 @@ func newLocalModelHTTPClient(roots *x509.CertPool, transport http.RoundTripper) 
 	if transport == nil {
 		base := http.DefaultTransport.(*http.Transport).Clone()
 		base.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
+		base.ResponseHeaderTimeout = 30 * time.Second
 		transport = base
 	}
 	return &http.Client{
 		Transport: transport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if req.URL.Scheme != "https" {
-				return fmt.Errorf("local models: redirect to %s: %w", req.URL.Scheme, constants.ErrModelStageInsecureRedirect)
+			if req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Hostname() == "" {
+				return fmt.Errorf("local models: redirect to %q refused: %w", req.URL.Redacted(), constants.ErrModelStageInsecureRedirect)
 			}
 			if len(via) > constants.ModelStageMaxRedirects {
 				return fmt.Errorf("local models: exceeded %d redirects: %w", constants.ModelStageMaxRedirects, constants.ErrModelStageFetchFailed)

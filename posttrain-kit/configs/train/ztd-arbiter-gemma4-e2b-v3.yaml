@@ -8,7 +8,6 @@
 #   3. Initial Triage Router (choice)     - preserve >=97% held-out
 #   4. Pre-Turn Escalation (choice)       - 100% sealed-agent-trace, permuted A/B in train, canonical stay/escalate in val
 model: gemma-4-e2b
-model_path: /mnt/d/AI/ztd-train/bases/gemma-4-E2B-it
 systemone_template: configs/templates/gemma4-systemone.jinja
 train_data: data/decider/ztd-arbiter-v3-train.jsonl
 val_data: data/decider/ztd-arbiter-v3-val.jsonl

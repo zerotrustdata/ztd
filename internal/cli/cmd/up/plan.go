@@ -150,8 +150,8 @@ func BuildLocalStackPlan(
 	if listenHost == "" {
 		listenHost = defaultLocalStackListenHost
 	}
-	if strings.ContainsAny(listenHost, " \t\r\n/") {
-		return LocalStackPlan{}, fmt.Errorf("local stack: invalid --listen-host %q: %w", listenHost, constants.ErrLocalStackInvalid)
+	if !isValidListenHost(listenHost) {
+		return LocalStackPlan{}, fmt.Errorf("local stack: invalid --listen-host %q (want IP address, localhost, or RFC hostname): %w", listenHost, constants.ErrLocalStackInvalid)
 	}
 
 	requiresL2 := opts.Posture == constants.PostureConsensus || opts.Posture == constants.PostureNotary
@@ -282,6 +282,7 @@ func BuildLocalStackPlan(
 				"--model-storage-format", "llamacpp",
 				"--decision-only=true",
 				"--decision-model", arbiterID,
+				"--inference-llamacpp-ctx-size", strconv.Itoa(resolved.Profile.DecisionCtxSize),
 				"--inference-llamacpp-gpu-layers", resolved.Profile.GPULayers,
 				"--inference-llamacpp-models-max", "1",
 				"--inference-keep-alive", "-1",
@@ -303,9 +304,13 @@ func BuildLocalStackPlan(
 	}
 
 	gatewayHostPort := net.JoinHostPort(dialHost, portStr)
+	consoleHostPort := gatewayHostPort
+	if isLoopbackHost(listenHost) || listenHost == "0.0.0.0" || listenHost == "::" {
+		consoleHostPort = net.JoinHostPort("localhost", portStr)
+	}
 	endpoints := LocalStackEndpoints{
 		GatewayURL:      "https://" + gatewayHostPort,
-		ConsoleURL:      fmt.Sprintf("https://localhost:%d/console/", opts.HTTPSPort),
+		ConsoleURL:      "https://" + consoleHostPort + "/console/",
 		MCPHTTPURL:      "https://" + gatewayHostPort + "/mcp",
 		MCPStdioCommand: fmt.Sprintf("ztd -e %s -p %d mcp stdio", dialHost, opts.HTTPSPort),
 	}
@@ -384,4 +389,38 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func isValidListenHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if strings.ContainsAny(host, " \t\r\n/") {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if strings.Contains(host, ":") || strings.HasPrefix(host, "-") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+			if !isAlphaNum && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }

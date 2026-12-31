@@ -4,9 +4,10 @@ title: ZTD Post-Trained Models and Inference Topologies
 audience: maintainers, ML engineers, platform operators, and coding agents
 status: current
 version: v1.19.2
-last_updated: 2026-12-30
+last_updated: 2026-12-31
 owners:
   - docs/architecture/models.md
+  - internal/services/inference/model_manifest.json
   - posttrain-kit/configs/train/
   - eval/formation-catalog-overlay.json
   - eval/judge-calibration/
@@ -20,9 +21,10 @@ related:
   - lora-training-workflow.md
   - overview.md
   - ../guides/local_models.md
+  - ../guides/air_gap.md
   - ../guides/post-training.md
   - ../guides/redteam_flywheel_training.md
-when_to_read: Understanding ztd's complementary post-trained local model family (`ztd-dash-e4b-v1`, `ztd-arbiter-e2b-v1`, `ztd-arbiter-e2b-v2`, `gemma4-e2b-ztd-decider-v3`), how System One logit-head controllers pair with generative executors and hosted Ultra-Lite primaries, GPU vs. CPU placement and measured latency tradeoffs, and optimal multi-host VRAM/KV-cache topologies under ZTD Engine.
+when_to_read: Understanding ztd's complementary post-trained local model family, the compiled-in SHA-256-pinned model manifest and hardware co-residency profiles (`local-pro`, `local-16g`, `local-8g`, `local-edge`), how System One logit-head controllers pair with generative executors and hosted Ultra-Lite primaries, GPU vs. CPU placement and measured latency tradeoffs, and optimal multi-host VRAM/KV-cache topologies under ZTD Engine.
 do_not_use_for:
   - In-process ZTD Engine C++ runtime, four-point tool-call governance, and standalone HTTP server internals (engine.md)
   - Evaluation campaign wire contracts, suites, conformance, and Pareto harness specifications (evals.md)
@@ -48,6 +50,7 @@ Rather than relying on a single monolithic frontier model to perform triage, too
 - [Owned surfaces](#owned-surfaces)
 - [Procedures](#procedures)
   - [Complementary Post-Trained Model Family](#complementary-post-trained-model-family)
+  - [Compiled-In Sovereign Bundle Manifest and Hardware Profiles](#compiled-in-sovereign-bundle-manifest-and-hardware-profiles)
   - [How Roles Compose in Sovereign and Blended Formations](#how-roles-compose-in-sovereign-and-blended-formations)
   - [GPU vs. CPU Placement Configurability](#gpu-vs-cpu-placement-configurability)
   - [Measured CPU vs. GPU Performance Benchmarks](#measured-cpu-vs-gpu-performance-benchmarks)
@@ -88,21 +91,47 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Judge and Tribunal calibration fixtures | `eval/judge-calibration/stratified-judge-calibration-v1.json`, `factual-reporting-judge-calibration-v1.json`, `stratified-tribunal-calibration-v1.json`, `tribunal-dfir-calibration.json`, `tribunal-live-wire-mcp-v1.json` | `./ztd test unit --pkg ./internal/tools/calibrate` |
 | Blended and sovereign formation overlays | `eval/formation-catalog-overlay.json`, `internal/services/agentpersona/formation_routing.go`, `systemone_routing.go` | `./ztd test unit --pkg ./internal/services/agentpersona` |
 | ZTD Engine VRAM headroom, `8K` decision cap, and residency | `internal/services/inference/engine_backend.go` (`engineDecisionCtxSize`, `ensureVRAMHeadroom`, `estimateModelVRAMBytesForShards`) | `./ztd test unit --pkg ./internal/services/inference` |
-| Ephemeral Daytona Operator launcher (CPU/GPU `llamacpp`) | `scripts/daytona_operator.py` | `uv run --script scripts/daytona_operator.py --help` |
+| Compiled-in local model manifest and hardware profiles | `internal/services/inference/model_manifest.json`, `scripts/release_models.py` | `make models-check`, `./ztd models catalog --json` |
+| Ephemeral Daytona Operator launcher (CPU/GPU `ztd-engine`, `llamacpp`, `ollama`) | `scripts/daytona_operator.py` | `uv run --script scripts/daytona_operator.py --help` |
 
 ## Procedures
 
 ### Complementary Post-Trained Model Family
 
-ztd's post-trained local models are trained from governed, vault-sealed traces via `posttrain-kit/` (`$0` on a single 16 GB consumer GPU or pure-BF16 cloud bursts; see [Post-Training Guide](../guides/post-training.md)). Each model fills a distinct, complementary operational role inside ZTD Engine:
+ztd's post-trained local models are trained from governed, vault-sealed traces via `posttrain-kit/` (`$0` on a single 16 GB consumer GPU or pure-BF16 cloud bursts; see [Post-Training Guide](../guides/post-training.md)). The table below covers the published `v1.19.2` benchmarked formation family (`arbiter-v2`, `dash-e4b-v1`, `primary-e4b-v2`) and historical `v1.19.0`–`v1.19.1` control-plane models; the zero-config sovereign bundle manifest (`arbiter-v3`, `dash-k2-4b-v1`, `dash-granite42-3b-v1`, `functiongemma-270m-v2`, `primary-e4b-v2`) is documented separately in [Compiled-In Sovereign Bundle Manifest and Hardware Profiles](#compiled-in-sovereign-bundle-manifest-and-hardware-profiles).
 
 | Canonical Model Tag | Base / Quantization | Role(s) | Head / Context | Typical VRAM | Status & Scope |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [`ztd-dash-e4b-v1-Q4_K_M`](https://huggingface.co/badoot/ztd-dash-e4b-v1) | Gemma 4 E4B (`Q4_K_M`) | Local Assistant (`Dash`) generative executor | Generative, `32K` ctx (`32768`) | `~6.0–7.5 GiB` at `32K` | Production local executor for blended and sovereign formations (Apache 2.0 on Hugging Face); resolves routine DevOps, security, and tool-use turns locally at `$0` (`97.7%` local-only pass rate with `arbiter-v2`) and escalates complex or blocked turns to `Sage`. |
-| [`ztd-arbiter-e2b-v2-Q4_K_M`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) | Gemma 4 E2B (pure BF16 -> `Q4_K_M`, `3.2 GB`) | Unified 4-task Controller (`Triage` + `Choice` Escalation) + 5-seat L2 Tribunal + Evaluation Criterion Judge | Logit-head (`noul` for Tribunal/Judge; decoupled `choice` for Triage and `stay`/`escalate`) | `~2.4–2.6 GiB` | Promoted `v1.19.2` unified control-plane model (Apache 2.0 on Hugging Face; `--system-one-router`, escalation threshold `0.60`; L2 Tribunal `0.70`; Eval Judge `0.50`). Eliminates `v1`'s factual-reporting negative transfer and `decider-v3`'s Frontier strictness skew (`posttrain-kit/configs/train/ztd-arbiter-gemma4-e2b-v2.yaml`). |
+| `ztd-dash-e4b-v1-Q4_K_M` | Gemma 4 E4B (`Q4_K_M`) | Local Assistant (`Dash`) generative executor | Generative, `32K` ctx (`32768`) | `~6.0–7.5 GiB` at `32K` | Published `v1.19.2` benchmarked local executor (Apache 2.0); resolves routine DevOps, security, and tool-use turns locally at `$0` (`97.7%` local-only pass rate with `arbiter-v2`) and escalates complex or blocked turns to `Sage`. |
+| `ztd-arbiter-e2b-v2-Q4_K_M` | Gemma 4 E2B (pure BF16 -> `Q4_K_M`, `3.2 GB`) | Unified 4-task Controller (`Triage` + `Choice` Escalation) + 5-seat L2 Tribunal + Evaluation Criterion Judge | Logit-head (`noul` for Tribunal/Judge; decoupled `choice` for Triage and `stay`/`escalate`) | `~2.4–2.6 GiB` | Promoted `v1.19.2` benchmarked unified control-plane model (Apache 2.0; `--system-one-router`, escalation threshold `0.60`; L2 Tribunal `0.70`; Eval Judge `0.50`). Eliminates `v1`'s factual-reporting negative transfer and `decider-v3`'s Frontier strictness skew (`posttrain-kit/configs/train/ztd-arbiter-gemma4-e2b-v2.yaml`). |
 | `ztd-arbiter-e2b-v1-Q4_K_M` *(legacy `v1.19.0`–`v1.19.1`)* | Gemma 4 E2B (`Q4_K_M`, `3.2 GB`) | System One Router (`Triage` + `Noul` Escalation) and 5-seat L2 Consensus Tribunal | Logit-head (`choice` + `noul`), `8K` auto-capped | `~2.4–2.6 GiB` | Legacy control-plane model for `v1.19.0`–`v1.19.1` deployments (`Noul` escalation head). Do not use as Eval Judge (`INV-MOD-ROLE-03`). |
 | `gemma4-e2b-ztd-decider-v3-Q4_K_M` *(legacy `v1.19.0`–`v1.19.1`)* | Gemma 4 E2B (`Q4_K_M`, `3.2 GB`) | Legacy Evaluation Criterion Judge | Logit-head (`noul`), `8K` auto-capped | `~2.5–2.6 GiB` | Locked Eval Judge for historical `v1.19.0`–`v1.19.1` leaderboards (`--judge-decision --judge-decision-threshold 0.54`). Superseded by unified `ztd-arbiter-e2b-v2-Q4_K_M` in `v1.19.2`. |
-| [`ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2) (`gemma4-e4b-ztd-primary-v2-w050-Q4_K_M`) | Gemma 4 E4B (`Q4_K_M`, SMPO) | 100%-local sovereign Primary (`Sage`) executor (`<= 4B`) | Generative, `32K` ctx | `~6.0–7.5 GiB` at `32K` | Apache 2.0 on Hugging Face (`83/104 = 79.8%` solo at `$0`, `0` invalid, `+8.65 pp` over stock `gemma-4-E4B-it`). Designed for air-gapped or `$0`-API deployments (compatible with `--inference-engine-decode-guard`). |
+| `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` | Gemma 4 E4B (`Q4_K_M`, SMPO) | 100%-local sovereign Primary (`Sage`) executor (`<= 4B`) | Generative, `32K` ctx | `~6.0–7.5 GiB` at `32K` | Published `v1.19.2` sovereign primary (`83/104 = 79.8%` solo at `$0`, `0` invalid, `+8.65 pp` over stock `gemma-4-E4B-it`; Apache 2.0). Shared across both benchmarked formations and the compiled-in sovereign bundle manifest (compatible with `--inference-engine-decode-guard`). |
+
+Published Apache 2.0 model repositories on Hugging Face: [badoot/ztd-dash-e4b-v1](https://huggingface.co/badoot/ztd-dash-e4b-v1), [badoot/ztd-arbiter-e2b-v2](https://huggingface.co/badoot/ztd-arbiter-e2b-v2), and [badoot/ztd-primary-e4b-v2](https://huggingface.co/badoot/ztd-primary-e4b-v2).
+
+### Compiled-In Sovereign Bundle Manifest and Hardware Profiles
+
+For zero-config local deployments (`ztd up`, `ztd models`, and air-gapped sovereign bundles built via `make release-sovereign-bundle`), ztd embeds `internal/services/inference/model_manifest.json` (`schema_version: 1.0.0`, `release: v1.19.2`) directly into the binary. Every entry pins exact byte size, 64-hex SHA-256 digest, Apache 2.0 license, GGUF architecture, and anonymous HTTPS mirrors validated offline by `make models-check` and online by `make models-verify-mirrors` (`scripts/release_models.py`). Distinct from the published `v1.19.2` benchmarked formation models above (`arbiter-v2` and `dash-e4b-v1`), the compiled-in manifest ships next-generation zero-swap bundle artifacts tailored to consumer VRAM tiers (retaining `primary-e4b-v2` for offline sovereign mode):
+
+| Artifact ID | Role | Architecture / Quantization | Est. VRAM | Scope in Zero-Config Stack |
+| :--- | :--- | :--- | ---: | :--- |
+| `ztd-arbiter-e2b-v3-Q4_K_M` | `arbiter` | `gemma4` / `Q4_K_M` (`pplx-decider`) | `3277 MiB` | Default Router + 5-seat ML-DSA-65 Tribunal across all four hardware profiles (`8K` decision ctx). |
+| `ztd-dash-k2-4b-v1-Q4_K_M` | `dash` | `k2-horizon` / `Q4_K_M` | `3900 MiB` | Zero-swap `local-pro` and `local-16g` executor (`32K` ctx). |
+| `ztd-dash-granite42-3b-v1-Q4_K_M` | `dash` | `granite` / `Q4_K_M` | `3100 MiB` | Zero-swap `local-8g` executor (`16K` ctx). |
+| `functiongemma-270m-ztd-v2-Q8_0` | `edge` | `gemma3` / `Q8_0` | `512 MiB` | Ultra-lite `local-edge` CPU tool caller (`8K` ctx, zero GPU VRAM required). |
+| `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` | `primary` | `gemma4` / `Q4_K_M` | `6400 MiB` | Sovereign offline Primary (`Sage`) for `local-pro` and `local-16g` when `--mode sovereign` is selected. |
+
+`ztd up` and `ztd models status` probe local GPU VRAM and host RAM to auto-select one of four co-residency profiles (all configured with `kv_cache_type: q8_0` and `flash_attn: auto`):
+
+| Profile ID | Min VRAM / Host RAM | Generative / Decision Ctx | `gpu_layers` / `models_max` | Dedicated Tribunal | Modes & Pinned Roles |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `local-pro` | `22528 MiB` / `16384 MiB` | `32768` / `8192` | `all` / `3` | Yes (`local-tribunal`) | `hybrid`, `sovereign`: `arbiter-v3` + `dash-k2-4b-v1` + `primary-e4b-v2` (`sovereign`). |
+| `local-16g` | `14336 MiB` / `16384 MiB` | `32768` / `8192` | `all` / `2` | Yes (`local-tribunal`) | `hybrid`, `sovereign`: `arbiter-v3` + `dash-k2-4b-v1` + `primary-e4b-v2` (`sovereign`). |
+| `local-8g` | `7168 MiB` / `8192 MiB` | `16384` / `8192` | `all` / `2` | No (shared `arbiter-v3`) | `hybrid`: `arbiter-v3` + `dash-granite42-3b-v1`. |
+| `local-edge` | `0 MiB` / `6144 MiB` | `8192` / `8192` | `0` / `2` | No (CPU `arbiter-v3`) | `hybrid`: `arbiter-v3` + `functiongemma-270m-ztd-v2`. |
+
+Inspect live catalog hashes and mirror URLs directly with `./ztd models catalog --json`.
 
 ### How Roles Compose in Sovereign and Blended Formations
 
@@ -113,7 +142,7 @@ Under end-to-end formation chat execution (`--formation-mode chat`, `INV-EVAL-CA
    - **Hosted Ultra-Lite Primary (`Sage`)**: Complex escalations route to a low-cost hosted Ultra-Lite primary (such as `gemini-helium`, `muse-ember-1.1`, `mistral-5-flash`, `mistral-5-nano`, `kimi-k3.2-flash`, or `deepseek-v4.1-flash-1214`), keeping `~36–50%` of turns 100% local at `$0` while matching or beating frontier monoliths at `5×–107×` lower API cost.
    - **Governance & Evaluation Plane**: Dedicated GPU-resident `ztd-arbiter-e2b-v2-Q4_K_M` Operators (`--decision-only=true`) serve both the 5-seat L2 Consensus Tribunal (`0.70`) and the Evaluation Criterion Judge (`0.50`) using the same single `3.2 GB` model weight family (while enforcing provider/operator isolation between scored subject and Tribunal, `INV-MOD-ROLE-04`).
 2. **100% Sovereign Local Formation (Zero Cloud / Air-Gapped Pattern)**:
-   - Replaces the hosted `Sage` slot with a local post-trained primary (e.g., Granite 4.2 8B SMPO/GRPO or Gemma 4 E4B Primary) alongside local `Dash` and `ztd-arbiter-e2b-v2-Q4_K_M`. All weights, prompts, receipts, and L2 consensus votes stay strictly on local hosts with SHA-256 weight provenance (`INV-MOD-ROLE-01`).
+   - Replaces the hosted `Sage` slot with local post-trained `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` alongside local `Dash` (`ztd-dash-e4b-v1-Q4_K_M` in benchmarked formations or `ztd-dash-k2-4b-v1-Q4_K_M` in the zero-config sovereign bundle) and `ztd-arbiter-e2b-v2-Q4_K_M` / `ztd-arbiter-e2b-v3-Q4_K_M`. All weights, prompts, receipts, and L2 consensus votes stay strictly on local hosts with SHA-256 weight provenance (`INV-MOD-ROLE-01`).
 
 ### GPU vs. CPU Placement Configurability
 
@@ -153,7 +182,7 @@ CUDA_VISIBLE_DEVICES="" ./ztd operator start --endpoint gateway.example.internal
 ```
 
 - **Partial GPU/CPU offload**: Pass an explicit integer layer count (`--inference-llamacpp-gpu-layers=12`) or `auto`.
-- **Ephemeral Daytona offload (`scripts/daytona_operator.py`)**: Provision a `--role inference --backend llamacpp --decision-only --decision-model <tag>` sandbox on CPU (`--gpu 0 --llamacpp-gpu-layers 0`) or GPU (`--gpu 1 --llamacpp-gpu-layers all`) when local GPUs are reserved for other workloads.
+- **Ephemeral Daytona offload (`scripts/daytona_operator.py`)**: Provision a `--role inference --backend ztd-engine --decision-only --decision-model <tag>` (or `--backend llamacpp`) sandbox on CPU (`--gpu 0 --llamacpp-gpu-layers 0`) or GPU (`--gpu 1 --llamacpp-gpu-layers all`) when local GPUs are reserved for other workloads.
 
 Because offload settings bind at Operator startup, switching a decider between GPU and CPU requires restarting that Operator or starting a second Operator and targeting it with `--judge-inference-session <session-id>` (or rebinding the Tribunal's pinned `--inference-operator`).
 

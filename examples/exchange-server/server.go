@@ -6,14 +6,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -27,18 +32,22 @@ import (
 )
 
 const (
-	DefaultAppName           = "ztd-exchange"
-	DefaultInferenceTimeout  = 2 * time.Minute
-	DefaultLinkKeyTTLSeconds = 300
-	MaxCreateListingBytes    = 16 * 1024
-	MaxChatRequestBytes      = 64 * 1024
-	MaxChatMaxTokens         = 512
-	DefaultChatMaxTokens     = 256
+	DefaultAppName             = "ztd-exchange"
+	DefaultInferenceTimeout    = 2 * time.Minute
+	DefaultLinkKeyTTLSeconds   = 300
+	MaxCreateListingBytes      = 16 * 1024
+	MaxChatRequestBytes        = 64 * 1024
+	MaxChatMaxTokens           = 512
+	DefaultChatMaxTokens       = 256
+	DefaultMaxRateLimitBuckets = 10000
+	HeaderOwnerToken           = "X-Exchange-Owner-Token"
+	bodyReadTimeout            = 15 * time.Second
 )
 
 var (
-	safeModelsDirPattern = regexp.MustCompile(`^[A-Za-z0-9._/~-]+$`)
-	safeModelNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+	safeModelsDirPattern   = regexp.MustCompile(`^(?:~/)?[A-Za-z0-9._/][A-Za-z0-9._/-]{0,255}$`)
+	safeModelNamePattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
+	safeCLIEndpointPattern = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?$`)
 )
 
 // ServerConfig wires ExchangeServer dependencies and policy limits.
@@ -54,8 +63,9 @@ type ServerConfig struct {
 
 // RateLimitConfig configures a per-IP fixed-window token bucket.
 type RateLimitConfig struct {
-	Requests int
-	Window   time.Duration
+	Requests   int
+	Window     time.Duration
+	MaxBuckets int
 }
 
 // ExchangeServer serves the first-party opendevops.ai/api/exchange/* API.
@@ -87,12 +97,17 @@ func NewExchangeServer(store *Store, control GatewayControl, dispatcher Inferenc
 	if cfg.ChatRate.Requests <= 0 {
 		cfg.ChatRate = RateLimitConfig{Requests: 20, Window: time.Minute}
 	}
+	endpoint, err := formatCLIEndpointArg(cfg.PublicEndpoint)
+	if err != nil {
+		cfg.Logger.Error("invalid public endpoint; falling back to default", "endpoint", cfg.PublicEndpoint, "error", err)
+		endpoint = "enroll.opendevops.ai"
+	}
 	return &ExchangeServer{
 		store:            store,
 		control:          control,
 		dispatcher:       dispatcher,
 		live:             live,
-		publicEndpoint:   formatCLIEndpointArg(cfg.PublicEndpoint),
+		publicEndpoint:   endpoint,
 		providerPasscode: []byte(strings.TrimSpace(cfg.ProviderPasscode)),
 		appEnrolled:      cfg.AppEnrolled,
 		logger:           cfg.Logger,
@@ -159,6 +174,7 @@ type LinkKeyCommandResponse struct {
 	Listing           ListingView `json:"listing"`
 	KeyID             string      `json:"key_id"`
 	LinkKey           string      `json:"link_key"`
+	OwnerToken        string      `json:"owner_token,omitempty"`
 	Endpoint          string      `json:"endpoint"`
 	ExpiresAt         time.Time   `json:"expires_at"`
 	TTLSeconds        int         `json:"ttl_seconds"`
@@ -219,8 +235,19 @@ func (s *ExchangeServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Method not allowed")
 		return
 	}
-	listings, _ := s.store.List(r.Context())
 	snap := s.live.Snapshot()
+	listings, err := s.store.List(r.Context())
+	if err != nil {
+		s.logger.Error("health check failed to list listings", "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, HealthResponse{
+			OK:               false,
+			GatewayConnected: snap.Connected,
+			AppEnrolled:      s.appEnrolled,
+			PasscodeRequired: len(s.providerPasscode) > 0,
+			GatewayEndpoint:  s.publicEndpoint,
+		})
+		return
+	}
 	online := 0
 	for _, rec := range listings {
 		view := enrichListing(rec, snap)
@@ -270,8 +297,12 @@ func (s *ExchangeServer) handleListings(w http.ResponseWriter, r *http.Request) 
 			writeJSONError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many link-key requests; wait a minute and retry")
 			return
 		}
+		if !hasJSONContentType(r) {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+			return
+		}
 		var req CreateListingRequest
-		if err := decodeStrictJSON(r.Body, MaxCreateListingBytes, &req); err != nil {
+		if err := decodeStrictJSONWithDeadline(w, r.Body, MaxCreateListingBytes, &req); err != nil {
 			writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
 			return
 		}
@@ -316,14 +347,20 @@ func (s *ExchangeServer) handleListings(w http.ResponseWriter, r *http.Request) 
 		if modelsDir == "" && (engine == string(constants.InferenceProviderZTDEngine) || engine == string(constants.InferenceProviderLlamaCpp)) {
 			modelsDir = "~/models"
 		}
-		if modelsDir != "" && !safeModelsDirPattern.MatchString(modelsDir) {
-			writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", "models_dir contains unsupported characters")
+		if !isSafeModelsDir(modelsDir) {
+			writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", "models_dir contains unsupported characters or path traversal")
 			return
 		}
 
 		id, err := uuid.NewString()
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "INTERNAL", "Failed to generate listing ID")
+			return
+		}
+		ownerToken, ownerTokenHash, err := generateOwnerToken()
+		if err != nil {
+			s.logger.Error("generate owner token failed", "error", err)
+			writeJSONError(w, http.StatusInternalServerError, "INTERNAL", "Failed to generate owner token")
 			return
 		}
 		capStrings := make([]string, 0, len(caps))
@@ -333,26 +370,31 @@ func (s *ExchangeServer) handleListings(w http.ResponseWriter, r *http.Request) 
 
 		now := s.now().UTC()
 		rec := ListingRecord{
-			ID:           id,
-			Name:         name,
-			Model:        modelName,
-			Capabilities: capStrings,
-			Engine:       engine,
-			ModelsDir:    modelsDir,
-			CreatedAt:    now,
-			UpdatedAt:    now,
+			ID:             id,
+			Name:           name,
+			Model:          modelName,
+			Capabilities:   capStrings,
+			Engine:         engine,
+			ModelsDir:      modelsDir,
+			OwnerTokenHash: ownerTokenHash,
+			Seeded:         false,
+			CreatedAt:      now,
+			UpdatedAt:      now,
+		}
+
+		// Mint the Device Link Key before inserting into SQLite so failed mints
+		// never leave orphaned listing rows behind.
+		resp, status, code, msg := s.mintLinkKeyForListing(r.Context(), rec)
+		if status != http.StatusCreated {
+			writeJSONError(w, status, code, msg)
+			return
 		}
 		if err := s.store.Create(r.Context(), rec); err != nil {
 			s.logger.Error("create listing failed", "error", err)
 			writeJSONError(w, http.StatusInternalServerError, "INTERNAL", "Failed to save listing")
 			return
 		}
-
-		resp, status, code, msg := s.mintLinkKeyForListing(r.Context(), rec)
-		if status != http.StatusCreated {
-			writeJSONError(w, status, code, msg)
-			return
-		}
+		resp.OwnerToken = ownerToken
 		writeJSON(w, http.StatusCreated, resp)
 
 	default:
@@ -399,12 +441,24 @@ func (s *ExchangeServer) handleListingByID(w http.ResponseWriter, r *http.Reques
 			writeJSONError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many link-key requests; wait a minute and retry")
 			return
 		}
+		body, err := readBodyWithDeadline(w, r.Body, MaxCreateListingBytes)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+			return
+		}
 		var req RegenerateLinkKeyRequest
-		if r.ContentLength != 0 {
-			if err := decodeStrictJSON(r.Body, MaxCreateListingBytes, &req); err != nil {
+		if len(bytes.TrimSpace(body)) > 0 {
+			if !hasJSONContentType(r) {
+				writeJSONError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+				return
+			}
+			if err := decodeStrictJSONBytes(body, &req); err != nil {
 				writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
 				return
 			}
+		} else if strings.TrimSpace(r.Header.Get("Content-Type")) != "" && !hasJSONContentType(r) {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+			return
 		}
 		if !s.checkPasscode(req.Passcode, r.Header.Get("X-Exchange-Passcode")) {
 			writeJSONError(w, http.StatusUnauthorized, "PASSCODE_REQUIRED", "Valid provider passcode is required")
@@ -417,6 +471,15 @@ func (s *ExchangeServer) handleListingByID(w http.ResponseWriter, r *http.Reques
 		}
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "INTERNAL", "Failed to load listing")
+			return
+		}
+		if rec.Seeded || strings.TrimSpace(rec.OwnerTokenHash) == "" {
+			writeJSONError(w, http.StatusForbidden, "FORBIDDEN", "Seeded or unmanaged listings cannot regenerate link keys")
+			return
+		}
+		presentedToken := strings.TrimSpace(r.Header.Get(HeaderOwnerToken))
+		if presentedToken == "" || subtle.ConstantTimeCompare([]byte(sha256Hex(presentedToken)), []byte(rec.OwnerTokenHash)) != 1 {
+			writeJSONError(w, http.StatusForbidden, "FORBIDDEN", "Valid X-Exchange-Owner-Token header is required")
 			return
 		}
 		resp, status, code, msg := s.mintLinkKeyForListing(r.Context(), rec)
@@ -489,13 +552,17 @@ func (s *ExchangeServer) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many playground requests; wait a moment and retry")
 		return
 	}
+	if !hasJSONContentType(r) {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json")
+		return
+	}
 	if s.dispatcher == nil || !s.appEnrolled {
 		writeJSONError(w, http.StatusServiceUnavailable, "DISPATCH_UNAVAILABLE", "Exchange inference dispatch is not configured")
 		return
 	}
 
 	var req ChatRequest
-	if err := decodeStrictJSON(r.Body, MaxChatRequestBytes, &req); err != nil {
+	if err := decodeStrictJSONWithDeadline(w, r.Body, MaxChatRequestBytes, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
 		return
 	}
@@ -632,7 +699,7 @@ func (s *ExchangeServer) handleChat(w http.ResponseWriter, r *http.Request) {
 			OperatorID:        view.Operator.OperatorID,
 			OperatorSessionID: view.Operator.OperatorSessionID,
 			OutputHash:        result.GetOutputHash(),
-			Verified:          txID != "" && receipt != nil && receipt.GetSignature() != "",
+			Verified:          isVerifiedReceipt(txID, receipt),
 		},
 	})
 }
@@ -700,19 +767,71 @@ func parseExchangeCapabilities(raw []string) (constants.OperatorCapabilities, er
 	return parsed, nil
 }
 
-func formatCLIEndpointArg(gatewayEndpoint string) string {
+func isVerifiedReceipt(txID string, receipt *operatorv1.EventReceipt) bool {
+	return receipt != nil &&
+		txID != "" &&
+		receipt.GetTransactionId() == txID &&
+		strings.TrimSpace(receipt.GetSignature()) != "" &&
+		receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED
+}
+
+func isSafeModelsDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if strings.Contains(dir, "..") {
+		return false
+	}
+	return safeModelsDirPattern.MatchString(dir)
+}
+
+func generateOwnerToken() (rawHex, hashHex string, err error) {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", "", fmt.Errorf("read random owner token: %w", err)
+	}
+	rawHex = hex.EncodeToString(buf[:])
+	return rawHex, sha256Hex(rawHex), nil
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func formatCLIEndpointArg(gatewayEndpoint string) (string, error) {
 	trimmed := strings.TrimSpace(gatewayEndpoint)
 	if trimmed == "" {
-		return "enroll.opendevops.ai"
+		return "enroll.opendevops.ai", nil
 	}
-	if parsed, err := url.Parse(trimmed); err == nil && parsed.Hostname() != "" {
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("endpoint %q must not contain whitespace", trimmed)
+	}
+	var candidate string
+	if strings.Contains(trimmed, "://") {
+		parsed, err := url.Parse(trimmed)
+		if err != nil || parsed.Hostname() == "" {
+			return "", fmt.Errorf("invalid endpoint URL %q", trimmed)
+		}
+		if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+			return "", fmt.Errorf("endpoint URL %q must not include userinfo, path, query, or fragment", trimmed)
+		}
 		port := parsed.Port()
 		if port == "" || port == fmt.Sprintf("%d", constants.Ports.OperatorHttps) {
-			return parsed.Hostname()
+			candidate = parsed.Hostname()
+			if strings.Contains(candidate, ":") {
+				candidate = "[" + candidate + "]"
+			}
+		} else {
+			candidate = parsed.Host
 		}
-		return parsed.Host
+	} else {
+		candidate = strings.TrimSuffix(trimmed, fmt.Sprintf(":%d", constants.Ports.OperatorHttps))
 	}
-	return strings.TrimSuffix(trimmed, fmt.Sprintf(":%d", constants.Ports.OperatorHttps))
+	if !safeCLIEndpointPattern.MatchString(candidate) {
+		return "", fmt.Errorf("endpoint %q contains invalid characters", trimmed)
+	}
+	return candidate, nil
 }
 
 func buildOperatorStartCommand(endpoint string, caps constants.OperatorCapabilities, linkKey, engine, modelsDir string) string {
@@ -801,14 +920,45 @@ func hasString(list []string, target string) bool {
 	return false
 }
 
-func decodeStrictJSON(r io.Reader, maxBytes int64, dst any) error {
+func hasJSONContentType(r *http.Request) bool {
+	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, "application/json")
+}
+
+func readBodyWithDeadline(w http.ResponseWriter, r io.Reader, maxBytes int64) ([]byte, error) {
+	if r == nil {
+		return nil, nil
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(bodyReadTimeout))
+	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+
 	body, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
-		return errors.New("failed to read request body")
+		return nil, errors.New("failed to read request body")
 	}
 	if int64(len(body)) > maxBytes {
-		return fmt.Errorf("request body exceeds %d-byte limit", maxBytes)
+		return nil, fmt.Errorf("request body exceeds %d-byte limit", maxBytes)
 	}
+	return body, nil
+}
+
+func decodeStrictJSONWithDeadline(w http.ResponseWriter, r io.Reader, maxBytes int64, dst any) error {
+	body, err := readBodyWithDeadline(w, r, maxBytes)
+	if err != nil {
+		return err
+	}
+	return decodeStrictJSONBytes(body, dst)
+}
+
+func decodeStrictJSONBytes(body []byte, dst any) error {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return errors.New("request body is empty")
 	}
@@ -826,6 +976,7 @@ func decodeStrictJSON(r io.Reader, maxBytes int64, dst any) error {
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
@@ -839,16 +990,39 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		host = strings.TrimSpace(r.RemoteAddr)
 	}
-	ip := net.ParseIP(host)
-	if ip != nil && ip.IsLoopback() {
+	remoteAddr, parseErr := netip.ParseAddr(host)
+	if parseErr == nil && remoteAddr.IsLoopback() {
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			if first := strings.TrimSpace(strings.Split(xff, ",")[0]); first != "" {
-				return first
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				candidate := strings.TrimSpace(parts[i])
+				if candidate == "" {
+					continue
+				}
+				addr, err := netip.ParseAddr(candidate)
+				if err != nil {
+					// Stop walking on malformed proxy hop to prevent falling back to spoofed leftmost entries.
+					break
+				}
+				addr = addr.Unmap()
+				if addr.IsLoopback() {
+					continue
+				}
+				return addr.String()
 			}
 		}
 		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-			return realIP
+			if addr, err := netip.ParseAddr(realIP); err == nil {
+				addr = addr.Unmap()
+				if !addr.IsLoopback() {
+					return addr.String()
+				}
+			}
 		}
+		return remoteAddr.Unmap().String()
+	}
+	if parseErr == nil {
+		return remoteAddr.Unmap().String()
 	}
 	if host == "" {
 		return "unknown"
@@ -857,24 +1031,49 @@ func clientIP(r *http.Request) string {
 }
 
 type ipRateLimiter struct {
-	limit  int
-	window time.Duration
-	now    func() time.Time
+	limit      int
+	window     time.Duration
+	maxBuckets int
+	now        func() time.Time
 
-	mu      sync.Mutex
-	buckets map[string][]time.Time
+	mu        sync.Mutex
+	lastSweep time.Time
+	buckets   map[string][]time.Time
 }
 
 func newIPRateLimiter(cfg RateLimitConfig, now func() time.Time) *ipRateLimiter {
 	if now == nil {
 		now = time.Now
 	}
-	return &ipRateLimiter{
-		limit:   cfg.Requests,
-		window:  cfg.Window,
-		now:     now,
-		buckets: make(map[string][]time.Time),
+	maxBuckets := cfg.MaxBuckets
+	if maxBuckets <= 0 {
+		maxBuckets = DefaultMaxRateLimitBuckets
 	}
+	return &ipRateLimiter{
+		limit:      cfg.Requests,
+		window:     cfg.Window,
+		maxBuckets: maxBuckets,
+		now:        now,
+		lastSweep:  now(),
+		buckets:    make(map[string][]time.Time),
+	}
+}
+
+func (l *ipRateLimiter) sweepLocked(cutoff time.Time, now time.Time) {
+	for k, hits := range l.buckets {
+		kept := hits[:0]
+		for _, ts := range hits {
+			if ts.After(cutoff) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) == 0 {
+			delete(l.buckets, k)
+		} else {
+			l.buckets[k] = kept
+		}
+	}
+	l.lastSweep = now
 }
 
 func (l *ipRateLimiter) Allow(key string) bool {
@@ -884,6 +1083,15 @@ func (l *ipRateLimiter) Allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	_, exists := l.buckets[key]
+	if now.Sub(l.lastSweep) >= l.window || (!exists && len(l.buckets) >= l.maxBuckets) {
+		l.sweepLocked(cutoff, now)
+		_, exists = l.buckets[key]
+	}
+	if !exists && len(l.buckets) >= l.maxBuckets {
+		return false
+	}
+
 	hits := l.buckets[key]
 	kept := hits[:0]
 	for _, ts := range hits {
@@ -892,7 +1100,11 @@ func (l *ipRateLimiter) Allow(key string) bool {
 		}
 	}
 	if len(kept) >= l.limit {
-		l.buckets[key] = kept
+		if len(kept) == 0 {
+			delete(l.buckets, key)
+		} else {
+			l.buckets[key] = kept
+		}
 		return false
 	}
 	l.buckets[key] = append(kept, now)

@@ -218,3 +218,117 @@ func TestModelsPullVerifyImportAndPrune_EndToEndCLI(t *testing.T) {
 	require.NoError(t, importCmd.Execute())
 	assert.Contains(t, out.String(), "Imported cli-arbiter-e2b-Q4_K_M")
 }
+
+func TestModelsVerifyFailuresAndPruneConfirmationAbort(t *testing.T) {
+	fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+	payload := append(syntheticGGUF("gemma4", 15, "pplx-decider"), bytes.Repeat([]byte("V"), 256)...)
+	sum := sha256.Sum256(payload)
+	spec := inference.ModelArtifactSpec{
+		ID:          "cli-verify-e2b-Q4_K_M",
+		Role:        inference.LocalModelRoleArbiter,
+		DisplayName: "CLI Verify Arbiter",
+		Filename:    "cli-verify-e2b-Q4_K_M.gguf",
+		SizeBytes:   int64(len(payload)),
+		SHA256:      hex.EncodeToString(sum[:]),
+		License:     "Apache-2.0",
+		EstVRAMMiB:  256,
+		GGUF: inference.GGUFExpectations{
+			Architecture: "gemma4",
+			Quantization: "Q4_K_M",
+			DecisionType: "pplx-decider",
+		},
+		Mirrors: []inference.DownloadMirrorSpec{
+			{Name: "test-mirror", URL: "https://mirror.example.invalid/cli-verify-e2b-Q4_K_M.gguf"},
+		},
+	}
+	manifest := &inference.ModelManifest{
+		SchemaVersion: "1.0.0",
+		Release:       "test",
+		Artifacts:     []inference.ModelArtifactSpec{spec},
+		Profiles: []inference.HardwareProfileSpec{
+			{
+				ID:              inference.HardwareProfileLocalEdge,
+				DisplayName:     "Edge",
+				MinHostRAMMiB:   1024,
+				CtxSize:         8192,
+				DecisionCtxSize: 8192,
+				KVCacheType:     "q8_0",
+				FlashAttn:       "auto",
+				GPULayers:       "0",
+				ModelsMax:       1,
+				SupportedModes:  []inference.LocalStackMode{inference.LocalStackModeHybrid},
+				Roles: []inference.ProfileRoleBinding{
+					{Role: inference.LocalModelRoleArbiter, ArtifactID: spec.ID, Modes: []inference.LocalStackMode{inference.LocalStackModeHybrid}},
+				},
+			},
+		},
+	}
+	deps := modelsDeps{
+		newFileSvc:   cmdtest.FileSvcFactoryFor(fileSvc),
+		loadManifest: func() (*inference.ModelManifest, error) { return manifest, nil },
+		probeHardware: func(string) inference.HardwareInfo {
+			return inference.HardwareInfo{OS: "linux", Arch: "amd64", HostRAMTotalBytes: 8 << 30, EngineBuilt: true}
+		},
+	}
+
+	t.Run("pull rejects mutually exclusive --model and --role", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := cmdWithDeps(deps)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"pull", "--model", spec.ID, "--role", "arbiter"})
+		err := cmd.Execute()
+		require.ErrorIs(t, err, constants.ErrModelStageRequestInvalid)
+	})
+
+	t.Run("verify missing model fails closed in JSON mode with wrapped error", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		verifyCmd := cmdWithDeps(deps)
+		root := cmdtest.GlobalJSONRoot(t, verifyCmd)
+		root.SilenceUsage = true
+		root.SilenceErrors = true
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs([]string{"models", "verify", "--model", spec.ID})
+		err := root.Execute()
+		require.ErrorIs(t, err, constants.ErrModelOfflineMissing)
+		assert.Contains(t, err.Error(), "models verify:")
+
+		var insp inference.LocalModelsInspection
+		require.NoError(t, json.Unmarshal(out.Bytes(), &insp))
+		require.Len(t, insp.Artifacts, 1)
+		assert.Equal(t, inference.LocalModelStateMissing, insp.Artifacts[0].State)
+	})
+
+	t.Run("verify corrupt digest fails closed", func(t *testing.T) {
+		corrupt := append([]byte(nil), payload...)
+		corrupt[len(corrupt)-1] ^= 0xff
+		require.NoError(t, fileSvc.WriteFile(context.Background(), inference.LocalModelRelPath(spec), corrupt, constants.PermFilePublic))
+
+		var out bytes.Buffer
+		cmd := cmdWithDeps(deps)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"verify", "--model", spec.ID})
+		err := cmd.Execute()
+		require.ErrorIs(t, err, constants.ErrModelDigestMismatch)
+	})
+
+	t.Run("prune without --yes aborts and preserves untracked files", func(t *testing.T) {
+		staleRel := path.Join(constants.LocalModelsDirname, "untracked-dir", "old.gguf")
+		require.NoError(t, fileSvc.WriteFile(context.Background(), staleRel, []byte("stale"), constants.PermFilePublic))
+
+		var out bytes.Buffer
+		cmd := cmdWithDeps(deps)
+		cmd.SetIn(bytes.NewBufferString("n\n"))
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"prune"})
+		err := cmd.Execute()
+		require.ErrorIs(t, err, constants.ErrConfirmationAborted)
+
+		exists, statErr := fileSvc.FileExists(context.Background(), staleRel)
+		require.NoError(t, statErr)
+		assert.True(t, exists, "aborted prune must leave untracked files untouched")
+	})
+}

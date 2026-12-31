@@ -6,7 +6,9 @@ package inference
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -169,6 +171,10 @@ func ParseModelManifest(data []byte) (*ModelManifest, error) {
 	if err := dec.Decode(&manifest); err != nil {
 		return nil, fmt.Errorf("local models: decode manifest: %w: %w", constants.ErrModelManifestInvalid, err)
 	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("local models: trailing data after manifest JSON: %w", constants.ErrModelManifestInvalid)
+	}
 	if err := ValidateModelManifest(&manifest); err != nil {
 		return nil, err
 	}
@@ -200,13 +206,13 @@ func ValidateModelManifest(m *ModelManifest) error {
 	artifactsByID := make(map[string]ModelArtifactSpec, len(m.Artifacts))
 	for _, a := range m.Artifacts {
 		if err := llamacpp.ValidateModelID(a.ID); err != nil {
-			return invalid("artifact %q has invalid model id: %v", a.ID, err)
+			return fmt.Errorf("local models: artifact %q has invalid model id: %w: %w", a.ID, err, constants.ErrModelManifestInvalid)
 		}
 		if _, dup := artifactsByID[a.ID]; dup {
 			return invalid("duplicate artifact id %q", a.ID)
 		}
 		if _, err := ParseLocalModelRole(string(a.Role)); err != nil {
-			return invalid("artifact %q: %v", a.ID, err)
+			return fmt.Errorf("local models: artifact %q: %w: %w", a.ID, err, constants.ErrModelManifestInvalid)
 		}
 		if strings.TrimSpace(a.DisplayName) == "" {
 			return invalid("artifact %q missing display_name", a.ID)
@@ -240,7 +246,7 @@ func ValidateModelManifest(m *ModelManifest) error {
 				return invalid("artifact %q mirror missing name", a.ID)
 			}
 			if err := validateHTTPSMirrorURL(mirror.URL); err != nil {
-				return invalid("artifact %q mirror %q: %v", a.ID, mirror.Name, err)
+				return fmt.Errorf("local models: artifact %q mirror %q: %w: %w", a.ID, mirror.Name, err, constants.ErrModelManifestInvalid)
 			}
 		}
 		artifactsByID[a.ID] = a
@@ -279,7 +285,7 @@ func ValidateModelManifest(m *ModelManifest) error {
 		}
 		for _, mode := range p.SupportedModes {
 			if _, err := ParseLocalStackMode(string(mode)); err != nil {
-				return invalid("profile %q unsupported mode %q", p.ID, mode)
+				return fmt.Errorf("local models: profile %q unsupported mode %q: %w: %w", p.ID, mode, err, constants.ErrModelManifestInvalid)
 			}
 		}
 		if len(p.Roles) == 0 {
@@ -287,7 +293,7 @@ func ValidateModelManifest(m *ModelManifest) error {
 		}
 		for _, binding := range p.Roles {
 			if _, err := ParseLocalModelRole(string(binding.Role)); err != nil {
-				return invalid("profile %q: %v", p.ID, err)
+				return fmt.Errorf("local models: profile %q: %w: %w", p.ID, err, constants.ErrModelManifestInvalid)
 			}
 			art, ok := artifactsByID[binding.ArtifactID]
 			if !ok {
@@ -413,11 +419,11 @@ func validateHTTPSMirrorURL(raw string) error {
 	if err != nil {
 		return fmt.Errorf("parse url: %w", err)
 	}
-	if parsed.Scheme != "https" || parsed.Host == "" {
-		return fmt.Errorf("mirror url %q must use https with a host: %w", raw, constants.ErrModelStageInsecureRedirect)
+	if parsed.Scheme != "https" || parsed.Hostname() == "" {
+		return fmt.Errorf("mirror url %q must use https with a host: %w", parsed.Redacted(), constants.ErrModelStageInsecureRedirect)
 	}
 	if parsed.User != nil {
-		return fmt.Errorf("mirror url must not embed credentials")
+		return fmt.Errorf("mirror url must not embed credentials: %w", constants.ErrModelStageInsecureRedirect)
 	}
 	return nil
 }

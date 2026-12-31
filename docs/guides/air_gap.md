@@ -3,16 +3,19 @@ doc_id: air_gap
 title: Air-Gapped Deployment
 audience: platform operators and infrastructure teams
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - docs/guides/air_gap.md
   - Makefile
   - go.mod
+  - scripts/build-sovereign-bundle.sh
+  - internal/services/inference/model_manifest.json
 related:
   - docs/guides/local_models.md
   - docs/guides/unified_stack.md
   - docs/guides/connect_operator_to_gateway.md
+  - docs/architecture/models.md
   - docs/architecture/network.md
   - docs/architecture/encryption.md
 when_to_read: Deploying ztd inside a network-isolated environment; staging binaries and protocol libraries for offline transfer.
@@ -39,6 +42,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
   - [Runtime network behavior in air-gap](#runtime-network-behavior-in-air-gap)
   - [Local assets and persistence](#local-assets-and-persistence)
   - [Prepare a native binary](#prepare-a-native-binary)
+  - [Build and import a sovereign offline bundle](#build-and-import-a-sovereign-offline-bundle)
   - [Stage local models for the air gap](#stage-local-models-for-the-air-gap)
   - [Verification and isolation checklist](#verification-and-isolation-checklist)
 - [Anti-patterns](#anti-patterns)
@@ -79,6 +83,8 @@ Documents how to stage ztd for deployment in network-isolated environments using
 | Go vendor build support | `go.mod`, `vendor/` | `go build -mod=vendor ./...` |
 | Gateway port default | `internal/constants/ports.go` | HTTPS 8443 |
 | Port registry entries | `protocol/constants/ports.json` | Lists the HTTPS 8443 value |
+| Sovereign offline bundle packager | `scripts/build-sovereign-bundle.sh`, `Makefile` (`release-sovereign-bundle`) | `make release-sovereign-bundle` |
+| Compiled-in local model manifest | `internal/services/inference/model_manifest.json` | `make models-check`, `./ztd models catalog --json` |
 
 ## Procedures
 
@@ -151,6 +157,35 @@ ztd login
 ```
 
 The headless identity is mTLS-only and cannot authenticate to the console. On an already-bootstrapped Gateway, another enrolled CLI approves a recovery request with `ztd auth approve-recovery <token>`, or the Gateway host approves it locally with `ztd auth approve-recovery <token> --gateway-host`.
+
+### Build and import a sovereign offline bundle
+
+For repeatable zero-config air-gapped deployments using the compiled-in SHA-256-pinned model catalog (`internal/services/inference/model_manifest.json`), stage and pack a deterministic sovereign bundle on a connected build host:
+
+```bash
+# Stage required GGUF weights into .ztd/models/ and verify digests on the connected host
+./ztd models pull --profile local-16g --mode sovereign
+./ztd models verify
+
+# Build deterministic .tar.gz bundle + .sha256 sidecar (./ztd + models/ + bundle-manifest.json + SHA256SUMS)
+make release-sovereign-bundle PROFILE=local-16g MODE=sovereign
+```
+
+`make release-sovereign-bundle` invokes `scripts/build-sovereign-bundle.sh`, reading `./ztd --json models catalog`, verifying every required GGUF file's byte size and SHA-256 digest on disk, and writing `bin/ztd-sovereign-<version>-<os>-<arch>-<profile>-<mode>.tar.gz` plus its `.sha256` sidecar (supported profiles: `local-pro`, `local-16g`, `local-8g`, `local-edge`; modes: `hybrid`, `sovereign`).
+
+Transfer the bundle archive and `.sha256` sidecar across the air gap, verify the archive checksum, and either import verified models into `.ztd/models/` or bootstrap the entire local stack strictly offline (never opening outbound download sockets):
+
+```bash
+sha256sum -c ztd-sovereign-v1.19.2-linux-amd64-local-16g-sovereign.tar.gz.sha256
+
+# Option 1: Import and SHA-256-verify models offline into .ztd/models/
+./ztd models import ./ztd-sovereign-v1.19.2-linux-amd64-local-16g-sovereign.tar.gz
+
+# Option 2: Import and start the co-resident local stack strictly offline in one command
+./ztd up --offline --bundle ./ztd-sovereign-v1.19.2-linux-amd64-local-16g-sovereign.tar.gz --mode sovereign
+```
+
+Run `./ztd models import --help` and `./ztd up --help` for authoritative flags (`INV-DOC-STYLE-07`).
 
 ### Stage local models for the air gap
 

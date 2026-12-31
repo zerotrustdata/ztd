@@ -104,9 +104,9 @@ if [ "$publish" = "true" ]; then
 	echo "release_notes=${notes}"
 fi
 
-if [ -f "scripts/release_models.py" ] && [ -f "internal/services/inference/model_manifest.json" ]; then
-	python3 -B scripts/release_models.py validate-manifest >/dev/null || die "compiled-in model manifest validation failed"
-fi
+[ -f "scripts/release_models.py" ] || die "model manifest validator not found: scripts/release_models.py"
+[ -f "internal/services/inference/model_manifest.json" ] || die "compiled-in model manifest not found: internal/services/inference/model_manifest.json"
+python3 -B scripts/release_models.py validate-manifest >/dev/null || die "compiled-in model manifest validation failed"
 
 echo "version=${version}"
 echo "version_major_minor=$(echo "$version" | cut -d. -f1-2)"

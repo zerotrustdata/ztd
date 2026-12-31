@@ -9,12 +9,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
+
+const maxInferenceResponseBytes = 4 * 1024 * 1024
+
+var requestIDRegex = regexp.MustCompile(`^[A-Za-z0-9_-]{1,200}$`)
 
 // GatewayControl abstracts owner-CLI mTLS reads and standard Device Link Key minting.
 type GatewayControl interface {
@@ -179,9 +185,12 @@ func (d *AppInferenceDispatcher) Dispatch(ctx context.Context, req *operatorv1.I
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxInferenceResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read inference dispatch response: %w", err)
+	}
+	if len(respBody) > maxInferenceResponseBytes {
+		return nil, fmt.Errorf("inference dispatch response exceeds %d-byte limit", maxInferenceResponseBytes)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
@@ -213,7 +222,7 @@ type PendingView struct {
 	Capabilities      []string `json:"capabilities"`
 	SystemFingerprint string   `json:"system_fingerprint,omitempty"`
 	ExpiresAt         string   `json:"expires_at"`
-	ApproveCommand    string   `json:"approve_command"`
+	ApproveCommand    string   `json:"approve_command,omitempty"`
 }
 
 // HardwareView summarizes Operator host telemetry.
@@ -297,7 +306,10 @@ func (l *LiveState) SyncOnce(ctx context.Context) error {
 	pendingReqs, pendingErr := l.control.ListPending(ctx)
 	ops, opsErr := l.control.ListOperators(ctx)
 	if pendingErr != nil && opsErr != nil {
-		return pendingErr
+		l.mu.Lock()
+		l.snapshot.Connected = false
+		l.mu.Unlock()
+		return errors.Join(pendingErr, opsErr)
 	}
 
 	now := l.now().UTC()
@@ -318,13 +330,20 @@ func (l *LiveState) SyncOnce(ctx context.Context) error {
 			for _, c := range req.Capabilities {
 				caps = append(caps, string(c))
 			}
+			reqID := strings.TrimSpace(req.RequestID)
+			approveCmd := ""
+			if requestIDRegex.MatchString(reqID) {
+				approveCmd = fmt.Sprintf("ztd auth enroll approve %s --yes", reqID)
+			} else {
+				l.logger.Warn("skipping approve_command for pending enrollment with invalid request_id", "request_id", req.RequestID)
+			}
 			nextPending[binding] = PendingView{
-				RequestID:         req.RequestID,
+				RequestID:         reqID,
 				Hostname:          req.Hostname,
 				Capabilities:      caps,
 				SystemFingerprint: req.SystemFingerprint,
 				ExpiresAt:         req.ExpiresAt.UTC().Format(time.RFC3339),
-				ApproveCommand:    fmt.Sprintf("ztd auth enroll approve %s --yes", req.RequestID),
+				ApproveCommand:    approveCmd,
 			}
 		}
 	}
@@ -344,10 +363,12 @@ func (l *LiveState) SyncOnce(ctx context.Context) error {
 				if !exists || operatorStatusRank(view.Status) > operatorStatusRank(existing.Status) {
 					nextOpByBinding[view.ExternalBindingID] = view
 				}
-				if l.store != nil {
-					if err := l.store.BindOperator(ctx, view.ExternalBindingID, view.OperatorID, now); err != nil {
-						l.logger.Warn("failed persisting operator binding", "listing_id", view.ExternalBindingID, "operator_id", view.OperatorID, "error", err)
-					}
+			}
+		}
+		if l.store != nil {
+			for bindingID, winner := range nextOpByBinding {
+				if err := l.store.BindOperator(ctx, bindingID, winner.OperatorID, now); err != nil {
+					l.logger.Warn("failed persisting operator binding", "listing_id", bindingID, "operator_id", winner.OperatorID, "error", err)
 				}
 			}
 		}
@@ -361,14 +382,13 @@ func (l *LiveState) SyncOnce(ctx context.Context) error {
 		l.snapshot.OperatorByBinding = nextOpByBinding
 		l.snapshot.OperatorByID = nextOpByID
 	}
-	l.snapshot.SyncedAt = now
+	if pendingErr == nil && opsErr == nil {
+		l.snapshot.SyncedAt = now
+	}
 	l.snapshot.Connected = pendingErr == nil && opsErr == nil
 	l.mu.Unlock()
 
-	if pendingErr != nil {
-		return pendingErr
-	}
-	return opsErr
+	return errors.Join(pendingErr, opsErr)
 }
 
 // Run subscribes to Gateway SSE and runs periodic reconciliation until ctx is cancelled.
@@ -401,7 +421,7 @@ func (l *LiveState) Run(ctx context.Context, sseClient *sse.Client) {
 				}
 				if ev.Type == string(constants.EventPlatformApprovalsChanged) ||
 					ev.Type == string(constants.EventOperatorHeartbeatReceived) ||
-					strings.HasPrefix(ev.Type, "ztd.v1.operator.status.updated.") {
+					isOperatorStatusUpdatedEvent(ev.Type) {
 					signal()
 				}
 			})
@@ -429,6 +449,19 @@ func (l *LiveState) Run(ctx context.Context, sseClient *sse.Client) {
 				l.logger.Warn("periodic Gateway sync failed", "error", err)
 			}
 		}
+	}
+}
+
+func isOperatorStatusUpdatedEvent(evType string) bool {
+	switch constants.EventType(evType) {
+	case constants.EventOperatorStatusUpdatedActive,
+		constants.EventOperatorStatusUpdatedOffline,
+		constants.EventOperatorStatusUpdatedStale,
+		constants.EventOperatorStatusUpdatedStopped,
+		constants.EventOperatorStatusUpdatedTerminated:
+		return true
+	default:
+		return false
 	}
 }
 

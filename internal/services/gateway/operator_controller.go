@@ -158,11 +158,21 @@ func (c *OperatorController) handleListOperators(w http.ResponseWriter, r *http.
 	c.responder.JSON(w, http.StatusOK, models.OperatorSlotResponse{Success: true, Operators: operators})
 }
 
-// GET /api/v1/inference/operators
-// Platform-internal app mTLS endpoint returning ONLY remote inference-capable
-// Operators owned by the app's delegated user, with certificate material
+// handleListInferenceOperators returns remote inference-capable Operators owned
+// by the authenticated delegated application's user, with certificate material
 // stripped so external orchestrators can track liveness and model inventory
-// using a single app identity.
+// using a single app mTLS identity.
+//
+// @Summary		List remote inference operators
+// @Description	Returns remote inference-capable Operators owned by the authenticated delegated application's user, filtering out embedded, non-inference, and unclaimed slot Operators and stripping operator certificate material. Callers authenticate with an enrolled delegated application mTLS certificate.
+// @Tags			inference
+// @Produce		json
+// @Success		200	{object}	models.OperatorSlotResponse
+// @Failure		401	{string}	string	"Unauthorized — missing or invalid delegated application mTLS identity"
+// @Failure		403	{string}	string	"Forbidden — non-application identity is not authorized"
+// @Failure		405	{string}	string	"Method Not Allowed"
+// @Failure		500	{string}	string	"Internal Server Error"
+// @Router			/api/v1/inference/operators [get]
 func (c *OperatorController) handleListInferenceOperators(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())

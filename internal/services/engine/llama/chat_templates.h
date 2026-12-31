@@ -840,11 +840,11 @@ inline common_chat_params build_functiongemma_chat_params(const common_chat_temp
         auto gen_prompt = p.optional(p.literal(data.generation_prompt));
         auto end        = p.end();
 
+        if (has_response_format) {
+            return gen_prompt +
+                   p.content(p.schema(p.json(), "response-format-schema", response_schema)) + end;
+        }
         if (!has_tools) {
-            if (has_response_format) {
-                return gen_prompt +
-                       p.content(p.schema(p.json(), "response-format-schema", response_schema)) + end;
-            }
             return gen_prompt + p.content(p.rest()) + end;
         }
 
@@ -953,7 +953,7 @@ inline common_chat_params build_functiongemma_chat_params(const common_chat_temp
         auto single     = p.rule("tool-call", call_start + call_rest);
         auto more       = inputs.parallel_tool_calls ? p.zero_or_more(p.space() + single) : p.eps();
         auto tail_stop  = p.optional(resp_start);
-        auto tool_calls = p.trigger_rule("tool-calls", call_start, call_rest + more + p.space() + tail_stop);
+        auto tool_calls = p.trigger_rule("tool-calls", call_start + call_rest + more + p.space() + tail_stop);
 
         if (require_tool_call) {
             return gen_prompt + tool_calls + p.space() + end;

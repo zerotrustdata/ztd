@@ -437,6 +437,10 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     llamacpp_server_bin = args.llamacpp_server_bin.strip() if args.llamacpp_server_bin else None
     if llamacpp_server_bin is not None and (not llamacpp_server_bin.startswith("/") or any(c in llamacpp_server_bin for c in " \t\n;'\"")):
         raise OperatorUsageError(f"invalid llamacpp-server-bin: {llamacpp_server_bin!r}")
+    if backend == "ztd-engine" and llamacpp_server_bin is not None:
+        raise OperatorUsageError("--llamacpp-server-bin is not supported with --backend ztd-engine")
+    if backend == "ztd-engine" and llamacpp_port != DEFAULT_LLAMACPP_PORT:
+        raise OperatorUsageError("--llamacpp-port is not supported with --backend ztd-engine")
 
     pull_models: list[str] = []
     for raw_pm in args.pull_model or ():
@@ -983,7 +987,10 @@ def stage_llamacpp_models(
         _, filename = validate_gguf_url(url)
         remote_dst = f"{REMOTE_LLAMACPP_MODEL_ROOT}/{filename}"
         sys.stderr.write(f"[daytona] downloading GGUF {filename} into {sandbox.id}:{remote_dst}...\n")
-        cmd = f"curl -fSL --retry 3 --retry-delay 2 -o {shlex.quote(remote_dst)} {shlex.quote(url)}"
+        cmd = (
+            "curl -fSL --proto '=https' --proto-redir '=https' --connect-timeout 30 "
+            f"--retry 3 --retry-delay 2 -o {shlex.quote(remote_dst)} {shlex.quote(url)}"
+        )
         dl = sandbox.process.exec(cmd, timeout=1800)
         if dl.exit_code != 0:
             raise OperatorLauncherError(f"failed downloading GGUF {filename} (exit {dl.exit_code}): {dl.result}")
@@ -1451,8 +1458,8 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--auto-stop", type=int, default=DEFAULT_AUTO_STOP_MINUTES, help="Idle auto-stop minutes (0 disables).")
     up.add_argument("--auto-delete", type=int, default=None, help="Auto-delete minutes after stop (default: 0 for GPU sandboxes, 60 for CPU; -1 disables on CPU).")
     up.add_argument("--pull-model", action="append", default=[], help="Ollama model tag to pull when --role inference --backend ollama (repeatable).")
-    up.add_argument("--gguf-file", action="append", default=[], help="Local .gguf model file to upload into /workspace/models when --backend llamacpp (repeatable).")
-    up.add_argument("--gguf-url", action="append", default=[], help="HTTPS URL of a .gguf model file to download into /workspace/models when --backend llamacpp (repeatable).")
+    up.add_argument("--gguf-file", action="append", default=[], help="Local .gguf model file to upload into /workspace/models when --backend llamacpp or --backend ztd-engine (repeatable).")
+    up.add_argument("--gguf-url", action="append", default=[], help="HTTPS URL of a .gguf model file to download into /workspace/models when --backend llamacpp or --backend ztd-engine (repeatable).")
     up.add_argument("--llamacpp-server-bin", default=None, help="Explicit path to llama-server inside sandbox (default: auto-detect /app/llama-server or PATH).")
     up.add_argument("--llamacpp-port", type=int, default=DEFAULT_LLAMACPP_PORT, help="Managed llama-server loopback port (default: 11480).")
     up.add_argument("--llamacpp-ctx-size", type=int, default=DEFAULT_LLAMACPP_CTX_SIZE, help="Managed llama-server --ctx-size (default: 65536).")

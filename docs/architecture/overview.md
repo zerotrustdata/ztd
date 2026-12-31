@@ -3,8 +3,8 @@ doc_id: overview
 title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-30
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -150,7 +150,7 @@ The platform ships as a single static Go binary (`ztd`) serving multiple operati
 2. **Governed Operator (`ztd operator start`)**: The sovereign Policy Execution Point (PEP) for target runtimes. The Operator exposes no inbound management listeners, initiates an outbound-only TLS 1.3 mTLS connection pinned via a Device Link Key, pulls work exclusively from a dedicated session command channel (`cmd:<operator_id>:<operator_session_id>`), independently executes L4 Warden verification, and executes accepted actions through the L5 Actuator (with optional OS kernel sandboxing via Linux Landlock+seccomp-BPF or macOS Seatbelt).
 3. **Mobile Operator (`mobile/ztdmobile`, `mobile/android`)**: Embeds `services.ZtdoService` in-process on Android via a `gomobile` AAR bridge with hardware-backed `AndroidKeyStore` key sealing, `WORKSPACE_ONLY` execution confinement (`INV-OP-CAP-07`), and on-device `llama.cpp` inference.
 4. **Embedded Operator**: The in-process Operator substrate inside the Gateway (`operator_type: embedded`). It runs concurrently with the Gateway, defaults to the `data` capability and accepts `inference`, `provenance`, and `observer` (never `web`), works in `.ztd/operators/embedded-operator`, and accesses local execution evidence via `storage.OpenLocalExecutionEvidence`.
-5. **CLI Client (`ztd`)**: Unified command-line interface encompassing command groups: `gw`, `auth`, `consensus`, `mcp`, `harness`, `engine`, `operator`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `tui`, `version`, `compliance`, `eval`, and `autochthon`, plus top-level `login` and `logout` commands. Flags and defaults resolve via `./ztd <command> --help`.
+5. **CLI Client (`ztd`)**: Unified command-line interface encompassing command groups: `up`, `down`, `models`, `gw`, `auth`, `consensus`, `mcp`, `harness`, `engine`, `operator`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `tui`, `version`, `compliance`, `eval`, and `autochthon`, plus top-level `login` and `logout` commands. Flags and defaults resolve via `./ztd <command> --help`.
 6. **Terminal UI (`ztd tui`)**: Interactive terminal interface monitoring Gateway state, connected Operators, session leases, and recent transactions.
 7. **Console & Same-Origin UI Apps**: React and TypeScript SPA embedded into the Gateway binary and served at `/console/` on the Gateway HTTPS origin for WebAuthn authentication, human approvals, Operator inventory, Evaluations management (`/api/v1/eval/manage/*`), and audit telemetry, alongside static same-origin UI apps under `/apps/<name>/` and the browser SDK at `/.well-known/ztd/client.js`. Neither communicates directly with Operators.
 8. **Evaluation Explorer**: Evaluation campaign interface served by the Gateway's loopback Explorer listener (`127.0.0.1:5173` by default when `--eval-explorer` is enabled, which is the default), which also serves the feed's anonymous read routes independently of the public mirror. `ztd autochthon` is a separate Gateway-less foreground observer subsystem rather than an Operator mode (see [Autochthon Subsystem](operator.md#autochthon-subsystem)).

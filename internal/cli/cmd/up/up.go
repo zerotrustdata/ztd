@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -57,6 +59,21 @@ func defaultUpDeps() upDeps {
 	}
 }
 
+type ztdExecIOKey struct{}
+
+type ztdExecIO struct {
+	stdin       io.Reader
+	stdout      io.Writer
+	stderr      io.Writer
+	interactive bool
+	teeStdout   bool
+	teeStderr   bool
+}
+
+func withZTDExecIO(ctx context.Context, cfg ztdExecIO) context.Context {
+	return context.WithValue(ctx, ztdExecIOKey{}, cfg)
+}
+
 func defaultRunZTD(ctx context.Context, workDir string, args ...string) (string, string, error) {
 	bin, err := os.Executable()
 	if err != nil {
@@ -67,8 +84,24 @@ func defaultRunZTD(ctx context.Context, workDir string, args ...string) (string,
 		cmd.Dir = workDir
 	}
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	if ioCfg, ok := ctx.Value(ztdExecIOKey{}).(ztdExecIO); ok {
+		if ioCfg.interactive && ioCfg.stdin != nil {
+			cmd.Stdin = ioCfg.stdin
+		}
+		if ioCfg.teeStdout && ioCfg.stdout != nil {
+			cmd.Stdout = io.MultiWriter(&stdout, ioCfg.stdout)
+		} else {
+			cmd.Stdout = &stdout
+		}
+		if ioCfg.teeStderr && ioCfg.stderr != nil {
+			cmd.Stderr = io.MultiWriter(&stderr, ioCfg.stderr)
+		} else {
+			cmd.Stderr = &stderr
+		}
+	} else {
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+	}
 	err = cmd.Run()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
@@ -288,9 +321,29 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 		}
 	}
 
+	interactiveCtx := ctx
+	jsonInteractiveCtx := ctx
+	if !jsonMode {
+		interactiveCtx = withZTDExecIO(ctx, ztdExecIO{
+			stdin:       cmd.InOrStdin(),
+			stdout:      cmd.OutOrStdout(),
+			stderr:      cmd.ErrOrStderr(),
+			interactive: true,
+			teeStdout:   true,
+			teeStderr:   true,
+		})
+		jsonInteractiveCtx = withZTDExecIO(ctx, ztdExecIO{
+			stdin:       cmd.InOrStdin(),
+			stderr:      cmd.ErrOrStderr(),
+			interactive: true,
+			teeStdout:   false,
+			teeStderr:   true,
+		})
+	}
+
 	// Step 2: Start loopback Gateway.
 	logStep("==> [2/5] Starting Gateway (%s, posture=%s)...", plan.Endpoints.GatewayURL, plan.Posture)
-	if _, _, err := deps.runZTD(ctx, workDir, plan.GatewayStartArgs...); err != nil {
+	if _, _, err := deps.runZTD(interactiveCtx, workDir, plan.GatewayStartArgs...); err != nil {
 		return fmt.Errorf("ztd up: start gateway: %w", err)
 	}
 	gatewayStarted = true
@@ -298,16 +351,19 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 	// Step 3: Authenticate CLI owner.
 	portStr := strconv.Itoa(plan.HTTPSPort)
 	logStep("==> [3/5] Authenticating CLI owner...")
-	if _, _, err := deps.runZTD(ctx, workDir, "-e", plan.DialHost, "-p", portStr, "login", "cli", "--"+constants.Flag.PersistCLIKey); err != nil {
+	if _, _, err := deps.runZTD(interactiveCtx, workDir, "-e", plan.DialHost, "-p", portStr, "login", "cli", "--"+constants.Flag.PersistCLIKey); err != nil {
 		rollback()
 		return fmt.Errorf("ztd up: login cli: %w", err)
 	}
 
 	// Step 4: Deploy isolated outbound local Operators.
 	logStep("==> [4/5] Deploying %d isolated outbound local Operator(s)...", len(plan.Operators))
+	if plan.Posture == constants.PostureRatify || plan.Posture == constants.PostureNotary {
+		logStep("    Gateway: %s | Console: %s (approve pending L3 prompts if requested)", plan.Endpoints.GatewayURL, plan.Endpoints.ConsoleURL)
+	}
 	runningOps := make([]RunningOperatorState, 0, len(plan.Operators))
 	for _, op := range plan.Operators {
-		stdout, _, err := deps.runZTD(ctx, workDir, op.DeployArgs...)
+		stdout, _, err := deps.runZTD(interactiveCtx, workDir, op.DeployArgs...)
 		if err != nil {
 			rollback()
 			return fmt.Errorf("ztd up: deploy %s operator: %w", op.Role, err)
@@ -334,7 +390,7 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 
 	// Bind CLI session to the local Data Operator so MCP and CLI commands target it directly.
 	if dataOp, ok := findRunningOperator(runningOps, localStackOperatorRoleData); ok {
-		if _, _, err := deps.runZTD(ctx, workDir, "-e", plan.DialHost, "-p", portStr, "operator", "bind", dataOp.OperatorSessionID, "--yes"); err != nil {
+		if _, _, err := deps.runZTD(interactiveCtx, workDir, "-e", plan.DialHost, "-p", portStr, "operator", "bind", dataOp.OperatorSessionID, "--yes"); err != nil {
 			rollback()
 			return fmt.Errorf("ztd up: bind data operator: %w", err)
 		}
@@ -354,7 +410,7 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 			return fmt.Errorf("ztd up: missing deployed engine operator: %w", constants.ErrMissingRequiredField)
 		}
 		logStep("==> [5/5] Freezing verified model provenance and configuring governance...")
-		if _, _, err := deps.runZTD(ctx, workDir, "-e", plan.DialHost, "-p", portStr, "eval", "models", "freeze", "--local-only", "--provider", "ztd-engine", "--inference-session", engineOp.OperatorSessionID); err != nil {
+		if _, _, err := deps.runZTD(interactiveCtx, workDir, "-e", plan.DialHost, "-p", portStr, "eval", "models", "freeze", "--local-only", "--provider", "ztd-engine", "--inference-session", engineOp.OperatorSessionID); err != nil {
 			rollback()
 			return fmt.Errorf("ztd up: freeze local models: %w", err)
 		}
@@ -366,23 +422,32 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 			}
 			tribunalOpID = tribOp.OperatorID
 			tribStdout, _, err := deps.runZTD(
-				ctx, workDir,
-				"-e", plan.DialHost, "-p", portStr,
+				jsonInteractiveCtx, workDir,
+				"--json", "-e", plan.DialHost, "-p", portStr,
 				"consensus", "enroll", "tribunal",
 				"--vote-kind", "decision",
 				"--model", plan.ArbiterModelID,
 				"--inference-operator", tribunalOpID,
 				"--quorum", strconv.Itoa(plan.TribunalQuorum),
-				"--vote-threshold", strconv.FormatFloat(plan.TribunalThreshold, 'f', 2, 64),
+				"--vote-threshold", strconv.FormatFloat(plan.TribunalThreshold, 'f', -1, 64),
 			)
 			if err != nil {
 				rollback()
 				return fmt.Errorf("ztd up: bind 5-seat tribunal: %w", err)
 			}
-			if strings.Contains(strings.ToLower(tribStdout), "l3") || strings.Contains(strings.ToLower(tribStdout), "approval") {
+			bound, suspension, parseErr := parseTribunalEnrollOutput(tribStdout)
+			if parseErr != nil {
+				rollback()
+				return fmt.Errorf("ztd up: parse 5-seat tribunal response: %w", parseErr)
+			}
+			if suspension != nil {
 				tribunalSuspended = true
-				warnings = append(warnings, "5-seat Tribunal binding requires human L3 approval under posture "+string(plan.Posture)+"; approve in Console or via 'ztd auth approve'")
-			} else {
+				warning := "5-seat Tribunal binding requires human L3 approval under posture " + string(plan.Posture)
+				if suspension.ApprovalURL != "" {
+					warning += " (" + suspension.ApprovalURL + ")"
+				}
+				warnings = append(warnings, warning)
+			} else if bound {
 				tribunalBound = true
 			}
 		}
@@ -425,6 +490,9 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 }
 
 func executeDown(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, workingDir string, allOperators bool, grace time.Duration) error {
+	if grace < 0 {
+		return fmt.Errorf("ztd down: --grace %s must be non-negative: %w", grace, constants.ErrLocalStackInvalid)
+	}
 	ctx := shared.CommandContext(cmd)
 	workDir := resolveWorkingDir(workingDir, fileSvc)
 	state, stateErr := ReadLocalStackState(ctx, fileSvc)
@@ -443,9 +511,11 @@ func executeDown(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps,
 	graceStr := grace.String()
 
 	var stopped []string
+	var stopErrs []error
 	if allOperators || state == nil || len(state.Operators) == 0 {
 		if _, _, err := deps.runZTD(ctx, workDir, "-e", dialHost, "-p", portStr, "operator", "stop", "--grace", graceStr, "--reason", "ztd down"); err != nil {
 			warnings = append(warnings, fmt.Sprintf("operator stop: %v", err))
+			stopErrs = append(stopErrs, fmt.Errorf("operator stop: %w", err))
 		} else {
 			stopped = append(stopped, "all-local")
 		}
@@ -454,6 +524,7 @@ func executeDown(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps,
 			op := state.Operators[i]
 			if _, _, err := deps.runZTD(ctx, workDir, "-e", dialHost, "-p", portStr, "operator", "stop", op.OperatorSessionID, "--grace", graceStr, "--reason", "ztd down"); err != nil {
 				warnings = append(warnings, fmt.Sprintf("stop %s (%s): %v", op.Role, op.OperatorSessionID, err))
+				stopErrs = append(stopErrs, fmt.Errorf("stop %s (%s): %w", op.Role, op.OperatorSessionID, err))
 				continue
 			}
 			stopped = append(stopped, op.OperatorSessionID)
@@ -463,15 +534,19 @@ func executeDown(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps,
 	gwStopped := false
 	if _, _, err := deps.runZTD(ctx, workDir, "gw", "stop"); err != nil {
 		warnings = append(warnings, fmt.Sprintf("gw stop: %v", err))
+		stopErrs = append(stopErrs, fmt.Errorf("gw stop: %w", err))
 	} else {
 		gwStopped = true
 	}
 
 	cleared := false
-	if err := RemoveLocalStackState(ctx, fileSvc); err == nil {
-		cleared = true
-	} else {
-		warnings = append(warnings, fmt.Sprintf("remove local-stack.json: %v", err))
+	if len(stopErrs) == 0 && state != nil {
+		if err := RemoveLocalStackState(ctx, fileSvc); err == nil {
+			cleared = true
+		} else {
+			warnings = append(warnings, fmt.Sprintf("remove local-stack.json: %v", err))
+			stopErrs = append(stopErrs, fmt.Errorf("remove local-stack.json: %w", err))
+		}
 	}
 
 	res := downOutput{
@@ -481,12 +556,18 @@ func executeDown(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps,
 		Warnings:         warnings,
 	}
 	if output.JSONEnabled(cmd) {
-		return output.WriteJSON(cmd.OutOrStdout(), res)
+		if writeErr := output.WriteJSON(cmd.OutOrStdout(), res); writeErr != nil {
+			return writeErr
+		}
+	} else {
+		out := cmd.OutOrStdout()
+		_, _ = fmt.Fprintf(out, "Local ZTD stack stopped (operators=%d, gateway=%v).\n", len(stopped), gwStopped)
+		for _, w := range warnings {
+			_, _ = fmt.Fprintf(out, "Warning: %s\n", w)
+		}
 	}
-	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Local ZTD stack stopped (operators=%d, gateway=%v).\n", len(stopped), gwStopped)
-	for _, w := range warnings {
-		_, _ = fmt.Fprintf(out, "Warning: %s\n", w)
+	if len(stopErrs) > 0 {
+		return fmt.Errorf("ztd down: %w", errors.Join(stopErrs...))
 	}
 	return nil
 }
@@ -530,11 +611,15 @@ func prepareLocalStackModels(
 	}
 
 	if opts.BundlePath != "" {
-		if imported, err := deps.importBundle(ctx, fileSvc, manifest, inference.ImportModelBundleOptions{
+		imported, err := deps.importBundle(ctx, fileSvc, manifest, inference.ImportModelBundleOptions{
 			BundlePath: opts.BundlePath,
 			Artifacts:  artifacts,
-		}); err == nil {
+		})
+		if err == nil {
 			return imported, nil
+		}
+		if !errors.Is(err, constants.ErrModelOfflineMissing) {
+			return nil, err
 		}
 		// Partial bundle in online mode falls through to StageModelPack for any remaining files.
 	}
@@ -548,6 +633,45 @@ func prepareLocalStackModels(
 			}
 		},
 	})
+}
+
+// parseTribunalEnrollOutput decodes the typed JSON response emitted by
+// `ztd --json consensus enroll tribunal` into either an L3 suspension or a
+// bound ConsensusPolicy. Preceding plain-text member-enrollment progress lines
+// (if any) are skipped before locating the final JSON object.
+func parseTribunalEnrollOutput(stdout string) (bool, *models.PlatformEnrollmentL3SuspensionResponse, error) {
+	rawJSON, ok := extractTrailingJSONObject(stdout)
+	if !ok {
+		return false, nil, fmt.Errorf("missing JSON payload from consensus enroll tribunal: %w", constants.ErrInvalidJSONResponse)
+	}
+	var suspension models.PlatformEnrollmentL3SuspensionResponse
+	if json.Unmarshal(rawJSON, &suspension) == nil && suspension.Status == models.PlatformEnrollmentStatusL3Required {
+		return false, &suspension, nil
+	}
+	var policy models.ConsensusPolicy
+	if json.Unmarshal(rawJSON, &policy) == nil && policy.Enabled && policy.Provider == string(constants.ConsensusProviderTribunal) {
+		return true, nil, nil
+	}
+	return false, nil, fmt.Errorf("unexpected consensus enroll tribunal response payload: %w", constants.ErrInvalidJSONResponse)
+}
+
+func extractTrailingJSONObject(raw string) ([]byte, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, false
+	}
+	if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+		return []byte(trimmed), true
+	}
+	// Scan line starts for the final complete JSON object (e.g., after member
+	// enrollment status lines).
+	for idx := strings.LastIndex(trimmed, "\n{"); idx >= 0; idx = strings.LastIndex(trimmed[:idx], "\n{") {
+		cand := strings.TrimSpace(trimmed[idx+1:])
+		if json.Valid([]byte(cand)) {
+			return []byte(cand), true
+		}
+	}
+	return nil, false
 }
 
 func resolveDeployedSessionID(ctx context.Context, deps upDeps, opDir, deployStdout string) (string, error) {

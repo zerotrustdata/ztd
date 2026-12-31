@@ -50,7 +50,10 @@ func TestBuildLocalStackPlan_ProfilesAndPostures(t *testing.T) {
 		assert.Equal(t, localStackOperatorRoleData, plan.Operators[0].Role)
 		assert.Equal(t, localStackOperatorRoleEngine, plan.Operators[1].Role)
 		assert.Equal(t, localStackOperatorRoleTribunal, plan.Operators[2].Role)
-		assert.Contains(t, plan.Operators[2].DeployArgs, "--decision-only=true")
+		tribJoined := strings.Join(plan.Operators[2].DeployArgs, " ")
+		assert.Contains(t, tribJoined, "--decision-only=true")
+		assert.Contains(t, tribJoined, "--inference-llamacpp-ctx-size 8192")
+		assert.Equal(t, "https://localhost:8443/console/", plan.Endpoints.ConsoleURL)
 	})
 
 	t.Run("local-8g hybrid consensus shares single engine operator", func(t *testing.T) {
@@ -110,6 +113,42 @@ func TestBuildLocalStackPlan_ProfilesAndPostures(t *testing.T) {
 		}, resolved, "/runtime/.ztd/models", "/runtime/.ztd/operators")
 		require.ErrorIs(t, err, constants.ErrLocalStackInvalid)
 	})
+
+	t.Run("ConsoleURL and listen-host validation", func(t *testing.T) {
+		resolved, err := inference.SelectHardwareProfile(manifest, inference.HardwareInfo{EngineBuilt: true}, inference.LocalStackModeHybrid, inference.HardwareProfileLocalEdge)
+		require.NoError(t, err)
+
+		lanPlan, err := BuildLocalStackPlan(LocalStackOptions{
+			Mode:       inference.LocalStackModeHybrid,
+			Posture:    constants.PostureDoctrine,
+			ListenHost: "10.0.0.5",
+			HTTPSPort:  9443,
+			SkipModels: true,
+		}, resolved, "/runtime/.ztd/models", "/runtime/.ztd/operators")
+		require.NoError(t, err)
+		assert.Equal(t, "https://10.0.0.5:9443/console/", lanPlan.Endpoints.ConsoleURL)
+
+		wildcardPlan, err := BuildLocalStackPlan(LocalStackOptions{
+			Mode:       inference.LocalStackModeHybrid,
+			Posture:    constants.PostureDoctrine,
+			ListenHost: "0.0.0.0",
+			HTTPSPort:  9443,
+			SkipModels: true,
+		}, resolved, "/runtime/.ztd/models", "/runtime/.ztd/operators")
+		require.NoError(t, err)
+		assert.Equal(t, "https://localhost:9443/console/", wildcardPlan.Endpoints.ConsoleURL)
+
+		for _, badHost := range []string{"127.0.0.1:8443", "gw.example:8443", "-evil", "bad host", "bad/host", "[::1]"} {
+			_, err := BuildLocalStackPlan(LocalStackOptions{
+				Mode:       inference.LocalStackModeHybrid,
+				Posture:    constants.PostureDoctrine,
+				ListenHost: badHost,
+				HTTPSPort:  8443,
+				SkipModels: true,
+			}, resolved, "/runtime/.ztd/models", "/runtime/.ztd/operators")
+			require.ErrorIs(t, err, constants.ErrLocalStackInvalid, "listenHost=%q must be rejected", badHost)
+		}
+	})
 }
 
 func TestUpAndDown_OrchestratesFullLifecycleAndPersistsState(t *testing.T) {
@@ -163,7 +202,13 @@ func TestUpAndDown_OrchestratesFullLifecycleAndPersistsState(t *testing.T) {
 					`]}`, "", nil
 			}
 			if strings.Contains(joined, "consensus enroll tribunal") {
-				return "Tribunal consensus bound", "", nil
+				policy := models.ConsensusPolicy{
+					ID:       string(constants.DocIDConsensusBinding),
+					Provider: string(constants.ConsensusProviderTribunal),
+					Enabled:  true,
+				}
+				raw, _ := json.Marshal(policy)
+				return string(raw), "", nil
 			}
 			return "ok", "", nil
 		},
@@ -198,8 +243,10 @@ func TestUpAndDown_OrchestratesFullLifecycleAndPersistsState(t *testing.T) {
 		}
 		if strings.Contains(joined, "consensus enroll tribunal") {
 			sawTribunal = true
+			assert.Contains(t, joined, "--json")
 			assert.Contains(t, joined, "--inference-operator op-tribunal-id")
 			assert.Contains(t, joined, "--model ztd-arbiter-e2b-v3-Q4_K_M")
+			assert.Contains(t, joined, "--vote-threshold 0.7")
 		}
 	}
 	assert.True(t, sawFreeze)
@@ -302,5 +349,176 @@ func TestUp_OfflineMissingModelsFailsClosedAndRollbackStopsStartedResources(t *t
 		assert.Contains(t, rolledBack[0], "operator stop sess-engine")
 		assert.Contains(t, rolledBack[1], "operator stop sess-data")
 		assert.Contains(t, rolledBack[2], "gw stop")
+	})
+}
+
+func TestUp_OnlineBundleFailsClosedOnIntegrityErrors(t *testing.T) {
+	t.Run("digest mismatch propagates without falling through to network", func(t *testing.T) {
+		fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+		stageCalled := false
+		deps := upDeps{
+			newFileSvc:   cmdtest.FileSvcFactoryFor(fileSvc),
+			loadManifest: inference.DefaultModelManifest,
+			probeHardware: func(string) inference.HardwareInfo {
+				return inference.HardwareInfo{OS: "linux", Arch: "amd64", HostRAMTotalBytes: 16 << 30, EngineBuilt: true}
+			},
+			importBundle: func(context.Context, fs.RuntimeFileService, *inference.ModelManifest, inference.ImportModelBundleOptions) ([]inference.StageModelResult, error) {
+				return nil, fmt.Errorf("corrupt bundle: %w", constants.ErrModelDigestMismatch)
+			},
+			stageModels: func(context.Context, fs.RuntimeFileService, *inference.ModelManifest, inference.StageModelPackOptions) ([]inference.StageModelResult, error) {
+				stageCalled = true
+				return nil, nil
+			},
+		}
+		cmd := upCmdWithDeps(deps)
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--bundle", "/fake/corrupt.tar.gz"})
+		err := cmd.Execute()
+		require.ErrorIs(t, err, constants.ErrModelDigestMismatch)
+		assert.False(t, stageCalled, "corrupt bundle in online mode must never fall through to StageModelPack")
+	})
+
+	t.Run("partial bundle missing artifact falls through to StageModelPack", func(t *testing.T) {
+		fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+		manifest, err := inference.DefaultModelManifest()
+		require.NoError(t, err)
+		artifacts, err := manifest.ArtifactsForProfile(inference.HardwareProfileLocalEdge, inference.LocalStackModeHybrid)
+		require.NoError(t, err)
+
+		stageCalled := false
+		deps := upDeps{
+			importBundle: func(context.Context, fs.RuntimeFileService, *inference.ModelManifest, inference.ImportModelBundleOptions) ([]inference.StageModelResult, error) {
+				return nil, fmt.Errorf("missing second model: %w", constants.ErrModelOfflineMissing)
+			},
+			stageModels: func(_ context.Context, _ fs.RuntimeFileService, _ *inference.ModelManifest, opts inference.StageModelPackOptions) ([]inference.StageModelResult, error) {
+				stageCalled = true
+				return []inference.StageModelResult{{ArtifactID: opts.Artifacts[0].ID, SHA256: opts.Artifacts[0].SHA256}}, nil
+			},
+		}
+		res, err := prepareLocalStackModels(context.Background(), fileSvc, manifest, deps, LocalStackOptions{BundlePath: "/fake/partial"}, artifacts, func(string, ...any) {})
+		require.NoError(t, err)
+		assert.True(t, stageCalled)
+		assert.Len(t, res, 1)
+	})
+}
+
+func TestParseTribunalEnrollOutput_TypedJSONDecoding(t *testing.T) {
+	t.Run("L3 suspension decoded cleanly even with preceding enrollment lines", func(t *testing.T) {
+		susp := models.PlatformEnrollmentL3SuspensionResponse{
+			Status:      models.PlatformEnrollmentStatusL3Required,
+			Posture:     constants.PostureNotary,
+			TxHash:      "tx-123",
+			ApprovalURL: "https://localhost:8443/approve/tx-123",
+		}
+		raw, err := json.MarshalIndent(susp, "", "  ")
+		require.NoError(t, err)
+		stdout := "Enrolling tribunal member 1...\n" + string(raw) + "\n"
+
+		bound, gotSusp, err := parseTribunalEnrollOutput(stdout)
+		require.NoError(t, err)
+		assert.False(t, bound)
+		require.NotNil(t, gotSusp)
+		assert.Equal(t, susp.ApprovalURL, gotSusp.ApprovalURL)
+		assert.Equal(t, susp.TxHash, gotSusp.TxHash)
+	})
+
+	t.Run("bound ConsensusPolicy decoded cleanly", func(t *testing.T) {
+		policy := models.ConsensusPolicy{
+			ID:       string(constants.DocIDConsensusBinding),
+			Provider: string(constants.ConsensusProviderTribunal),
+			Enabled:  true,
+		}
+		raw, err := json.Marshal(policy)
+		require.NoError(t, err)
+
+		bound, gotSusp, err := parseTribunalEnrollOutput(string(raw))
+		require.NoError(t, err)
+		assert.True(t, bound)
+		assert.Nil(t, gotSusp)
+	})
+
+	t.Run("non-JSON or unrelated payload fails closed", func(t *testing.T) {
+		_, _, err := parseTribunalEnrollOutput("Tribunal consensus bound")
+		require.ErrorIs(t, err, constants.ErrInvalidJSONResponse)
+	})
+}
+
+func TestExecuteDown_GraceValidationFailurePreservesStateAndEmptyStateClearedFalse(t *testing.T) {
+	t.Run("negative grace rejected fail-closed", func(t *testing.T) {
+		fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+		deps := upDeps{newFileSvc: cmdtest.FileSvcFactoryFor(fileSvc)}
+		cmd := downCmdWithDeps(deps)
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{"--grace", "-1s"})
+		err := cmd.Execute()
+		require.ErrorIs(t, err, constants.ErrLocalStackInvalid)
+	})
+
+	t.Run("failed stop preserves local-stack.json and returns error", func(t *testing.T) {
+		fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+		require.NoError(t, WriteLocalStackState(context.Background(), fileSvc, LocalStackState{
+			SchemaVersion: localStackStateSchemaVersion,
+			DialHost:      "127.0.0.1",
+			HTTPSPort:     8443,
+			Operators: []RunningOperatorState{
+				{Role: localStackOperatorRoleData, OperatorID: "op-1", OperatorSessionID: "sess-1"},
+			},
+		}))
+		deps := upDeps{
+			newFileSvc: cmdtest.FileSvcFactoryFor(fileSvc),
+			runZTD: func(_ context.Context, _ string, args ...string) (string, string, error) {
+				if strings.Contains(strings.Join(args, " "), "operator stop") {
+					return "", "stop failed", fmt.Errorf("stop failed")
+				}
+				return "ok", "", nil
+			},
+		}
+		var out, errOut bytes.Buffer
+		downCmd := downCmdWithDeps(deps)
+		root := cmdtest.GlobalJSONRoot(t, downCmd)
+		root.SilenceUsage = true
+		root.SilenceErrors = true
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs([]string{"down"})
+		err := root.Execute()
+		require.Error(t, err)
+
+		var res downOutput
+		require.NoError(t, json.Unmarshal(out.Bytes(), &res))
+		assert.False(t, res.StateCleared)
+		assert.True(t, res.GatewayStopped)
+
+		persisted, readErr := ReadLocalStackState(context.Background(), fileSvc)
+		require.NoError(t, readErr)
+		require.NotNil(t, persisted, "local-stack.json must remain on disk when a targeted stop fails")
+	})
+
+	t.Run("missing state reports StateCleared false when teardown succeeds", func(t *testing.T) {
+		fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+		deps := upDeps{
+			newFileSvc: cmdtest.FileSvcFactoryFor(fileSvc),
+			runZTD: func(context.Context, string, ...string) (string, string, error) {
+				return "ok", "", nil
+			},
+		}
+		var out, errOut bytes.Buffer
+		downCmd := downCmdWithDeps(deps)
+		root := cmdtest.GlobalJSONRoot(t, downCmd)
+		root.SilenceUsage = true
+		root.SilenceErrors = true
+		root.SetOut(&out)
+		root.SetErr(&errOut)
+		root.SetArgs([]string{"down"})
+		require.NoError(t, root.Execute())
+
+		var res downOutput
+		require.NoError(t, json.Unmarshal(out.Bytes(), &res))
+		assert.False(t, res.StateCleared)
+		assert.True(t, res.GatewayStopped)
 	})
 }

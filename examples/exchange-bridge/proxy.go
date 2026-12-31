@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -53,9 +54,15 @@ const (
 
 	// DefaultInferenceTimeout caps a single forwarded chat completion.
 	DefaultInferenceTimeout = 5 * time.Minute
+
+	maxInferenceResponseBytes = 4 * 1024 * 1024
+	bodyReadTimeout           = 15 * time.Second
 )
 
-var safeModelsDirPattern = regexp.MustCompile(`^[A-Za-z0-9._/~-]+$`)
+var (
+	safeModelsDirPattern   = regexp.MustCompile(`^(?:~/)?[A-Za-z0-9._/][A-Za-z0-9._/-]{0,255}$`)
+	safeCLIEndpointPattern = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?$`)
+)
 
 // ProxyHealthResponse is returned by GET /health.
 type ProxyHealthResponse struct {
@@ -249,9 +256,12 @@ func (d *AppInferenceDispatcher) Dispatch(ctx context.Context, req *operatorv1.I
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxInferenceResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read inference dispatch response: %w", err)
+	}
+	if len(respBody) > maxInferenceResponseBytes {
+		return nil, fmt.Errorf("inference dispatch response exceeds %d-byte limit", maxInferenceResponseBytes)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
@@ -293,6 +303,7 @@ type InferenceProxy struct {
 	linkKeyMinter   LinkKeyMinter
 	secret          []byte
 	gatewayEndpoint string
+	cliEndpoint     string
 	appEnrolled     bool
 	logger          *slog.Logger
 	now             func() time.Time
@@ -308,6 +319,10 @@ func NewInferenceProxy(dispatcher InferenceDispatcher, cfg InferenceProxyConfig)
 	if secret == "" {
 		return nil, errors.New("GATEWAY_BRIDGE_SECRET is required to enable the inference proxy")
 	}
+	cliEndpoint, err := formatCLIEndpointArg(cfg.GatewayEndpoint)
+	if err != nil {
+		return nil, fmt.Errorf("invalid gateway endpoint: %w", err)
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -318,7 +333,8 @@ func NewInferenceProxy(dispatcher InferenceDispatcher, cfg InferenceProxyConfig)
 		dispatcher:      dispatcher,
 		linkKeyMinter:   cfg.LinkKeyMinter,
 		secret:          []byte(secret),
-		gatewayEndpoint: cfg.GatewayEndpoint,
+		gatewayEndpoint: strings.TrimSpace(cfg.GatewayEndpoint),
+		cliEndpoint:     cliEndpoint,
 		appEnrolled:     cfg.AppEnrolled,
 		logger:          cfg.Logger,
 		now:             cfg.Now,
@@ -341,12 +357,16 @@ func (p *InferenceProxy) handleCreateLinkKey(w http.ResponseWriter, r *http.Requ
 		writeProxyError(w, http.StatusMethodNotAllowed, "INVALID_REQUEST", "Method not allowed", false)
 		return
 	}
+	if !hasJSONContentType(r) {
+		writeProxyError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json", false)
+		return
+	}
 	if p.linkKeyMinter == nil {
 		writeProxyError(w, http.StatusServiceUnavailable, "BRIDGE_UNAVAILABLE", "Gateway owner link-key minting is not enabled", false)
 		return
 	}
 	var req LinkKeyProxyRequest
-	if err := decodeStrictJSON(r.Body, MaxLinkKeyRequestBytes, &req); err != nil {
+	if err := decodeStrictJSONWithDeadline(w, r.Body, MaxLinkKeyRequestBytes, &req); err != nil {
 		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), false)
 		return
 	}
@@ -381,8 +401,8 @@ func (p *InferenceProxy) handleCreateLinkKey(w http.ResponseWriter, r *http.Requ
 	if modelsDir == "" && (engine == string(constants.InferenceProviderZTDEngine) || engine == string(constants.InferenceProviderLlamaCpp)) {
 		modelsDir = "~/models"
 	}
-	if modelsDir != "" && !safeModelsDirPattern.MatchString(modelsDir) {
-		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "models_dir contains unsupported characters", false)
+	if !isSafeModelsDir(modelsDir) {
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "models_dir contains unsupported characters or path traversal", false)
 		return
 	}
 
@@ -403,7 +423,7 @@ func (p *InferenceProxy) handleCreateLinkKey(w http.ResponseWriter, r *http.Requ
 			"external_binding_id", bindingID,
 			"capabilities", caps.String(),
 			"error", err)
-		writeProxyError(w, http.StatusBadGateway, "LINK_KEY_MINT_FAILED", err.Error(), true)
+		writeProxyError(w, http.StatusBadGateway, "LINK_KEY_MINT_FAILED", "Gateway failed to mint device link key", true)
 		return
 	}
 
@@ -418,7 +438,7 @@ func (p *InferenceProxy) handleCreateLinkKey(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	endpointArg := formatCLIEndpointArg(p.gatewayEndpoint)
+	endpointArg := p.cliEndpoint
 	command := buildOperatorStartCommand(endpointArg, caps, linkKey, engine, modelsDir)
 	capStrings := make([]string, 0, len(caps))
 	for _, c := range caps {
@@ -462,19 +482,49 @@ func parseExchangeLinkKeyCapabilities(raw []string) (constants.OperatorCapabilit
 	return parsed, nil
 }
 
-func formatCLIEndpointArg(gatewayEndpoint string) string {
+func isSafeModelsDir(dir string) bool {
+	if dir == "" {
+		return true
+	}
+	if strings.Contains(dir, "..") {
+		return false
+	}
+	return safeModelsDirPattern.MatchString(dir)
+}
+
+func formatCLIEndpointArg(gatewayEndpoint string) (string, error) {
 	trimmed := strings.TrimSpace(gatewayEndpoint)
 	if trimmed == "" {
-		return "enroll.opendevops.ai"
+		return "enroll.opendevops.ai", nil
 	}
-	if parsed, err := url.Parse(trimmed); err == nil && parsed.Hostname() != "" {
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("endpoint %q must not contain whitespace", trimmed)
+	}
+	var candidate string
+	if strings.Contains(trimmed, "://") {
+		parsed, err := url.Parse(trimmed)
+		if err != nil || parsed.Hostname() == "" {
+			return "", fmt.Errorf("invalid endpoint URL %q", trimmed)
+		}
+		if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+			return "", fmt.Errorf("endpoint URL %q must not include userinfo, path, query, or fragment", trimmed)
+		}
 		port := parsed.Port()
 		if port == "" || port == fmt.Sprintf("%d", constants.Ports.OperatorHttps) {
-			return parsed.Hostname()
+			candidate = parsed.Hostname()
+			if strings.Contains(candidate, ":") {
+				candidate = "[" + candidate + "]"
+			}
+		} else {
+			candidate = parsed.Host
 		}
-		return parsed.Host
+	} else {
+		candidate = strings.TrimSuffix(trimmed, fmt.Sprintf(":%d", constants.Ports.OperatorHttps))
 	}
-	return strings.TrimSuffix(trimmed, fmt.Sprintf(":%d", constants.Ports.OperatorHttps))
+	if !safeCLIEndpointPattern.MatchString(candidate) {
+		return "", fmt.Errorf("endpoint %q contains invalid characters", trimmed)
+	}
+	return candidate, nil
 }
 
 func buildOperatorStartCommand(endpoint string, caps constants.OperatorCapabilities, linkKey, engine, modelsDir string) string {
@@ -527,13 +577,17 @@ func (p *InferenceProxy) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusMethodNotAllowed, "INVALID_REQUEST", "Method not allowed", false)
 		return
 	}
+	if !hasJSONContentType(r) {
+		writeProxyError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json", false)
+		return
+	}
 	if p.dispatcher == nil || !p.appEnrolled {
 		writeProxyError(w, http.StatusServiceUnavailable, "OPERATOR_OFFLINE", "Inference bridge app identity is not enrolled", false)
 		return
 	}
 
 	var req ChatProxyRequest
-	if err := decodeStrictJSON(r.Body, MaxChatRequestBytes, &req); err != nil {
+	if err := decodeStrictJSONWithDeadline(w, r.Body, MaxChatRequestBytes, &req); err != nil {
 		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), false)
 		return
 	}
@@ -541,6 +595,13 @@ func (p *InferenceProxy) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "Streaming is not yet enabled; send stream: false", false)
 		return
 	}
+
+	// Normalize identifiers upfront so in-flight registration matches handleRevoke.
+	req.RentalID = strings.TrimSpace(req.RentalID)
+	req.ProviderAttemptID = strings.TrimSpace(req.ProviderAttemptID)
+	req.OperatorID = strings.TrimSpace(req.OperatorID)
+	req.OperatorSessionID = strings.TrimSpace(req.OperatorSessionID)
+	req.Model = strings.TrimSpace(req.Model)
 
 	protoReq, err := buildInferenceDispatchRequest(req)
 	if err != nil {
@@ -583,8 +644,8 @@ func (p *InferenceProxy) handleChat(w http.ResponseWriter, r *http.Request) {
 	if modelServed == "" {
 		modelServed = req.Model
 	}
-	opID := strings.TrimSpace(req.OperatorID)
-	opSessionID := strings.TrimSpace(req.OperatorSessionID)
+	opID := req.OperatorID
+	opSessionID := req.OperatorSessionID
 	txID := resp.GetTransactionId()
 	if txID == "" {
 		txID = receipt.GetTransactionId()
@@ -616,7 +677,7 @@ func (p *InferenceProxy) handleChat(w http.ResponseWriter, r *http.Request) {
 			OperatorID:        opID,
 			OperatorSessionID: opSessionID,
 			OutputHash:        result.GetOutputHash(),
-			Verified:          txID != "" && receipt != nil && receipt.GetSignature() != "",
+			Verified:          isVerifiedReceipt(txID, receipt),
 		},
 	})
 }
@@ -626,8 +687,12 @@ func (p *InferenceProxy) handleRevoke(w http.ResponseWriter, r *http.Request) {
 		writeProxyError(w, http.StatusMethodNotAllowed, "INVALID_REQUEST", "Method not allowed", false)
 		return
 	}
+	if !hasJSONContentType(r) {
+		writeProxyError(w, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json", false)
+		return
+	}
 	var req RevokeRentalRequest
-	if err := decodeStrictJSON(r.Body, MaxRevokeRequestBytes, &req); err != nil {
+	if err := decodeStrictJSONWithDeadline(w, r.Body, MaxRevokeRequestBytes, &req); err != nil {
 		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), false)
 		return
 	}
@@ -824,7 +889,34 @@ func classifyProxyDispatchError(ctx context.Context, err error) (int, string, st
 	return http.StatusServiceUnavailable, "INTERNAL", "Unable to reach ztd Gateway", true
 }
 
-func decodeStrictJSON(r io.Reader, maxBytes int64, dst any) error {
+func isVerifiedReceipt(txID string, receipt *operatorv1.EventReceipt) bool {
+	return receipt != nil &&
+		txID != "" &&
+		receipt.GetTransactionId() == txID &&
+		strings.TrimSpace(receipt.GetSignature()) != "" &&
+		receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED
+}
+
+func hasJSONContentType(r *http.Request) bool {
+	ct := strings.TrimSpace(r.Header.Get("Content-Type"))
+	if ct == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, "application/json")
+}
+
+func decodeStrictJSONWithDeadline(w http.ResponseWriter, r io.Reader, maxBytes int64, dst any) error {
+	if r == nil {
+		return errors.New("request body is empty")
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(bodyReadTimeout))
+	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
+
 	body, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return errors.New("failed to read request body")
@@ -849,6 +941,7 @@ func decodeStrictJSON(r io.Reader, maxBytes int64, dst any) error {
 
 func writeProxyJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }

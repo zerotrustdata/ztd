@@ -16,7 +16,7 @@
 #     [--mode hybrid|sovereign] \
 #     [--models-dir .ztd/models] \
 #     [--binary ./ztd] \
-#     [--output bin/ztd-sovereign-<version>-<os>-<arch>-<profile>.tar.gz]
+#     [--output bin/ztd-sovereign-<version>-<os>-<arch>-<profile>-<mode>.tar.gz]
 
 set -euo pipefail
 
@@ -29,7 +29,20 @@ need() {
 	command -v "$1" >/dev/null 2>&1 || die "required tool not found: $1"
 }
 
+CALLER_PWD="$PWD"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+resolve_caller_path() {
+	case "$1" in
+	/* | [A-Za-z]:/* | [A-Za-z]:\\*)
+		printf '%s\n' "$1"
+		;;
+	*)
+		printf '%s/%s\n' "$CALLER_PWD" "$1"
+		;;
+	esac
+}
+
 cd "$ROOT"
 
 # shellcheck source=lib/scratch.sh
@@ -37,34 +50,39 @@ cd "$ROOT"
 
 PROFILE="local-16g"
 MODE="hybrid"
-MODELS_DIR=".ztd/models"
-BINARY="./ztd"
+MODELS_DIR="$ROOT/.ztd/models"
+BINARY="$ROOT/ztd"
 OUTPUT=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--profile)
-		PROFILE="${2:-}"
+		[ $# -ge 2 ] && [ -n "$2" ] || die "$1 requires a non-empty value"
+		PROFILE="$2"
 		shift 2
 		;;
 	--mode)
-		MODE="${2:-}"
+		[ $# -ge 2 ] && [ -n "$2" ] || die "$1 requires a non-empty value"
+		MODE="$2"
 		shift 2
 		;;
 	--models-dir)
-		MODELS_DIR="${2:-}"
+		[ $# -ge 2 ] && [ -n "$2" ] || die "$1 requires a non-empty value"
+		MODELS_DIR="$(resolve_caller_path "$2")"
 		shift 2
 		;;
 	--binary)
-		BINARY="${2:-}"
+		[ $# -ge 2 ] && [ -n "$2" ] || die "$1 requires a non-empty value"
+		BINARY="$(resolve_caller_path "$2")"
 		shift 2
 		;;
 	--output)
-		OUTPUT="${2:-}"
+		[ $# -ge 2 ] && [ -n "$2" ] || die "$1 requires a non-empty value"
+		OUTPUT="$(resolve_caller_path "$2")"
 		shift 2
 		;;
 	-h | --help)
-		sed -n '4,22p' "$0"
+		sed -n '4,19p' "$0"
 		exit 0
 		;;
 	*)
@@ -74,8 +92,10 @@ while [ $# -gt 0 ]; do
 done
 
 need python3
-need tar
-need gzip
+need go
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+	die "required tool not found: sha256sum or shasum"
+fi
 [ -x "$BINARY" ] || die "ztd binary not found or not executable: $BINARY (run 'make build' first)"
 [ -d "$MODELS_DIR" ] || die "models directory not found: $MODELS_DIR"
 
@@ -105,15 +125,18 @@ fi
 cp "$BINARY" "$BUNDLE_ROOT/$BIN_NAME"
 chmod 755 "$BUNDLE_ROOT/$BIN_NAME"
 
-python3 - "$CATALOG_JSON" "$PROFILE" "$MODE" "$MODELS_DIR" "$BUNDLE_ROOT" "$VERSION" "$HOST_OS" "$HOST_ARCH" "$BIN_NAME" <<'PY'
+python3 - "$CATALOG_JSON" "$PROFILE" "$MODE" "$MODELS_DIR" "$BUNDLE_ROOT" "$VERSION" "$HOST_OS" "$HOST_ARCH" "$BIN_NAME" "$OUTPUT" <<'PY'
+import gzip
 import hashlib
 import json
 import os
 import shutil
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
-catalog_path, profile_id, mode, models_dir, bundle_root, version, host_os, host_arch, bin_name = sys.argv[1:]
+catalog_path, profile_id, mode, models_dir, bundle_root, version, host_os, host_arch, bin_name, output_path = sys.argv[1:]
 
 with open(catalog_path, "r", encoding="utf-8") as fh:
     manifest = json.load(fh)
@@ -204,10 +227,41 @@ manifest_file.write_text(json.dumps(bundle_manifest, indent=2) + "\n", encoding=
 checksum_lines.append(f"{sha256_file(manifest_file)}  bundle-manifest.json")
 
 (bundle_path / "SHA256SUMS").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
-PY
 
-mkdir -p "$(dirname "$OUTPUT")"
-tar -C "$BUNDLE_ROOT" -cf - . | gzip -n -1 >"$OUTPUT"
+out_path = Path(output_path)
+out_path.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp_name = tempfile.mkstemp(dir=str(out_path.parent), prefix=f".{out_path.name}.", suffix=".tmp")
+tmp_path = Path(tmp_name)
+try:
+    with os.fdopen(fd, "wb") as raw_fh:
+        with gzip.GzipFile(filename="", mode="wb", compresslevel=1, fileobj=raw_fh, mtime=0) as gz_fh:
+            with tarfile.open(fileobj=gz_fh, mode="w", format=tarfile.PAX_FORMAT) as tf:
+                entries = sorted(
+                    bundle_path.rglob("*"),
+                    key=lambda p: p.relative_to(bundle_path).as_posix(),
+                )
+                for entry in entries:
+                    rel_posix = entry.relative_to(bundle_path).as_posix()
+                    ti = tf.gettarinfo(str(entry), arcname=rel_posix)
+                    ti.mtime = 0
+                    ti.uid = 0
+                    ti.gid = 0
+                    ti.uname = ""
+                    ti.gname = ""
+                    ti.pax_headers = {}
+                    if entry.is_dir():
+                        ti.mode = 0o755
+                        tf.addfile(ti)
+                    elif entry.is_file():
+                        ti.mode = 0o755 if rel_posix == bin_name else 0o644
+                        with entry.open("rb") as src_fh:
+                            tf.addfile(ti, src_fh)
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, out_path)
+except BaseException:
+    tmp_path.unlink(missing_ok=True)
+    raise
+PY
 
 if command -v sha256sum >/dev/null 2>&1; then
 	(cd "$(dirname "$OUTPUT")" && sha256sum "$(basename "$OUTPUT")" >"$(basename "$OUTPUT").sha256")
