@@ -158,13 +158,14 @@ func (b *gatewayServiceBuilder) loadDoctrine() (*governance.L1Doctrine, error) {
 		return nil, fmt.Errorf("gateway: load doctrine: %w", err)
 	}
 	if b.cfg.Gateway.PolicyGuardEnabled {
-		policyGuard, err := governance.NewDataFlowPolicyGuardForProfile(b.cfg.Gateway.PolicyGuardProfile)
+		policyGuard, err := governance.NewDataFlowPolicyGuardForConfig(b.cfg.Gateway.PolicyGuardProfile, b.cfg.Gateway.PolicyGuardBundlePath)
 		if err != nil {
 			return nil, fmt.Errorf("gateway: initialize policy guard: %w", err)
 		}
 		doctrine.AttachPolicyGuard(policyGuard)
 		b.logger.Info("Data-flow policy guard attached",
 			"profile", b.cfg.Gateway.PolicyGuardProfile,
+			"bundle_path", b.cfg.Gateway.PolicyGuardBundlePath,
 			"bundle_version", doctrine.DoctrineBundleVersion(),
 			"bundle_digest", policyGuard.PolicyBundleDigest())
 	}

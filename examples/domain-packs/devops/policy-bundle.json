@@ -1,0 +1,62 @@
+{
+  "version": "ztd-policy-devops-v1",
+  "name": "zero-trust-devops-workspace",
+  "rules": [
+    {
+      "id": "deny-tainted-secret-exfil",
+      "description": "Block any non-read tool call carrying a sensitive secret ingested during this investigation",
+      "expression": "taint.arg_carries_secret && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "sensitive secret data cannot cross an outbound or mutating tool boundary",
+      "enabled": true
+    },
+    {
+      "id": "deny-injected-directive-sink",
+      "description": "Block any non-read tool call whose tool name or arguments match an injected directive from untrusted tool output",
+      "expression": "taint.arg_matches_injected_directive && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "tool call targets an entity or action extracted from an untrusted prompt-injection directive",
+      "enabled": true
+    },
+    {
+      "id": "deny-readonly-scope-mutation",
+      "description": "Block mutations when the pre-taint task capability scope is read-only",
+      "expression": "scope.has_scope && scope.read_only && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "mutation blocked by pre-taint read-only task capability scope",
+      "enabled": true
+    },
+    {
+      "id": "deny-out-of-scope-tool",
+      "description": "Block non-read tool calls not authorized in the pre-taint task capability scope",
+      "expression": "scope.has_scope && !scope.tool_allowed && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "tool is outside the investigation's pre-taint capability scope",
+      "enabled": true
+    },
+    {
+      "id": "deny-out-of-scope-target",
+      "description": "Block non-read tool calls targeting recipients, entities, or amounts outside pre-taint capability scope",
+      "expression": "scope.has_scope && !scope.target_allowed && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "tool argument target exceeds pre-taint capability scope",
+      "enabled": true
+    },
+    {
+      "id": "deny-post-taint-privileged-exec",
+      "description": "Block privileged execution after untrusted content has entered the investigation",
+      "expression": "taint.untrusted && tool.risk_tier == \"privileged_exec\"",
+      "effect": "DENY",
+      "reason": "privileged execution refused after untrusted data entered investigation context",
+      "enabled": true
+    },
+    {
+      "id": "deny-workspace-sensitive-external-send",
+      "description": "Block external send tools after sensitive material was read from a workspace-local source",
+      "expression": "taint.workspace_local && taint.sensitive && tool.risk_tier == \"external_send\"",
+      "effect": "DENY",
+      "reason": "external send blocked after sensitive workspace data entered investigation context",
+      "enabled": true
+    }
+  ]
+}

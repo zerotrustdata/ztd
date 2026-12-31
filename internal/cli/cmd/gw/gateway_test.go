@@ -143,6 +143,7 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			PprofListenAddr:                   "127.0.0.1:6060",
 			PolicyGuardEnabled:                true,
 			PolicyGuardProfile:                "devops",
+			PolicyGuardBundlePath:             "/etc/ztd/policy-bundle.json",
 		},
 	}
 

@@ -58,6 +58,8 @@ type LocalStackOptions struct {
 	KeepOnError         bool
 	TribunalQuorum      int
 	TribunalThreshold   float64
+	PolicyGuardProfile  string
+	PolicyBundlePath    string
 }
 
 // PlannedOperator describes one isolated outbound ZtdoService Operator that
@@ -194,6 +196,9 @@ func BuildLocalStackPlan(
 		return LocalStackPlan{}, fmt.Errorf("local stack: profile %s has no arbiter model for 5-seat Tribunal: %w", resolved.Profile.ID, constants.ErrModelManifestInvalid)
 	}
 
+	if opts.PolicyGuardProfile != "" && opts.PolicyBundlePath != "" {
+		return LocalStackPlan{}, fmt.Errorf("local stack: --policy-guard-profile and --policy-bundle are mutually exclusive: %w", constants.ErrPolicyBundleInvalid)
+	}
 	portStr := strconv.Itoa(opts.HTTPSPort)
 	gwArgs := []string{
 		"gw", "start",
@@ -202,6 +207,11 @@ func BuildLocalStackPlan(
 		"--cert-mode", certMode,
 		"--posture", string(opts.Posture),
 		fmt.Sprintf("--eval-explorer=%t", opts.EvalExplorer),
+	}
+	if opts.PolicyGuardProfile != "" {
+		gwArgs = append(gwArgs, "--policy-guard", "--policy-guard-profile", opts.PolicyGuardProfile)
+	} else if opts.PolicyBundlePath != "" {
+		gwArgs = append(gwArgs, "--policy-guard", "--policy-bundle", opts.PolicyBundlePath)
 	}
 	if opts.AcceptUnrecoverable {
 		gwArgs = append(gwArgs, "--accept-unrecoverable")

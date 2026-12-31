@@ -47,6 +47,8 @@ typedef struct ztde_gen_params {
     float           min_p;                // < 0 = default
     uint32_t        seed;                 // 0xFFFFFFFF = random
     int32_t         enable_thinking;      // -1 = template default, 0 = off, 1 = on
+    int32_t         reasoning_budget_tokens; // < 0 = unlimited, >= 0 = max generated reasoning tokens before forcing close
+    const char *    reasoning_budget_message; // optional text prepended before forced close tag (""/NULL = none)
     const int32_t * logit_bias_tokens;    // OpenAI logit_bias, n_logit_bias entries
     const float *   logit_bias_values;
     int32_t         n_logit_bias;
@@ -170,11 +172,24 @@ char * ztde_chat_template_resolve(const char * arch, const char * default_tmpl,
                                   const char * tool_use_tmpl, uint32_t vocab_caps_mask);
 
 // Renders a prompt/grammar with tmpl_src and parses assistant_raw through
-// the engine's chat session, returning JSON {prompt, grammar, chat_format, message}.
+// the engine's chat session, returning JSON {prompt, generation_prompt,
+// grammar, chat_format, thinking_start_tag, thinking_end_tags, message}.
 char * ztde_chat_template_parse_sample(const char * tmpl_src, const char * messages_json,
                                        const char * tools_json, const char * assistant_raw,
                                        int32_t normalize_messages, int32_t parallel_tool_calls,
                                        const char * tool_choice_json, char ** err);
+
+// Simulates llama.cpp's common_reasoning_budget state machine over synthetic
+// token sequences (prefill + candidate thought tokens + post-close tail)
+// without loading a GGUF file, returning JSON {emitted_tokens, forced,
+// reasoning_tokens_emitted, final_state}. Used by unit tests to verify exact
+// budget enforcement and zero corruption of post-thought output.
+char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start,
+                                      const int32_t * end_seq, int32_t n_end,
+                                      const int32_t * msg_seq, int32_t n_msg,
+                                      const int32_t * prefill_seq, int32_t n_prefill,
+                                      const int32_t * gen_seq, int32_t n_gen,
+                                      int32_t budget_tokens, char ** err);
 
 void ztde_str_free(char * s);
 

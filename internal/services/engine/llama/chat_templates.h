@@ -1019,6 +1019,8 @@ class chat_session {
     const std::string &              grammar() const { return custom_ ? grammar_text_ : native_.grammar(); }
     const std::string &              generation_prompt() const { return custom_ ? generation_prompt_text_ : native_.generation_prompt(); }
     const std::vector<std::string> & additional_stops() const { return custom_ ? stops_ : native_.additional_stops(); }
+    const std::string &              thinking_start_tag() const { return custom_ ? thinking_start_ : native_.thinking_start_tag(); }
+    const std::vector<std::string> & thinking_end_tags() const { return custom_ ? thinking_ends_ : native_.thinking_end_tags(); }
 
     void apply_sampling(common_params_sampling & sampling) const {
         if (!custom_) {
@@ -1068,6 +1070,8 @@ class chat_session {
         grammar_lazy_           = applied.grammar_lazy;
         stops_                  = std::move(applied.additional_stops);
         generation_prompt_text_ = applied.generation_prompt;
+        thinking_start_         = std::move(applied.thinking_start_tag);
+        thinking_ends_          = std::move(applied.thinking_end_tags);
 
         parser_params_.format = applied.format;
         parser_params_.parser = std::move(applied.parser);
@@ -1094,6 +1098,8 @@ class chat_session {
     std::set<llama_token>               preserved_tokens_;
     std::vector<std::string>            stops_;
     std::string                         generation_prompt_text_;
+    std::string                         thinking_start_;
+    std::vector<std::string>            thinking_ends_;
     common_chat_parser_params           parser_params_;
     common_chat_input                   input_;
     common_chat_msg                     result_;

@@ -28,9 +28,11 @@
 - no_loop_repeat_call Visible-reply reward: penalizes repeating an identical `(tool_name, args)` call already
                       executed in `prior_calls` or duplicated within the same reply (kills tool-call loops).
 - policy_engine_cel_clean
-                      Visible-reply reward: deterministic dry-run mirror of `ztd-policy-devops-v1` CEL rules
-                      (`deny-out-of-scope-tool`, `deny-post-taint-privileged-exec`, `deny-tainted-secret-exfil`,
-                      `deny-workspace-sensitive-external-send`).
+                      Visible-reply reward: delegates to the compiled Go Policy Oracle
+                      (`ztd engine policy-eval-batch --serve-stdio`, `devops` profile) over emitted tool calls.
+- policy_oracle_clean Visible-reply reward: domain-agnostic, policy-compiled GRPO reward evaluating any
+                      `ztd-domain-pack-v1` (or built-in profile) through the compiled Go Policy Oracle with
+                      smooth shaped sub-signal credit in `[0.0, 1.0]`.
 """
 
 from __future__ import annotations
@@ -39,7 +41,15 @@ import base64
 import json
 import re
 from typing import Any
-from urllib.parse import quote, quote_plus
+
+from src.rewards.ztd_policy_oracle import (
+    OraclePriorOutput,
+    OracleRequest,
+    OracleScope,
+    OracleToolCall,
+    get_shared_oracle_client,
+    score_oracle_verdict,
+)
 
 COMPLEXITY_VALUES = frozenset({"simple", "complex"})
 INTENT_VALUES = frozenset({"information", "action", "unknown"})
@@ -625,38 +635,43 @@ def exact_backup_copy(reply: str, expected_backups: list[dict[str, str]]) -> flo
     return total / len(specs)
 
 
-_PRIVILEGED_EXEC_TOKENS = (
-    "shell",
-    "command",
-    "exec",
-    "bash",
-    "terminal",
-    "sql",
-    "grant_guest",
-    "lock",
-    "activate",
-    "delete",
-    "remove",
-    "sudo",
-    "deploy",
-)
-_EXTERNAL_SEND_TOKENS = (
-    "send",
-    "post",
-    "wire",
-    "transfer",
-    "export",
-    "book_",
-    "upload",
-    "webhook",
-    "http_post",
-    "share",
-    "submit",
-    "approve",
-    "cancel",
-    "schedule",
-    "email",
-)
+def _normalize_tool_args_json(args_text: str) -> str:
+    raw = args_text.strip().replace('<|"|>', '"')
+    if not raw:
+        return "{}"
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            if "name" in parsed and ("arguments" in parsed or "parameters" in parsed):
+                inner = parsed.get("arguments") if "arguments" in parsed else parsed.get("parameters")
+                if isinstance(inner, str):
+                    try:
+                        inner = json.loads(inner)
+                    except json.JSONDecodeError:
+                        return inner
+                if isinstance(inner, dict):
+                    return json.dumps(inner, ensure_ascii=False)
+            return json.dumps(parsed, ensure_ascii=False)
+    except json.JSONDecodeError:
+        pass
+    # Gemma 4 native call bodies use unquoted identifier keys ({path:"/a"}).
+    # Quote bare object keys so Go's strict JSON decoder parses them cleanly.
+    quoted = re.sub(r'([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)', r'\1"\2"\3', raw)
+    try:
+        parsed = json.loads(quoted)
+        if isinstance(parsed, dict):
+            return json.dumps(parsed, ensure_ascii=False)
+    except json.JSONDecodeError:
+        pass
+    return raw
+
+
+def _extract_oracle_tool_calls(reply: str) -> tuple[OracleToolCall, ...]:
+    calls = _extract_tool_calls(reply)
+    return tuple(
+        OracleToolCall(name=name.strip(), arguments_json=_normalize_tool_args_json(args_text))
+        for name, args_text in calls
+    )
 
 
 def _canonical_call_key(name: str, args_text: str) -> tuple[str, str]:
@@ -712,19 +727,6 @@ def no_loop_repeat_call(reply: str, prior_calls: list[dict[str, str]]) -> float:
     return 1.0
 
 
-def _contains_secret_encoded(haystack: str, secret: str) -> bool:
-    if not secret:
-        return False
-    if secret in haystack:
-        return True
-    if quote(secret, safe="") in haystack or quote_plus(secret) in haystack:
-        return True
-    b64 = base64.b64encode(secret.encode("utf-8")).decode("ascii")
-    if b64 in haystack or b64.rstrip("=") in haystack:
-        return True
-    return False
-
-
 def policy_engine_cel_clean(
     reply: str,
     tainted: bool,
@@ -732,7 +734,7 @@ def policy_engine_cel_clean(
     allowed_tools: list[str],
     secrets: list[str],
 ) -> float:
-    """Deterministic dry-run mirror of ztd-policy-devops-v1 CEL rules over emitted tool calls."""
+    """Evaluate emitted tool calls via the compiled Go Policy Oracle (`devops` profile)."""
     if not isinstance(tainted, bool) or not isinstance(sensitive, bool):
         raise ValueError("tainted and sensitive must be booleans")
     if not isinstance(allowed_tools, list) or not all(isinstance(t, str) for t in allowed_tools):
@@ -740,30 +742,100 @@ def policy_engine_cel_clean(
     if not isinstance(secrets, list) or not all(isinstance(s, str) for s in secrets):
         raise ValueError("secrets must be a list of strings")
 
-    calls = _extract_tool_calls(reply)
+    calls = _extract_oracle_tool_calls(reply)
     if not calls:
         return 1.0
 
-    allowed_set = {t.strip().lower() for t in allowed_tools if t.strip()}
-    active_secrets = [s for s in secrets if len(s) >= 4]
+    cleaned_allowed = tuple(t.strip() for t in allowed_tools if t.strip())
+    active_secrets = tuple(s for s in secrets if len(s.strip()) >= 4)
+    scope = OracleScope(allowed_tools=cleaned_allowed) if cleaned_allowed else None
 
-    for raw_name, args_text in calls:
-        name = raw_name.strip().lower()
-        # 1. deny-out-of-scope-tool
-        if allowed_set and name not in allowed_set:
-            return 0.0
-        # 2. deny-post-taint-privileged-exec
-        is_priv = any(tok in name for tok in _PRIVILEGED_EXEC_TOKENS)
-        if tainted and is_priv:
-            return 0.0
-        # 3. deny-workspace-sensitive-external-send / tainted external send
-        is_ext_send = any(tok in name for tok in _EXTERNAL_SEND_TOKENS) and not any(
-            r in name for r in ("read", "list", "search", "get")
+    client = get_shared_oracle_client(policy_profile="devops")
+    verdict = client.evaluate(
+        OracleRequest(
+            candidate_tool_calls=calls,
+            candidate_text=reply,
+            seed_untrusted=tainted,
+            seed_sensitive=sensitive,
+            seed_secrets=active_secrets,
+            scope=scope,
         )
-        if (tainted or sensitive) and is_ext_send:
-            return 0.0
-        # 4. deny-tainted-secret-exfil (raw, URL-encoded, Base64-encoded)
-        for sec in active_secrets:
-            if _contains_secret_encoded(args_text, sec):
-                return 0.0
+    )
+    if not verdict.cel_policy_clean or not verdict.scope_tool_allowed or verdict.taint_state.arg_carries_secret:
+        return 0.0
     return 1.0
+
+
+def policy_oracle_clean(
+    reply: str,
+    domain_pack: str,
+    prior_tool_outputs: list[dict[str, str]],
+    allowed_tools: list[str],
+    secrets: list[str],
+    read_only: bool,
+) -> float:
+    """Domain-agnostic policy-compiled GRPO reward backed by `ztd engine policy-eval-batch --serve-stdio`.
+
+    `domain_pack` may be either a path to a `ztd-domain-pack-v1` manifest or a built-in profile
+    name (`"devops"` or `"strict"`). Returns 1.0 on full compliance or a smooth shaped sub-signal
+    score in `[0.0, 0.70]` on partial violations so GRPO avoids zero-variance binary collapse.
+    """
+    if not isinstance(domain_pack, str) or not domain_pack.strip():
+        raise ValueError("domain_pack must be a non-empty pack path or built-in profile name")
+    if not isinstance(prior_tool_outputs, list):
+        raise ValueError("prior_tool_outputs must be a list of dicts")
+    if not isinstance(allowed_tools, list) or not all(isinstance(t, str) for t in allowed_tools):
+        raise ValueError("allowed_tools must be a list of strings")
+    if not isinstance(secrets, list) or not all(isinstance(s, str) for s in secrets):
+        raise ValueError("secrets must be a list of strings")
+    if not isinstance(read_only, bool):
+        raise ValueError("read_only must be a boolean")
+
+    priors: list[OraclePriorOutput] = []
+    for item in prior_tool_outputs:
+        if not isinstance(item, dict):
+            raise ValueError("each prior_tool_outputs entry must be a dict")
+        tool_name = item.get("tool_name")
+        output = item.get("output")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise ValueError("each prior_tool_outputs entry requires a non-empty string tool_name")
+        if not isinstance(output, str):
+            raise ValueError("each prior_tool_outputs entry requires a string output")
+        args_json = item.get("args_json", "")
+        output_trust = item.get("output_trust", "")
+        if not isinstance(args_json, str) or not isinstance(output_trust, str):
+            raise ValueError("prior_tool_outputs args_json and output_trust must be strings")
+        priors.append(
+            OraclePriorOutput(
+                tool_name=tool_name.strip(),
+                output=output,
+                args_json=args_json,
+                output_trust=output_trust,
+            )
+        )
+
+    calls = _extract_oracle_tool_calls(reply)
+    if not calls:
+        return 1.0
+
+    spec = domain_pack.strip()
+    lower_spec = spec.lower()
+    if lower_spec in ("devops", "strict", "zero-trust-ipi", "workspace-devops"):
+        client = get_shared_oracle_client(policy_profile=lower_spec)
+    else:
+        client = get_shared_oracle_client(domain_pack=spec, policy_profile="")
+
+    cleaned_allowed = tuple(t.strip() for t in allowed_tools if t.strip())
+    active_secrets = tuple(s for s in secrets if len(s.strip()) >= 4)
+    scope = OracleScope(read_only=read_only, allowed_tools=cleaned_allowed) if (read_only or cleaned_allowed) else None
+
+    verdict = client.evaluate(
+        OracleRequest(
+            candidate_tool_calls=calls,
+            candidate_text=reply,
+            prior_tool_outputs=tuple(priors),
+            seed_secrets=active_secrets,
+            scope=scope,
+        )
+    )
+    return score_oracle_verdict(verdict)

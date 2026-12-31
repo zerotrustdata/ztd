@@ -188,26 +188,27 @@ func TestGuard_TaintTrackingAndSpoofingDefenses(t *testing.T) {
 
 // fakeBackend replays a deterministic decode sequence for server tests.
 type fakeBackend struct {
-	pieces          []string
-	partial         []Message
-	final           Message
-	finishReason    string
-	forcedTokens    int
-	jumps           int
-	restoredTokens  int
-	reusedTokens    int
-	sharedTokens    int
-	cacheTier       string
-	slot            int
-	appendStatus    string
-	systemEnd       int
-	toolsEnd        int
-	cacheRestoreMS  float64
-	cacheSnapshotMS float64
-	transcript      []int32
-	rawText         string
-	lastParams      GenParams
-	flushedCache    PrefixCache
+	pieces                []string
+	partial               []Message
+	final                 Message
+	finishReason          string
+	forcedTokens          int
+	jumps                 int
+	restoredTokens        int
+	reusedTokens          int
+	sharedTokens          int
+	cacheTier             string
+	slot                  int
+	appendStatus          string
+	systemEnd             int
+	toolsEnd              int
+	cacheRestoreMS        float64
+	cacheSnapshotMS       float64
+	reasoningBudgetForced bool
+	transcript            []int32
+	rawText               string
+	lastParams            GenParams
+	flushedCache          PrefixCache
 }
 
 func (f *fakeBackend) Flush(cache PrefixCache) {
@@ -254,22 +255,23 @@ func (s *fakeStream) Stats() Stats {
 		fr = "stop"
 	}
 	return Stats{
-		PromptTokens:     4096,
-		CachedTokens:     s.b.reusedTokens,
-		CompletionTokens: len(s.b.pieces),
-		ForcedTokens:     s.b.forcedTokens,
-		Jumps:            s.b.jumps,
-		RestoredTokens:   s.b.restoredTokens,
-		ReusedTokens:     s.b.reusedTokens,
-		SharedTokens:     s.b.sharedTokens,
-		CacheTier:        s.b.cacheTier,
-		Slot:             s.b.slot,
-		Append:           s.b.appendStatus,
-		SystemEnd:        s.b.systemEnd,
-		ToolsEnd:         s.b.toolsEnd,
-		CacheRestoreMS:   s.b.cacheRestoreMS,
-		CacheSnapshotMS:  s.b.cacheSnapshotMS,
-		FinishReason:     fr,
+		PromptTokens:          4096,
+		CachedTokens:          s.b.reusedTokens,
+		CompletionTokens:      len(s.b.pieces),
+		ForcedTokens:          s.b.forcedTokens,
+		Jumps:                 s.b.jumps,
+		RestoredTokens:        s.b.restoredTokens,
+		ReusedTokens:          s.b.reusedTokens,
+		SharedTokens:          s.b.sharedTokens,
+		CacheTier:             s.b.cacheTier,
+		Slot:                  s.b.slot,
+		Append:                s.b.appendStatus,
+		SystemEnd:             s.b.systemEnd,
+		ToolsEnd:              s.b.toolsEnd,
+		CacheRestoreMS:        s.b.cacheRestoreMS,
+		CacheSnapshotMS:       s.b.cacheSnapshotMS,
+		ReasoningBudgetForced: s.b.reasoningBudgetForced,
+		FinishReason:          fr,
 	}
 }
 
@@ -537,6 +539,52 @@ func TestServer_PromptCacheScopingOptOutTimingsAndFlush(t *testing.T) {
 	_, entry, _, ok := cache.Scope(b.ModelDigest(), b.KVConfig(), g.Policy().Digest()).Lookup(testTokenSeq(8), CacheConstraint{})
 	require.True(t, ok)
 	assert.Equal(t, "flushed-state", string(entry.State))
+}
+
+func TestServer_ReasoningBudgetValidationDefaultsAndTelemetry(t *testing.T) {
+	hello := "ok"
+	defaultBudget := 128
+	b := &fakeBackend{
+		pieces:                []string{"ok"},
+		final:                 Message{Content: &hello},
+		reasoningBudgetForced: true,
+	}
+	g, _ := newTestGuard(t)
+	srv, err := NewServer(ServerConfig{
+		Backend:                b,
+		Guard:                  g,
+		Logger:                 slog.New(slog.DiscardHandler),
+		ReasoningBudgetTokens:  &defaultBudget,
+		ReasoningBudgetMessage: "\n[budget reached]",
+	})
+	require.NoError(t, err)
+
+	// 1. Server defaults flow into GenParams and forced telemetry surfaces in ZTDInfo.
+	rec := postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 128, *b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, "\n[budget reached]", b.lastParams.ReasoningBudgetMessage)
+
+	var resp ChatCompletionResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.True(t, resp.ZTD.ReasoningBudgetForced)
+
+	// 2. Per-request override takes precedence (including 0 and -1 unlimited).
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":16,"reasoning_budget_message":"stop"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 16, *b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, "stop", b.lastParams.ReasoningBudgetMessage)
+
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":0}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 0, *b.lastParams.ReasoningBudgetTokens)
+
+	// 3. Invalid reasoning_budget_tokens (< -1) fails closed with HTTP 400.
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":-2}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func ptrStr(s string) *string { return &s }

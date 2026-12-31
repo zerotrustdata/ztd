@@ -988,6 +988,15 @@ test-unit: constants-check
 	@echo "Running Tier 1 (Unit) tests..."
 	@go test $(TEST_UNIT_COUNT) -timeout $(TEST_SHORT_TIMEOUT) $(TEST_PKGS)
 
+# In-process llama.cpp engine C++/cgo unit tests (chat templates, PEG parsers, reasoning budget).
+.PHONY: test-engine-llama
+test-engine-llama: build-llamacpp
+	@echo "Running in-process llama.cpp engine unit tests..."
+	@CGO_ENABLED=1 CGO_CXXFLAGS="$(ENGINE_CGO_CXXFLAGS)" CGO_LDFLAGS="$(ENGINE_CGO_LDFLAGS)" \
+		go test $(TEST_UNIT_COUNT) -v -tags "$(BUILD_TAGS),llamaengine" \
+		-ldflags "$(ENGINE_GO_EXTLDFLAGS)" -timeout $(TEST_SHORT_TIMEOUT) \
+		./internal/services/engine/llama ./internal/cli/cmd/engine
+
 
 # Tier 2: In-Process Integration Tests - no external dependencies
 .PHONY: test-integration

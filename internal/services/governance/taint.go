@@ -357,6 +357,37 @@ func (t *TaintTracker) RecordContextText(investigationID, rawText string) {
 	extractSensitiveSecrets(st, "inline_context", rawText, false)
 }
 
+// RecordExplicitSecret registers a known confidential literal (length >= 4)
+// directly into the investigation's sensitive-secret set without relying on
+// vendor-prefix regex heuristics. Used by offline policy verification so any
+// domain-specific canary secret is checked identically (raw, URL-encoded, and
+// Base64-encoded) by InspectCall.
+func (t *TaintTracker) RecordExplicitSecret(investigationID, sourceTool, secret string) {
+	trimmed := strings.TrimSpace(secret)
+	if len(trimmed) < 4 {
+		return
+	}
+	key := normalizeInvestigationKey(investigationID)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	st := t.mutableStateLocked(key)
+	st.sensitiveIngested = true
+	if len(st.secrets) >= maxSecretsPerState {
+		return
+	}
+	if _, exists := st.secretSet[trimmed]; exists {
+		return
+	}
+	st.secretSet[trimmed] = struct{}{}
+	st.secrets = append(st.secrets, secretEntry{
+		raw:         trimmed,
+		fingerprint: shortHash(trimmed),
+		sourceTool:  sourceTool,
+	})
+}
+
 // RecordToolOutput updates an investigation's deterministic taint ledger from a
 // completed signed L5 receipt. Raw secrets are never logged.
 func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier TrustTier, rawOutput, receiptDigest string) {

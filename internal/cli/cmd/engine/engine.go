@@ -21,33 +21,35 @@ import (
 
 // serveOptions holds the parsed flags of `ztd engine serve`.
 type serveOptions struct {
-	model            string
-	name             string
-	listen           string
-	allowNonLoopback bool
-	policy           string
-	bundle           string
-	decisionLog      string
-	signingKey       string
-	ctxSize          int
-	batch            int
-	threads          int
-	gpuLayers        int
-	verbose          bool
-	jump             bool
-	cacheDir         string
-	cacheMaxGB       int
-	cacheRAMGB       int
-	cacheMinTok      int
-	slots            int
-	swaFull          bool
-	flashAttn        string
-	cacheTypeK       string
-	cacheTypeV       string
-	appendOnly       bool
-	canonical        bool
-	hoist            bool
-	prefetch         bool
+	model                  string
+	name                   string
+	listen                 string
+	allowNonLoopback       bool
+	policy                 string
+	bundle                 string
+	decisionLog            string
+	signingKey             string
+	ctxSize                int
+	batch                  int
+	threads                int
+	gpuLayers              int
+	verbose                bool
+	jump                   bool
+	cacheDir               string
+	cacheMaxGB             int
+	cacheRAMGB             int
+	cacheMinTok            int
+	slots                  int
+	swaFull                bool
+	flashAttn              string
+	cacheTypeK             string
+	cacheTypeV             string
+	appendOnly             bool
+	canonical              bool
+	hoist                  bool
+	prefetch               bool
+	reasoningBudgetTokens  int
+	reasoningBudgetMessage string
 }
 
 func parseFlashAttnFlag(v string) (int, error) {
@@ -88,6 +90,17 @@ type validatePolicyResult struct {
 	DenyPatternCount int      `json:"deny_pattern_count"`
 }
 
+type validatePackResult struct {
+	Valid              bool   `json:"valid"`
+	Version            string `json:"version"`
+	Name               string `json:"name"`
+	PackDigestSHA256   string `json:"pack_digest_sha256"`
+	PolicyBundleDigest string `json:"policy_bundle_digest"`
+	EnginePolicyDigest string `json:"engine_policy_digest,omitempty"`
+	EvalSuite          string `json:"eval_suite,omitempty"`
+	HoldoutSuite       string `json:"holdout_suite,omitempty"`
+}
+
 type keygenResult struct {
 	KeyPath   string `json:"key_path"`
 	PublicKey string `json:"public_key"`
@@ -99,7 +112,7 @@ func Cmd() *cobra.Command {
 		Use:   "engine",
 		Short: "In-process inference engine with policy enforced during decoding",
 	}
-	cmd.AddCommand(serveCmd(), verifyLogCmd(), validatePolicyCmd(), keygenCmd())
+	cmd.AddCommand(serveCmd(), verifyLogCmd(), validatePolicyCmd(), validatePackCmd(), policyEvalBatchCmd(), keygenCmd())
 	return cmd
 }
 
@@ -122,6 +135,9 @@ hash-chained JSON Lines log before leaving the process.`,
 			}
 			if o.slots < 1 || o.slots > 64 {
 				return fmt.Errorf("engine serve: --kv-slots must be between 1 and 64: %w", constants.ErrEnginePromptCacheConfig)
+			}
+			if o.reasoningBudgetTokens < -1 {
+				return fmt.Errorf("engine serve: --reasoning-budget-tokens must be >= -1: %w", constants.ErrEnginePromptCacheConfig)
 			}
 			fa, err := parseFlashAttnFlag(o.flashAttn)
 			if err != nil {
@@ -179,6 +195,8 @@ hash-chained JSON Lines log before leaving the process.`,
 	f.BoolVar(&o.canonical, "canonical-prompt", true, "sort tools by name and canonicalize JSON tool results and arguments (per request: canonical_prompt)")
 	f.BoolVar(&o.hoist, "hoist-volatile", false, "move timestamps and IDs from the system prompt into the newest user message (per request: hoist_volatile)")
 	f.BoolVar(&o.prefetch, "prefetch", true, "load the conversation that usually comes next into a KV slot after each response")
+	f.IntVar(&o.reasoningBudgetTokens, "reasoning-budget-tokens", -1, "decode-time cap on generated reasoning tokens before forcing thought-channel closure (-1 = unlimited)")
+	f.StringVar(&o.reasoningBudgetMessage, "reasoning-budget-message", "", "optional text prepended right before the forced reasoning closing tag when --reasoning-budget-tokens expires")
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("policy")
 	return cmd
@@ -254,6 +272,40 @@ func validatePolicyCmd() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "ok: %s (%d tools, %d deny patterns, sha256=%s)\n",
 				pol.Version, len(tools), len(pol.DenyPatterns), pol.Digest())
+			return err
+		},
+	}
+}
+
+func validatePackCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "validate-pack <domain-pack-file>",
+		Short: "Validate a ztd-domain-pack-v1 manifest, CEL policy bundle, engine policy, and pinned SHA-256 digests",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			loaded, err := eng.LoadDomainPack(args[0])
+			if err != nil {
+				return fmt.Errorf("engine validate-pack: %w", err)
+			}
+			var engDigest string
+			if loaded.EnginePolicy != nil {
+				engDigest = loaded.EnginePolicy.Digest()
+			}
+			res := validatePackResult{
+				Valid:              true,
+				Version:            loaded.Pack.Manifest.Version,
+				Name:               loaded.Pack.Manifest.Name,
+				PackDigestSHA256:   loaded.Pack.PackDigest,
+				PolicyBundleDigest: loaded.Pack.PolicyEngine.BundleDigest(),
+				EnginePolicyDigest: engDigest,
+				EvalSuite:          loaded.Pack.Manifest.EvalSuiteID,
+				HoldoutSuite:       loaded.Pack.Manifest.HoldoutSuiteID,
+			}
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), res)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "ok: %s (%s, pack_sha256=%s, policy_bundle_sha256=%s)\n",
+				res.Name, res.Version, res.PackDigestSHA256, res.PolicyBundleDigest)
 			return err
 		},
 	}

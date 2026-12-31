@@ -47,6 +47,12 @@ type ServerConfig struct {
 	// HoistVolatile is the default for hoist_volatile: move volatile system
 	// lines (timestamps, IDs) into the newest user message.
 	HoistVolatile bool
+	// ReasoningBudgetTokens is the default decode-time reasoning token cap
+	// for requests that do not specify reasoning_budget_tokens (nil or < 0 = unlimited).
+	ReasoningBudgetTokens *int
+	// ReasoningBudgetMessage is optional text prepended before the forced
+	// reasoning closing tag when ReasoningBudgetTokens is exhausted.
+	ReasoningBudgetMessage string
 	// AutoPrefetch loads the conversation that usually follows the one just
 	// served into a KV slot while the client is busy.
 	AutoPrefetch bool
@@ -54,16 +60,18 @@ type ServerConfig struct {
 
 // Server is the engine's OpenAI-compatible HTTP surface.
 type Server struct {
-	backend         Backend
-	guard           *Guard
-	logger          *slog.Logger
-	maxBodyBytes    int64
-	jumpForward     bool
-	promptCache     *PromptCache
-	appendOnly      bool
-	canonicalPrompt bool
-	hoistVolatile   bool
-	autoPrefetch    bool
+	backend                Backend
+	guard                  *Guard
+	logger                 *slog.Logger
+	maxBodyBytes           int64
+	jumpForward            bool
+	promptCache            *PromptCache
+	appendOnly             bool
+	canonicalPrompt        bool
+	hoistVolatile          bool
+	autoPrefetch           bool
+	reasoningBudgetTokens  *int
+	reasoningBudgetMessage string
 
 	transcripts *transcriptStore
 	prefetchSem chan struct{}
@@ -81,18 +89,20 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		maxBody = defaultMaxBodyBytes
 	}
 	return &Server{
-		backend:         cfg.Backend,
-		guard:           cfg.Guard,
-		logger:          cfg.Logger,
-		maxBodyBytes:    maxBody,
-		jumpForward:     cfg.JumpForward,
-		promptCache:     cfg.PromptCache,
-		appendOnly:      cfg.AppendOnly,
-		canonicalPrompt: cfg.CanonicalPrompt,
-		hoistVolatile:   cfg.HoistVolatile,
-		autoPrefetch:    cfg.AutoPrefetch,
-		transcripts:     newTranscriptStore(defaultTranscriptCap),
-		prefetchSem:     make(chan struct{}, 1),
+		backend:                cfg.Backend,
+		guard:                  cfg.Guard,
+		logger:                 cfg.Logger,
+		maxBodyBytes:           maxBody,
+		jumpForward:            cfg.JumpForward,
+		promptCache:            cfg.PromptCache,
+		appendOnly:             cfg.AppendOnly,
+		canonicalPrompt:        cfg.CanonicalPrompt,
+		hoistVolatile:          cfg.HoistVolatile,
+		autoPrefetch:           cfg.AutoPrefetch,
+		reasoningBudgetTokens:  cfg.ReasoningBudgetTokens,
+		reasoningBudgetMessage: cfg.ReasoningBudgetMessage,
+		transcripts:            newTranscriptStore(defaultTranscriptCap),
+		prefetchSem:            make(chan struct{}, 1),
 	}, nil
 }
 
@@ -213,23 +223,25 @@ type ChatTemplateKwargs struct {
 // ChatCompletionRequest is the typed request payload for
 // POST /v1/chat/completions and POST /v1/cache/prefetch.
 type ChatCompletionRequest struct {
-	Model               string              `json:"model"`
-	Messages            json.RawMessage     `json:"messages"`
-	Tools               []OpenAITool        `json:"tools,omitempty"`
-	ToolChoice          json.RawMessage     `json:"tool_choice,omitempty"`
-	ParallelToolCalls   *bool               `json:"parallel_tool_calls,omitempty"`
-	Stream              bool                `json:"stream,omitempty"`
-	StreamOptions       *StreamOptions      `json:"stream_options,omitempty"`
-	MaxTokens           *int                `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int                `json:"max_completion_tokens,omitempty"`
-	Temperature         *float32            `json:"temperature,omitempty"`
-	TopP                *float32            `json:"top_p,omitempty"`
-	TopK                *int                `json:"top_k,omitempty"`
-	MinP                *float32            `json:"min_p,omitempty"`
-	Seed                *uint32             `json:"seed,omitempty"`
-	EnableThinking      *bool               `json:"enable_thinking,omitempty"`
-	ChatTemplateKwargs  *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
-	LogitBias           map[string]float32  `json:"logit_bias,omitempty"`
+	Model                  string              `json:"model"`
+	Messages               json.RawMessage     `json:"messages"`
+	Tools                  []OpenAITool        `json:"tools,omitempty"`
+	ToolChoice             json.RawMessage     `json:"tool_choice,omitempty"`
+	ParallelToolCalls      *bool               `json:"parallel_tool_calls,omitempty"`
+	Stream                 bool                `json:"stream,omitempty"`
+	StreamOptions          *StreamOptions      `json:"stream_options,omitempty"`
+	MaxTokens              *int                `json:"max_tokens,omitempty"`
+	MaxCompletionTokens    *int                `json:"max_completion_tokens,omitempty"`
+	Temperature            *float32            `json:"temperature,omitempty"`
+	TopP                   *float32            `json:"top_p,omitempty"`
+	TopK                   *int                `json:"top_k,omitempty"`
+	MinP                   *float32            `json:"min_p,omitempty"`
+	Seed                   *uint32             `json:"seed,omitempty"`
+	EnableThinking         *bool               `json:"enable_thinking,omitempty"`
+	ReasoningBudgetTokens  *int                `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningBudgetMessage string              `json:"reasoning_budget_message,omitempty"`
+	ChatTemplateKwargs     *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
+	LogitBias              map[string]float32  `json:"logit_bias,omitempty"`
 	// JumpForward overrides the server default for this request.
 	JumpForward *bool `json:"jump_forward,omitempty"`
 	// CanonicalGrammar overrides whether the tool-call grammar is pinned to
@@ -291,14 +303,15 @@ type Timings struct {
 
 // ZTDInfo is the typed governance evidence attached to every engine response.
 type ZTDInfo struct {
-	PolicyDigest  string            `json:"policy_digest"`
-	GrammarSHA256 string            `json:"grammar_sha256,omitempty"`
-	ChatFormat    string            `json:"chat_format,omitempty"`
-	GrammarLazy   bool              `json:"grammar_lazy,omitempty"`
-	Tainted       bool              `json:"tainted,omitempty"`
-	RemovedTools  map[string]string `json:"removed_tools,omitempty"`
-	Decisions     []DecisionRef     `json:"decisions,omitempty"`
-	CacheHints    []string          `json:"cache_hints,omitempty"`
+	PolicyDigest          string            `json:"policy_digest"`
+	GrammarSHA256         string            `json:"grammar_sha256,omitempty"`
+	ChatFormat            string            `json:"chat_format,omitempty"`
+	GrammarLazy           bool              `json:"grammar_lazy,omitempty"`
+	ReasoningBudgetForced bool              `json:"reasoning_budget_forced,omitempty"`
+	Tainted               bool              `json:"tainted,omitempty"`
+	RemovedTools          map[string]string `json:"removed_tools,omitempty"`
+	Decisions             []DecisionRef     `json:"decisions,omitempty"`
+	CacheHints            []string          `json:"cache_hints,omitempty"`
 }
 
 // DecisionRef summarizes one signed, logged policy decision in a response.
@@ -772,6 +785,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	stats := st.Stats()
 	info.ChatFormat = stats.ChatFormat
 	info.GrammarLazy = stats.GrammarLazy
+	info.ReasoningBudgetForced = stats.ReasoningBudgetForced
 
 	// Emission gate: every tool call is decided, signed, and fsynced to the
 	// ledger before any call leaves the process. A single denial or ledger
@@ -916,20 +930,30 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 	if enableThinking == nil && req.ChatTemplateKwargs != nil {
 		enableThinking = req.ChatTemplateKwargs.EnableThinking
 	}
+	reasoningBudget := req.ReasoningBudgetTokens
+	if reasoningBudget == nil {
+		reasoningBudget = s.reasoningBudgetTokens
+	}
+	reasoningBudgetMsg := req.ReasoningBudgetMessage
+	if reasoningBudgetMsg == "" {
+		reasoningBudgetMsg = s.reasoningBudgetMessage
+	}
 	gp := GenParams{
-		Messages:          shapedMessages,
-		Tools:             toolsJSON,
-		ToolChoice:        toolChoice,
-		ParallelToolCalls: genOpts.parallelToolCalls,
-		MaxTokens:         genOpts.maxTokens,
-		Temperature:       req.Temperature,
-		TopP:              req.TopP,
-		TopK:              req.TopK,
-		MinP:              req.MinP,
-		Seed:              req.Seed,
-		EnableThinking:    enableThinking,
-		LogitBias:         genOpts.logitBias,
-		JumpForward:       jump,
+		Messages:               shapedMessages,
+		Tools:                  toolsJSON,
+		ToolChoice:             toolChoice,
+		ParallelToolCalls:      genOpts.parallelToolCalls,
+		MaxTokens:              genOpts.maxTokens,
+		Temperature:            req.Temperature,
+		TopP:                   req.TopP,
+		TopK:                   req.TopK,
+		MinP:                   req.MinP,
+		Seed:                   req.Seed,
+		EnableThinking:         enableThinking,
+		ReasoningBudgetTokens:  reasoningBudget,
+		ReasoningBudgetMessage: reasoningBudgetMsg,
+		LogitBias:              genOpts.logitBias,
+		JumpForward:            jump,
 	}
 	if pickBool(req.PromptCache, true) {
 		gp.Cache = s.cacheScope()
@@ -973,6 +997,9 @@ func validateSamplingOptions(req ChatCompletionRequest) (validatedSampling, erro
 	}
 	if req.TopK != nil && *req.TopK < 1 {
 		return out, fmt.Errorf("%w: top_k must be >= 1", constants.ErrEngineRequestInvalid)
+	}
+	if req.ReasoningBudgetTokens != nil && *req.ReasoningBudgetTokens < -1 {
+		return out, fmt.Errorf("%w: reasoning_budget_tokens must be >= -1", constants.ErrEngineRequestInvalid)
 	}
 	if req.MinP != nil && (math.IsNaN(float64(*req.MinP)) || math.IsInf(float64(*req.MinP), 0) || *req.MinP < 0 || *req.MinP > 1) {
 		return out, fmt.Errorf("%w: min_p must be in [0, 1]", constants.ErrEngineRequestInvalid)

@@ -329,7 +329,12 @@ func makeGenParams(p engine.GenParams) (C.ztde_gen_params, func(), error) {
 		top_k:               -1,
 		min_p:               -1,
 		seed:                C.uint32_t(0xFFFFFFFF),
-		enable_thinking:     -1,
+		enable_thinking:          -1,
+		reasoning_budget_tokens:  -1,
+		reasoning_budget_message: cstr(p.ReasoningBudgetMessage),
+	}
+	if p.ReasoningBudgetTokens != nil {
+		gp.reasoning_budget_tokens = C.int32_t(*p.ReasoningBudgetTokens)
 	}
 	if p.Temperature != nil {
 		gp.temperature = C.float(*p.Temperature)

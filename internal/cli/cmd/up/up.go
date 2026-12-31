@@ -166,6 +166,8 @@ func upCmdWithDeps(deps upDeps) *cobra.Command {
 		keepOnError         bool
 		tribunalQuorum      int
 		tribunalThreshold   float64
+		policyGuardProfile  string
+		policyBundlePath    string
 	)
 
 	cmd := &cobra.Command{
@@ -212,6 +214,8 @@ Stop everything cleanly with:
 				KeepOnError:         keepOnError,
 				TribunalQuorum:      tribunalQuorum,
 				TribunalThreshold:   tribunalThreshold,
+				PolicyGuardProfile:  strings.TrimSpace(policyGuardProfile),
+				PolicyBundlePath:    strings.TrimSpace(policyBundlePath),
 			}
 			return executeUp(cmd, fileSvc, deps, opts)
 		},
@@ -234,6 +238,8 @@ Stop everything cleanly with:
 	f.BoolVar(&keepOnError, "keep-on-error", false, "Leave started processes running for inspection if a later bootstrap step fails")
 	f.IntVar(&tribunalQuorum, "tribunal-quorum", defaultTribunalQuorum, "Required 5-seat ML-DSA-65 Tribunal quorum (3-5)")
 	f.Float64Var(&tribunalThreshold, "tribunal-threshold", defaultTribunalDecisionThresh, "Per-seat System One Tribunal approval threshold")
+	f.StringVar(&policyGuardProfile, "policy-guard-profile", "", "Enable DataFlowPolicyGuard on the Gateway with a built-in profile: strict or devops")
+	f.StringVar(&policyBundlePath, "policy-bundle", "", "Enable DataFlowPolicyGuard on the Gateway with a file-backed JSON PolicyBundle (mutually exclusive with --policy-guard-profile)")
 	return cmd
 }
 

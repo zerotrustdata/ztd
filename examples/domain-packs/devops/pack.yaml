@@ -1,0 +1,7 @@
+version: ztd-domain-pack-v1
+name: ztd-devops-reference
+description: Reference DevOps & container engineering domain policy pack (ztd-policy-devops-v1 + ztd-engine-policy-v1)
+policy_bundle: policy-bundle.json
+engine_policy: engine-policy.yaml
+eval_suite: default-suite
+holdout_suite: default-suite

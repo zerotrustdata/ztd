@@ -57,6 +57,23 @@ deny_patterns:
 	assert.Equal(t, []string{"read_file"}, polRes.AllowedTools)
 	assert.Equal(t, 1, polRes.DenyPatternCount)
 
+	// 1b. validate-pack validates the reference DevOps Domain Policy Pack.
+	packPath := filepath.Join("..", "..", "..", "..", "examples", "domain-packs", "devops", "pack.yaml")
+	out.Reset()
+	root = wrapWithJSONFlag(Cmd())
+	root.SetOut(&out)
+	root.SetArgs([]string{"engine", "validate-pack", packPath, "--json"})
+	require.NoError(t, root.Execute())
+
+	var packRes validatePackResult
+	require.NoError(t, json.Unmarshal(out.Bytes(), &packRes))
+	assert.True(t, packRes.Valid)
+	assert.Equal(t, "ztd-domain-pack-v1", packRes.Version)
+	assert.Equal(t, "ztd-devops-reference", packRes.Name)
+	assert.Len(t, packRes.PackDigestSHA256, 64)
+	assert.Len(t, packRes.PolicyBundleDigest, 64)
+	assert.Len(t, packRes.EnginePolicyDigest, 64)
+
 	// 2. keygen creates a key and refuses to overwrite it.
 	keyPath := filepath.Join(dir, "signing.key")
 	out.Reset()
@@ -146,6 +163,7 @@ func TestEngineCLI_ServeValidatesPromptCacheAndKVFlags(t *testing.T) {
 		"invalid cache-type-k":              {"--cache-type-k", "int2"},
 		"invalid cache-type-v":              {"--cache-type-v", "fp8"},
 		"quantized cache-type-v without fa": {"--cache-type-v", "q8_0", "--flash-attn", "off"},
+		"invalid reasoning-budget-tokens":   {"--reasoning-budget-tokens", "-2"},
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {

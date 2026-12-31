@@ -66,6 +66,7 @@ type GatewayConfig struct {
 	DoctrineDir                          string            `json:"doctrine_dir,omitempty"`
 	PolicyGuardEnabled                   bool              `json:"policy_guard_enabled,omitempty"`
 	PolicyGuardProfile                   string            `json:"policy_guard_profile,omitempty"`
+	PolicyGuardBundlePath                string            `json:"policy_guard_bundle_path,omitempty"`
 	EvalExplorerEnabled                  bool              `json:"eval_explorer_enabled"`
 	PublicSpectatorEnabled               bool              `json:"public_spectator_enabled"`
 	PublicSpectatorPrivateAddr           string            `json:"public_spectator_private_addr,omitempty"`
@@ -194,6 +195,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		DoctrineDir:                          cfg.DoctrineDir,
 		PolicyGuardEnabled:                   cfg.PolicyGuardEnabled,
 		PolicyGuardProfile:                   cfg.PolicyGuardProfile,
+		PolicyGuardBundlePath:                cfg.PolicyGuardBundlePath,
 		AllowTestPortZero:                    false,
 	})
 	if err != nil {

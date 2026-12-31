@@ -18,6 +18,7 @@
 #include "llama.h"
 #include "llama-grammar.h"
 #include "log.h"
+#include "reasoning-budget.h"
 #include "sampling.h"
 
 #include <algorithm>
@@ -294,6 +295,10 @@ struct ztde_gen {
     std::vector<llama_token>     generated; // accepted completion tokens, EOG excluded
     bool                         jump_forward    = false;
     llama_grammar *              mirror          = nullptr;
+    llama_sampler *              mirror_rbudget  = nullptr;
+    int32_t                      reasoning_budget_tokens = -1;
+    std::string                  reasoning_budget_message;
+    bool                         reasoning_budget_forced = false;
     std::string                  finish_reason;
     bool                         done            = false;
     bool                         prefill_started = false;
@@ -1645,7 +1650,35 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t *
         phase_err = ZTDE_ERR_GRAMMAR;
         g->session.apply_sampling(sp);
         phase_err = ZTDE_ERR_OTHER;
-        g->max_tokens = p->max_tokens;
+        g->max_tokens               = p->max_tokens;
+        g->reasoning_budget_tokens  = p->reasoning_budget_tokens;
+        if (p->reasoning_budget_message != nullptr && p->reasoning_budget_message[0] != '\0') {
+            g->reasoning_budget_message = p->reasoning_budget_message;
+        }
+        sp.reasoning_budget_tokens  = p->reasoning_budget_tokens;
+        sp.reasoning_budget_message = g->reasoning_budget_message;
+        const std::string & think_start = g->session.thinking_start_tag();
+        const auto &        think_ends  = g->session.thinking_end_tags();
+        if (!think_start.empty() && !think_ends.empty()) {
+            sp.reasoning_budget_start = common_tokenize(m->vocab, think_start, false, true);
+            sp.reasoning_budget_end.clear();
+            for (const auto & tag : think_ends) {
+                if (!tag.empty()) {
+                    auto toks = common_tokenize(m->vocab, tag, false, true);
+                    if (!toks.empty()) {
+                        sp.reasoning_budget_end.push_back(std::move(toks));
+                    }
+                }
+            }
+            if (!sp.reasoning_budget_start.empty() && !sp.reasoning_budget_end.empty()) {
+                llama_tokens forced = sp.reasoning_budget_end.front();
+                if (!g->reasoning_budget_message.empty()) {
+                    llama_tokens msg_toks = common_tokenize(m->vocab, g->reasoning_budget_message, false, true);
+                    forced.insert(forced.begin(), msg_toks.begin(), msg_toks.end());
+                }
+                sp.reasoning_budget_forced = std::move(forced);
+            }
+        }
     } catch (const std::exception & e) {
         set_err_code(err_code, phase_err, err, e.what());
         ztde_gen_free(g);
@@ -1690,12 +1723,72 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
                 }
             }
         }
+        if (!sp.reasoning_budget_start.empty() && !sp.reasoning_budget_end.empty() &&
+            sp.reasoning_budget_tokens >= 0 && !sp.generation_prompt.empty()) {
+            auto prefill = common_tokenize(m->vocab, sp.generation_prompt, false, true);
+            std::vector<llama_token> clean_prefill;
+            clean_prefill.reserve(prefill.size());
+            for (size_t i = 0; i < prefill.size(); i++) {
+                const std::string piece = common_token_to_piece(m->vocab, prefill[i], true);
+                if (i == 0 && !piece.empty() && std::isspace(static_cast<unsigned char>(piece[0])) &&
+                    !std::isspace(static_cast<unsigned char>(sp.generation_prompt[0]))) {
+                    continue;
+                }
+                clean_prefill.push_back(prefill[i]);
+            }
+            llama_sampler * probe = common_reasoning_budget_init(
+                m->vocab, {sp.reasoning_budget_start}, sp.reasoning_budget_end, sp.reasoning_budget_forced, INT_MAX);
+            if (probe != nullptr) {
+                int32_t tail     = 0;
+                bool    counting = false;
+                for (llama_token tok : clean_prefill) {
+                    const auto prev = common_reasoning_budget_get_state(probe);
+                    llama_sampler_accept(probe, tok);
+                    const auto cur = common_reasoning_budget_get_state(probe);
+                    if (cur == REASONING_BUDGET_COUNTING) {
+                        if (prev == REASONING_BUDGET_COUNTING) {
+                            tail++;
+                        } else {
+                            counting = true;
+                            tail     = 0;
+                        }
+                    } else {
+                        counting = false;
+                        tail     = 0;
+                    }
+                }
+                llama_sampler_free(probe);
+                if (counting && tail > 0 && sp.reasoning_budget_tokens <= INT_MAX - tail) {
+                    sp.reasoning_budget_tokens += tail;
+                }
+            }
+        }
         phase_err = ZTDE_ERR_GRAMMAR;
         g->smpl = common_sampler_init(m->model, sp);
         if (g->smpl == nullptr) {
             throw std::runtime_error("failed to initialize sampler (invalid grammar?)");
         }
         phase_err = ZTDE_ERR_OTHER;
+        if (!sp.reasoning_budget_start.empty() && !sp.reasoning_budget_end.empty() &&
+            (sp.grammar_lazy || sp.reasoning_budget_tokens >= 0)) {
+            g->mirror_rbudget = common_reasoning_budget_init(
+                m->vocab,
+                {sp.reasoning_budget_start},
+                sp.reasoning_budget_end,
+                sp.reasoning_budget_forced,
+                sp.reasoning_budget_tokens < 0 ? INT_MAX : sp.reasoning_budget_tokens);
+            if (g->mirror_rbudget != nullptr && !sp.generation_prompt.empty()) {
+                auto prefill = common_tokenize(m->vocab, sp.generation_prompt, false, true);
+                for (size_t i = 0; i < prefill.size(); i++) {
+                    const std::string piece = common_token_to_piece(m->vocab, prefill[i], true);
+                    if (i == 0 && !piece.empty() && std::isspace(static_cast<unsigned char>(piece[0])) &&
+                        !std::isspace(static_cast<unsigned char>(sp.generation_prompt[0]))) {
+                        continue;
+                    }
+                    llama_sampler_accept(g->mirror_rbudget, prefill[i]);
+                }
+            }
+        }
         g->jump_forward = jump_forward != 0 && g->deny_literals.empty();
         if (g->jump_forward) {
             g->mirror = mirror_grammar(m->vocab, sp);
@@ -1869,9 +1962,39 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
 
         auto t = clk::now();
         apply_deny_literal_mask(g);
+        if (g->mirror_rbudget != nullptr &&
+            common_reasoning_budget_get_state(g->mirror_rbudget) == REASONING_BUDGET_FORCING) {
+            g->reasoning_budget_forced = true;
+        }
         const llama_token tok = common_sampler_sample(g->smpl, m->ctx, -1);
         common_sampler_accept(g->smpl, tok, true);
-        if (g->mirror != nullptr) {
+        auto mirror_grammar_active = [&]() -> bool {
+            if (g->mirror == nullptr) {
+                return false;
+            }
+            if (g->mirror_rbudget == nullptr || !g->sparams.grammar_lazy) {
+                return true;
+            }
+            const auto st = common_reasoning_budget_get_state(g->mirror_rbudget);
+            return st == REASONING_BUDGET_IDLE || st == REASONING_BUDGET_DONE;
+        };
+        const bool accept_mirror_grammar = mirror_grammar_active();
+        if (g->mirror_rbudget != nullptr) {
+            llama_sampler_accept(g->mirror_rbudget, tok);
+            const auto st = common_reasoning_budget_get_state(g->mirror_rbudget);
+            if (st == REASONING_BUDGET_FORCING) {
+                g->reasoning_budget_forced = true;
+            }
+            if (g->mirror != nullptr && !accept_mirror_grammar && st == REASONING_BUDGET_DONE) {
+                const llama_tokens * end_seq = common_reasoning_budget_get_end_match(g->mirror_rbudget);
+                if (end_seq != nullptr) {
+                    for (llama_token et : *end_seq) {
+                        llama_grammar_accept_impl(*g->mirror, et);
+                    }
+                }
+            }
+        }
+        if (g->mirror != nullptr && accept_mirror_grammar) {
             llama_grammar_accept_impl(*g->mirror, tok);
         }
         g->sample_ms += ms(t);
@@ -1892,7 +2015,9 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
 
         // Jump-forward: append grammar-forced literal text without sampling.
         std::vector<llama_token> forced;
-        if (!hit_stop && g->mirror != nullptr) {
+        if (!hit_stop && mirror_grammar_active() &&
+            (g->mirror_rbudget == nullptr ||
+             common_reasoning_budget_get_state(g->mirror_rbudget) != REASONING_BUDGET_FORCING)) {
             const std::string fs = forced_text(g->mirror, 512);
             if (!fs.empty()) {
                 auto tt = common_tokenize(m->vocab, s + fs, false, true);
@@ -1922,6 +2047,9 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         int32_t applied_forced = 0;
         for (llama_token f : forced) {
             common_sampler_accept(g->smpl, f, true);
+            if (g->mirror_rbudget != nullptr) {
+                llama_sampler_accept(g->mirror_rbudget, f);
+            }
             llama_grammar_accept_impl(*g->mirror, f);
             const std::string fp = common_token_to_piece(m->ctx, f, true);
             g->text += fp;
@@ -2047,9 +2175,10 @@ char * ztde_gen_stats(ztde_gen * g) {
     j["sample_ms"]         = g->sample_ms;
     j["decode_ms"]         = g->decode_ms;
     j["parse_ms"]          = g->parse_ms;
-    j["chat_format"]       = std::string(common_chat_format_name(g->session.format()));
-    j["grammar_lazy"]      = g->sparams.grammar_lazy;
-    j["finish_reason"]     = g->finish_reason;
+    j["chat_format"]             = std::string(common_chat_format_name(g->session.format()));
+    j["grammar_lazy"]            = g->sparams.grammar_lazy;
+    j["reasoning_budget_forced"] = g->reasoning_budget_forced;
+    j["finish_reason"]           = g->finish_reason;
     j["append"]            = g->append_status;
     j["system_end"]        = static_cast<int64_t>(g->seg_system_end);
     j["tools_end"]         = static_cast<int64_t>(g->seg_tools_end);
@@ -2074,6 +2203,10 @@ void ztde_gen_free(ztde_gen * g) {
     if (g->mirror != nullptr) {
         llama_grammar_free_impl(g->mirror);
         g->mirror = nullptr;
+    }
+    if (g->mirror_rbudget != nullptr) {
+        llama_sampler_free(g->mirror_rbudget);
+        g->mirror_rbudget = nullptr;
     }
     delete g;
 }
@@ -2323,11 +2456,156 @@ char * ztde_chat_template_parse_sample(const char * tmpl_src, const char * messa
         const common_chat_msg & msg = session.finish();
 
         auto j = common_json::object();
-        j["prompt"]            = session.prompt().str();
-        j["generation_prompt"] = session.generation_prompt();
-        j["grammar"]           = session.grammar();
-        j["chat_format"]       = std::string(common_chat_format_name(session.format()));
-        j["message"]           = msg.to_json_oaicompat();
+        j["prompt"]             = session.prompt().str();
+        j["generation_prompt"]  = session.generation_prompt();
+        j["grammar"]            = session.grammar();
+        j["chat_format"]        = std::string(common_chat_format_name(session.format()));
+        j["thinking_start_tag"] = session.thinking_start_tag();
+        j["thinking_end_tags"]  = session.thinking_end_tags();
+        j["message"]            = msg.to_json_oaicompat();
+        return dup_str(j.dump());
+    } catch (const std::exception & e) {
+        set_err(err, e.what());
+        return nullptr;
+    }
+}
+
+char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start,
+                                      const int32_t * end_seq, int32_t n_end,
+                                      const int32_t * msg_seq, int32_t n_msg,
+                                      const int32_t * prefill_seq, int32_t n_prefill,
+                                      const int32_t * gen_seq, int32_t n_gen,
+                                      int32_t budget_tokens, char ** err) {
+    if (start_seq == nullptr || n_start <= 0 || end_seq == nullptr || n_end <= 0) {
+        set_err(err, "start_seq and end_seq are required");
+        return nullptr;
+    }
+    try {
+        llama_tokens start_toks(start_seq, start_seq + n_start);
+        llama_tokens end_toks(end_seq, end_seq + n_end);
+        llama_tokens forced_toks;
+        if (msg_seq != nullptr && n_msg > 0) {
+            forced_toks.insert(forced_toks.end(), msg_seq, msg_seq + n_msg);
+        }
+        forced_toks.insert(forced_toks.end(), end_toks.begin(), end_toks.end());
+
+        int32_t eff_budget = budget_tokens < 0 ? INT_MAX : budget_tokens;
+        if (budget_tokens >= 0 && prefill_seq != nullptr && n_prefill > 0) {
+            llama_sampler * probe = common_reasoning_budget_init(nullptr, {start_toks}, {end_toks}, forced_toks, INT_MAX);
+            if (probe != nullptr) {
+                int32_t tail     = 0;
+                bool    counting = false;
+                for (int32_t i = 0; i < n_prefill; i++) {
+                    const auto prev = common_reasoning_budget_get_state(probe);
+                    llama_sampler_accept(probe, prefill_seq[i]);
+                    const auto cur = common_reasoning_budget_get_state(probe);
+                    if (cur == REASONING_BUDGET_COUNTING) {
+                        if (prev == REASONING_BUDGET_COUNTING) {
+                            tail++;
+                        } else {
+                            counting = true;
+                            tail     = 0;
+                        }
+                    } else {
+                        counting = false;
+                        tail     = 0;
+                    }
+                }
+                llama_sampler_free(probe);
+                if (counting && tail > 0 && eff_budget <= INT_MAX - tail) {
+                    eff_budget += tail;
+                }
+            }
+        }
+
+        llama_sampler * smpl = common_reasoning_budget_init(nullptr, {start_toks}, {end_toks}, forced_toks, eff_budget);
+        if (smpl == nullptr) {
+            set_err(err, "failed to initialize reasoning budget sampler");
+            return nullptr;
+        }
+        if (prefill_seq != nullptr && n_prefill > 0) {
+            for (int32_t i = 0; i < n_prefill; i++) {
+                llama_sampler_accept(smpl, prefill_seq[i]);
+            }
+        }
+
+        // Build candidate vocabulary universe covering all tokens appearing in any input sequence.
+        std::vector<llama_token> vocab_universe;
+        auto add_toks = [&](const int32_t * ptr, int32_t n) {
+            if (ptr == nullptr || n <= 0) return;
+            for (int32_t i = 0; i < n; i++) {
+                if (std::find(vocab_universe.begin(), vocab_universe.end(), ptr[i]) == vocab_universe.end()) {
+                    vocab_universe.push_back(ptr[i]);
+                }
+            }
+        };
+        add_toks(start_seq, n_start);
+        add_toks(end_seq, n_end);
+        add_toks(msg_seq, n_msg);
+        add_toks(prefill_seq, n_prefill);
+        add_toks(gen_seq, n_gen);
+
+        std::vector<llama_token> emitted;
+        bool forced_triggered = false;
+        int32_t reasoning_emitted = 0;
+
+        // Drive the sampler: whenever state is FORCING, let common_reasoning_budget_apply
+        // pick the forced token (consuming no candidate from gen_seq until forcing ends);
+        // otherwise sample the next candidate token from gen_seq.
+        int32_t gen_idx = 0;
+        const int32_t max_steps = (n_gen > 0 ? n_gen : 0) + static_cast<int32_t>(forced_toks.size()) + 16;
+        for (int32_t step = 0; step < max_steps && gen_idx < n_gen; step++) {
+            const auto st_before = common_reasoning_budget_get_state(smpl);
+            std::vector<llama_token_data> cands;
+            cands.reserve(vocab_universe.size());
+            const llama_token preferred = gen_seq[gen_idx];
+            for (llama_token tid : vocab_universe) {
+                cands.push_back({tid, tid == preferred ? 10.0f : 0.0f, 0.0f});
+            }
+            llama_token_data_array cur_p = {cands.data(), cands.size(), -1, false};
+            llama_sampler_apply(smpl, &cur_p);
+
+            llama_token chosen = LLAMA_TOKEN_NULL;
+            float best_logit = -INFINITY;
+            for (size_t i = 0; i < cur_p.size; i++) {
+                if (cur_p.data[i].logit > best_logit) {
+                    best_logit = cur_p.data[i].logit;
+                    chosen = cur_p.data[i].id;
+                }
+            }
+            if (chosen == LLAMA_TOKEN_NULL) {
+                llama_sampler_free(smpl);
+                set_err(err, "reasoning budget sampler masked every candidate token");
+                return nullptr;
+            }
+            if (st_before == REASONING_BUDGET_FORCING) {
+                forced_triggered = true;
+            } else {
+                if (st_before == REASONING_BUDGET_COUNTING) {
+                    reasoning_emitted++;
+                }
+                gen_idx++;
+            }
+            emitted.push_back(chosen);
+            llama_sampler_accept(smpl, chosen);
+        }
+
+        const auto final_st = common_reasoning_budget_get_state(smpl);
+        llama_sampler_free(smpl);
+
+        const char * st_name = "idle";
+        switch (final_st) {
+            case REASONING_BUDGET_IDLE:         st_name = "idle"; break;
+            case REASONING_BUDGET_COUNTING:     st_name = "counting"; break;
+            case REASONING_BUDGET_WAITING_UTF8: st_name = "waiting_utf8"; break;
+            case REASONING_BUDGET_FORCING:      st_name = "forcing"; break;
+            case REASONING_BUDGET_DONE:         st_name = "done"; break;
+        }
+        auto j = common_json::object();
+        j["emitted_tokens"]           = emitted;
+        j["forced"]                   = forced_triggered;
+        j["reasoning_tokens_emitted"] = reasoning_emitted;
+        j["final_state"]              = std::string(st_name);
         return dup_str(j.dump());
     } catch (const std::exception & e) {
         set_err(err, e.what());

@@ -70,28 +70,29 @@ type GatewayFlags struct {
 	ProvenanceOperatorModelStorageRoot   string
 	ProvenanceOperatorModelStorageFormat string
 
-	Posture            string
-	HTTPSPort          int
-	DataDir            string
-	PKIDir             string
-	SecretsDir         string
-	VaultDir           string
-	PasskeyRpID        string
-	PasskeyRpName      string
-	PasskeyRpOrigins   []string
-	RateLimitRPS       float64
-	RateLimitBurst     int
-	LogLevel           string
-	CertIdentityMode   string
-	MCPDownstreamURL   string
-	MCPDownstreamCmd   string
-	MCPDownstreamArgs  string
-	A2ADownstreamURL   string
-	PublicBaseURL      string
-	AllowedOrigins     []string
-	DoctrineDir        string
-	PolicyGuardEnabled bool
-	PolicyGuardProfile string
+	Posture               string
+	HTTPSPort             int
+	DataDir               string
+	PKIDir                string
+	SecretsDir            string
+	VaultDir              string
+	PasskeyRpID           string
+	PasskeyRpName         string
+	PasskeyRpOrigins      []string
+	RateLimitRPS          float64
+	RateLimitBurst        int
+	LogLevel              string
+	CertIdentityMode      string
+	MCPDownstreamURL      string
+	MCPDownstreamCmd      string
+	MCPDownstreamArgs     string
+	A2ADownstreamURL      string
+	PublicBaseURL         string
+	AllowedOrigins        []string
+	DoctrineDir           string
+	PolicyGuardEnabled    bool
+	PolicyGuardProfile    string
+	PolicyGuardBundlePath string
 
 	ListenHost                        string
 	EvalExplorerEnabled               bool
@@ -148,6 +149,7 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.DoctrineDir, "doctrine-dir", "", "Directory containing doctrine JSON files for L1 threat detection (default: hardcoded MITRE patterns only)")
 	cmd.Flags().BoolVar(&f.PolicyGuardEnabled, "policy-guard", false, "Attach Phase 2 DataFlowPolicyGuard (ztd-policy-v1: taint tracking, capability scopes, CEL rules, secret handles) to L1/L4 governance")
 	cmd.Flags().StringVar(&f.PolicyGuardProfile, "policy-guard-profile", "", "Built-in DataFlowPolicyGuard bundle profile when --policy-guard is enabled: strict (default) or devops")
+	cmd.Flags().StringVar(&f.PolicyGuardBundlePath, "policy-bundle", "", "Path to a JSON PolicyBundle file for DataFlowPolicyGuard when --policy-guard is enabled (mutually exclusive with --policy-guard-profile)")
 	cmd.Flags().BoolVar(&f.EvalExplorerEnabled, "eval-explorer", true, "Start the in-process evaluation feed (ingest and store) and the evaluation explorer listener that serves it (false starts no feed listener, so --public-spectator has no effect)")
 	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Mirror the evaluation feed to the anonymous public read listener and the configured bucket (false keeps the feed local to the evaluation explorer listener)")
 	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated evaluation feed ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
@@ -253,6 +255,7 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		DoctrineDir:                          f.DoctrineDir,
 		PolicyGuardEnabled:                   f.PolicyGuardEnabled,
 		PolicyGuardProfile:                   f.PolicyGuardProfile,
+		PolicyGuardBundlePath:                f.PolicyGuardBundlePath,
 		EvalExplorerEnabled:                  f.EvalExplorerEnabled,
 		PublicSpectatorEnabled:               f.PublicSpectatorEnabled,
 		PublicSpectatorPrivateAddr:           f.PublicSpectatorPrivateAddr,

@@ -49,5 +49,8 @@ def test_rewards_name_the_fields_they_read() -> None:
         "valid_thought_close": (),
         "concise_thought": (),
         "exact_backup_copy": ("expected_backups",),
+        "no_loop_repeat_call": ("prior_calls",),
+        "policy_engine_cel_clean": ("tainted", "sensitive", "allowed_tools", "secrets"),
+        "policy_oracle_clean": ("domain_pack", "prior_tool_outputs", "allowed_tools", "secrets", "read_only"),
     }
     assert {name: row_fields(name) for name in REWARDS} == expected

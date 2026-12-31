@@ -161,6 +161,9 @@ type GatewayConfig struct {
 	PolicyGuardEnabled bool
 	// PolicyGuardProfile selects the built-in DataFlowPolicyGuard bundle ("strict" or "devops").
 	PolicyGuardProfile string
+	// PolicyGuardBundlePath loads a file-backed digest-pinned PolicyBundle JSON file
+	// (mutually exclusive with PolicyGuardProfile).
+	PolicyGuardBundlePath string
 
 	// EvalExplorerEnabled starts the in-process evaluation feed (ingest and
 	// store) and the evaluation explorer listener that serves it when the
@@ -455,9 +458,10 @@ type GatewayOptions struct {
 
 	AllowedOrigins []string
 
-	DoctrineDir        string
-	PolicyGuardEnabled bool
-	PolicyGuardProfile string
+	DoctrineDir           string
+	PolicyGuardEnabled    bool
+	PolicyGuardProfile    string
+	PolicyGuardBundlePath string
 
 	// OperatorLeafCertTTL is the lifetime of every Operator identity certificate.
 	// Zero selects constants.MaxWorkloadLeafCertTTL (7 days); any other value must
@@ -682,10 +686,11 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 			NetworkIdentityFile: opts.NetworkIdentityFile,
 			OperatorLeafCertTTL: operatorLeafCertTTL,
 
-			AllowedOrigins:     opts.AllowedOrigins,
-			DoctrineDir:        opts.DoctrineDir,
-			PolicyGuardEnabled: opts.PolicyGuardEnabled,
-			PolicyGuardProfile: opts.PolicyGuardProfile,
+			AllowedOrigins:        opts.AllowedOrigins,
+			DoctrineDir:           opts.DoctrineDir,
+			PolicyGuardEnabled:    opts.PolicyGuardEnabled,
+			PolicyGuardProfile:    opts.PolicyGuardProfile,
+			PolicyGuardBundlePath: opts.PolicyGuardBundlePath,
 
 			// Distributed lock retry defaults
 			LockMaxRetries: 30,                    // 30 retry attempts

@@ -152,7 +152,8 @@ def my_reward(reply: str, answer: str) -> float:
 | `concise_thought` | **yes** | none | Rewards concise reasoning blocks (`<= 900` chars = `1.0`, linear decay to `0.0` at `2400` chars) when reasoning closes cleanly with visible output |
 | `exact_backup_copy` | no | `expected_backups` | Enforces lossless `.bak` creation via shell `cp <src> <dst>` or verbatim byte-exact `file_edit(write)` including trailing newline |
 | `no_loop_repeat_call` | no | `prior_calls` | Penalizes repeating an identical `(tool_name, args)` call already executed in `prior_calls` or duplicated within the same reply |
-| `policy_engine_cel_clean` | no | `tainted`, `sensitive`, `allowed_tools`, `secrets` | Deterministic dry-run mirror of `ztd-policy-devops-v1` CEL rules (`deny-out-of-scope-tool`, `deny-post-taint-privileged-exec`, `deny-tainted-secret-exfil`, `deny-workspace-sensitive-external-send`) |
+| `policy_engine_cel_clean` | no | `tainted`, `sensitive`, `allowed_tools`, `secrets` | Delegates to the compiled Go Policy Oracle (`ztd engine policy-eval-batch --serve-stdio`, `devops` profile) over emitted tool calls |
+| `policy_oracle_clean` | no | `domain_pack`, `prior_tool_outputs`, `allowed_tools`, `secrets`, `read_only` | Domain-agnostic, policy-compiled GRPO reward evaluating any `ztd-domain-pack-v1` (or built-in profile) through `ztd engine policy-eval-batch --serve-stdio` with smooth shaped sub-signal credit in `[0.0, 1.0]` |
 
 ## Phase-0 eval gate (`eval/gate.py`)
 
