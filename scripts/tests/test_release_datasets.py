@@ -1687,6 +1687,65 @@ sys.exit(2)
             export_calls = [c for c in calls if "export" in c]
             self.assertEqual(export_calls, [])
 
+    def test_eval_project_root_isolates_prod_runs_and_proofs_from_dev_repo_root(self) -> None:
+        tmp = self._make_tempdir()
+        repo, _ = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+
+        # Place a dev proof inside repo/.ztd/public-proofs (must be ignored when eval_project_root is set)
+        dev_proof_dir = repo / ".ztd" / "public-proofs"
+        dev_proof_dir.mkdir(parents=True, exist_ok=True)
+        dev_payload = b'{"env":"dev"}\n'
+        (dev_proof_dir / self.mod.sha256_bytes(dev_payload)).write_bytes(dev_payload)
+
+        # Create a separate prod eval root with its own proof and verified run
+        prod_root = tmp / "ztd-prod"
+        prod_proof_dir = prod_root / ".ztd" / "public-proofs"
+        prod_proof_dir.mkdir(parents=True, exist_ok=True)
+        prod_payload = b'{"env":"prod"}\n'
+        prod_sha = self.mod.sha256_bytes(prod_payload)
+        (prod_proof_dir / prod_sha).write_bytes(prod_payload)
+
+        fake_ztd = tmp / "ztd-fake"
+        fake_ztd.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_ztd.chmod(0o755)
+
+        seen_project_roots: list[str] = []
+
+        def fake_run_cmd(argv, *, check=True, cwd=None):
+            if "--project-root" in argv:
+                seen_project_roots.append(argv[argv.index("--project-root") + 1])
+            if "list" in argv:
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({"runs": []}), stderr="")
+            raise AssertionError(f"unexpected argv: {argv}")
+
+        with mock.patch.object(self.mod, "_run_cmd", side_effect=fake_run_cmd):
+            fresh = self.mod.check_freshness(
+                repo_root=repo,
+                catalog_path=cat_path,
+                eval_project_root=prod_root,
+                ztd_bin=fake_ztd,
+            )
+            self.assertEqual(fresh["local_proofs"], 1)
+            self.assertEqual(fresh["unstaged_proofs"], 1)
+            self.assertEqual(seen_project_roots, [str(prod_root.resolve())])
+
+            staged = self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.19.2",
+                work_dir=tmp / "w-prod",
+                client=None,
+                eval_project_root=prod_root,
+                write_parquet=False,
+            )
+            self.assertEqual(staged["staged_proofs"], 1)
+            updated = json.loads(cat_path.read_text(encoding="utf-8"))
+            self.assertEqual([p["sha256"] for p in updated["staged_proofs"]], [prod_sha])
+            self.assertTrue((prod_root / ".ztd" / "tmp" / "datasets-stage-skipped.json").is_file())
+            self.assertFalse((repo / ".ztd" / "tmp" / "datasets-stage-skipped.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

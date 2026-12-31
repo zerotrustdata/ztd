@@ -889,7 +889,25 @@ grep -q '^gh run watch 301 --exit-status' "$SCRATCH/rel-case-stale-auto-stage/ca
 grep -q '^gh workflow run release-datasets.yml' "$SCRATCH/rel-case-stale-auto-stage/calls" \
 	|| fail 'make release did not rehearse release-datasets.yml on the new commit'
 rm -f "$REL_REPO/ztd"
-echo 'PASS: make release CI gate, idempotent dataset auto-staging, model manifest/mirror gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
+
+# 9. Dev .ztd/data/eval in repo root without sibling ../ztd-prod or DATASET_EVAL_ROOT fails closed
+git -C "$REL_REPO" tag -d v1.0.0 >/dev/null
+git --git-dir="$SCRATCH/rel-origin.git" tag -d v1.0.0 >/dev/null
+mkdir -p "$REL_REPO/.ztd/data/eval"
+expect_rejection 'refusing to stage dev evaluation runs from repo root' \
+	run_release_case dev-root-refused REL_CI_PASSED=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when dev eval root was present without prod root'
+
+# 10. Sibling ../ztd-prod/.ztd/data/eval is auto-detected and passed via --eval-project-root
+mkdir -p "$SCRATCH/ztd-prod/.ztd/data/eval"
+if ! run_release_case prod-root-autodetect REL_CI_PASSED=1 REL_DATASET_REHEARSED=1 > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed when sibling ../ztd-prod/.ztd/data/eval existed'
+fi
+grep -q -- "--eval-project-root $SCRATCH/ztd-prod" "$SCRATCH/rel-case-prod-root-autodetect/calls" \
+	|| fail 'make release did not pass auto-detected ../ztd-prod via --eval-project-root'
+rm -rf "$REL_REPO/.ztd" "$SCRATCH/ztd-prod"
+echo 'PASS: make release CI gate, idempotent dataset auto-staging, prod/dev root isolation, model manifest/mirror gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
 
 # Exercise scripts/build-sovereign-bundle.sh against a tiny synthetic fixture:
 # flag validation, --help hygiene, caller-relative path resolution, tamper

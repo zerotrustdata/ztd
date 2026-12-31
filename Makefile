@@ -1534,11 +1534,15 @@ datasets-verify-public-overlap:
 		--public-only \
 		--work-dir .ztd/tmp/datasets-verify-public
 
-# Inspect whether local curated datasets, proofs, or verified runs have unstaged updates.
+# Inspect whether prod curated datasets, proofs, or verified runs have unstaged updates.
 datasets-status:
 	@ZTD_ARG=""; \
 	if [ -x "$$PWD/ztd" ]; then ZTD_ARG="--ztd-bin $$PWD/ztd"; fi; \
-	python3 -B scripts/release_datasets.py check-freshness $$ZTD_ARG
+	EVAL_ROOT="$${DATASET_EVAL_ROOT:-}"; \
+	if [ -z "$$EVAL_ROOT" ] && [ -d "$$PWD/../ztd-prod/.ztd/data/eval" ]; then EVAL_ROOT="$$(cd "$$PWD/.." && pwd)/ztd-prod"; fi; \
+	EVAL_ARG=""; \
+	if [ -n "$$EVAL_ROOT" ]; then EVAL_ARG="--eval-project-root $$EVAL_ROOT"; fi; \
+	python3 -B scripts/release_datasets.py check-freshness $$ZTD_ARG $$EVAL_ARG
 
 datasets-build-tier1: build-go
 	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
@@ -1550,16 +1554,25 @@ datasets-build-tier1: build-go
 		--work-dir .ztd/tmp/datasets-tier1-work \
 		--ztd-bin "$$PWD/ztd"
 
-# Campaign-host command: export all verified publishable runs, proofs, and
+# Campaign-host command: export all verified publishable prod runs, proofs, and
 # curated post-training datasets, upload incrementally to the private HF staging
 # bucket, and update eval/datasets-release.json with pinned SHA-256 digests.
 # Preserves previously staged entries by default so host subsets never drop data.
 datasets-stage-local: build-go
 	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
+	EVAL_ROOT="$${DATASET_EVAL_ROOT:-}"; \
+	if [ -z "$$EVAL_ROOT" ] && [ -d "$$PWD/../ztd-prod/.ztd/data/eval" ]; then EVAL_ROOT="$$(cd "$$PWD/.." && pwd)/ztd-prod"; fi; \
+	if [ -z "$$EVAL_ROOT" ] && [ -d "$$PWD/.ztd/data/eval" ] && [ "$${ALLOW_DEV_DATASET_ROOT:-0}" != "1" ]; then \
+		echo "Error: refusing to stage dev evaluation runs from repo root ($$PWD/.ztd/data/eval). Set DATASET_EVAL_ROOT=/path/to/ztd-prod." >&2; \
+		exit 1; \
+	fi; \
+	EVAL_ARG=""; \
+	if [ -n "$$EVAL_ROOT" ]; then EVAL_ARG="--eval-project-root $$EVAL_ROOT"; fi; \
 	uv run --script scripts/release_datasets.py stage-local \
 		--version "$$VERSION" \
 		--ztd-bin "$$PWD/ztd" \
-		--work-dir .ztd/tmp/datasets-stage-local
+		--work-dir .ztd/tmp/datasets-stage-local \
+		$$EVAL_ARG
 
 # Render and validate the Hugging Face Dataset Card bundle locally from a published bucket version.
 datasets-card-preview:

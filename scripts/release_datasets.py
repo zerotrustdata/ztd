@@ -2994,10 +2994,14 @@ def check_freshness(
     *,
     repo_root: Path,
     catalog_path: Path,
+    eval_project_root: Path | None = None,
     ztd_bin: Path | None = None,
     include_archived: bool = True,
 ) -> dict[str, Any]:
     """Compare local curated datasets, proofs, and verified runs against eval/datasets-release.json."""
+    eval_root = eval_project_root.resolve() if eval_project_root is not None else repo_root
+    if not eval_root.is_dir():
+        raise ValidationError(f"eval project root not found: {eval_root}")
     config = load_catalog(catalog_path)
     staged_pt_map = {(ds.track, ds.id): ds for ds in config.staged_posttrain_datasets}
     staged_proof_set = {p.sha256 for p in config.staged_proofs}
@@ -3044,7 +3048,7 @@ def check_freshness(
 
     new_proofs_count = 0
     local_proofs_count = 0
-    proofs_dir = repo_root / ".ztd" / "public-proofs"
+    proofs_dir = eval_root / ".ztd" / "public-proofs"
     if proofs_dir.is_dir():
         for proof_file in sorted(proofs_dir.iterdir()):
             if not proof_file.is_file() or not SHA256_RE.match(proof_file.name):
@@ -3056,7 +3060,7 @@ def check_freshness(
     local_verified_runs_count: int | None = None
     unstaged_verified_runs_count: int | None = None
     excluded_local_runs_count = 0
-    cached_skipped = _load_skipped_runs_cache(repo_root, config)
+    cached_skipped = _load_skipped_runs_cache(eval_root, config)
     if ztd_bin is not None and ztd_bin.is_file():
         list_argv = [
             str(ztd_bin),
@@ -3067,7 +3071,7 @@ def check_freshness(
             "verified",
             "--json",
             "--project-root",
-            str(repo_root),
+            str(eval_root),
         ]
         if include_archived:
             list_argv.append("--archived")
@@ -3120,6 +3124,7 @@ def stage_local(
     version: str,
     work_dir: Path,
     client: BucketClient | None,
+    eval_project_root: Path | None = None,
     include_archived: bool = True,
     max_runs: int | None = None,
     write_parquet: bool = True,
@@ -3127,6 +3132,9 @@ def stage_local(
 ) -> dict[str, Any]:
     """Export all verified publishable runs, proofs, and curated post-training datasets from campaign host."""
     version = validate_version(version)
+    eval_root = eval_project_root.resolve() if eval_project_root is not None else repo_root
+    if not eval_root.is_dir():
+        raise ValidationError(f"eval project root not found: {eval_root}")
     config = load_catalog(catalog_path)
     if not ztd_bin.is_file():
         raise ValidationError(f"ztd binary not found: {ztd_bin}")
@@ -3136,7 +3144,7 @@ def stage_local(
     raw_doc = json.loads(catalog_path.read_text(encoding="utf-8"))
 
     # 1. List verified runs via ztd CLI (respecting encrypted .ztd/ vault boundary)
-    list_argv = [str(ztd_bin), "eval", "runs", "list", "--status", "verified", "--json", "--project-root", str(repo_root)]
+    list_argv = [str(ztd_bin), "eval", "runs", "list", "--status", "verified", "--json", "--project-root", str(eval_root)]
     if include_archived:
         list_argv.append("--archived")
     listed_proc = _run_cmd(list_argv)
@@ -3239,7 +3247,7 @@ def stage_local(
 
     preserved_run_ids = set(preserved_runs)
 
-    cached_skipped = {} if replace_existing else _load_skipped_runs_cache(repo_root, config)
+    cached_skipped = {} if replace_existing else _load_skipped_runs_cache(eval_root, config)
     new_candidate_runs = [
         r
         for r in run_rows
@@ -3282,7 +3290,7 @@ def stage_local(
             continue
 
         rel_export_dir = f"export/datasets-stage-v{version}/{run_id}"
-        export_abs = safe_join(repo_root / ".ztd", rel_export_dir)
+        export_abs = safe_join(eval_root / ".ztd", rel_export_dir)
         export_proc = _run_cmd(
             [
                 str(ztd_bin),
@@ -3294,7 +3302,7 @@ def stage_local(
                 rel_export_dir,
                 "--json",
                 "--project-root",
-                str(repo_root),
+                str(eval_root),
             ],
             check=False,
         )
@@ -3302,7 +3310,7 @@ def stage_local(
             stderr_lower = export_proc.stderr.lower()
             matched_marker = next((m for m in INELIGIBLE_EXPORT_MARKERS if m in stderr_lower), None)
             if export_abs.exists():
-                safe_rmtree(export_abs, protected=(repo_root,))
+                safe_rmtree(export_abs, protected=(repo_root, eval_root))
             if matched_marker is not None:
                 _log(f"skipping ineligible run {run_id}: {matched_marker}")
                 skipped_runs.append({"run_id": run_id, "reason": f"ineligible_export:{matched_marker}"})
@@ -3421,12 +3429,12 @@ def stage_local(
                         )
         finally:
             if export_abs.exists():
-                safe_rmtree(export_abs, protected=(repo_root,))
+                safe_rmtree(export_abs, protected=(repo_root, eval_root))
         flush_uploads()
 
     # 2. Content-addressed public proofs (.ztd/public-proofs/<64-hex>)
     staged_proofs: list[dict[str, Any]] = []
-    proofs_dir = repo_root / ".ztd" / "public-proofs"
+    proofs_dir = eval_root / ".ztd" / "public-proofs"
     if proofs_dir.is_dir():
         for proof_file in sorted(proofs_dir.iterdir()):
             if not proof_file.is_file() or not SHA256_RE.match(proof_file.name):
@@ -3646,7 +3654,7 @@ def stage_local(
     # Re-validate updated catalog fail-closed
     load_catalog(catalog_path)
     if not skip_run_exports and max_runs is None:
-        _save_skipped_runs_cache(repo_root, config, skipped_runs)
+        _save_skipped_runs_cache(eval_root, config, skipped_runs)
 
     return {
         "version": f"v{version}",
@@ -3728,12 +3736,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_fresh = sub.add_parser("check-freshness", help="Check whether local datasets, proofs, or runs have unstaged updates.")
+    p_fresh.add_argument(
+        "--eval-project-root",
+        type=Path,
+        default=None,
+        help="Optional campaign runtime root holding prod .ztd/ runs and proofs (defaults to --repo-root).",
+    )
     p_fresh.add_argument("--ztd-bin", type=Path, default=None, help="Optional built ztd binary to inspect local verified runs.")
     p_fresh.add_argument("--no-archived", action="store_true", help="Exclude archived runs when checking local runs.")
     p_fresh.add_argument("--fail-on-stale", action="store_true", help="Exit 1 if any unstaged local datasets or runs exist.")
 
     p_stage = sub.add_parser("stage-local", help="Export verified runs, proofs, and post-train datasets on campaign host.")
     p_stage.add_argument("--version", required=True, help="Target release version (X.Y.Z or vX.Y.Z).")
+    p_stage.add_argument(
+        "--eval-project-root",
+        type=Path,
+        default=None,
+        help="Optional campaign runtime root holding prod .ztd/ runs and proofs (defaults to --repo-root).",
+    )
     p_stage.add_argument("--ztd-bin", type=Path, required=True, help="Path to built ztd binary.")
     p_stage.add_argument("--work-dir", type=Path, required=True, help="Explicit scratch directory (e.g., .ztd/tmp/datasets).")
     p_stage.add_argument("--no-upload", action="store_true", help="Export and pin lockfile without uploading to staging.")
@@ -3866,6 +3886,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             out = check_freshness(
                 repo_root=repo_root,
                 catalog_path=catalog_path,
+                eval_project_root=args.eval_project_root.resolve() if args.eval_project_root else None,
                 ztd_bin=args.ztd_bin.resolve() if args.ztd_bin else None,
                 include_archived=not args.no_archived,
             )
@@ -3884,6 +3905,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 version=args.version,
                 work_dir=args.work_dir.resolve(),
                 client=client,
+                eval_project_root=args.eval_project_root.resolve() if args.eval_project_root else None,
                 include_archived=not args.no_archived,
                 max_runs=args.max_runs,
                 write_parquet=not args.no_parquet,

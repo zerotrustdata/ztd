@@ -41,9 +41,24 @@ echo "=== 1/5 Preflight Hugging Face bucket & dataset repo credentials ===" >&2
 uv run --script scripts/release_datasets.py check --check-staging --check-dataset-repo >&2
 
 if [ "${SKIP_STAGE:-0}" != "1" ]; then
-	echo "=== 2/5 Stage local verified runs, proofs, post-training datasets, and Parquet tables ===" >&2
+	echo "=== 2/5 Stage prod verified runs, proofs, post-training datasets, and Parquet tables ===" >&2
 	if [ ! -x "$ROOT/ztd" ]; then
 		echo "Error: $ROOT/ztd binary not found; run via 'make datasets-release' (which builds ztd)." >&2
+		exit 1
+	fi
+	EVAL_ROOT="${DATASET_EVAL_ROOT:-}"
+	if [ -z "$EVAL_ROOT" ] && [ -d "$ROOT/../ztd-prod/.ztd/data/eval" ]; then
+		EVAL_ROOT="$(cd "$ROOT/.." && pwd)/ztd-prod"
+	fi
+	if [ -n "$EVAL_ROOT" ]; then
+		if [ ! -d "$EVAL_ROOT" ]; then
+			echo "Error: DATASET_EVAL_ROOT directory not found: $EVAL_ROOT" >&2
+			exit 1
+		fi
+		echo "Using prod dataset eval root: $EVAL_ROOT" >&2
+	elif [ -d "$ROOT/.ztd/data/eval" ] && [ "${ALLOW_DEV_DATASET_ROOT:-0}" != "1" ]; then
+		echo "Error: refusing to stage dev evaluation runs from repo root ($ROOT/.ztd/data/eval)." >&2
+		echo "Set DATASET_EVAL_ROOT=/path/to/ztd-prod (auto-detected when ../ztd-prod/.ztd/data/eval exists), or ALLOW_DEV_DATASET_ROOT=1 to explicitly stage from repo root." >&2
 		exit 1
 	fi
 	STAGE_ARGS=(
@@ -52,6 +67,9 @@ if [ "${SKIP_STAGE:-0}" != "1" ]; then
 		--ztd-bin "$ROOT/ztd"
 		--work-dir "$ROOT/.ztd/tmp/datasets-stage-local"
 	)
+	if [ -n "$EVAL_ROOT" ]; then
+		STAGE_ARGS+=(--eval-project-root "$EVAL_ROOT")
+	fi
 	if [ "${REPLACE_EXISTING:-0}" = "1" ]; then
 		STAGE_ARGS+=(--replace-existing)
 	fi

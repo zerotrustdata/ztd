@@ -63,16 +63,35 @@ STAGING_VERIFIED=0
 WAIT_FOR_CI=0
 
 if [ "${SKIP_DATASET_STAGE:-0}" != "1" ] && [ "${SKIP_DATASET_REHEARSE:-0}" != "1" ]; then
+	EVAL_ROOT="${DATASET_EVAL_ROOT:-}"
+	if [ -z "$EVAL_ROOT" ] && [ -d "$ROOT/../ztd-prod/.ztd/data/eval" ]; then
+		EVAL_ROOT="$(cd "$ROOT/.." && pwd)/ztd-prod"
+	fi
+	if [ -n "$EVAL_ROOT" ]; then
+		if [ ! -d "$EVAL_ROOT" ]; then
+			echo "Error: DATASET_EVAL_ROOT directory not found: $EVAL_ROOT" >&2
+			exit 1
+		fi
+		echo "Using prod dataset eval root: $EVAL_ROOT" >&2
+	elif [ -d "$ROOT/.ztd/data/eval" ] && [ "${ALLOW_DEV_DATASET_ROOT:-0}" != "1" ]; then
+		echo "Error: refusing to stage dev evaluation runs from repo root ($ROOT/.ztd/data/eval)." >&2
+		echo "Set DATASET_EVAL_ROOT=/path/to/ztd-prod (auto-detected when ../ztd-prod/.ztd/data/eval exists), or set SKIP_DATASET_STAGE=1 (or ALLOW_DEV_DATASET_ROOT=1 to explicitly stage from repo root)." >&2
+		exit 1
+	fi
+
 	if [ ! -x "$ROOT/ztd" ] && [ -f "$ROOT/go.mod" ]; then
 		echo "Building ztd binary to inspect local verified campaigns..."
 		make build-go >/dev/null
 	fi
 	FRESH_ARGS=(check-freshness --fail-on-stale)
+	if [ -n "$EVAL_ROOT" ]; then
+		FRESH_ARGS+=(--eval-project-root "$EVAL_ROOT")
+	fi
 	if [ -x "$ROOT/ztd" ]; then
 		FRESH_ARGS+=(--ztd-bin "$ROOT/ztd")
 	fi
 	if python3 -B scripts/release_datasets.py "${FRESH_ARGS[@]}" >/dev/null 2>&1; then
-		echo "Local datasets, proofs, and verified runs are already staged."
+		echo "Prod datasets, proofs, and verified runs are already staged."
 	else
 		if [ -z "${HF_DATASETS_PUBLISH_TOKEN:-}" ] && [ -z "${HF_TOKEN:-}" ]; then
 			echo "Error: unstaged local verified runs, proofs, or curated datasets detected, but neither HF_DATASETS_PUBLISH_TOKEN nor HF_TOKEN is set." >&2
@@ -87,11 +106,17 @@ if [ "${SKIP_DATASET_STAGE:-0}" != "1" ] && [ "${SKIP_DATASET_REHEARSE:-0}" != "
 			echo "Error: $ROOT/ztd binary is required to stage local datasets." >&2
 			exit 1
 		fi
-		echo "Unstaged local campaigns/proofs/datasets detected; staging incrementally to HF staging bucket..."
-		uv run --script scripts/release_datasets.py stage-local \
-			--version "$VERSION" \
-			--ztd-bin "$ROOT/ztd" \
-			--work-dir "$ROOT/.ztd/tmp/datasets-stage-local" >&2
+		echo "Unstaged prod campaigns/proofs/datasets detected; staging incrementally to HF staging bucket..."
+		STAGE_ARGS=(
+			stage-local
+			--version "$VERSION"
+			--ztd-bin "$ROOT/ztd"
+			--work-dir "$ROOT/.ztd/tmp/datasets-stage-local"
+		)
+		if [ -n "$EVAL_ROOT" ]; then
+			STAGE_ARGS+=(--eval-project-root "$EVAL_ROOT")
+		fi
+		uv run --script scripts/release_datasets.py "${STAGE_ARGS[@]}" >&2
 		python3 -B scripts/release_datasets.py validate-catalog --check-sources >/dev/null
 		echo "Verifying all pinned dataset digests against HF staging and public buckets..."
 		uv run --script scripts/release_datasets.py verify-staging \
