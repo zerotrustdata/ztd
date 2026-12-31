@@ -145,10 +145,10 @@ func TestPruner_FnReceivesCorrectLogger(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Close() })
 
-	var receivedLogger *slog.Logger
+	var receivedLogger atomic.Pointer[slog.Logger]
 	done := make(chan struct{})
 	fn := func(_ context.Context, _ *DB, l *slog.Logger) error {
-		receivedLogger = l
+		receivedLogger.Store(l)
 		select {
 		case <-done:
 		default:
@@ -167,7 +167,7 @@ func TestPruner_FnReceivesCorrectLogger(t *testing.T) {
 		t.Fatal("pruner fn was never called")
 	}
 
-	assert.Same(t, logger, receivedLogger)
+	assert.Same(t, logger, receivedLogger.Load())
 }
 
 func TestPruner_StartAfterStop_DoesNotInvokeFn(t *testing.T) {
