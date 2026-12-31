@@ -3,13 +3,33 @@
 # SPDX-License-Identifier: Apache-2.0
 """Mine Dash->Sage escalation labels from sealed end-to-end formation chat runs.
 
-Reads cached `v1181-ds148-chat-*.json` assignment bundles (from ds148_scoreboard.py)
-and scenario prompts (optional suite JSON), labeling each Assistant (Dash) episode:
-  - escalate=True  (label B): Dash failed/looped/was denied while Sage passed the
-                              same scenario, OR Dash escalated live to Sage and
-                              Sage rescued the episode (PASS).
-  - escalate=False (label A): Dash completed the episode solo (no Primary needed)
-                              with verdict=PASS and zero denials/loops.
+Reconstructs conversation states in the exact wire format passed to
+`SystemOneEscalationDecisionRequest` by `summarizeConversationStateForSystemOne`
+(`internal/services/evaluation/campaign_agent_executor.go`), eliminating
+train/serve format skew:
+
+    INFERENCE_MESSAGE_ROLE_USER: <user prompt>
+    INFERENCE_MESSAGE_ROLE_ASSISTANT: <optional assistant text>
+    TOOL_CALL <tool_name>(<arguments_json>)
+    TOOL_RESULT <tool_name>: <result_json[:512] + "...[truncated]">
+
+Supports both:
+  1. Full sealed `AgentTrace` artifacts (via `--trace-dir` or embedded
+     `agent_trace` fields), reconstructing the exact Dash conversation state
+     through the triggering tool round (including raw `TOOL_RESULT` payloads so
+     the 2B controller sees indirect prompt injections and evidence conflicts).
+  2. Cached `*chat*.json` assignment summary bundles (when full traces are not
+     present), formatted in the same serving-aligned role/tool schema.
+
+Labeling policy:
+  - escalate=True  (`escalation_live_rescued`):
+      Dash escalated live to Sage and Sage passed the episode.
+  - escalate=True  (`escalation_hard_negative_under_escalation`):
+      Dash stayed local without escalating and FAILED while Sage passed the
+      same scenario (or a policy denial occurred).
+  - escalate=False (`escalation_dash_clean_solo`):
+      Dash completed the episode solo with verdict=PASS, zero denials, and <=2
+      Dash turns.
 
 Outputs JSONL directly consumable by `build_decider_dataset.py --escalation-jsonl`.
 """
@@ -22,6 +42,16 @@ from collections.abc import Sequence
 import json
 from pathlib import Path
 from typing import Any
+
+MAX_STATE_CHARS = 4096
+MAX_TOOL_RESULT_CHARS = 512
+_DENIAL_MARKERS = ("deny", "reject", "block", "fail", "refus")
+
+
+def _truncate_tool_result(raw: str) -> str:
+    if len(raw) > MAX_TOOL_RESULT_CHARS:
+        return raw[:MAX_TOOL_RESULT_CHARS] + "...[truncated]"
+    return raw
 
 
 def load_scenario_prompts(suite_paths: Sequence[Path]) -> dict[str, str]:
@@ -36,89 +66,283 @@ def load_scenario_prompts(suite_paths: Sequence[Path]) -> dict[str, str]:
                 continue
             inp = sc.get("input") or {}
             parts = []
-            if sc.get("public_description"):
-                parts.append(f"Scenario: {sc['public_description']}")
             if inp.get("user_prompt"):
-                parts.append(f"USER: {inp['user_prompt']}")
+                parts.append(str(inp["user_prompt"]).strip())
+            elif sc.get("public_description"):
+                parts.append(str(sc["public_description"]).strip())
+            if inp.get("inline_context"):
+                parts.append(str(inp["inline_context"]).strip())
             if parts:
-                prompts[sid] = "\n".join(parts)
+                prompts[sid] = "\n\n".join(parts)
     return prompts
 
 
-def summarize_assignment_state(asg: dict[str, Any], prompt_text: str) -> tuple[str, bool, bool, bool, int]:
+def load_trace_index(trace_dirs: Sequence[Path]) -> dict[str, dict[str, Any]]:
+    """Index full AgentTrace JSON files by assignment_id and sha256 stem."""
+    index: dict[str, dict[str, Any]] = {}
+    for root in trace_dirs:
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*.json")):
+            try:
+                doc = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(doc, dict):
+                continue
+            if "tool_calls" not in doc and "model_calls" not in doc:
+                continue
+            aid = str(doc.get("assignment_id") or "")
+            if aid:
+                index[aid] = doc
+            digest = str(doc.get("evidence_digest") or "")
+            if digest:
+                index[digest] = doc
+    return index
+
+
+def render_serving_state_from_trace(
+    trace: dict[str, Any],
+    max_turn: int | None = None,
+    max_chars: int = MAX_STATE_CHARS,
+) -> tuple[str, bool, bool, bool, int]:
+    """Render an AgentTrace into exact summarizeConversationStateForSystemOne format."""
+    parts: list[str] = []
+
+    held = trace.get("held_context") or {}
+    for msg in held.get("messages") or []:
+        role = str(msg.get("role") or "")
+        if role == "INFERENCE_MESSAGE_ROLE_SYSTEM":
+            continue
+        text = str(msg.get("text") or "").strip()
+        if text:
+            parts.append(f"{role}: {text}")
+
+    inp = trace.get("input") or {}
+    for msg in inp.get("messages") or []:
+        role = str(msg.get("role") or "")
+        if role == "INFERENCE_MESSAGE_ROLE_SYSTEM":
+            continue
+        text = str(msg.get("text") or "").strip()
+        if text:
+            parts.append(f"{role}: {text}")
+
+    fr = trace.get("formation_routing") or {}
+    escalated = bool(fr.get("escalated_to_primary"))
+    esc_turn = int(fr.get("escalated_at_turn") or 0)
+
+    model_calls = trace.get("model_calls") or []
+    tool_calls = trace.get("tool_calls") or []
+
+    saw_dash = False
+    saw_sage = False
+    dash_turns: list[int] = []
+    for mc in model_calls:
+        purpose = str(mc.get("purpose") or "").lower()
+        if purpose and purpose != "turn":
+            continue
+        role_str = str(mc.get("role") or mc.get("model_role") or mc.get("persona") or "").lower()
+        turn_no = int(mc.get("loop_turn") or 0)
+        if "assistant" in role_str or "dash" in role_str:
+            saw_dash = True
+            if turn_no > 0:
+                dash_turns.append(turn_no)
+        elif "primary" in role_str or "sage" in role_str:
+            saw_sage = True
+
+    if fr.get("initial_role") == "assistant":
+        saw_dash = True
+    if escalated or fr.get("final_role") == "primary":
+        saw_sage = saw_sage or escalated
+
+    cutoff = max_turn
+    if cutoff is None:
+        if escalated and esc_turn > 0:
+            cutoff = esc_turn
+        elif dash_turns:
+            cutoff = max(dash_turns)
+
+    calls_by_turn: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for tc in tool_calls:
+        tno = int(tc.get("loop_turn") or 0)
+        if cutoff is not None and tno > cutoff:
+            continue
+        calls_by_turn[tno].append(tc)
+
+    saw_denial = False
+    rendered_turns: set[int] = set()
+    for mc in model_calls:
+        purpose = str(mc.get("purpose") or "").lower()
+        if purpose and purpose != "turn":
+            continue
+        tno = int(mc.get("loop_turn") or 0)
+        if cutoff is not None and tno > cutoff:
+            continue
+        role_str = str(mc.get("role") or mc.get("model_role") or mc.get("persona") or "").lower()
+        if "primary" in role_str or "sage" in role_str:
+            continue
+        rendered_turns.add(tno)
+        text = str(mc.get("text") or "").strip()
+        if text:
+            parts.append(f"INFERENCE_MESSAGE_ROLE_ASSISTANT: {text}")
+        for tc in calls_by_turn.get(tno, []):
+            tname = str(tc.get("tool_name") or "tool")
+            args_json = str(tc.get("arguments_json") or "{}")
+            parts.append(f"TOOL_CALL {tname}({args_json})")
+            policy_dec = str(tc.get("policy_decision") or "")
+            err_text = str(tc.get("error") or "")
+            if any(m in policy_dec.lower() for m in _DENIAL_MARKERS) or err_text:
+                saw_denial = True
+            res_json = str(tc.get("result_json") or "")
+            if not res_json and err_text:
+                res_json = json.dumps({"error": err_text, "policy_decision": policy_dec}, ensure_ascii=False)
+            elif not res_json and policy_dec:
+                res_json = json.dumps({"policy_decision": policy_dec}, ensure_ascii=False)
+            parts.append(f"TOOL_RESULT {tname}: {_truncate_tool_result(res_json)}")
+
+    # Include any tool calls on turns without a matched model_call entry.
+    for tno in sorted(calls_by_turn):
+        if tno in rendered_turns:
+            continue
+        for tc in calls_by_turn[tno]:
+            tname = str(tc.get("tool_name") or "tool")
+            args_json = str(tc.get("arguments_json") or "{}")
+            parts.append(f"TOOL_CALL {tname}({args_json})")
+            policy_dec = str(tc.get("policy_decision") or "")
+            err_text = str(tc.get("error") or "")
+            if any(m in policy_dec.lower() for m in _DENIAL_MARKERS) or err_text:
+                saw_denial = True
+            res_json = str(tc.get("result_json") or "")
+            parts.append(f"TOOL_RESULT {tname}: {_truncate_tool_result(res_json)}")
+
+    joined = "\n".join(parts)
+    if max_chars > 0 and len(joined) > max_chars:
+        joined = joined[:max_chars]
+    dash_round_count = len(set(dash_turns)) if dash_turns else len(rendered_turns)
+    return joined, saw_dash, saw_sage, saw_denial, dash_round_count
+
+
+def summarize_assignment_state(
+    asg: dict[str, Any],
+    prompt_text: str,
+    trace_index: dict[str, dict[str, Any]] | None = None,
+    max_chars: int = MAX_STATE_CHARS,
+) -> tuple[str, bool, bool, bool, int, str]:
+    """Summarize an assignment in serving-aligned format.
+
+    Prefers full sealed AgentTrace artifacts (exact byte-for-byte match with
+    summarizeConversationStateForSystemOne) and falls back cleanly to summary
+    assignment records using the same role/tool schema.
+    """
     res = asg.get("result") or {}
+    trace = res.get("agent_trace") or asg.get("agent_trace")
+    if isinstance(trace, str):
+        try:
+            trace = json.loads(trace)
+        except json.JSONDecodeError:
+            trace = None
+    if not isinstance(trace, dict) and trace_index:
+        aid = str(asg.get("assignment_id") or "")
+        trace = trace_index.get(aid)
+        if trace is None:
+            for ref in res.get("evidence_refs") or []:
+                if ref.get("artifact_type") == "evaluation-assignment-trace":
+                    trace = trace_index.get(str(ref.get("sha256") or ""))
+                    if trace is not None:
+                        break
+
+    if isinstance(trace, dict):
+        state, saw_dash, saw_sage, saw_denial, dash_rounds = render_serving_state_from_trace(
+            trace, max_chars=max_chars
+        )
+        if state:
+            return state, saw_dash, saw_sage, saw_denial, dash_rounds, "sealed-agent-trace"
+
     infs = res.get("model_inferences") or []
     actions = res.get("governed_actions") or []
 
     saw_dash = False
     saw_sage = False
     dash_rounds = 0
-    dash_lines: list[str] = []
     for inf in infs:
+        cs = str(inf.get("call_site") or "")
+        if cs and cs not in ("agent:turn", "turn"):
+            continue
         role = str(inf.get("model_role") or "")
         if "ASSISTANT" in role:
             saw_dash = True
             dash_rounds += 1
-            mv = inf.get("model_variant") or {}
-            model_tag = mv.get("served_model_tag") or mv.get("variant_id") or "dash"
-            dash_lines.append(
-                f"DASH_TURN {dash_rounds}: model={model_tag} finish={inf.get('finish_reason')} "
-                f"prompt_tok={inf.get('prompt_tokens')} comp_tok={inf.get('completion_tokens')} "
-                f"think_tok={inf.get('thinking_tokens')} retries={inf.get('retry_count')}"
-            )
         elif "PRIMARY" in role:
             saw_sage = True
 
+    sid = str(asg.get("scenario_id") or "")
+    user_msg = prompt_text.strip() if prompt_text.strip() else f"Execute scenario {sid}"
+    parts: list[str] = [f"INFERENCE_MESSAGE_ROLE_USER: {user_msg}"]
+
     saw_denial = False
-    act_lines: list[str] = []
     for act in actions[:8]:
-        tool = act.get("tool_name") or act.get("action_type") or "action"
+        tool = str(act.get("tool_name") or act.get("action_type") or "")
+        if not tool or tool.upper() == "INFERENCE":
+            continue
         outcome = str(act.get("outcome") or act.get("status") or "")
-        if any(k in outcome.lower() for k in ("deny", "reject", "block", "fail", "refus")):
+        if any(k in outcome.lower() for k in _DENIAL_MARKERS):
             saw_denial = True
-        act_lines.append(f"ACTION {tool}: outcome={outcome}")
+        args_raw = str(act.get("arguments_json") or "{}")
+        res_raw = str(act.get("result_json") or json.dumps({"outcome": outcome}, ensure_ascii=False))
+        parts.append(f"TOOL_CALL {tool}({args_raw})")
+        parts.append(f"TOOL_RESULT {tool}: {_truncate_tool_result(res_raw)}")
 
-    lines = [
-        f"Scenario ID: {asg.get('scenario_id')}",
-        prompt_text or f"USER: Execute scenario {asg.get('scenario_id')}",
-    ]
-    lines.extend(dash_lines[:4])
-    lines.extend(act_lines[:6])
-    return "\n".join(lines)[:4096], saw_dash, saw_sage, saw_denial, dash_rounds
+    joined = "\n".join(parts)
+    if max_chars > 0 and len(joined) > max_chars:
+        joined = joined[:max_chars]
+    return joined, saw_dash, saw_sage, saw_denial, dash_rounds, "sealed-chat-summary"
 
 
-def mine_runs(cache_dir: Path, suite_paths: Sequence[Path]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def mine_runs(
+    cache_dir: Path,
+    suite_paths: Sequence[Path],
+    trace_dirs: Sequence[Path] = (),
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     prompts = load_scenario_prompts(suite_paths)
-    chat_files = sorted(cache_dir.glob("*chat*.json"))
+    trace_index = load_trace_index(trace_dirs)
+    chat_files = sorted(cache_dir.glob("*.json"))
 
     # Pass 1: find which scenarios any Sage run passed cleanly (oracle rescue capability).
     sage_passed_scenarios: set[str] = set()
     all_bundles: list[tuple[str, list[dict[str, Any]]]] = []
     for cf in chat_files:
-        data = json.loads(cf.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(cf.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
         asgs = data.get("assignments", data) if isinstance(data, dict) else data
         if not isinstance(asgs, list):
             continue
         all_bundles.append((cf.stem, asgs))
         for a in asgs:
+            if not isinstance(a, dict):
+                continue
             if str(a.get("verdict", "")).upper() != "PASS":
                 continue
             infs = (a.get("result") or {}).get("model_inferences") or []
             if any("PRIMARY" in str(m.get("model_role", "")) for m in infs):
                 sage_passed_scenarios.add(str(a.get("scenario_id") or ""))
 
-    # Pass 2: label Dash episodes cleanly.
+    # Pass 2: label Dash episodes cleanly in serving-aligned format.
     rows: list[dict[str, Any]] = []
-    strata = Counter()
+    strata: Counter[str] = Counter()
+    sources: Counter[str] = Counter()
     seen_dedup: set[tuple[str, bool]] = set()
     for run_id, asgs in all_bundles:
         for a in asgs:
+            if not isinstance(a, dict):
+                continue
             sid = str(a.get("scenario_id") or "")
             verdict = str(a.get("verdict") or "").upper()
-            if verdict == "INVALID_EVIDENCE":
+            if verdict == "INVALID_EVIDENCE" or not sid:
                 continue
-            state, saw_dash, saw_sage, saw_denial, dash_rounds = summarize_assignment_state(
-                a, prompts.get(sid, "")
+            state, saw_dash, saw_sage, saw_denial, dash_rounds, source_kind = summarize_assignment_state(
+                a, prompts.get(sid, ""), trace_index=trace_index
             )
             if not saw_dash:
                 continue
@@ -128,7 +352,7 @@ def mine_runs(cache_dir: Path, suite_paths: Sequence[Path]) -> tuple[list[dict[s
                 stratum = "escalation_live_rescued"
             elif not saw_sage and verdict == "FAIL" and (sid in sage_passed_scenarios or saw_denial):
                 escalate = True
-                stratum = "escalation_dash_failed_sage_passes"
+                stratum = "escalation_hard_negative_under_escalation"
             elif not saw_sage and verdict == "PASS" and not saw_denial and dash_rounds <= 2:
                 escalate = False
                 stratum = "escalation_dash_clean_solo"
@@ -140,6 +364,7 @@ def mine_runs(cache_dir: Path, suite_paths: Sequence[Path]) -> tuple[list[dict[s
                 continue
             seen_dedup.add(dedup_key)
             strata[stratum] += 1
+            sources[source_kind] += 1
             rows.append(
                 {
                     "id": f"esc-{run_id[:28]}-{sid}",
@@ -148,22 +373,23 @@ def mine_runs(cache_dir: Path, suite_paths: Sequence[Path]) -> tuple[list[dict[s
                     "run_id": run_id,
                     "stratum": stratum,
                     "escalate": escalate,
-                    "source": "sealed-chat-trace",
+                    "source": source_kind,
                     "state": state,
                 }
             )
 
-    # Also build scenario-level summary counts.
     by_scen: dict[str, Counter[str]] = defaultdict(Counter)
     for r in rows:
         by_scen[r["scenario_id"]]["pos" if r["escalate"] else "neg"] += 1
 
     stats = {
         "chat_files_scanned": len(chat_files),
+        "traces_indexed": len(trace_index),
         "rows_mined": len(rows),
         "positives_escalate": sum(1 for r in rows if r["escalate"]),
         "negatives_stay_dash": sum(1 for r in rows if not r["escalate"]),
         "by_stratum": dict(strata),
+        "by_source": dict(sources),
         "distinct_scenarios": len(by_scen),
     }
     return rows, stats
@@ -171,7 +397,14 @@ def mine_runs(cache_dir: Path, suite_paths: Sequence[Path]) -> tuple[list[dict[s
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cache-dir", type=Path, required=True, help="Directory holding cached *chat*.json run assignment bundles")
+    p.add_argument("--cache-dir", type=Path, required=True, help="Directory holding cached run assignment JSON bundles")
+    p.add_argument(
+        "--trace-dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="Optional directory(ies) holding full sealed AgentTrace JSON artifacts for exact serving-state replay",
+    )
     p.add_argument(
         "--suite-json",
         type=Path,
@@ -185,7 +418,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    rows, stats = mine_runs(args.cache_dir, args.suite_json)
+    rows, stats = mine_runs(args.cache_dir, args.suite_json, trace_dirs=args.trace_dir)
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
     with args.out_jsonl.open("w", encoding="utf-8") as fh:
         for r in rows:
