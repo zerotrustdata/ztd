@@ -669,7 +669,8 @@ EOF
 	git config user.email 'release-fixture@example.invalid'
 	git config commit.gpgsign false
 	git config tag.gpgsign false
-	git add VERSION LICENSE Makefile docs eval internal scripts
+	printf '/ztd\n' > .gitignore
+	git add .gitignore VERSION LICENSE Makefile docs eval internal scripts
 	fixture_commit baseline
 	git clone -q --bare . "$SCRATCH/rel-origin.git"
 	git remote add origin "$SCRATCH/rel-origin.git"
@@ -693,6 +694,17 @@ if [ "${REL_UV_FAIL:-0}" = "1" ]; then
 	echo 'release-datasets: error: public bucket overlap verification failed' >&2
 	exit 1
 fi
+if [[ "$*" == *"scripts/release_datasets.py stage-local"* ]]; then
+	# Simulate staging a newly discovered proof/run by updating catalog description deterministically.
+	python3 -c '
+import json
+from pathlib import Path
+p = Path("eval/datasets-release.json")
+doc = json.loads(p.read_text(encoding="utf-8"))
+doc["tier1_benchmarks"]["in_repo_sources"][0]["description"] = "Fixture staged."
+p.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+'
+fi
 echo '{"ok":true}'
 EOF
 cat > "$REL_BIN/gh" <<'EOF'
@@ -701,8 +713,14 @@ set -euo pipefail
 printf 'gh %s\n' "$*" >> "$REL_CASE/calls"
 case "$1 $2" in
 	'run list')
-		if [[ "$*" == *'build-and-test.yml'* ]]; then
-			echo "${REL_CI_PASSED:-1}"
+		if [[ "$*" == *'build-and-test.yml'* ]] && [[ "$*" == *'--limit 1'* ]]; then
+			echo "${REL_CI_WAIT_RUN_ID:-301}"
+		elif [[ "$*" == *'build-and-test.yml'* ]]; then
+			if [ -f "$REL_CASE/ci-watched" ]; then
+				echo 1
+			else
+				echo "${REL_CI_PASSED:-1}"
+			fi
 		elif [[ "$*" == *'--event workflow_dispatch'* ]]; then
 			count=0
 			[ ! -f "$REL_CASE/dispatch-poll" ] || read -r count < "$REL_CASE/dispatch-poll"
@@ -723,6 +741,10 @@ case "$1 $2" in
 		[[ "$3" == 'release-datasets.yml' ]] || exit 2
 		;;
 	'run watch')
+		if [ "$3" = "${REL_CI_WAIT_RUN_ID:-301}" ] && [ "$4" = --exit-status ]; then
+			touch "$REL_CASE/ci-watched"
+			exit 0
+		fi
 		[ "$3" = 201 ] && [ "$4" = --exit-status ] || exit 2
 		[ "${REL_REHEARSE_FAIL:-0}" = "0" ] || exit 1
 		;;
@@ -740,6 +762,15 @@ if [[ "\$*" == *"scripts/release_models.py verify-mirrors"* ]]; then
 		exit 1
 	fi
 	echo 'release-models: verified 1 public HTTPS model mirror(s)'
+	exit 0
+fi
+if [[ "\$*" == *"scripts/release_datasets.py check-freshness"* ]]; then
+	printf 'python3 %s\n' "\$*" >> "\$REL_CASE/calls"
+	if [ "\${REL_DATASETS_STALE:-0}" = "1" ]; then
+		echo '{"fresh":false,"new_proofs_count":1}'
+		exit 1
+	fi
+	echo '{"fresh":true}'
 	exit 0
 fi
 exec "$REAL_PYTHON3" "\$@"
@@ -811,7 +842,54 @@ if grep -q '^gh workflow run' "$SCRATCH/rel-case-already-rehearsed/calls"; then
 	fail 'make release dispatched duplicate dataset rehearsal on already-rehearsed HEAD'
 fi
 [ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not push tag on already-rehearsed HEAD'
-echo 'PASS: make release CI gate, model manifest/mirror gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
+
+# 6. Stale local datasets without HF token fails closed before tagging
+git -C "$REL_REPO" tag -d v1.0.0 >/dev/null
+git --git-dir="$SCRATCH/rel-origin.git" tag -d v1.0.0 >/dev/null
+expect_rejection 'unstaged local verified runs, proofs, or curated datasets detected' \
+	run_release_case stale-no-token REL_DATASETS_STALE=1 REL_CI_PASSED=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when local datasets were stale without HF token'
+
+# 7. SKIP_DATASET_STAGE=1 bypasses auto-staging even when local datasets are stale
+if ! run_release_case stale-skip-stage REL_DATASETS_STALE=1 SKIP_DATASET_STAGE=1 REL_CI_PASSED=1 REL_DATASET_REHEARSED=1 > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed with SKIP_DATASET_STAGE=1'
+fi
+if grep -q 'stage-local' "$SCRATCH/rel-case-stale-skip-stage/calls"; then
+	fail 'make release invoked stage-local despite SKIP_DATASET_STAGE=1'
+fi
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not tag with SKIP_DATASET_STAGE=1'
+
+# 8. Stale local datasets with HF token auto-stages, commits+pushes eval/datasets-release.json, watches CI, rehearses, and tags new HEAD
+git -C "$REL_REPO" tag -d v1.0.0 >/dev/null
+git --git-dir="$SCRATCH/rel-origin.git" tag -d v1.0.0 >/dev/null
+printf '#!/usr/bin/env bash\nexit 0\n' > "$REL_REPO/ztd"
+chmod +x "$REL_REPO/ztd"
+BEFORE_HEAD="$(git -C "$REL_REPO" rev-parse HEAD)"
+if ! run_release_case stale-auto-stage \
+	REL_DATASETS_STALE=1 \
+	REL_CI_PASSED=0 \
+	REL_DATASET_REHEARSED=0 \
+	REL_REHEARSE_FAIL=0 \
+	RELEASE_CI_POLL_INTERVAL=0 \
+	HF_DATASETS_PUBLISH_TOKEN=fixture-tok > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed during idempotent auto-stage flow'
+fi
+AFTER_HEAD="$(git -C "$REL_REPO" rev-parse HEAD)"
+[ "$AFTER_HEAD" != "$BEFORE_HEAD" ] || fail 'make release did not commit updated eval/datasets-release.json'
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" rev-parse main)" = "$AFTER_HEAD" ] || fail 'make release did not push staged dataset commit to origin/main'
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" rev-parse v1.0.0^{commit})" = "$AFTER_HEAD" ] || fail 'make release did not tag the newly pushed dataset commit'
+grep -q '^uv run --script scripts/release_datasets.py stage-local' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not invoke stage-local'
+grep -q '^uv run --script scripts/release_datasets.py verify-staging --scan-leaks' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not verify staged digests'
+grep -q '^gh run watch 301 --exit-status' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not wait for CI on the newly pushed dataset commit'
+grep -q '^gh workflow run release-datasets.yml' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not rehearse release-datasets.yml on the new commit'
+rm -f "$REL_REPO/ztd"
+echo 'PASS: make release CI gate, idempotent dataset auto-staging, model manifest/mirror gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
 
 # Exercise scripts/build-sovereign-bundle.sh against a tiny synthetic fixture:
 # flag validation, --help hygiene, caller-relative path resolution, tamper
