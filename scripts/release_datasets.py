@@ -2873,6 +2873,7 @@ _PERMANENT_SKIP_PREFIXES = (
     "ineligible_export:",
     "excluded_catalog:",
     "excluded_model:",
+    "leak_scan_quarantined",
 )
 
 
@@ -3349,15 +3350,23 @@ def stage_local(
             if prev_run is not None and expected_run_names <= set(prev_run_files):
                 _log(f"eval run {run_id} is already staged; preserving pinned digests (collecting rollup rows only)")
             else:
+                run_leak_findings: list[str] = []
+                for fpath in export_files:
+                    validate_publishable_path(fpath.name)
+                    run_leak_findings.extend(scan_file_for_leaks(fpath, check_host_paths=True))
+                if run_leak_findings:
+                    _log(
+                        f"quarantining run {run_id}: failed leak scan "
+                        f"({len(run_leak_findings)} finding(s); first: {run_leak_findings[0]})"
+                    )
+                    skipped_runs.append({"run_id": run_id, "reason": "leak_scan_quarantined"})
+                    continue
+
                 run_stage_dir = safe_join(stage_root, f"eval-runs/runs/{run_id}")
                 run_stage_dir.mkdir(parents=True, exist_ok=True)
                 rollup_source_dir = run_stage_dir
                 run_files: list[dict[str, Any]] = []
                 for fpath in export_files:
-                    validate_publishable_path(fpath.name)
-                    findings = scan_file_for_leaks(fpath, check_host_paths=True)
-                    if findings:
-                        raise DatasetReleaseError(f"run {run_id} failed leak scan:\n" + "\n".join(findings))
                     dst = safe_join(run_stage_dir, fpath.name)
                     shutil.copyfile(fpath, dst)
                     remote_rel = f"eval-runs/runs/{run_id}/{fpath.name}"

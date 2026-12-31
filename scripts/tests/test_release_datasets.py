@@ -1746,6 +1746,87 @@ sys.exit(2)
             self.assertTrue((prod_root / ".ztd" / "tmp" / "datasets-stage-skipped.json").is_file())
             self.assertFalse((repo / ".ztd" / "tmp" / "datasets-stage-skipped.json").exists())
 
+    def test_stage_local_quarantines_tainted_eval_run_without_uploading_or_aborting_clean_runs(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+        prod_root = tmp / "ztd-prod"
+        prod_root.mkdir(parents=True, exist_ok=True)
+        fake_ztd = tmp / "ztd-fake"
+        fake_ztd.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_ztd.chmod(0o755)
+        client = self.mod.LocalBucketClient(buckets_root)
+
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(argv, *, check=True, cwd=None):
+            calls.append(list(argv))
+            if "list" in argv:
+                payload = {
+                    "runs": [
+                        {"run_id": "prod-tainted-run", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+                        {"run_id": "prod-clean-run", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+                    ]
+                }
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(payload), stderr="")
+            if "export" in argv:
+                run_id = argv[4]
+                out_rel = argv[argv.index("--output-dir") + 1]
+                out_abs = prod_root / ".ztd" / out_rel
+                out_abs.mkdir(parents=True, exist_ok=True)
+                (out_abs / "run_summary.json").write_text(
+                    json.dumps({"run_id": run_id, "campaign_id": "camp-1", "catalog_id": "default-suite", "release": "v1.19.2"}) + "\n",
+                    encoding="utf-8",
+                )
+                (out_abs / "model_summaries.jsonl").write_text(
+                    json.dumps({"variant_id": "ztd-dash-e4b-v1-Q4_K_M"}) + "\n",
+                    encoding="utf-8",
+                )
+                if run_id == "prod-tainted-run":
+                    # Include internal .ztd/vault/ path in assignments.jsonl
+                    (out_abs / "assignments.jsonl").write_text(
+                        json.dumps({"projection": {"scenario_id": "sec-1"}, "output": "/workspace/.ztd/vault/vault.header"}) + "\n",
+                        encoding="utf-8",
+                    )
+                else:
+                    (out_abs / "assignments.jsonl").write_text(
+                        json.dumps({"projection": {"scenario_id": "ok-1"}, "output": "clean"}) + "\n",
+                        encoding="utf-8",
+                    )
+                return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+            raise AssertionError(f"unexpected argv: {argv}")
+
+        with mock.patch.object(self.mod, "_run_cmd", side_effect=fake_run_cmd):
+            res1 = self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.19.2",
+                work_dir=tmp / "w-q1",
+                client=client,
+                eval_project_root=prod_root,
+                write_parquet=False,
+            )
+            self.assertEqual(res1["staged_eval_runs"], 1)
+            self.assertEqual(res1["skipped_eval_runs"], 1)
+            updated = json.loads(cat_path.read_text(encoding="utf-8"))
+            self.assertEqual([r["run_id"] for r in updated["staged_eval_runs"]], ["prod-clean-run"])
+            # Zero bytes of the tainted run were uploaded to staging
+            staged_paths = {e.path for e in client.list_tree("badoot/ztd-datasets-staging")}
+            self.assertFalse(any("prod-tainted-run" in p for p in staged_paths), msg=staged_paths)
+            self.assertTrue(any("prod-clean-run" in p for p in staged_paths), msg=staged_paths)
+
+            # Repeat run sees tainted run cached as permanently skipped and triggers zero re-exports
+            calls.clear()
+            fresh = self.mod.check_freshness(
+                repo_root=repo,
+                catalog_path=cat_path,
+                eval_project_root=prod_root,
+                ztd_bin=fake_ztd,
+            )
+            self.assertEqual(fresh["unstaged_verified_runs"], 0)
+            self.assertEqual(fresh["excluded_local_runs"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
