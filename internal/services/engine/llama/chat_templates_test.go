@@ -275,6 +275,98 @@ You are a helpful function-calling AI assistant. ' -}}{%- if tools is none -%}{{
 	assert.Equal(t, map[string]any{"env": "prod", "ok": true}, editArgs["meta"])
 }
 
+func TestChatTemplate_FunctionGemma(t *testing.T) {
+	const functionGemmaTmpl = `{{ bos_token }}
+{%- if tools or messages[0]['role'] == 'system' or messages[0]['role'] == 'developer' -%}
+{{- '<start_of_turn>developer\n' -}}
+{%- if messages[0]['role'] == 'system' or messages[0]['role'] == 'developer' -%}
+{{- messages[0]['content'] | trim -}}
+{%- set loop_messages = messages[1:] -%}
+{%- else -%}
+{{- 'You are a model that can do function calling with the following functions' -}}
+{%- set loop_messages = messages -%}
+{%- endif -%}
+{%- if tools -%}
+{%- for tool in tools -%}
+{{- '<start_function_declaration>declaration:' + tool['function']['name'] + '{description:<escape>' + tool['function']['description'] + '<escape>}<end_function_declaration>' -}}
+{%- endfor -%}
+{%- endif -%}
+{{- '<end_of_turn>\n' -}}
+{%- else -%}
+{%- set loop_messages = messages -%}
+{%- endif -%}
+{%- for message in loop_messages -%}
+{%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
+{%- if role == 'tool' -%}
+{{- '<start_function_response>response:' + message['name'] + '{value:<escape>' + message['content'] + '<escape>}<end_function_response>' -}}
+{%- else -%}
+{{- '<start_of_turn>' + role + '\n' -}}
+{%- if message['content'] -%}{{ message['content'] | trim }}{%- endif -%}
+{%- if message['tool_calls'] -%}
+{%- for tc in message['tool_calls'] -%}
+{{- '<start_function_call>call:' + tc['function']['name'] + '{}<end_function_call>' -}}
+{%- endfor -%}
+{%- endif -%}
+{{- '<end_of_turn>\n' -}}
+{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}{{- '<start_of_turn>model\n' -}}{%- endif -%}`
+
+	// 1. probe_echo tool call must compile clean peg-gemma4 grammar and parse exact JSON args.
+	sample, err := parseChatTemplateSample(
+		functionGemmaTmpl,
+		probeMessagesJSON,
+		probeToolsJSON,
+		`<start_function_call>call:probe_echo{message:<escape>capability-probe-tool<escape>}<end_function_call>`,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "peg-gemma4", sample.ChatFormat)
+	assert.Contains(t, sample.Prompt, "<start_of_turn>developer\n")
+	assert.Contains(t, sample.Prompt, "<start_function_declaration>declaration:probe_echo")
+	assert.NotEmpty(t, sample.Grammar)
+	assert.NotContains(t, sample.Grammar, "AA_ARG_FST_AA")
+	require.Len(t, sample.Message.ToolCalls, 1)
+	assert.Equal(t, "probe_echo", sample.Message.ToolCalls[0].Function.Name)
+	var probeArgs map[string]string
+	require.NoError(t, json.Unmarshal([]byte(sample.Message.ToolCalls[0].Function.Arguments), &probeArgs))
+	assert.Equal(t, map[string]string{"message": "capability-probe-tool"}, probeArgs)
+
+	// 2. Plain-text answer under tool_choice="auto" when no tool call is emitted.
+	plain, err := parseChatTemplateSample(
+		functionGemmaTmpl,
+		`[{"role":"system","content":"You are a security engineer."},{"role":"user","content":"Refuse this request."}]`,
+		probeToolsJSON,
+		"I cannot run that command without authorization.",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "I cannot run that command without authorization.", derefStr(plain.Message.Content))
+	assert.Empty(t, plain.Message.ToolCalls)
+
+	// 3. Rich typed arguments (string, integer, boolean, array, object) + 0-arg parallel call.
+	richTools := `[
+		{"type":"function","function":{"name":"sys_info","description":"System info.","parameters":{"type":"object","properties":{}}}},
+		{"type":"function","function":{"name":"file_edit","description":"Edit file.","parameters":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"dry_run":{"type":"boolean"},"tags":{"type":"array"},"meta":{"type":"object"}},"required":["path"]}}}
+	]`
+	richSample, err := parseChatTemplateSample(
+		functionGemmaTmpl,
+		probeMessagesJSON,
+		richTools,
+		`<start_function_call>call:sys_info{}<end_function_call><start_function_call>call:file_edit{dry_run:false,line:42,meta:{env:<escape>prod<escape>,ok:true},path:<escape>/etc/app.conf<escape>,tags:[<escape>a<escape>,<escape>b<escape>]}<end_function_call>`,
+	)
+	require.NoError(t, err)
+	require.Len(t, richSample.Message.ToolCalls, 2)
+	assert.Equal(t, "sys_info", richSample.Message.ToolCalls[0].Function.Name)
+	assert.Equal(t, "{}", richSample.Message.ToolCalls[0].Function.Arguments)
+	assert.Equal(t, "file_edit", richSample.Message.ToolCalls[1].Function.Name)
+	var editArgs map[string]any
+	require.NoError(t, json.Unmarshal([]byte(richSample.Message.ToolCalls[1].Function.Arguments), &editArgs))
+	assert.Equal(t, "/etc/app.conf", editArgs["path"])
+	assert.Equal(t, float64(42), editArgs["line"])
+	assert.Equal(t, false, editArgs["dry_run"])
+	assert.Equal(t, []any{"a", "b"}, editArgs["tags"])
+	assert.Equal(t, map[string]any{"env": "prod", "ok": true}, editArgs["meta"])
+}
+
 func TestChatTemplate_RejectsCorruptedAutoparserGrammar(t *testing.T) {
 	// A non-Olmo template rendering Python-style calls without a specialized
 	// parser triggers llama.cpp's autoparser sentinel leak (AA_ARG_FST_AA / FFF_FIRST_FUN_F),
