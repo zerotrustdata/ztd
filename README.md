@@ -3,10 +3,12 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
 [![Version](https://img.shields.io/badge/version-v1.19.0-green.svg)](CHANGELOG.md)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25817871.svg)](https://doi.org/10.5281/zenodo.25817871)
 
 **A post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local models, and sovereign infrastructure.**
 
 > **Core principle:** *A model can ask, but it cannot directly act.*
+> **Research Paper (Dec 2026):** [Zero-Tax Cryptographic Governance & The Governed Scaling Inversion (PDF)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo Archive & Artifact Bundle (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871)
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
 > **Live Evaluations & Open Datasets:** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Apache 2.0 Datasets](https://opendevops.ai/datasets) · [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets)
 
@@ -461,10 +463,29 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 ## Documentation, live sites, and field notes
 
 - **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
-- **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
+- **Core Philosophy & Research:** [Research Paper (PDF)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [ZTD Post-Trained Models & Topologies](docs/architecture/models.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
 - **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
+
+---
+
+## Citation
+
+If you use `ztd`, its evaluation benchmarks, or reference the **Zero-Tax Cryptographic Governance** and **Governed Scaling Inversion** results, please cite our paper (also available via GitHub's *Cite this repository* button via [CITATION.cff](CITATION.cff)):
+
+```bibtex
+@misc{barbour2026zerotax,
+  author       = {Barbour, Danny},
+  title        = {{Zero-Tax Cryptographic Governance \& The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement}},
+  month        = dec,
+  year         = 2026,
+  publisher    = {Zenodo},
+  version      = {1.0.0},
+  doi          = {10.5281/zenodo.25817871},
+  url          = {https://doi.org/10.5281/zenodo.25817871}
+}
+```
 
 ---
 

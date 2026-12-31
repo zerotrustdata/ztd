@@ -9,6 +9,10 @@ export const ZTD_VISUALIZER_URL = 'https://zerotrustdata.io/visualizer/';
 export const ZTD_DEMOS_URL = 'https://zerotrustdata.io/demos/';
 export const ZTD_RELEASES_URL = 'https://zerotrustdata.io/releases/';
 export const ZTD_JOURNAL_URL = 'https://zerotrustdata.io/build-in-public/';
+export const ZTD_PAPER_PDF_URL = 'https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf';
+export const ZTD_PAPER_DOI_URL = 'https://doi.org/10.5281/zenodo.25817871';
+export const ZTD_PAPER_DOI_LABEL = '10.5281/zenodo.25817871';
+export const ZTD_PAPER_JOURNAL_URL = 'https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/';
 export const ZTD_REPO_URL = 'https://github.com/zerotrustdata/ztd';
 
 export const SPONSOR_URL = 'https://buy.stripe.com/5kQ14p0iA7NZ7fK1wg7EQ07';

@@ -6,11 +6,22 @@
 import { useState, type ReactNode } from 'react';
 import { EvidenceChain, PanelSection } from '../components/evidence';
 import { scrollToAnchorOnClick } from '../utils/scroll';
-import { ZTD_ARCHITECTURE_DOCS, ZTD_CAMPAIGN_OPERATORS, ZTD_SITE_URL, ZTD_VISUALIZER_URL, WORKSTATION_SPECS } from '../content/platform';
+import {
+  ZTD_ARCHITECTURE_DOCS,
+  ZTD_CAMPAIGN_OPERATORS,
+  ZTD_PAPER_DOI_LABEL,
+  ZTD_PAPER_DOI_URL,
+  ZTD_PAPER_JOURNAL_URL,
+  ZTD_PAPER_PDF_URL,
+  ZTD_SITE_URL,
+  ZTD_VISUALIZER_URL,
+  WORKSTATION_SPECS,
+} from '../content/platform';
 import { SCENARIO_CATALOG_ID } from '../content/scenario-task';
 
 const DOC_NAV = [
   { id: 'purpose', label: 'Purpose' },
+  { id: 'paper', label: 'Research paper' },
   { id: 'programs', label: 'Programs' },
   { id: 'commands', label: 'CLI' },
   { id: 'conformance', label: 'Conformance' },
@@ -249,6 +260,21 @@ export function MethodologyView() {
             You can also inspect interactive execution traces in the{' '}
             <a href={ZTD_VISUALIZER_URL} target="_blank" rel="noopener noreferrer">3D Attack Visualizer ↗</a>.
           </p>
+        </DocsSection>
+
+        <DocsSection id="paper" title="Published research paper">
+          <DocsCard title="Zero-Tax Cryptographic Governance & The Governed Scaling Inversion (Dec 2026)">
+            <p>
+              Our 14-page empirical study analyzes over 10,000 live governed episodes published through this pipeline across 52 agent formations, 25 matched posture pairs (<code>n = 2,600</code> cells: <code>−0.04 pp</code> consensus vs. doctrine difference, exact McNemar <code>p = 1.0000</code>, zero false denials), multi-seed replicates (<code>+4.17 pp</code> Local-Hybrid advantage over Frontiers, <code>p = 0.00805</code>, at <code>6×–107×</code> lower API cost), a <code>2×2</code> causal ablation, an exhaustive blind cross-judge audit (<code>725</code> criteria against Perplexity 27B and TypeSafe Jev 1.16), unified 3.2 GB 2B <code>ztd-arbiter-e2b-v2</code> control, and 8 unmodified external BYOA arms across AgentDojo, InjecAgent, ASB, and IPI-Arena (<code>0.0%</code> ASR, <code>0.0%</code> FER, <code>2,036/2,036</code> ML-DSA-65 receipts).
+            </p>
+            <p>
+              <a href={ZTD_PAPER_PDF_URL} target="_blank" rel="noopener noreferrer">Read the 14-page Paper (PDF) ↗</a>
+              {' · '}
+              <a href={ZTD_PAPER_DOI_URL} target="_blank" rel="noopener noreferrer">Zenodo Archive &amp; Artifact Bundle (DOI {ZTD_PAPER_DOI_LABEL}) ↗</a>
+              {' · '}
+              <a href={ZTD_PAPER_JOURNAL_URL} target="_blank" rel="noopener noreferrer">Build in Public summary ↗</a>
+            </p>
+          </DocsCard>
         </DocsSection>
 
         <DocsSection id="programs" title="Two programs, separate execution paths">

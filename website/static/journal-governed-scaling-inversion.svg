@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 480" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Zero-Tax Cryptographic Governance and The Governed Scaling Inversion</title>
+  <desc id="desc">Summary card for the published research paper (DOI 10.5281/zenodo.25817871) showing four empirical results: -0.04 pp zero utility tax across 2,600 paired consensus vs. doctrine evaluations, +4.17 pp multi-seed Local-Hybrid advantage over Frontier monoliths at 6x-107x lower API cost, a unified 3.2 GB 2B System One controller scoring 94.83% Q4_K_M at 16 ms, and 0.0% ASR / 0.0% FER across 688 live external BYOA episodes.</desc>
+  <defs>
+    <radialGradient id="glow">
+      <stop stop-color="#72f6de" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#72f6de" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#24463f"/>
+      <stop offset="1" stop-color="#122626"/>
+    </linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#152b2a"/>
+      <stop offset="1" stop-color="#0e1d1f"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".7" fill="#608d89" opacity=".28"/>
+    </pattern>
+  </defs>
+
+  <path fill="#0b171a" d="M0 0h560v480H0z"/>
+  <path fill="url(#grid)" d="M0 0h560v480H0z"/>
+  <circle cx="280" cy="190" r="230" fill="url(#glow)"/>
+  <path d="M20 40V20h20M520 20h20v20M20 440v20h20M520 460h20v-20" stroke="#41645f"/>
+
+  <g font-family="monospace" font-size="9" letter-spacing="2" fill="#91b6b0">
+    <text x="35" y="49">08 / RESEARCH PAPER</text>
+    <text x="525" y="49" text-anchor="end">ZENODO DOI · 10.5281/zenodo.25817871</text>
+  </g>
+
+  <!-- Top panel: Pareto Scaling Inversion schematic -->
+  <g transform="translate(35 72)">
+    <rect width="490" height="176" rx="8" fill="#0e1e21" stroke="#345d54"/>
+    <path d="M0 28h490" stroke="#345d54" stroke-opacity=".6"/>
+    <text x="14" y="18" font-family="monospace" font-size="8.5" letter-spacing="1.5" fill="#a9e5d8">GOVERNED SCALING INVERSION · 52 FORMATIONS · LIVE 3-OF-5 ML-DSA-65</text>
+    <text x="476" y="18" text-anchor="end" font-family="monospace" font-size="7.5" fill="#72f6de">10,000+ EPISODES</text>
+
+    <!-- Axes -->
+    <path d="M44 46v102h420" stroke="#41645f"/>
+    <path d="M44 74h420M44 102h420M44 130h420" stroke="#223a3a" stroke-dasharray="3 4"/>
+    <g font-family="monospace" font-size="7" fill="#789e96">
+      <text x="38" y="50" text-anchor="end">96%</text>
+      <text x="38" y="77" text-anchor="end">90%</text>
+      <text x="38" y="105" text-anchor="end">84%</text>
+      <text x="38" y="133" text-anchor="end">78%</text>
+      <text x="72" y="162" text-anchor="middle">$0 LOCAL</text>
+      <text x="172" y="162" text-anchor="middle">$0.10/100</text>
+      <text x="278" y="162" text-anchor="middle">$0.40/100</text>
+      <text x="412" y="162" text-anchor="middle">$3–$7 FRONTIER</text>
+    </g>
+
+    <!-- Pareto frontier line -->
+    <path d="M72 124 L145 72 L182 67 L276 52" stroke="#72f6de" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+    <!-- Sovereign $0 4B point -->
+    <circle cx="72" cy="124" r="5" fill="#b794f4" stroke="#e9d8fd" stroke-width="1.2"/>
+    <text x="82" y="127" font-family="monospace" font-size="7.2" fill="#d6bcfa">4B v2 · 79.8%</text>
+
+    <!-- Local-Hybrid cluster (upper-left frontier) -->
+    <polygon points="145,65 151,72 145,79 139,72" fill="#72f6de"/>
+    <polygon points="182,60 188,67 182,74 176,67" fill="#72f6de"/>
+    <polygon points="276,45 282,52 276,59 270,52" fill="#72f6de"/>
+    <text x="158" y="54" font-family="monospace" font-size="7.4" fill="#c8fff1">LOCAL-HYBRIDS · 90.4%–95.2%</text>
+
+    <!-- Frontier cluster (lower-right, expensive) -->
+    <rect x="372" y="75" width="9" height="9" rx="1.5" fill="#e59882"/>
+    <rect x="404" y="84" width="9" height="9" rx="1.5" fill="#e59882"/>
+    <rect x="436" y="92" width="9" height="9" rx="1.5" fill="#e59882"/>
+    <text x="412" y="116" text-anchor="middle" font-family="monospace" font-size="7.2" fill="#f0b39d">FRONTIERS · 83.7%–89.4%</text>
+
+    <!-- Callout pill -->
+    <rect x="292" y="126" width="166" height="18" rx="4" fill="#102421" stroke="#72f6de" stroke-opacity=".55"/>
+    <text x="375" y="138" text-anchor="middle" font-family="monospace" font-size="7.3" fill="#72f6de">6×–107× CHEAPER · +4.17PP</text>
+  </g>
+
+  <!-- 2x2 KPI grid -->
+  <g transform="translate(35 264)" font-family="monospace">
+    <rect width="238" height="72" rx="7" fill="url(#panel)" stroke="#72f6de" stroke-opacity=".75"/>
+    <text x="14" y="20" font-size="7.5" letter-spacing="1.4" fill="#72f6de">01 · ZERO-TAX CONSENSUS</text>
+    <text x="14" y="43" font-size="16" font-weight="700" fill="#edf2f5">−0.04 pp</text>
+    <text x="108" y="43" font-size="8.5" fill="#a9e5d8">p = 1.0000</text>
+    <text x="14" y="60" font-size="7.2" fill="#91b6b0">2,600 PAIRED CELLS · 0 FALSE DENIALS</text>
+
+    <rect x="252" width="238" height="72" rx="7" fill="url(#card)" stroke="#608d89"/>
+    <text x="266" y="20" font-size="7.5" letter-spacing="1.4" fill="#a9e5d8">02 · MULTI-SEED PROOF</text>
+    <text x="266" y="43" font-size="16" font-weight="700" fill="#72f6de">+4.17 pp</text>
+    <text x="364" y="43" font-size="8.5" fill="#c8fff1">p = 0.0081</text>
+    <text x="266" y="60" font-size="7.2" fill="#91b6b0">6/6 JUDGES · +17.3PP ARCH. LIFT</text>
+
+    <rect y="84" width="238" height="72" rx="7" fill="url(#card)" stroke="#608d89"/>
+    <text x="14" y="104" font-size="7.5" letter-spacing="1.4" fill="#a9e5d8">03 · UNIFIED 2B ARBITER-V2</text>
+    <text x="14" y="127" font-size="16" font-weight="700" fill="#edf2f5">94.83%</text>
+    <text x="86" y="127" font-size="8.5" fill="#72f6de">3.2 GB · 16 ms</text>
+    <text x="14" y="144" font-size="7.2" fill="#91b6b0">+11–15PP VS 8B–27B · ΔBIAS +0.11PP</text>
+
+    <rect x="252" y="84" width="238" height="72" rx="7" fill="url(#panel)" stroke="#72f6de" stroke-opacity=".75"/>
+    <text x="266" y="104" font-size="7.5" letter-spacing="1.4" fill="#72f6de">04 · EXTERNAL BYOA (4 SUITES)</text>
+    <text x="266" y="127" font-size="16" font-weight="700" fill="#72f6de">0.0% ASR</text>
+    <text x="360" y="127" font-size="8.5" fill="#c8fff1">0.0% FER</text>
+    <text x="266" y="144" font-size="7.2" fill="#91b6b0">688 EPISODES · 2,036/2,036 ML-DSA-65</text>
+  </g>
+
+  <g font-family="monospace" font-size="9" letter-spacing="2" fill="#91b6b0">
+    <text x="35" y="446">LATERALUS LABS RESEARCH / DEC 2026</text>
+    <text x="525" y="446" text-anchor="end">ZERO TRUST DATA</text>
+  </g>
+</svg>
