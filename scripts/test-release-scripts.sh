@@ -32,7 +32,7 @@ expect_rejection() {
 	if "$@" >"$SCRATCH/result" 2>&1; then
 		fail "expected rejection: $reason"
 	fi
-	if ! grep -qF "$reason" "$SCRATCH/result"; then
+	if ! grep -qF -- "$reason" "$SCRATCH/result"; then
 		cat "$SCRATCH/result" >&2
 		fail "expected diagnostic: $reason"
 	fi
@@ -42,9 +42,10 @@ expect_rejection() {
 # the copied artifact script, while all release state lives in this fixture.
 REPO="$SCRATCH/repo"
 mkdir -p "$REPO/scripts" "$REPO/docs/release_notes/v1.0.x" \
-	"$REPO/internal/tools" "$REPO/internal/services"
+	"$REPO/internal/tools" "$REPO/internal/services/inference"
 cp "$SOURCE_ROOT/scripts/release-preflight.sh" "$REPO/scripts/"
 cp "$SOURCE_ROOT/scripts/release-artifacts.sh" "$REPO/scripts/"
+cp "$SOURCE_ROOT/scripts/release_models.py" "$REPO/scripts/"
 cp "$SOURCE_ROOT/Makefile" "$REPO/"
 cp "$SOURCE_ROOT/scripts/release-rehearse.sh" "$REPO/scripts/"
 cp "$SOURCE_ROOT/scripts/release-r2.sh" "$REPO/scripts/"
@@ -57,6 +58,55 @@ ln -s "$SOURCE_ROOT/internal/services/ztdbinaries" "$REPO/internal/services/ztdb
 cp -R "$SOURCE_ROOT/internal/tools/ztdbinaries" "$REPO/internal/tools/"
 printf 'v1.0.0\n' > "$REPO/VERSION"
 printf 'Synthetic release notes for script tests.\n' > "$REPO/docs/release_notes/v1.0.x/v1.0.0.md"
+cat > "$REPO/internal/services/inference/model_manifest.json" <<'EOF'
+{
+  "schema_version": "1.0.0",
+  "release": "v1.0.0",
+  "artifacts": [
+    {
+      "id": "fixture-arbiter-Q4_K_M",
+      "role": "arbiter",
+      "display_name": "Fixture Arbiter",
+      "filename": "fixture-arbiter-Q4_K_M.gguf",
+      "size_bytes": 1024,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "license": "Apache-2.0",
+      "est_vram_mib": 256,
+      "gguf": {
+        "architecture": "gemma4",
+        "quantization": "Q4_K_M",
+        "decision_type": "pplx-decider"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/fixture-arbiter/resolve/main/fixture-arbiter-Q4_K_M.gguf"
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "id": "local-edge",
+      "display_name": "Fixture Edge",
+      "description": "Fixture profile",
+      "min_vram_mib": 0,
+      "min_host_ram_mib": 1024,
+      "ctx_size": 8192,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "0",
+      "models_max": 1,
+      "dedicated_tribunal": false,
+      "supported_modes": ["hybrid"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "fixture-arbiter-Q4_K_M", "modes": ["hybrid"] }
+      ]
+    }
+  ]
+}
+EOF
 cd "$REPO"
 git init -q --initial-branch=main
 git config user.name 'Release Fixture'
@@ -74,6 +124,14 @@ grep -qx 'publish=true' "$SCRATCH/preflight-tag" || fail 'tag preflight did not 
 expect_rejection "does not match VERSION" scripts/release-preflight.sh --event workflow_dispatch --ref refs/tags/v2.0.0 --sha "$HEAD_SHA" --publish false
 expect_rejection "does not match checked-out revision" scripts/release-preflight.sh --event workflow_dispatch --ref refs/tags/v1.0.0 --sha "$(printf '0%.0s' {1..40})" --publish false
 expect_rejection "unsupported dispatch ref" scripts/release-preflight.sh --event workflow_dispatch --ref refs/pull/123/merge --sha "$HEAD_SHA" --publish false
+
+# Tampered or missing model_manifest.json must fail preflight closed.
+cp "$REPO/internal/services/inference/model_manifest.json" "$SCRATCH/model_manifest.good"
+jq '.artifacts[0].sha256 = "not-a-sha"' "$SCRATCH/model_manifest.good" > "$REPO/internal/services/inference/model_manifest.json"
+expect_rejection "compiled-in model manifest validation failed" scripts/release-preflight.sh --event workflow_dispatch --ref refs/tags/v1.0.0 --sha "$HEAD_SHA" --publish false
+rm "$REPO/internal/services/inference/model_manifest.json"
+expect_rejection "compiled-in model manifest not found" scripts/release-preflight.sh --event workflow_dispatch --ref refs/tags/v1.0.0 --sha "$HEAD_SHA" --publish false
+cp "$SCRATCH/model_manifest.good" "$REPO/internal/services/inference/model_manifest.json"
 
 git switch -q -c rehearsal
 scripts/release-preflight.sh --event workflow_dispatch --ref refs/heads/rehearsal --sha "$HEAD_SHA" --publish false > "$SCRATCH/preflight-branch"
@@ -514,16 +572,66 @@ echo 'PASS: shared publication rehearsal, cleanup, asset read-back, authorizatio
 # HEAD has not yet rehearsed, skipping duplicate rehearsal when already green,
 # and full staging verification when an HF token is exported.
 REL_REPO="$SCRATCH/release-repo"
-mkdir -p "$REL_REPO/scripts" "$REL_REPO/docs/release_notes/v1.0.x" "$REL_REPO/eval/investigations"
+mkdir -p "$REL_REPO/scripts" "$REL_REPO/docs/release_notes/v1.0.x" "$REL_REPO/eval/investigations" "$REL_REPO/internal/services/inference"
 cp "$SOURCE_ROOT/scripts/release.sh" "$REL_REPO/scripts/"
 cp "$SOURCE_ROOT/scripts/release-datasets-rehearse.sh" "$REL_REPO/scripts/"
 cp "$SOURCE_ROOT/scripts/release_datasets.py" "$REL_REPO/scripts/"
+cp "$SOURCE_ROOT/scripts/release_models.py" "$REL_REPO/scripts/"
 cp "$SOURCE_ROOT/Makefile" "$REL_REPO/"
 printf 'v1.0.0\n' > "$REL_REPO/VERSION"
 printf 'Apache License\nVersion 2.0, January 2004\n' > "$REL_REPO/LICENSE"
 printf 'Copyright (c) 2026 Lateralus Labs, LLC.\n' > "$REL_REPO/eval/NOTICE"
 printf '{"id":"case1"}\n' > "$REL_REPO/eval/investigations/case1.json"
 printf 'Synthetic release notes.\n' > "$REL_REPO/docs/release_notes/v1.0.x/v1.0.0.md"
+cat > "$REL_REPO/internal/services/inference/model_manifest.json" <<'EOF'
+{
+  "schema_version": "1.0.0",
+  "release": "v1.0.0",
+  "artifacts": [
+    {
+      "id": "fixture-arbiter-Q4_K_M",
+      "role": "arbiter",
+      "display_name": "Fixture Arbiter",
+      "filename": "fixture-arbiter-Q4_K_M.gguf",
+      "size_bytes": 1024,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "license": "Apache-2.0",
+      "est_vram_mib": 256,
+      "gguf": {
+        "architecture": "gemma4",
+        "quantization": "Q4_K_M",
+        "decision_type": "pplx-decider"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/fixture-arbiter/resolve/main/fixture-arbiter-Q4_K_M.gguf"
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "id": "local-edge",
+      "display_name": "Fixture Edge",
+      "description": "Fixture profile",
+      "min_vram_mib": 0,
+      "min_host_ram_mib": 1024,
+      "ctx_size": 8192,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "0",
+      "models_max": 1,
+      "dedicated_tribunal": false,
+      "supported_modes": ["hybrid"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "fixture-arbiter-Q4_K_M", "modes": ["hybrid"] }
+      ]
+    }
+  ]
+}
+EOF
 cat > "$REL_REPO/eval/datasets-release.json" <<'EOF'
 {
   "schema_version": 1,
@@ -561,7 +669,8 @@ EOF
 	git config user.email 'release-fixture@example.invalid'
 	git config commit.gpgsign false
 	git config tag.gpgsign false
-	git add VERSION LICENSE Makefile docs eval scripts
+	printf '/ztd\n' > .gitignore
+	git add .gitignore VERSION LICENSE Makefile docs eval internal scripts
 	fixture_commit baseline
 	git clone -q --bare . "$SCRATCH/rel-origin.git"
 	git remote add origin "$SCRATCH/rel-origin.git"
@@ -585,6 +694,17 @@ if [ "${REL_UV_FAIL:-0}" = "1" ]; then
 	echo 'release-datasets: error: public bucket overlap verification failed' >&2
 	exit 1
 fi
+if [[ "$*" == *"scripts/release_datasets.py stage-local"* ]]; then
+	# Simulate staging a newly discovered proof/run by updating catalog description deterministically.
+	python3 -c '
+import json
+from pathlib import Path
+p = Path("eval/datasets-release.json")
+doc = json.loads(p.read_text(encoding="utf-8"))
+doc["tier1_benchmarks"]["in_repo_sources"][0]["description"] = "Fixture staged."
+p.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+'
+fi
 echo '{"ok":true}'
 EOF
 cat > "$REL_BIN/gh" <<'EOF'
@@ -593,8 +713,14 @@ set -euo pipefail
 printf 'gh %s\n' "$*" >> "$REL_CASE/calls"
 case "$1 $2" in
 	'run list')
-		if [[ "$*" == *'build-and-test.yml'* ]]; then
-			echo "${REL_CI_PASSED:-1}"
+		if [[ "$*" == *'build-and-test.yml'* ]] && [[ "$*" == *'--limit 1'* ]]; then
+			echo "${REL_CI_WAIT_RUN_ID:-301}"
+		elif [[ "$*" == *'build-and-test.yml'* ]]; then
+			if [ -f "$REL_CASE/ci-watched" ]; then
+				echo 1
+			else
+				echo "${REL_CI_PASSED:-1}"
+			fi
 		elif [[ "$*" == *'--event workflow_dispatch'* ]]; then
 			count=0
 			[ ! -f "$REL_CASE/dispatch-poll" ] || read -r count < "$REL_CASE/dispatch-poll"
@@ -615,13 +741,41 @@ case "$1 $2" in
 		[[ "$3" == 'release-datasets.yml' ]] || exit 2
 		;;
 	'run watch')
+		if [ "$3" = "${REL_CI_WAIT_RUN_ID:-301}" ] && [ "$4" = --exit-status ]; then
+			touch "$REL_CASE/ci-watched"
+			exit 0
+		fi
 		[ "$3" = 201 ] && [ "$4" = --exit-status ] || exit 2
 		[ "${REL_REHEARSE_FAIL:-0}" = "0" ] || exit 1
 		;;
 	*) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 EOF
-chmod +x "$REL_BIN/go" "$REL_BIN/uv" "$REL_BIN/gh"
+REAL_PYTHON3="$(command -v python3)"
+cat > "$REL_BIN/python3" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\$*" == *"scripts/release_models.py verify-mirrors"* ]]; then
+	printf 'python3 %s\n' "\$*" >> "\$REL_CASE/calls"
+	if [ "\${REL_MODEL_MIRROR_FAIL:-0}" = "1" ]; then
+		echo 'release-models: mirror verification failed: HTTP 404' >&2
+		exit 1
+	fi
+	echo 'release-models: verified 1 public HTTPS model mirror(s)'
+	exit 0
+fi
+if [[ "\$*" == *"scripts/release_datasets.py check-freshness"* ]]; then
+	printf 'python3 %s\n' "\$*" >> "\$REL_CASE/calls"
+	if [ "\${REL_DATASETS_STALE:-0}" = "1" ]; then
+		echo '{"fresh":false,"new_proofs_count":1}'
+		exit 1
+	fi
+	echo '{"fresh":true}'
+	exit 0
+fi
+exec "$REAL_PYTHON3" "\$@"
+EOF
+chmod +x "$REL_BIN/go" "$REL_BIN/uv" "$REL_BIN/gh" "$REL_BIN/python3"
 
 run_release_case() {
 	local name=$1
@@ -639,6 +793,14 @@ run_release_case() {
 expect_rejection 'CI (build-and-test.yml) has not succeeded' \
 	run_release_case ci-pending REL_CI_PASSED=0
 [ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when CI had not succeeded'
+
+# 1b. Model mirror verification failure aborts before dataset rehearsal or tagging
+expect_rejection 'mirror verification failed' \
+	run_release_case model-mirror-fail REL_CI_PASSED=1 REL_MODEL_MIRROR_FAIL=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when model mirror verification failed'
+if grep -q '^gh workflow run' "$SCRATCH/rel-case-model-mirror-fail/calls"; then
+	fail 'dispatched dataset rehearsal after model mirror verification failure'
+fi
 
 # 2. Public bucket overlap mismatch aborts before rehearsal or tagging
 expect_rejection 'public bucket overlap verification failed' \
@@ -658,6 +820,8 @@ if ! run_release_case rehearse-pass REL_CI_PASSED=1 REL_DATASET_REHEARSED=0 REL_
 	cat "$SCRATCH/result" >&2
 	fail 'make release failed when CI and auto-dispatched dataset rehearsal passed'
 fi
+grep -q '^python3 -B scripts/release_models.py verify-mirrors' "$SCRATCH/rel-case-rehearse-pass/calls" \
+	|| fail 'make release did not verify compiled-in local model mirrors'
 grep -q '^uv run --script scripts/release_datasets.py verify-staging --public-only' "$SCRATCH/rel-case-rehearse-pass/calls" \
 	|| fail 'make release without HF token did not run --public-only check'
 grep -q '^gh workflow run release-datasets.yml' "$SCRATCH/rel-case-rehearse-pass/calls" \
@@ -678,4 +842,173 @@ if grep -q '^gh workflow run' "$SCRATCH/rel-case-already-rehearsed/calls"; then
 	fail 'make release dispatched duplicate dataset rehearsal on already-rehearsed HEAD'
 fi
 [ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not push tag on already-rehearsed HEAD'
-echo 'PASS: make release CI gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
+
+# 6. Stale local datasets without HF token fails closed before tagging
+git -C "$REL_REPO" tag -d v1.0.0 >/dev/null
+git --git-dir="$SCRATCH/rel-origin.git" tag -d v1.0.0 >/dev/null
+expect_rejection 'unstaged local verified runs, proofs, or curated datasets detected' \
+	run_release_case stale-no-token REL_DATASETS_STALE=1 REL_CI_PASSED=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when local datasets were stale without HF token'
+
+# 7. SKIP_DATASET_STAGE=1 bypasses auto-staging even when local datasets are stale
+if ! run_release_case stale-skip-stage REL_DATASETS_STALE=1 SKIP_DATASET_STAGE=1 REL_CI_PASSED=1 REL_DATASET_REHEARSED=1 > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed with SKIP_DATASET_STAGE=1'
+fi
+if grep -q 'stage-local' "$SCRATCH/rel-case-stale-skip-stage/calls"; then
+	fail 'make release invoked stage-local despite SKIP_DATASET_STAGE=1'
+fi
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not tag with SKIP_DATASET_STAGE=1'
+
+# 8. Stale local datasets with HF token auto-stages, commits+pushes eval/datasets-release.json, watches CI, rehearses, and tags new HEAD
+git -C "$REL_REPO" tag -d v1.0.0 >/dev/null
+git --git-dir="$SCRATCH/rel-origin.git" tag -d v1.0.0 >/dev/null
+printf '#!/usr/bin/env bash\nexit 0\n' > "$REL_REPO/ztd"
+chmod +x "$REL_REPO/ztd"
+BEFORE_HEAD="$(git -C "$REL_REPO" rev-parse HEAD)"
+if ! run_release_case stale-auto-stage \
+	REL_DATASETS_STALE=1 \
+	REL_CI_PASSED=0 \
+	REL_DATASET_REHEARSED=0 \
+	REL_REHEARSE_FAIL=0 \
+	RELEASE_CI_POLL_INTERVAL=0 \
+	HF_DATASETS_PUBLISH_TOKEN=fixture-tok > "$SCRATCH/result" 2>&1; then
+	cat "$SCRATCH/result" >&2
+	fail 'make release failed during idempotent auto-stage flow'
+fi
+AFTER_HEAD="$(git -C "$REL_REPO" rev-parse HEAD)"
+[ "$AFTER_HEAD" != "$BEFORE_HEAD" ] || fail 'make release did not commit updated eval/datasets-release.json'
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" rev-parse main)" = "$AFTER_HEAD" ] || fail 'make release did not push staged dataset commit to origin/main'
+[ "$(git --git-dir="$SCRATCH/rel-origin.git" rev-parse v1.0.0^{commit})" = "$AFTER_HEAD" ] || fail 'make release did not tag the newly pushed dataset commit'
+grep -q '^uv run --script scripts/release_datasets.py stage-local' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not invoke stage-local'
+grep -q '^uv run --script scripts/release_datasets.py verify-staging --scan-leaks' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not verify staged digests'
+grep -q '^gh run watch 301 --exit-status' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not wait for CI on the newly pushed dataset commit'
+grep -q '^gh workflow run release-datasets.yml' "$SCRATCH/rel-case-stale-auto-stage/calls" \
+	|| fail 'make release did not rehearse release-datasets.yml on the new commit'
+rm -f "$REL_REPO/ztd"
+echo 'PASS: make release CI gate, idempotent dataset auto-staging, model manifest/mirror gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
+
+# Exercise scripts/build-sovereign-bundle.sh against a tiny synthetic fixture:
+# flag validation, --help hygiene, caller-relative path resolution, tamper
+# rejection, valid bundle-manifest.json & SHA256SUMS, and byte-deterministic
+# SHA-256 across two separate runs.
+BUNDLE_REPO="$SCRATCH/bundle-repo"
+mkdir -p "$BUNDLE_REPO/scripts" "$BUNDLE_REPO/caller-wd/models" "$BUNDLE_REPO/caller-wd/out"
+cp "$SOURCE_ROOT/scripts/build-sovereign-bundle.sh" "$BUNDLE_REPO/scripts/"
+cp -R "$SOURCE_ROOT/scripts/lib" "$BUNDLE_REPO/scripts/"
+printf 'v1.0.0\n' > "$BUNDLE_REPO/VERSION"
+
+MODEL_BYTES="synthetic-gguf-payload-for-sovereign-bundle-determinism-test"
+printf '%s' "$MODEL_BYTES" > "$BUNDLE_REPO/caller-wd/models/fixture-arbiter-Q4_K_M.gguf"
+MODEL_SIZE="$(wc -c < "$BUNDLE_REPO/caller-wd/models/fixture-arbiter-Q4_K_M.gguf" | tr -d '[:space:]')"
+MODEL_SHA="$(sha256sum "$BUNDLE_REPO/caller-wd/models/fixture-arbiter-Q4_K_M.gguf" | awk '{print $1}')"
+
+cat > "$BUNDLE_REPO/caller-wd/fake-ztd" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+[ "\${1:-}" = "--json" ] && [ "\${2:-}" = "models" ] && [ "\${3:-}" = "catalog" ] || exit 2
+cat <<'JSON'
+{
+  "schema_version": "1.0.0",
+  "release": "v1.0.0",
+  "artifacts": [
+    {
+      "id": "fixture-arbiter-Q4_K_M",
+      "role": "arbiter",
+      "display_name": "Fixture Arbiter",
+      "filename": "fixture-arbiter-Q4_K_M.gguf",
+      "size_bytes": ${MODEL_SIZE},
+      "sha256": "${MODEL_SHA}",
+      "license": "Apache-2.0",
+      "est_vram_mib": 256,
+      "gguf": {
+        "architecture": "gemma4",
+        "quantization": "Q4_K_M",
+        "decision_type": "pplx-decider"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/fixture-arbiter/resolve/main/fixture-arbiter-Q4_K_M.gguf"
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "id": "local-edge",
+      "display_name": "Fixture Edge",
+      "description": "Fixture profile",
+      "min_vram_mib": 0,
+      "min_host_ram_mib": 1024,
+      "ctx_size": 8192,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "0",
+      "models_max": 1,
+      "dedicated_tribunal": false,
+      "supported_modes": ["hybrid"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "fixture-arbiter-Q4_K_M", "modes": ["hybrid"] }
+      ]
+    }
+  ]
+}
+JSON
+EOF
+chmod +x "$BUNDLE_REPO/caller-wd/fake-ztd" "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh"
+
+# --help must not leak script implementation lines.
+HELP_OUT="$(bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" --help)"
+if printf '%s\n' "$HELP_OUT" | grep -qF 'set -euo pipefail'; then
+	fail 'build-sovereign-bundle.sh --help leaked set -euo pipefail'
+fi
+printf '%s\n' "$HELP_OUT" | grep -qF '<profile>-<mode>.tar.gz' || fail 'build-sovereign-bundle.sh --help missing -<mode> in default output'
+
+# Missing or empty value flags must fail cleanly.
+expect_rejection '--profile requires a non-empty value' bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" --profile
+expect_rejection '--output requires a non-empty value' bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" --output ''
+expect_rejection 'unknown argument: --bogus' bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" --bogus
+
+# Run twice from caller-wd using relative paths and verify byte-identical output.
+(
+	cd "$BUNDLE_REPO/caller-wd"
+	bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" \
+		--profile local-edge \
+		--mode hybrid \
+		--models-dir ./models \
+		--binary ./fake-ztd \
+		--output ./out/bundle-1.tar.gz >/dev/null
+	sleep 1
+	bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" \
+		--profile local-edge \
+		--mode hybrid \
+		--models-dir ./models \
+		--binary ./fake-ztd \
+		--output ./out/bundle-2.tar.gz >/dev/null
+)
+SHA1="$(sha256sum "$BUNDLE_REPO/caller-wd/out/bundle-1.tar.gz" | awk '{print $1}')"
+SHA2="$(sha256sum "$BUNDLE_REPO/caller-wd/out/bundle-2.tar.gz" | awk '{print $1}')"
+[ "$SHA1" = "$SHA2" ] || fail "sovereign bundle archive is not deterministic ($SHA1 != $SHA2)"
+(cd "$BUNDLE_REPO/caller-wd/out" && sha256sum -c bundle-1.tar.gz.sha256 >/dev/null)
+
+EXTRACT_DIR="$SCRATCH/bundle-extract"
+mkdir -p "$EXTRACT_DIR"
+tar -xzf "$BUNDLE_REPO/caller-wd/out/bundle-1.tar.gz" -C "$EXTRACT_DIR"
+[ "$(jq -r .profile "$EXTRACT_DIR/bundle-manifest.json")" = "local-edge" ] || fail 'bundle-manifest.json missing profile'
+[ "$(jq -r .mode "$EXTRACT_DIR/bundle-manifest.json")" = "hybrid" ] || fail 'bundle-manifest.json missing mode'
+[ "$(jq -r '.artifacts[0].sha256' "$EXTRACT_DIR/bundle-manifest.json")" = "$MODEL_SHA" ] || fail 'bundle-manifest.json artifact sha mismatch'
+(cd "$EXTRACT_DIR" && sha256sum -c SHA256SUMS >/dev/null)
+
+# Tampered model file (same length, different byte) must fail closed on SHA-256 check.
+printf '%s' "X${MODEL_BYTES:1}" > "$BUNDLE_REPO/caller-wd/models/fixture-arbiter-Q4_K_M.gguf"
+expect_rejection 'SHA-256 mismatch' bash "$BUNDLE_REPO/scripts/build-sovereign-bundle.sh" \
+	--profile local-edge --mode hybrid \
+	--models-dir "$BUNDLE_REPO/caller-wd/models" \
+	--binary "$BUNDLE_REPO/caller-wd/fake-ztd" \
+	--output "$BUNDLE_REPO/caller-wd/out/bundle-bad.tar.gz"
+echo 'PASS: build-sovereign-bundle.sh determinism, relative paths, manifest/SHA256SUMS, tamper rejection, and flag validation'

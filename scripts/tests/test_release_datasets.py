@@ -735,6 +735,8 @@ sys.exit(2)
         rel_sh_text = (REPO_ROOT / "scripts" / "release.sh").read_text(encoding="utf-8")
         for expected_rel in (
             "validate-catalog --check-sources",
+            "check-freshness",
+            "stage-local",
             "verify-staging",
             "release-datasets-rehearse.sh",
         ):

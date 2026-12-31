@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.19.1-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.19.2-green.svg)](CHANGELOG.md)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25817871.svg)](https://doi.org/10.5281/zenodo.25817871)
 
 **A post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local models, and sovereign infrastructure.**
@@ -10,7 +10,7 @@
 > **Core principle:** *A model can ask, but it cannot directly act.*
 > **Published Research Paper (Dec 2026):** [*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871) · [Direct PDF (14 pp.)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [Summary Post](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/) · *arXiv publication pending endorsement*
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
-> **Live Evaluations & Open Datasets:** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Apache 2.0 Datasets](https://opendevops.ai/datasets) · [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets)
+> **Live Evaluations, Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) · [`ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) · [`ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2)
 
 ### What ztd is — zoomed all the way in
 
@@ -30,6 +30,7 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 > **[*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871)**
 > Danny Barbour, Lateralus Labs Research · December 2026 · 14 pages
 > **Published on Zenodo (PDF, LaTeX source, analysis scripts, verified JSON caches & `SHA256SUMS.txt`):** [zenodo.org/records/25817871](https://zenodo.org/records/25817871) · DOI [`10.5281/zenodo.25817871`](https://doi.org/10.5281/zenodo.25817871) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Build in Public Release Note](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/)
+> **Open-Weight GGUF Models (Apache 2.0 on Hugging Face):** [`badoot/ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) (`2B`, unified Router + 5-Seat Tribunal + Eval Judge) · [`badoot/ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) (`4B`, local Hybrid Dash executor) · [`badoot/ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2) (`4B`, `$0` sovereign Primary executor)
 > **arXiv status:** Preprint prepared and **pending arXiv endorsement** for publication there (eligible `cs.CR` / `cs.AI` endorsers can reach out at `research@zerotrustdata.io`).
 
 Across **more than 10,000 live governed task episodes** spanning **52 agent formations**, **13+ model families**, `default-suite@1.49.0`, and **four external stateful indirect prompt-injection benchmarks** (`AgentDojo`, `InjecAgent`, `ASB`, `IPI-Arena`), our empirical study establishes four primary results:
@@ -316,7 +317,7 @@ ztd draws a hard line between two kinds of inference provider:
 | Offline / air-gapped | Yes | No |
 | Enabled by | Starting an Inference Operator with **ZTD Engine** (`--inference-engine`) or another local provider | A vendor API key in the Inference Operator's environment or `.env` |
 
-Local inference is the primary use case and needs no account, API key, or external model daemon. Native `ztd` builds embed **ZTD Engine** (`ztd-engine`, backed statically by `llama.cpp`) directly in the binary — supporting jump-forward tool-call decoding, unified KV slots, signed prefix-tree prompt caching, native System One classification, and opt-in decode-time guards (`--inference-engine-decode-guard`), plus standalone OpenAI-compatible serving (`ztd engine serve`). Start a Gateway with ZTD Engine over a GGUF directory, stage a pinned model (checked against its pinned SHA-256), freeze the registry, and score it with witness evidence:
+Local inference is the primary use case and needs no account, API key, or external model daemon. Native `ztd` builds embed **ZTD Engine** (`ztd-engine`, backed statically by `llama.cpp`) directly in the binary — supporting jump-forward tool-call decoding, unified KV slots, signed prefix-tree prompt caching, native System One classification, and opt-in decode-time guards (`--inference-engine-decode-guard`), plus standalone OpenAI-compatible serving (`ztd engine serve`). Bootstrap a full local-first stack in one command with `./ztd up` (probes local VRAM/RAM, selects a hardware profile from the compiled-in `ztd models` manifest, stages SHA-256-verified GGUFs into `.ztd/models/`, starts the loopback Gateway and isolated outbound Operators, freezes provenance, and binds 5-seat ML-DSA-65 consensus), or manage individual GGUFs manually with `ztd models catalog|pull|import|status|verify` and `ztd eval models`:
 
 ```bash
 ./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
@@ -334,17 +335,19 @@ Hosted classes are optional and treated as untrusted. A hosted call is still adm
 
 ## ZTD post-trained models, VRAM/KV architecture, and fleet topologies
 
-Alongside off-the-shelf open-weights and hosted models, ztd maintains a complementary family of compact local post-trained GGUF models trained from vault-sealed governed traces (`posttrain-kit/`) and executed natively inside **ZTD Engine** (`--inference-engine`):
+Alongside off-the-shelf open-weights and hosted models, ztd maintains a published Apache 2.0 family of compact local post-trained GGUF models ([`badoot/ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2), [`badoot/ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1), and [`badoot/ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2)) trained from vault-sealed governed traces (`posttrain-kit/`), pinned in the compiled-in `ztd models` / `ztd up` local-first model manifest, and executed natively inside **ZTD Engine** (`--inference-engine`):
 
 | Role | Canonical Local Model | Head / Context | Typical VRAM | Function |
 | :--- | :--- | :--- | :--- | :--- |
-| **Local Assistant (`Dash`)** | `ztd-dash-e4b-v1-Q4_K_M` | Generative, `32K` ctx | `~6.0–7.5 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` and escalates complex or blocked turns to `Sage`. |
-| **System One Controller & L2 Tribunal** | `ztd-arbiter-e2b-v1-Q4_K_M` | Logit-head (`choice` + `noul`), `8K` auto-capped | `~2.4–2.6 GiB` | Single `3.2 GB` model driving Initial Triage, Pre-Turn Escalation (`--system-one-router`), and 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`). |
-| **Locked Eval Criterion Judge** | `gemma4-e2b-ztd-decider-v3-Q4_K_M` | Logit-head (`noul`), `8K` auto-capped | `~2.5–2.6 GiB` | Dedicated System One evaluation judge (`--judge-decision --judge-decision-threshold 0.54`); kept separate from `arbiter-v1` until the decoupled-head `ztd-arbiter-e2b-v2` successor ships. |
+| **Local Assistant (`Dash`)** | `ztd-dash-e4b-v1-Q4_K_M` (`badoot/ztd-dash-e4b-v1`) | Generative, `32K` ctx | `~6.0–7.5 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` and escalates complex or blocked turns to `Sage`. |
+| **Unified System One Controller, L2 Tribunal & Eval Judge** | `ztd-arbiter-e2b-v2-Q4_K_M` (`badoot/ztd-arbiter-e2b-v2`) | Decoupled logit-head (`choice` + `noul`), `8K` auto-capped | `~2.4–2.6 GiB` | Single `3.2 GB` model serving Initial Triage, Pre-Turn Escalation (`--system-one-router`, decoupled `choice` head at `0.60`), 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`, `0.70`), and Evaluation Criterion Judging (`0.50`). Supersedes legacy `ztd-arbiter-e2b-v1` and `gemma4-e2b-ztd-decider-v3`. |
+| **Sovereign Local Primary (`Sage`)** | `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` (`badoot/ztd-primary-e4b-v2`) | Generative, `32K` ctx | `~6.0–7.5 GiB` | 100%-local sovereign primary executor (`<= 4B`, `83/104 = 79.8%` solo at `$0`) for air-gapped and zero-API-cost deployments; compatible with `--inference-engine-decode-guard`. |
+
+`ztd models catalog` prints the compiled-in SHA-256-pinned model artifacts and hardware profiles (`local-pro`, `local-16g`, `local-8g`, `local-edge`); `ztd up` stages the selected profile into `.ztd/models/` automatically (or offline via `ztd models import` / `--bundle`), and `ztd models verify` runs full streaming SHA-256 and GGUF metadata checks.
 
 ### Why ZTD Engine's VRAM and KV-cache design shapes optimal topologies
 
-- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-e4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v1`) co-reside inside `~9–10.5 GiB` on a single 16 GB GPU with zero evictions.
+- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-e4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v2`) co-reside inside `~9–10.5 GiB` on a single 16 GB GPU with zero evictions.
 - **Proactive live-VRAM admission control (`ensureVRAMHeadroom`):** Before loading weights, ZTD Engine reads exact GGUF `KVBytesPerToken` geometry against live free VRAM. Inside one Operator (`--inference-llamacpp-models-max=2`), it drains active calls, flushes signed KV prefix trees to its `4 GiB` RAM / `16 GiB` Ed25519-signed disk cache (`.ztd/engine-prompt-cache`), and evicts LRU models cleanly; across separate Operators sharing one GPU, it fails closed rather than triggering CUDA OOM or silent host-RAM paging.
 - **In-VRAM decision prefix reuse (`llama_memory_seq_cp`):** Consecutive same-state decision calls — all 5 seats of an L2 Tribunal round, or all rubric criteria for one evaluation cell — share prefilled prompt KV cells in VRAM. Keeping Tribunal and per-run Judge traffic sticky to GPU Operators delivers **`8.5×–10.4×` faster** scoring than CPU while eliminating workstation CPU spikes:
   - **5-seat L2 Tribunal (`ztd-arbiter-e2b-v1`, per vote):** **`123 ms` p50** (`0.3%` median host CPU) on RTX 4070 Ti SUPER GPU vs. `1,279 ms` p50 (`61.2%` p95 / `100%` max CPU) on Core i9-13900K CPU (`n = 20,252` GPU / `9,540` CPU warm calls).
@@ -360,6 +363,13 @@ For full model role contracts, co-residency guardrails, and workflow topology ma
 Run `./ztd <command> --help` for authoritative flags and defaults on any command:
 
 ```bash
+# Bootstrap a co-resident local zero-trust stack (hardware profile, verified GGUFs, Gateway, Operators, 5-seat consensus)
+./ztd up
+
+# Inspect the compiled-in local model manifest, detected hardware profile, and staged .ztd/models/ store
+./ztd models catalog
+./ztd models status
+
 # Watch the live transaction and audit firehose in your terminal
 ./ztd tui
 
@@ -392,8 +402,8 @@ Run `./ztd <command> --help` for authoritative flags and defaults on any command
 # Verify active FIPS 140-3 module linkage on Linux AMD64 FIPS builds
 ./ztd version --fips
 
-# Stop local Operators and Gateway (retains all encrypted local ledgers under .ztd/)
-make down
+# Stop local Operators and Gateway cleanly (retains all encrypted local ledgers under .ztd/)
+./ztd down
 ```
 
 ---
@@ -416,7 +426,7 @@ Full measurements, profiles, and SQLite concurrency notes are documented in [Fro
 ```text
 cmd/ztd/              Static binary entry point (Gateway, Operator, CLI, TUI)
 internal/
-  cli/                Cobra CLI groups (gw, operator, auth, consensus, mcp, harness, engine, audit, eval, compliance, public, tui)
+  cli/                Cobra CLI groups (up, down, models, gw, operator, auth, consensus, mcp, harness, engine, audit, eval, compliance, public, tui)
   pqcrypto/           FIPS 204 ML-DSA-65 signing, verification, PKCS#8 PEM, and KeyID primitives
   certs/              Post-quantum TLS 1.3 ML-KEM curve preferences and mTLS trust/identity stores
   services/

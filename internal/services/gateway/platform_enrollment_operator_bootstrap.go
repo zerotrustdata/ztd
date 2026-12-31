@@ -160,33 +160,13 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 		return err
 	}
 	created, err := e.c.enrollSvc.CreateRequest(ctx, enrollment, e.c.approvalURLBase())
-	if errors.Is(err, constants.ErrPlatformEnrollmentTokenConflict) {
+	if resumable && errors.Is(err, constants.ErrPlatformEnrollmentTokenConflict) {
 		// A redial after the request left the live states (approval,
 		// issuance, completion) resumes the request this token owns.
 		created, err = e.c.enrollSvc.ResumeRequest(ctx, token, e.c.approvalURLBase())
 	}
 	if err != nil {
 		return err
-	}
-
-	// Scoped inference-only Device Link Keys minted with auto_approve under
-	// non-notary postures execute the canonical L1-L5 PLATFORM_ENROLLMENT_DECIDE
-	// envelope immediately under the minting owner's verified authority.
-	if consumedLinkKey != nil && consumedLinkKey.AutoApprove {
-		if err := consumedLinkKey.EnforceOperatorEnrollment(enrollment.Operator.Capabilities); err != nil {
-			return err
-		}
-		reason := fmt.Sprintf("auto-approved by inference-only scoped link key %s", consumedLinkKey.KeyID)
-		if consumedLinkKey.IssuedByAppID != "" {
-			reason = fmt.Sprintf("%s (app=%s)", reason, consumedLinkKey.IssuedByAppID)
-		}
-		if _, decideErr := e.c.enrollSvc.Decide(ctx, consumedLinkKey.CreatedByUserID, models.PlatformEnrollmentDecisionRequest{
-			RequestID: created.RequestID,
-			Decision:  models.PlatformEnrollmentDecisionApprove,
-			Reason:    reason,
-		}); decideErr != nil && !errors.Is(decideErr, constants.ErrPlatformEnrollmentAlreadyDecided) {
-			return decideErr
-		}
 	}
 
 	if err := e.write(models.OperatorBootstrapFrame{Type: models.OperatorBootstrapFrameCreated, Created: created}); err != nil {
@@ -223,6 +203,19 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 	}
 	if completed.Operator == nil {
 		return constants.ErrPlatformEnrollmentStoredRequestInvalid
+	}
+	approvedReq, err := e.c.enrollSvc.GetRequest(ctx, completed.RequestID)
+	if err != nil {
+		return fmt.Errorf("operator bootstrap: load approved enrollment: %w", err)
+	}
+	if approvedReq.Operator == nil {
+		return constants.ErrPlatformEnrollmentStoredRequestInvalid
+	}
+	declaredCaps := models.OperatorCapabilitiesFromProto(runtimeConfig.GetCapabilities()).WithDefault()
+	approvedCaps := approvedReq.Operator.Capabilities.WithDefault()
+	if !slices.Equal(declaredCaps, approvedCaps) ||
+		!slices.Equal(runtimeConfig.GetInferenceHostedProviders(), approvedReq.Operator.HostedProviders) {
+		return constants.ErrPlatformEnrollmentTokenConflict
 	}
 	creds := *completed.Operator
 	if err := e.c.reg.UpdateOperatorRuntimeConfig(ctx, creds.OperatorID, runtimeConfig); err != nil {

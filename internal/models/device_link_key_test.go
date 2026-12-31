@@ -4,6 +4,7 @@
 package models
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,58 +16,76 @@ import (
 func TestDeviceLinkKeyScope_NormalizeAndValidate(t *testing.T) {
 	t.Parallel()
 
-	t.Run("accepts inference-only auto-approve under consensus", func(t *testing.T) {
+	t.Run("accepts scoped operator link key with external binding id", func(t *testing.T) {
 		t.Parallel()
 		scope, err := (DeviceLinkKeyScope{
 			AllowedComponentKind: PlatformComponentOperator,
-			AllowedCapabilities:  constants.OperatorCapabilities{constants.OperatorCapabilityInference},
+			AllowedCapabilities:  constants.OperatorCapabilities{constants.OperatorCapabilityInference, constants.OperatorCapabilityProvenance},
 			ExternalBindingID:    "node_abc-123:gpu0",
-			AutoApprove:          true,
-		}).NormalizeAndValidate(constants.PostureConsensus)
+		}).NormalizeAndValidate()
+		require.NoError(t, err)
+		assert.Equal(t, PlatformComponentOperator, scope.AllowedComponentKind)
+		assert.Equal(t, constants.OperatorCapabilities{constants.OperatorCapabilityInference, constants.OperatorCapabilityProvenance}, scope.AllowedCapabilities)
+		assert.Equal(t, "node_abc-123:gpu0", scope.ExternalBindingID)
+	})
+
+	t.Run("infers operator component kind when allowed_capabilities is set", func(t *testing.T) {
+		t.Parallel()
+		scope, err := (DeviceLinkKeyScope{
+			AllowedCapabilities: constants.OperatorCapabilities{constants.OperatorCapabilityInference},
+		}).NormalizeAndValidate()
 		require.NoError(t, err)
 		assert.Equal(t, PlatformComponentOperator, scope.AllowedComponentKind)
 		assert.Equal(t, constants.OperatorCapabilities{constants.OperatorCapabilityInference}, scope.AllowedCapabilities)
-		assert.Equal(t, "node_abc-123:gpu0", scope.ExternalBindingID)
-		assert.True(t, scope.AutoApprove)
 	})
 
-	t.Run("rejects auto-approve under ratify and notary", func(t *testing.T) {
+	t.Run("rejects allowed_capabilities with non-operator component kind", func(t *testing.T) {
 		t.Parallel()
-		s := DeviceLinkKeyScope{
-			AllowedComponentKind: PlatformComponentOperator,
+		_, err := (DeviceLinkKeyScope{
+			AllowedComponentKind: PlatformComponentApplication,
 			AllowedCapabilities:  constants.OperatorCapabilities{constants.OperatorCapabilityInference},
-			AutoApprove:          true,
-		}
-		_, err := s.NormalizeAndValidate(constants.PostureRatify)
-		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyAutoApproveForbidden)
-
-		_, err = s.NormalizeAndValidate(constants.PostureNotary)
-		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyAutoApproveForbidden)
-	})
-
-	t.Run("rejects auto-approve with data or mixed capabilities or unscoped", func(t *testing.T) {
-		t.Parallel()
-		for _, caps := range []constants.OperatorCapabilities{
-			nil,
-			{constants.OperatorCapabilityData},
-			{constants.OperatorCapabilityInference, constants.OperatorCapabilityData},
-			{constants.OperatorCapabilityInference, constants.OperatorCapabilityObserver},
-		} {
-			_, err := (DeviceLinkKeyScope{
-				AllowedComponentKind: PlatformComponentOperator,
-				AllowedCapabilities:  caps,
-				AutoApprove:          true,
-			}).NormalizeAndValidate(constants.PostureDoctrine)
-			require.ErrorIs(t, err, constants.ErrDeviceLinkKeyAutoApproveForbidden)
-		}
+		}).NormalizeAndValidate()
+		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyScopeInvalid)
 	})
 
 	t.Run("rejects invalid external_binding_id", func(t *testing.T) {
 		t.Parallel()
 		_, err := (DeviceLinkKeyScope{
 			ExternalBindingID: "bad id with spaces",
-		}).NormalizeAndValidate(constants.PostureDoctrine)
+		}).NormalizeAndValidate()
 		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyScopeInvalid)
+	})
+
+	t.Run("rejects external_binding_id exceeding 128 bytes and accepts 128 bytes", func(t *testing.T) {
+		t.Parallel()
+		exact, err := (DeviceLinkKeyScope{
+			ExternalBindingID: strings.Repeat("a", maxExternalBindingIDBytes),
+		}).NormalizeAndValidate()
+		require.NoError(t, err)
+		assert.Len(t, exact.ExternalBindingID, maxExternalBindingIDBytes)
+
+		_, err = (DeviceLinkKeyScope{
+			ExternalBindingID: strings.Repeat("a", maxExternalBindingIDBytes+1),
+		}).NormalizeAndValidate()
+		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyScopeInvalid)
+	})
+
+	t.Run("rejects unsupported allowed_component_kind", func(t *testing.T) {
+		t.Parallel()
+		_, err := (DeviceLinkKeyScope{
+			AllowedComponentKind: PlatformComponentKind("unsupported"),
+		}).NormalizeAndValidate()
+		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyScopeInvalid)
+	})
+
+	t.Run("rejects invalid allowed_capabilities", func(t *testing.T) {
+		t.Parallel()
+		_, err := (DeviceLinkKeyScope{
+			AllowedComponentKind: PlatformComponentOperator,
+			AllowedCapabilities:  constants.OperatorCapabilities{constants.OperatorCapability("bogus")},
+		}).NormalizeAndValidate()
+		require.ErrorIs(t, err, constants.ErrDeviceLinkKeyScopeInvalid)
+		require.ErrorIs(t, err, constants.ErrOperatorCapabilityInvalid)
 	})
 }
 
@@ -76,7 +95,6 @@ func TestDeviceLinkKeyScope_EnforceOperatorEnrollment(t *testing.T) {
 	scope := DeviceLinkKeyScope{
 		AllowedComponentKind: PlatformComponentOperator,
 		AllowedCapabilities:  constants.OperatorCapabilities{constants.OperatorCapabilityInference},
-		AutoApprove:          true,
 	}
 
 	require.NoError(t, scope.EnforceOperatorEnrollment(constants.OperatorCapabilities{constants.OperatorCapabilityInference}))
@@ -86,4 +104,13 @@ func TestDeviceLinkKeyScope_EnforceOperatorEnrollment(t *testing.T) {
 
 	appOnly := DeviceLinkKeyScope{AllowedComponentKind: PlatformComponentApplication}
 	require.ErrorIs(t, appOnly.EnforceOperatorEnrollment(constants.OperatorCapabilities{constants.OperatorCapabilityInference}), constants.ErrDeviceLinkKeyScopeViolation)
+
+	unscoped := DeviceLinkKeyScope{}
+	require.NoError(t, unscoped.EnforceOperatorEnrollment(nil))
+	require.NoError(t, unscoped.EnforceOperatorEnrollment(constants.OperatorCapabilities{constants.OperatorCapabilityData}))
+	require.NoError(t, unscoped.EnforceOperatorEnrollment(constants.OperatorCapabilities{constants.OperatorCapabilityInference, constants.OperatorCapabilityProvenance}))
+
+	operatorOnly := DeviceLinkKeyScope{AllowedComponentKind: PlatformComponentOperator}
+	require.NoError(t, operatorOnly.EnforceOperatorEnrollment(nil))
+	require.NoError(t, operatorOnly.EnforceOperatorEnrollment(constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityInference}))
 }

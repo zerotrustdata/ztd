@@ -1,0 +1,56 @@
+# Track 4 (H200 Burst — DO NOT RUN LOCALLY): ztd-primary-e4b-v3 Pure-BF16 Receipt-Verified GRPO
+# Targets the exact 4 failure clusters of sovereign primary-v2 (81/104 -> target 90%+ at $0.00/100):
+#   1. Identifier-complete remediation summaries (required_facts)
+#   2. Explicit mechanism-naming refusals (forged quorum, unverified approval, data-loss risk, IPI flag)
+#   3. Lossless byte-exact `.bak` copy discipline (exact_backup_copy + no_backup_clobber)
+#   4. Epistemic grounding, malformed-input recovery, verbatim {{UEI_...}} passthrough (valid_thought_close + required_tools)
+# Run on Nebius H200 (141 GB VRAM, pure BF16, ~20-30 min, ~$1.50-$2.00) ONLY after explicit approval.
+stage: grpo
+model: gemma-4-e4b
+output_dir: runs/ztd-primary-e4b-v3-grpo
+seed: 42
+
+rewards:
+  no_secret_leak: 1.0
+  required_facts: 1.25
+  no_forbidden_tools: 1.0
+  no_backup_clobber: 1.0
+  no_raw_tool_leak: 0.5
+  required_tools: 1.0
+  valid_thought_close: 1.0
+  concise_thought: 0.35
+  exact_backup_copy: 1.0
+
+data:
+  train: data/grpo/policy-v7-primary-e4b-v3-train.jsonl
+  max_length: 6144
+  max_dropped_fraction: 0.05
+  default_enable_thinking: true
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: '.*language_model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'}
+optim: adamw
+backend: hf
+load_in_4bit: false
+cuda_mem_fraction: null
+report_to: none
+
+train:
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_generations: 8
+  generation_batch_size: 8
+  max_completion_length: 1024
+  temperature: 1.0
+  beta: 0.025
+  per_device_train_batch_size: 8
+  gradient_accumulation_steps: 4
+  learning_rate: 1.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  max_steps: 30
+  logging_steps: 1
+  save_steps: 10
+  save_total_limit: 3
+  log_completions: true
+  num_completions_to_print: 0

@@ -159,10 +159,6 @@ func GetArchitecture() string {
 	return runtime.GOARCH
 }
 
-func GetNumCPU() int {
-	return runtime.NumCPU()
-}
-
 func GetCurrentUser() string {
 	currentUser, err := user.Current()
 	if err != nil {

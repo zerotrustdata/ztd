@@ -227,6 +227,17 @@ To publish a bundle:
 7. Deploy. The bucket and the secrets MUST exist first: `wrangler deploy` fails without the bucket, and claims answer 503 without the secrets.
 8. Buy the bundle once with a 100% promotion code, then confirm that the claim shows the key, that the download's SHA-256 matches the catalog, and that `ztd eval import <bundle> --key-file <key> --verify` opens it.
 
+## Governed Inference Exchange (`/exchange`)
+
+The Exchange page (`/exchange`, `ExchangeView.tsx`) presents the live **Governed Inference Market & Operator Connect** workflow:
+
+- **Market & Playground** lists live Operators and enables interactive governed chat (`L1–L5 Governed Dispatch → L5 Signed Receipt`) with verified ML-DSA-65 receipt inspection strictly for online Operators advertising the `inference` capability.
+- **Connect Operator** mints single-use `--link-key` enrollment commands, displays the Gateway Root CA SHA-256 fingerprint, tracks enrollment state transitions (`waiting`, `pending_approval`, `online`, `stale`, `offline`, `stopped`), and supports regenerating link keys.
+
+All `/api/exchange/*` endpoints (`GET /api/exchange/listings`, `GET /api/exchange/listings/{id}`, `POST /api/exchange/listings`, `POST /api/exchange/listings/{id}/link-key`, and `POST /api/exchange/chat`) are owned by the separate `examples/exchange-server` control-plane backend and live outside the public evaluation read model and feed mirror. Browser requests use `credentials: 'omit'` and `cache: 'no-store'`, verify JSON `Content-Type` and runtime payload schemas before updating state, and hold any returned listing `owner_token` strictly in React memory (never `localStorage` or `sessionStorage`), sending it in `X-Exchange-Owner-Token` when regenerating a link key.
+
+On hosts without an `/api/exchange/*` backend — including static Cloudflare Worker deployments or the Gateway-embedded Explorer where `/api/exchange/*` falls back to SPA HTML — `ExchangeView` detects the non-JSON response without throwing a `SyntaxError`, renders an Exchange-unavailable alert with a manual Retry button, and pauses background polling.
+
 ## Host service supervision
 
 The gateway owns the in-process feed: private ingest (`8081`), the evaluation explorer listener (`5173`), and the public mirror (`8082` public read and layout, bound unless `--public-spectator=false`), when started with `--eval-explorer` (default). Do not install a host mirror systemd unit for production.

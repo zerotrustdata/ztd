@@ -1169,8 +1169,6 @@ definitions:
         type: array
       allowed_component_kind:
         $ref: '#/definitions/models.PlatformComponentKind'
-      auto_approve:
-        type: boolean
       count:
         type: integer
       external_binding_id:
@@ -1829,48 +1827,6 @@ definitions:
       version:
         type: string
     type: object
-  models.InferenceInviteCreateRequest:
-    properties:
-      auto_approve:
-        type: boolean
-      endpoint:
-        type: string
-      external_binding_id:
-        type: string
-      port:
-        type: integer
-      ttl_seconds:
-        type: integer
-    type: object
-  models.InferenceInviteCreateResponse:
-    properties:
-      auto_approve:
-        type: boolean
-      capabilities:
-        items:
-          $ref: '#/definitions/constants.OperatorCapability'
-        type: array
-      endpoint:
-        type: string
-      expires_at:
-        type: string
-      external_binding_id:
-        type: string
-      invite_token:
-        type: string
-      join_command:
-        type: string
-      key_id:
-        type: string
-      link_key:
-        type: string
-      port:
-        type: integer
-      root_ca_fingerprint:
-        type: string
-      ttl_seconds:
-        type: integer
-    type: object
   models.LocalOSUser:
     properties:
       domain:
@@ -2377,6 +2333,15 @@ definitions:
         type: string
       public_key_hex:
         type: string
+    type: object
+  models.OperatorSlotResponse:
+    properties:
+      operators:
+        items:
+          $ref: '#/definitions/operatorv1.OperatorDocument'
+        type: array
+      success:
+        type: boolean
     type: object
   models.OverviewCounters:
     properties:
@@ -3338,6 +3303,38 @@ definitions:
     - DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_NOT_REQUIRED
     - DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_COMPLETED
     - DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_FAILED
+  operatorv1.DiskDetails:
+    properties:
+      free_gb:
+        type: number
+      percent:
+        type: number
+      total_gb:
+        type: number
+      used_gb:
+        type: number
+    type: object
+  operatorv1.EnvironmentDetails:
+    properties:
+      container_runtime:
+        type: string
+      container_signals:
+        items:
+          type: string
+        type: array
+      init_system:
+        type: string
+      is_container:
+        type: boolean
+      lang:
+        type: string
+      pwd:
+        type: string
+      term:
+        type: string
+      timezone:
+        type: string
+    type: object
   operatorv1.EventReceipt:
     properties:
       action_type:
@@ -3424,6 +3421,17 @@ definitions:
     - ExecutionStatus_EXECUTION_STATUS_FAILED
     - ExecutionStatus_EXECUTION_STATUS_CANCELLED
     - ExecutionStatus_EXECUTION_STATUS_TIMEOUT
+  operatorv1.FingerprintDetails:
+    properties:
+      architecture:
+        type: string
+      cpu_count:
+        type: integer
+      machine_id:
+        type: string
+      os:
+        type: string
+    type: object
   operatorv1.GovernanceDeliberationResult:
     properties:
       consensus_inferences:
@@ -3530,6 +3538,49 @@ definitions:
         type: array
       transaction_id:
         type: string
+    type: object
+  operatorv1.HeartbeatResult:
+    properties:
+      case_id:
+        type: string
+      disk_details:
+        $ref: '#/definitions/operatorv1.DiskDetails'
+      environment:
+        $ref: '#/definitions/operatorv1.EnvironmentDetails'
+      event_type:
+        type: string
+      fingerprint_details:
+        $ref: '#/definitions/operatorv1.FingerprintDetails'
+      investigation_id:
+        type: string
+      memory_details:
+        $ref: '#/definitions/operatorv1.MemoryDetails'
+      network_info:
+        $ref: '#/definitions/operatorv1.NetworkInfo'
+      operator_id:
+        type: string
+      operator_session_id:
+        type: string
+      os_details:
+        $ref: '#/definitions/operatorv1.OSDetails'
+      performance_metrics:
+        $ref: '#/definitions/operatorv1.PerformanceMetrics'
+      source_component:
+        type: string
+      status:
+        type: string
+      system_fingerprint:
+        type: string
+      system_identity:
+        $ref: '#/definitions/operatorv1.SystemIdentity'
+      timestamp:
+        type: string
+      uptime_info:
+        $ref: '#/definitions/operatorv1.UptimeInfo'
+      user_details:
+        $ref: '#/definitions/operatorv1.UserDetails'
+      version_info:
+        $ref: '#/definitions/operatorv1.VersionInfo'
     type: object
   operatorv1.InferenceDecisionAnswer:
     properties:
@@ -4194,6 +4245,39 @@ definitions:
     - L3Status_L3_STATUS_NOT_REQUIRED
     - L3Status_L3_STATUS_REQUIRED_VALID
     - L3Status_L3_STATUS_REQUIRED_FAILED
+  operatorv1.LlamaCppTuning:
+    properties:
+      ctx_size:
+        description: 'llama-server --ctx-size: the context window every model loads
+          with.'
+        type: integer
+      device:
+        description: 'llama-server --device: comma-separated offload devices, or none.'
+        type: string
+      gpu_layers:
+        description: 'llama-server --gpu-layers: auto, all, or a non-negative layer
+          count.'
+        type: string
+      models_max:
+        description: |-
+          llama-server --models-max: models the router keeps loaded at once. The
+          router consumes it and never passes it to a model worker.
+        type: integer
+      parallel:
+        description: 'llama-server --parallel: server slots per model.'
+        type: integer
+    type: object
+  operatorv1.MemoryDetails:
+    properties:
+      available_mb:
+        type: integer
+      percent:
+        type: number
+      total_mb:
+        type: integer
+      used_mb:
+        type: integer
+    type: object
   operatorv1.ModelRole:
     enum:
     - 0
@@ -4207,6 +4291,274 @@ definitions:
     - ModelRole_MODEL_ROLE_PRIMARY
     - ModelRole_MODEL_ROLE_ASSISTANT
     - ModelRole_MODEL_ROLE_LITE
+  operatorv1.NetworkInfo:
+    properties:
+      connectivity_status:
+        items:
+          $ref: '#/definitions/operatorv1.NetworkInterface'
+        type: array
+      interfaces:
+        items:
+          type: string
+        type: array
+      internal_ip:
+        type: string
+      public_ip:
+        type: string
+    type: object
+  operatorv1.NetworkInterface:
+    properties:
+      ip:
+        type: string
+      mtu:
+        type: integer
+      name:
+        type: string
+    type: object
+  operatorv1.OSDetails:
+    properties:
+      distro:
+        type: string
+      kernel:
+        type: string
+      version:
+        type: string
+    type: object
+  operatorv1.OperatorDocument:
+    properties:
+      account:
+        type: string
+      actuator_key_id:
+        description: actuator_key_id is the lowercase hex SHA-256 of the Actuator
+          public key bytes.
+        type: string
+      actuator_public_key:
+        description: |-
+          actuator_public_key is the hex ML-DSA-65 public key of this Operator's L5
+          Actuator, bound once at enrollment over the authenticated bootstrap channel.
+          Receipts executed by this Operator verify only against this key.
+        type: string
+      auditor_key_id:
+        description: auditor_key_id is the lowercase hex SHA-256 of the Auditor public
+          key bytes.
+        type: string
+      auditor_public_key:
+        description: |-
+          auditor_public_key is the hex ML-DSA-65 public key of this Operator's
+          Auditor, bound once at enrollment. Auditor attestations verify only
+          against this key.
+        type: string
+      bound_web_session_id:
+        type: string
+      claimed:
+        type: boolean
+      claimed_at:
+        $ref: '#/definitions/timestamppb.Timestamp'
+      component:
+        type: string
+      consumed_by_operator_id:
+        type: string
+      created_at:
+        $ref: '#/definitions/timestamppb.Timestamp'
+      current_hostname:
+        type: string
+      external_binding_id:
+        description: |-
+          external_binding_id is an optional opaque correlation identifier minted
+          onto a scoped Device Link Key and propagated onto the enrolled Operator so
+          external systems (such as inference marketplaces) match Operators without
+          relying on mutable hostnames.
+        type: string
+      id:
+        type: string
+      is_slot:
+        type: boolean
+      last_heartbeat_at:
+        $ref: '#/definitions/timestamppb.Timestamp'
+      latest_heartbeat_snapshot:
+        $ref: '#/definitions/operatorv1.HeartbeatResult'
+      local_dir:
+        type: string
+      name:
+        type: string
+      operator_capabilities:
+        items:
+          type: string
+        type: array
+      operator_cert:
+        type: string
+      operator_cert_chain:
+        description: Chain of operator certificates for zero-trust verification.
+        type: string
+      operator_cert_serial:
+        type: string
+      operator_session_id:
+        type: string
+      operator_type:
+        type: string
+      organization_id:
+        type: string
+      runtime_config:
+        $ref: '#/definitions/operatorv1.OperatorRuntimeConfig'
+      slot_number:
+        type: integer
+      stale_at:
+        allOf:
+        - $ref: '#/definitions/timestamppb.Timestamp'
+        description: |-
+          Instant after which an active remote Operator that stays silent reads as
+          stale: its last sign of life plus the stale window for its declared
+          heartbeat interval. The Gateway derives it on every read and never stores
+          it; it is unset for an Operator that cannot read as stale.
+      started_at:
+        $ref: '#/definitions/timestamppb.Timestamp'
+      status:
+        type: string
+      stop_reason:
+        type: string
+      system_fingerprint:
+        type: string
+      termination_reason:
+        description: Reason for operator termination (e.g., "user_requested", "max_duration_exceeded").
+        type: string
+      updated_at:
+        $ref: '#/definitions/timestamppb.Timestamp'
+      user_id:
+        type: string
+    type: object
+  operatorv1.OperatorExecutionProfile:
+    enum:
+    - 0
+    - 1
+    - 2
+    format: int32
+    type: integer
+    x-enum-varnames:
+    - OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_UNSPECIFIED
+    - OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_HOST
+    - OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY
+  operatorv1.OperatorRuntimeConfig:
+    properties:
+      account:
+        type: string
+      capabilities:
+        description: |-
+          Enabled capabilities (data, inference, provenance, observer, web).
+          Deployment shape is OperatorDocument.operator_type, never a capability.
+        items:
+          type: string
+        type: array
+      cloud_mode:
+        type: boolean
+      cloud_provider:
+        type: string
+      execution_profile:
+        allOf:
+        - $ref: '#/definitions/operatorv1.OperatorExecutionProfile'
+        description: |-
+          Execution boundary profile for data-capable Operators. Unspecified defaults
+          to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
+      heartbeat_interval_ms:
+        description: |-
+          How often this Operator sends heartbeats, declared at session start. The
+          Gateway derives the Operator's stale deadline from it. Zero means the
+          Operator did not declare one and the Gateway default window applies.
+        type: integer
+      inference_allow_hosted_decision:
+        type: boolean
+      inference_decision_backend:
+        description: Supported decision transport(s); model inventory is reported
+          by provider inventory.
+        type: string
+      inference_decision_models:
+        items:
+          type: string
+        type: array
+      inference_decision_only:
+        type: boolean
+      inference_engine:
+        description: |-
+          The Operator runs ztd's built-in in-process llama.cpp inference engine
+          (--inference-engine) over inference_llamacpp_model_root, with no external
+          llama-server process or loopback port.
+        type: boolean
+      inference_hosted_providers:
+        description: |-
+          Hosted inference provider classes this Operator serves, discovered from
+          the provider API keys set when it starts and bound at enrollment.
+        items:
+          type: string
+        type: array
+      inference_keep_alive:
+        description: Ollama keep-alive duration (--inference-keep-alive).
+        type: string
+      inference_llamacpp_endpoint:
+        description: Approved remote llama.cpp llama-server URL (--inference-llamacpp-endpoint).
+        type: string
+      inference_llamacpp_managed:
+        description: |-
+          The Operator supervises its own loopback llama-server router
+          (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
+          router's loopback URL and carries --inference-llamacpp-port.
+        type: boolean
+      inference_llamacpp_model_root:
+        description: |-
+          llama-server --models-dir as seen by this Operator
+          (--inference-llamacpp-model-root).
+        type: string
+      inference_llamacpp_tuning:
+        allOf:
+        - $ref: '#/definitions/operatorv1.LlamaCppTuning'
+        description: |-
+          llama.cpp tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel,
+          -device, -models-max) passed to a managed llama-server router or the
+          built-in in-process ZTD Engine (--inference-engine). Unset when no tuning
+          flag is set.
+      inference_ollama_endpoint:
+        description: Approved remote Ollama provider URL (--inference-ollama-endpoint).
+        type: string
+      local_dir:
+        type: string
+      log_level:
+        type: string
+      platform:
+        description: Operator host GOOS recorded at startup (for example "linux" or
+          "windows").
+        type: string
+      provenance_operator_id:
+        description: Stable provenance attestor pseudonym (--provenance-operator-id).
+        type: string
+      provenance_operator_model_storage_format:
+        description: |-
+          Model store layout under provenance_operator_model_storage_root
+          (--model-storage-format: ollama or llamacpp).
+        type: string
+      provenance_operator_model_storage_root:
+        description: Root directory containing content-addressed model weight blobs.
+        type: string
+      provider_boundary_observer_id:
+        description: Stable provider-boundary observer pseudonym (--provider-boundary-observer-id).
+        type: string
+    type: object
+  operatorv1.PerformanceMetrics:
+    properties:
+      cpu_percent:
+        type: number
+      disk_percent:
+        type: number
+      disk_total_gb:
+        type: number
+      disk_used_gb:
+        type: number
+      memory_percent:
+        type: number
+      memory_total_mb:
+        type: integer
+      memory_used_mb:
+        type: integer
+      network_latency:
+        type: number
+    type: object
   operatorv1.ReceiptFailureCode:
     enum:
     - 0
@@ -4298,6 +4650,52 @@ definitions:
       timeout:
         type: integer
       working_dir:
+        type: string
+    type: object
+  operatorv1.SystemIdentity:
+    properties:
+      architecture:
+        type: string
+      cpu_count:
+        type: integer
+      current_user:
+        type: string
+      hostname:
+        type: string
+      memory_mb:
+        type: integer
+      os:
+        type: string
+      pwd:
+        type: string
+    type: object
+  operatorv1.UptimeInfo:
+    properties:
+      uptime:
+        type: string
+      uptime_seconds:
+        type: integer
+    type: object
+  operatorv1.UserDetails:
+    properties:
+      gid:
+        type: integer
+      home:
+        type: string
+      name:
+        type: string
+      shell:
+        type: string
+      uid:
+        type: integer
+      username:
+        type: string
+    type: object
+  operatorv1.VersionInfo:
+    properties:
+      operator_version:
+        type: string
+      status:
         type: string
     type: object
   protocol.AttestationFormat:
@@ -4949,7 +5347,7 @@ info:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0
   title: ztd Gateway API
-  version: 1.19.1
+  version: 1.19.2
 paths:
   /:
     get:
@@ -6445,47 +6843,6 @@ paths:
       summary: Dispatch a governed inference request
       tags:
       - inference
-  /api/v1/inference/invites:
-    post:
-      consumes:
-      - application/json
-      description: Platform-internal app mTLS endpoint that mints one short-TTL, inference-only
-        Device Link Key and compact invite token (`ztd_inv1_...`) optionally correlated
-        by external_binding_id.
-      parameters:
-      - description: Optional TTL, external_binding_id, and auto_approve
-        in: body
-        name: request
-        schema:
-          $ref: '#/definitions/models.InferenceInviteCreateRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/models.InferenceInviteCreateResponse'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Mint a scoped inference-only Operator invite token
-      tags:
-      - inference
   /api/v1/inference/model-provenance/attestations/{provider_attempt_id}:
     get:
       description: Returns the canonical model provenance attestation window for one
@@ -6516,6 +6873,39 @@ paths:
           schema:
             type: string
       summary: Get model provenance attestation evidence
+      tags:
+      - inference
+  /api/v1/inference/operators:
+    get:
+      description: Returns remote inference-capable Operators owned by the authenticated
+        delegated application's user, filtering out embedded, non-inference, and unclaimed
+        slot Operators and stripping operator certificate material. Callers authenticate
+        with an enrolled delegated application mTLS certificate.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.OperatorSlotResponse'
+        "401":
+          description: Unauthorized — missing or invalid delegated application mTLS
+            identity
+          schema:
+            type: string
+        "403":
+          description: Forbidden — non-application identity is not authorized
+          schema:
+            type: string
+        "405":
+          description: Method Not Allowed
+          schema:
+            type: string
+        "500":
+          description: Internal Server Error
+          schema:
+            type: string
+      summary: List remote inference operators
       tags:
       - inference
   /api/v1/inference/provider-observations/_preflight:

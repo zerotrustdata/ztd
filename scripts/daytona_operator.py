@@ -42,6 +42,7 @@ MIN_KEEPALIVE_INTERVAL_SECONDS = 30
 MAX_KEEPALIVE_INTERVAL_SECONDS = 3600
 ACTIVE_EVAL_RUN_STATUSES = frozenset({"running", "queued", "scheduled"})
 DEFAULT_DATA_IMAGE = "debian:bookworm-slim"
+DEFAULT_ZTD_ENGINE_CPU_IMAGE = "ubuntu:24.04"
 DEFAULT_INFERENCE_IMAGE = "ollama/ollama:latest"
 DEFAULT_LLAMACPP_CUDA_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-cuda"
 DEFAULT_LLAMACPP_CPU_IMAGE = "ghcr.io/ggml-org/llama.cpp:server"
@@ -52,7 +53,7 @@ REMOTE_LLAMACPP_MODEL_ROOT = "/workspace/models"
 OPERATOR_SESSION_ID = "ztd-operator"
 OLLAMA_SESSION_ID = "ztd-ollama"
 VALID_ROLES = ("data", "inference", "hosted")
-VALID_INFERENCE_BACKENDS = ("ollama", "llamacpp")
+VALID_INFERENCE_BACKENDS = ("ollama", "llamacpp", "ztd-engine")
 HOSTED_PROVIDER_ENV_VARS: dict[str, tuple[str, tuple[str, ...]]] = {
     "meta": ("MUSE_API_KEY", ("MUSE_API_KEY",)),
     "openai": ("OPENAI_API_KEY", ("OPENAI_API_KEY",)),
@@ -222,8 +223,9 @@ def parse_env_key_text(
     for key_name in key_names:
         prefix = f"{key_name}="
         for line in lines:
-            if line.startswith(prefix):
-                value = line.split("=", 1)[1].strip()
+            candidate = line[7:].lstrip() if line.startswith("export ") else line
+            if candidate.startswith(prefix):
+                value = candidate.split("=", 1)[1].strip()
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
                     value = value[1:-1]
                 cleaned = value.strip()
@@ -386,8 +388,8 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     ):
         raise OperatorUsageError("decision flags require --role inference or --role hosted")
     if backend == "ollama" and (gguf_files_list or gguf_urls_list):
-        raise OperatorUsageError("--gguf-file and --gguf-url require --backend llamacpp")
-    if backend == "llamacpp" and args.pull_model:
+        raise OperatorUsageError("--gguf-file and --gguf-url require --backend llamacpp or --backend ztd-engine")
+    if backend in ("llamacpp", "ztd-engine") and args.pull_model:
         raise OperatorUsageError("--pull-model is only supported with --backend ollama")
 
     count = validate_positive_int("count", args.count, minimum=1, maximum=20)
@@ -409,6 +411,8 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     if role == "inference":
         if backend == "llamacpp":
             default_image = DEFAULT_LLAMACPP_CUDA_IMAGE if gpu > 0 else DEFAULT_LLAMACPP_CPU_IMAGE
+        elif backend == "ztd-engine":
+            default_image = DEFAULT_LLAMACPP_CUDA_IMAGE if gpu > 0 else DEFAULT_ZTD_ENGINE_CPU_IMAGE
         else:
             default_image = DEFAULT_INFERENCE_IMAGE
     else:
@@ -421,6 +425,8 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     llamacpp_port = validate_positive_int("llamacpp-port", args.llamacpp_port, minimum=1024, maximum=65535)
     llamacpp_ctx_size = validate_positive_int("llamacpp-ctx-size", args.llamacpp_ctx_size, minimum=512, maximum=1048576)
     llamacpp_parallel = validate_positive_int("llamacpp-parallel", args.llamacpp_parallel, minimum=1, maximum=64)
+    if backend == "ztd-engine" and llamacpp_parallel > 1:
+        raise OperatorUsageError("--backend ztd-engine supports --llamacpp-parallel <= 1")
     llamacpp_models_max = validate_positive_int("llamacpp-models-max", args.llamacpp_models_max, minimum=1, maximum=16)
     llamacpp_gpu_layers = (args.llamacpp_gpu_layers if args.llamacpp_gpu_layers is not None else ("all" if gpu > 0 else "0")).strip()
     if not GPU_LAYERS_RE.match(llamacpp_gpu_layers):
@@ -431,6 +437,10 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     llamacpp_server_bin = args.llamacpp_server_bin.strip() if args.llamacpp_server_bin else None
     if llamacpp_server_bin is not None and (not llamacpp_server_bin.startswith("/") or any(c in llamacpp_server_bin for c in " \t\n;'\"")):
         raise OperatorUsageError(f"invalid llamacpp-server-bin: {llamacpp_server_bin!r}")
+    if backend == "ztd-engine" and llamacpp_server_bin is not None:
+        raise OperatorUsageError("--llamacpp-server-bin is not supported with --backend ztd-engine")
+    if backend == "ztd-engine" and llamacpp_port != DEFAULT_LLAMACPP_PORT:
+        raise OperatorUsageError("--llamacpp-port is not supported with --backend ztd-engine")
 
     pull_models: list[str] = []
     for raw_pm in args.pull_model or ():
@@ -838,7 +848,19 @@ def build_remote_operator_script(
     ]
     if role == "inference":
         exec_flags.append(f"  --inference-keep-alive {shlex.quote(inference_keep_alive)}")
-        if backend == "llamacpp":
+        if backend == "ztd-engine":
+            exec_flags.append("  --inference-engine")
+            exec_flags.append(f"  --inference-llamacpp-model-root {shlex.quote(REMOTE_LLAMACPP_MODEL_ROOT)}")
+            exec_flags.append(f"  --inference-llamacpp-ctx-size {llamacpp_ctx_size}")
+            exec_flags.append(f"  --inference-llamacpp-gpu-layers {shlex.quote(llamacpp_gpu_layers)}")
+            if llamacpp_gpu_layers == "0":
+                exec_flags.append("  --inference-llamacpp-device none")
+            exec_flags.append(f"  --inference-llamacpp-models-max {llamacpp_models_max}")
+            cap_set = {c.strip() for c in capabilities.split(",") if c.strip()}
+            if "provenance" in cap_set:
+                exec_flags.append("  --model-storage-format llamacpp")
+                exec_flags.append(f"  --model-storage-root {shlex.quote(REMOTE_LLAMACPP_MODEL_ROOT)}")
+        elif backend == "llamacpp":
             exec_flags.append("  --inference-llamacpp-managed")
             if llamacpp_server_bin:
                 exec_flags.append(f"  --inference-llamacpp-server-bin {shlex.quote(llamacpp_server_bin)}")
@@ -913,6 +935,8 @@ def ensure_sandbox_prereqs(sandbox: Any, role: str, backend: str, llamacpp_serve
         raise OperatorLauncherError(f"failed installing sandbox prerequisites (exit {res.exit_code}): {res.result}")
     if role != "inference":
         return None
+    if backend == "ztd-engine":
+        return None
     if backend == "ollama":
         ollama_check = sandbox.process.exec("command -v ollama", timeout=30)
         if ollama_check.exit_code != 0:
@@ -933,7 +957,16 @@ def ensure_sandbox_prereqs(sandbox: Any, role: str, backend: str, llamacpp_serve
         raise OperatorLauncherError(
             f"llama-server executable not found in sandbox (checked {probe_candidates}): {probe.result}"
         )
-    return probe.result.strip().splitlines()[-1].strip()
+    resolved_bin = probe.result.strip().splitlines()[-1].strip()
+    bin_dir = str(Path(resolved_bin).parent)
+    if bin_dir == "/app":
+        # ztd strips LD_LIBRARY_PATH when spawning managed llama-server on Linux;
+        # register /app with ldconfig so /app/libllama.so resolves cleanly.
+        sandbox.process.exec(
+            "sh -c 'if command -v ldconfig >/dev/null 2>&1; then echo /app > /etc/ld.so.conf.d/ztd-llamacpp.conf && ldconfig; fi'",
+            timeout=30,
+        )
+    return resolved_bin
 
 
 def stage_llamacpp_models(
@@ -954,7 +987,10 @@ def stage_llamacpp_models(
         _, filename = validate_gguf_url(url)
         remote_dst = f"{REMOTE_LLAMACPP_MODEL_ROOT}/{filename}"
         sys.stderr.write(f"[daytona] downloading GGUF {filename} into {sandbox.id}:{remote_dst}...\n")
-        cmd = f"curl -fSL --retry 3 --retry-delay 2 -o {shlex.quote(remote_dst)} {shlex.quote(url)}"
+        cmd = (
+            "curl -fSL --proto '=https' --proto-redir '=https' --connect-timeout 30 "
+            f"--retry 3 --retry-delay 2 -o {shlex.quote(remote_dst)} {shlex.quote(url)}"
+        )
         dl = sandbox.process.exec(cmd, timeout=1800)
         if dl.exit_code != 0:
             raise OperatorLauncherError(f"failed downloading GGUF {filename} (exit {dl.exit_code}): {dl.result}")
@@ -1406,7 +1442,7 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--role", choices=VALID_ROLES, default="data", help="Operator role: data (CPU), inference (GPU + Ollama/llama.cpp), or hosted (isolated CPU VM for one hosted API provider).")
     up.add_argument("--provider", choices=VALID_HOSTED_PROVIDERS, default=None, help="Hosted inference provider class when --role hosted (one isolated Daytona VM per provider).")
     up.add_argument("--provider-key-file", default=None, help="Path to env/key file containing the hosted provider API key (defaults to KEY=VALUE lookup in --api-key-file, then environment, when --role hosted).")
-    up.add_argument("--backend", choices=VALID_INFERENCE_BACKENDS, default=None, help="Inference backend for --role inference: ollama or llamacpp (auto-selects llamacpp if --gguf-file/--gguf-url is passed).")
+    up.add_argument("--backend", choices=VALID_INFERENCE_BACKENDS, default=None, help="Inference backend for --role inference: ztd-engine (built-in in-process), llamacpp (managed llama-server), or ollama.")
     up.add_argument("--endpoint", required=True, help="Gateway HTTPS/mTLS endpoint (e.g. gateway.example.com).")
     up.add_argument("--prod-dir", required=True, help="Local owner CLI working directory (e.g. ~/ztd-prod).")
     up.add_argument("--ztd-bin", default="./bin/ztd-linux-amd64", help="Path to linux/amd64 ztd binary.")
@@ -1422,8 +1458,8 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--auto-stop", type=int, default=DEFAULT_AUTO_STOP_MINUTES, help="Idle auto-stop minutes (0 disables).")
     up.add_argument("--auto-delete", type=int, default=None, help="Auto-delete minutes after stop (default: 0 for GPU sandboxes, 60 for CPU; -1 disables on CPU).")
     up.add_argument("--pull-model", action="append", default=[], help="Ollama model tag to pull when --role inference --backend ollama (repeatable).")
-    up.add_argument("--gguf-file", action="append", default=[], help="Local .gguf model file to upload into /workspace/models when --backend llamacpp (repeatable).")
-    up.add_argument("--gguf-url", action="append", default=[], help="HTTPS URL of a .gguf model file to download into /workspace/models when --backend llamacpp (repeatable).")
+    up.add_argument("--gguf-file", action="append", default=[], help="Local .gguf model file to upload into /workspace/models when --backend llamacpp or --backend ztd-engine (repeatable).")
+    up.add_argument("--gguf-url", action="append", default=[], help="HTTPS URL of a .gguf model file to download into /workspace/models when --backend llamacpp or --backend ztd-engine (repeatable).")
     up.add_argument("--llamacpp-server-bin", default=None, help="Explicit path to llama-server inside sandbox (default: auto-detect /app/llama-server or PATH).")
     up.add_argument("--llamacpp-port", type=int, default=DEFAULT_LLAMACPP_PORT, help="Managed llama-server loopback port (default: 11480).")
     up.add_argument("--llamacpp-ctx-size", type=int, default=DEFAULT_LLAMACPP_CTX_SIZE, help="Managed llama-server --ctx-size (default: 65536).")

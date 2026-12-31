@@ -9,9 +9,9 @@ closed-model output is used as training data or target.
 | Concern | Owner | Entry point |
 | --- | --- | --- |
 | Governed trace curation, SMPO export, holdout validation | `ztd` | `ztd eval missions`, `ztd eval query --format smpo`, `ztd eval jobs check` |
-| GRPO dataset export from curated ZTD traces | `posttrain-kit` | `scripts/export_ztd_grpo.py` |
+| GRPO & SFT dataset builders from curated ZTD traces | `posttrain-kit` | `scripts/export_ztd_grpo.py`, `scripts/build_primary_v3_grpo.py`, `scripts/build_functiongemma_v2_sft.py` |
 | SFT, SMPO/SimPO/DPO/ORPO, and online GRPO training | `posttrain-kit` | `src/sft.py`, `src/pref.py`, `src/grpo.py` |
-| System One single-position decision-head training & calibration | `posttrain-kit` | `src/decider.py`, `scripts/build_decider_dataset.py`, `scripts/fit_gguf_temperature.py` |
+| System One single-position decision-head training, mining & calibration | `posttrain-kit` | `src/decider.py`, `scripts/build_decider_dataset.py`, `scripts/mine_escalation_traces.py`, `scripts/fit_gguf_temperature.py` |
 | Fast pre-merge Phase-0 contamination & OOD regression gate | `posttrain-kit` | `eval/gate.py` (`make gate`) |
 | Tensor-level LoRA merge, orthogonal souping, imatrix GGUF quant | `ztd` | `scripts/lora_merge.py` (consumes `runs/<stage>/final/` directly) |
 | Witnessed multi-role benchmark evaluation & promotion | `ztd` | `ztd eval campaigns/runs`, `ztd eval runs compare --cross-model` |
@@ -20,7 +20,7 @@ closed-model output is used as training data or target.
 
 ```text
 configs/
-  models.yaml         Model adapter specs (repo, full SHA revision, stop tokens, template facts, LoRA regexes)
+  models.yaml         Model adapter specs (repo, full SHA revision, stop tokens, template facts, LoRA regexes; covers Gemma 4, Qwen 3/3.5, Granite 4.2, `functiongemma-270m`, `k2-horizon-4b`, and more)
   optim/*.yaml        Optimizer configs (adamw, adamw_8bit, adamw_paged, muon)
   templates/*.jinja   System One Jinja templates matching GGUF `tokenizer.chat_template.systemone`
   train/*.yaml        Stage configs (sft, pref, grpo, decider/controller, smoke-*, ztd-*)
@@ -45,6 +45,16 @@ eval/
   engines.py          HFEngine (CPU/CUDA/4-bit) and VLLMEngine (base/LoRA/merged, prompt_logprobs verified)
   scoring.py          Flat JSONL scoring for SFT (loss), Pref (pair_accuracy, margin), GRPO (rewards, cut_off)
   gate.py             Baseline cache, regression diff, runs/.accepted/ pointer, exit codes 0 / 1 / 2
+scripts/
+  show_mask.py        Visualizes rendered prefix-diff loss masks for a model and JSONL row
+  sweep.py            Runs reproducible optimizer/hyperparameter grids from configs/sweep.yaml
+  toy_data.py         Generates synthetic smoke datasets for CPU pipeline verification
+  export_ztd_grpo.py  Exports curated ZTD traces into validated GRPO JSONL datasets
+  build_decider_dataset.py      Builds multi-task System One decision-head corpora
+  mine_escalation_traces.py     Mines Dash->Sage escalation labels from sealed formation chat traces
+  build_primary_v3_grpo.py      Builds zero-leakage receipt-verified GRPO drills for `ztd-primary-e4b-v3`
+  build_functiongemma_v2_sft.py Builds zero-leakage tool-calling SFT datasets for `functiongemma-270m`
+  fit_gguf_temperature.py       Fits post-quantization temperature calibration on GGUF decision logits
 ```
 
 ## Stage chaining and provenance

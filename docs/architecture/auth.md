@@ -3,8 +3,8 @@ doc_id: auth
 title: Authentication & Authorization Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - internal/services/gateway/
   - internal/cli/cmd/auth/
@@ -12,6 +12,7 @@ owners:
   - internal/cli/auth/
   - internal/constants/auth.go
   - internal/models/auth.go
+  - internal/models/device_link_key.go
   - internal/services/fs/file_service_lock.go
   - internal/tools/agent_harness/client/client.go
   - internal/tools/agent_harness/config/config.go
@@ -129,7 +130,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Operator bind commands | `internal/cli/cmd/operator/operator_bind.go` | `./ztd operator bind --help` |
 | Gateway auth middleware | `internal/services/gateway/gateway_auth.go` | Route classification, WebSession cookie validation, and admission logic |
 | CLI enrollment state machine and key agent | `internal/cli/auth/enrollment.go`, `cli_key_agent.go`, `cli_key_agent_linux.go`, `cli_key_store.go` | Decision matrix, OS/agent key storage, credential store, and session binding |
-| Device Link Keys | `internal/services/gateway/device_link_key_service.go`, `device_link_key_controller.go`, `internal/cli/cmd/auth/link_key.go` | `./ztd test integration --pkg ./internal/cli/auth --run DeviceLinkKey` |
+| Device Link Keys | `internal/models/device_link_key.go`, `internal/services/gateway/device_link_key_service.go`, `device_link_key_controller.go`, `platform_enrollment_operator_bootstrap.go`, `internal/cli/cmd/auth/link_key.go` | `./ztd test integration --pkg ./internal/services/gateway --run DeviceLinkKey`, `./ztd test integration --pkg ./internal/cli/auth --run DeviceLinkKey` |
 | Browser passkey ceremonies | `internal/services/gateway/passkey_service_http.go` | WebAuthn registration and assertion handling |
 | Envelope identity binding | `internal/services/gateway/governance_controller.go` (`verifyEnvelopeIdentityBinding`) | `./ztd test integration --pkg ./internal/services/gateway --run 'TestVerifyEnvelopeIdentityBinding\|TestGovernanceEnvelope'` |
 | Workload enrollment flow | `internal/services/gateway/platform_enrollment_service.go`, `platform_enrollment_controller.go`, `internal/services/pubsub/platform_enrollment_handlers.go` | CSR submission, approval, certificate issuance |
@@ -276,7 +277,7 @@ CLISession (cli_session_id)
 
 Workloads (Operators and applications) enroll over single-port HTTPS (`:8443`) without holding owner CLI credentials—authenticating via Gateway Root CA pin (or a Device Link Key), cryptographic possession proofs, and owner approval governed by the active posture (`constants.Posture`). Operator enrollment never mints a `CLISession` (`INV-AUTH-ID-07`):
 
-0. **Device Link Keys (`ztd_dlk_...`)**: First-owner CLI (`ztd auth link-key` / `ztd operator link-key`) or Console (**Generate Device Link Key**) mints single-use Device Link Keys via `POST /api/v1/auth/device-link-keys` (`RouteAuthDual`, first user only; `constants.DeviceLinkKeyPrefix = "ztd_dlk_"`, version `1`, 32-byte random secret bound to the Gateway Root CA SHA-256 fingerprint, TTL `1s`–`5m`, default `2m`). Passing `--link-key <key>` lets a remote Operator or client pin the Gateway Root CA over `:8443` before bootstrap without a pre-staged trust bundle or plaintext HTTP fallback (`INV-AUTH-ROUTE-02`). Keys fail closed on reuse (`ErrDeviceLinkKeyConsumed`), expiry (`ErrDeviceLinkKeyExpired`), or CA mismatch (`ErrDeviceLinkKeyCAMismatch`).
+0. **Device Link Keys (`ztd_dlk_...`)**: First-owner CLI (`ztd auth link-key` / `ztd operator link-key`) or Console (**Generate Device Link Key**) mints single-use Device Link Keys via `POST /api/v1/auth/device-link-keys` (`RouteAuthDual`, first user only; `constants.DeviceLinkKeyPrefix = "ztd_dlk_"`, version `1`, 32-byte random secret bound to the Gateway Root CA SHA-256 fingerprint, TTL `1s`–`5m`, default `2m`). Passing `--link-key <key>` lets a remote Operator or client pin the Gateway Root CA over `:8443` before bootstrap without a pre-staged trust bundle or plaintext HTTP fallback (`INV-AUTH-ROUTE-02`). Keys accept an optional immutable `models.DeviceLinkKeyScope` (`internal/models/device_link_key.go`), configured via `--capabilities` (`allowed_capabilities`, pinning exact operator capabilities and restricting component kind to `operator`) and `--external-binding-id` (`external_binding_id`, an opaque correlation ID stamped onto the enrolled Operator). `POST /api/v1/auth/device-link-keys` enforces strict JSON decoding (`decodeStrictJSON` with `DisallowUnknownFields()` and trailing-token rejection in `device_link_key_controller.go`) and validates scope constraints via `NormalizeAndValidate` (`ErrDeviceLinkKeyScopeInvalid`). During `/ws/operator/bootstrap` (`platform_enrollment_operator_bootstrap.go`), `PlatformEnrollmentService.HasResumableRequest` (`platform_enrollment_service.go`) verifies fail-closed that a redialing peer's token hash, component kind, instance ID, CSR/key/auditor fingerprints, canonical capabilities, and hosted provider classes (`operatorEnrollmentBindingsMatch`) match the existing request before permitting resume without a second link key (`ErrPlatformEnrollmentTokenConflict` on any drift). For new requests, the Gateway atomically consumes the Device Link Key, enforces `consumedLinkKey.EnforceOperatorEnrollment` against the Operator's declared capabilities (`ErrDeviceLinkKeyScopeViolation` on mismatch), and stamps `consumedLinkKey.ExternalBindingID` onto the enrollment. Keys fail closed on reuse (`ErrDeviceLinkKeyConsumed`), expiry (`ErrDeviceLinkKeyExpired`), or CA mismatch (`ErrDeviceLinkKeyCAMismatch`).
 1. **Operator Enrollment**: Outbound Operators enroll exclusively over the bootstrap WebSocket (`/ws/operator/bootstrap`). On a single socket, the Operator sends a `request` frame (CSRs, system fingerprint, `token_hash`, runtime config), immediately sends `complete` with proof of possession, holds for owner approval, and receives a `bundle` frame with certificates, session identity, the Gateway's `Posture`, and each bound L2 consensus member's identity and ML-DSA-65 public key (`OperatorL2Trust`).
 2. **Application Enrollment (`PLATFORM_COMPONENT_KIND_APPLICATION`)**: Applications generate keys and CSRs locally, persist an opaque token (sealed, with the key, in the pending enrollment state), and submit to `POST /api/v1/auth/platform-enrollments/request`. The request expires in 30 minutes:
    - **Under `doctrine` and `consensus` (`!posture.RequiresL3()`)**: An authenticated owner CLI (`CLISession` over mTLS) approves its own app enrollment in-line during `ztd mcp agent run <agent>` or `ztd auth enroll app <name>` (`POST /api/v1/auth/platform-enrollments/decision`), with no passkey ceremony and no second command required.

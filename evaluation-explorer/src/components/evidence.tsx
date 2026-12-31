@@ -83,7 +83,14 @@ export function PanelSection({ title, note, id, className = '', signal, collapse
     );
   }
   return <section id={id} className={`evidence-panel ${className}`} aria-label={title}>
-    <h2>{title}</h2>
+    {signal ? (
+      <div className="evidence-panel-header">
+        <h2>{title}</h2>
+        <div className="evidence-panel-signal">{signal}</div>
+      </div>
+    ) : (
+      <h2>{title}</h2>
+    )}
     {note ? <p className="panel-note">{note}</p> : null}
     {children}
   </section>;

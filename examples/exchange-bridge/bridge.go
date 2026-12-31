@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -21,8 +22,10 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-// GatewayReader abstracts the read-only Gateway mTLS endpoints consumed by the
-// Exchange Bridge. The Bridge never mints link-keys or approves enrollments.
+// GatewayReader abstracts the Gateway mTLS endpoints consumed by the Exchange
+// Bridge. The Bridge reads pending enrollments and operator status, and mints
+// standard short-TTL one-time Device Link Keys when requested; it never
+// approves enrollments automatically.
 type GatewayReader interface {
 	ListPending(ctx context.Context) ([]models.PlatformEnrollmentPendingRequest, error)
 	ListOperators(ctx context.Context) ([]*operatorv1.OperatorDocument, error)
@@ -33,14 +36,14 @@ type EventPoster interface {
 	PostEvent(ctx context.Context, payload any) (BridgeResponse, int, error)
 }
 
-// APIGatewayReader implements GatewayReader against a ztd Gateway using the
-// owner's enrolled CLI mTLS identity.
+// APIGatewayReader implements GatewayReader and LinkKeyMinter against a ztd
+// Gateway using the owner's enrolled CLI mTLS identity.
 type APIGatewayReader struct {
 	client *api.Client
 	userID string
 }
 
-// NewAPIGatewayReader constructs a read-only Gateway reader for userID.
+// NewAPIGatewayReader constructs a Gateway reader/minter for userID.
 func NewAPIGatewayReader(client *api.Client, userID string) *APIGatewayReader {
 	return &APIGatewayReader{client: client, userID: userID}
 }
@@ -72,52 +75,45 @@ func (r *APIGatewayReader) ListOperators(ctx context.Context) ([]*operatorv1.Ope
 	return resp.Operators, nil
 }
 
-// AppGatewayReader implements GatewayReader using ONLY the enrolled
-// application mTLS identity (`GET /api/v1/inference/operators`), requiring
-// zero owner CLI credentials on the bridge host.
-type AppGatewayReader struct {
-	dispatcher *AppInferenceDispatcher
-}
-
-// NewAppGatewayReader constructs an app-identity GatewayReader.
-func NewAppGatewayReader(dispatcher *AppInferenceDispatcher) *AppGatewayReader {
-	return &AppGatewayReader{dispatcher: dispatcher}
-}
-
-// ListPending returns no pending items in single-identity app mode because
-// inference-only invites auto-admit cleanly through Gateway L1-L5.
-func (r *AppGatewayReader) ListPending(_ context.Context) ([]models.PlatformEnrollmentPendingRequest, error) {
-	return nil, nil
-}
-
-// ListOperators reads GET /api/v1/inference/operators over app mTLS.
-func (r *AppGatewayReader) ListOperators(ctx context.Context) ([]*operatorv1.OperatorDocument, error) {
-	return r.dispatcher.ListInferenceOperators(ctx)
+// MintDeviceLinkKey calls Gateway POST /api/v1/auth/device-link-keys to mint a
+// standard short-TTL, single-use Device Link Key (`ztd_dlk_...`).
+func (r *APIGatewayReader) MintDeviceLinkKey(ctx context.Context, req models.DeviceLinkKeyCreateRequest) (*models.DeviceLinkKeyCreateResponse, error) {
+	body, err := r.client.DoRequestContext(ctx, http.MethodPost, constants.APIPaths.AuthDeviceLinkKeys, req)
+	if err != nil {
+		return nil, fmt.Errorf("mint device link key: %w", err)
+	}
+	var resp models.DeviceLinkKeyCreateResponse
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("decode device link key response: %w", err)
+	}
+	return &resp, nil
 }
 
 // BridgeConfig tunes Bridge behavior.
 type BridgeConfig struct {
-	SyncInterval      time.Duration
-	MaxStoppedAge     time.Duration
-	UnmatchedCooldown time.Duration
-	NotifyWebhookURL  string
-	NotifyHTTPClient  *http.Client
-	Logger            *slog.Logger
-	Now               func() time.Time
+	SyncInterval       time.Duration
+	MaxStoppedAge      time.Duration
+	UnmatchedCooldown  time.Duration
+	NotifyWebhookURL   string
+	NotifyHTTPClient   *http.Client
+	AllowInsecureLocal bool
+	Logger             *slog.Logger
+	Now                func() time.Time
 }
 
 // Bridge watches ztd Gateway state and pushes pending enrollments and operator
 // status/heartbeats to ztd Exchange.
 type Bridge struct {
-	reader            GatewayReader
-	poster            EventPoster
-	clock             *MonotonicClock
-	syncInterval      time.Duration
-	maxStoppedAge     time.Duration
-	unmatchedCooldown time.Duration
-	notifyWebhookURL  string
-	notifyHTTPClient  *http.Client
-	logger            *slog.Logger
+	reader             GatewayReader
+	poster             EventPoster
+	clock              *MonotonicClock
+	syncInterval       time.Duration
+	maxStoppedAge      time.Duration
+	unmatchedCooldown  time.Duration
+	notifyWebhookURL   string
+	notifyHTTPClient   *http.Client
+	allowInsecureLocal bool
+	logger             *slog.Logger
 
 	mu                 sync.Mutex
 	sentPending        map[string]string    // request_id -> accepted digest
@@ -150,6 +146,7 @@ func NewBridge(reader GatewayReader, poster EventPoster, cfg BridgeConfig) *Brid
 		unmatchedCooldown:  cfg.UnmatchedCooldown,
 		notifyWebhookURL:   strings.TrimSpace(cfg.NotifyWebhookURL),
 		notifyHTTPClient:   cfg.NotifyHTTPClient,
+		allowInsecureLocal: cfg.AllowInsecureLocal,
 		logger:             cfg.Logger,
 		sentPending:        make(map[string]string),
 		notifiedPending:    make(map[string]bool),
@@ -165,10 +162,7 @@ func NewBridge(reader GatewayReader, poster EventPoster, cfg BridgeConfig) *Brid
 func (b *Bridge) SyncOnce(ctx context.Context) error {
 	pendingErr := b.SyncPending(ctx)
 	opErr := b.SyncOperators(ctx)
-	if pendingErr != nil {
-		return pendingErr
-	}
-	return opErr
+	return errors.Join(pendingErr, opErr)
 }
 
 // SyncPending fetches pending operator enrollments and posts any new or changed
@@ -227,6 +221,7 @@ func (b *Bridge) SyncPending(ctx context.Context) error {
 				b.logger.Info("pushed enrollment.pending",
 					"request_id", ev.RequestID,
 					"hostname", ev.Hostname,
+					"external_binding_id", ev.ExternalBindingID,
 					"capabilities", ev.Capabilities,
 					"capabilities_match", capMatch,
 					"ignored", resp.Ignored,
@@ -236,6 +231,7 @@ func (b *Bridge) SyncPending(ctx context.Context) error {
 			b.logger.Info("enrollment.pending not matched by Exchange",
 				"request_id", ev.RequestID,
 				"hostname", ev.Hostname,
+				"external_binding_id", ev.ExternalBindingID,
 				"reason", resp.Reason)
 		}
 
@@ -311,6 +307,7 @@ func (b *Bridge) SyncOperators(ctx context.Context) error {
 				"operator_id", ev.OperatorID,
 				"operator_session_id", ev.OperatorSessionID,
 				"hostname", ev.Hostname,
+				"external_binding_id", ev.ExternalBindingID,
 				"status", ev.Status,
 				"capabilities", ev.Capabilities,
 				"capabilities_match", capMatch,
@@ -322,6 +319,7 @@ func (b *Bridge) SyncOperators(ctx context.Context) error {
 			b.logger.Info("operator.status not matched by Exchange",
 				"operator_id", ev.OperatorID,
 				"hostname", ev.Hostname,
+				"external_binding_id", ev.ExternalBindingID,
 				"status", ev.Status,
 				"reason", resp.Reason)
 		}
@@ -368,7 +366,7 @@ func (b *Bridge) Run(ctx context.Context, sseClient *sse.Client) {
 					signal(pendingTrigger)
 				case ev.Type == string(constants.EventOperatorHeartbeatReceived):
 					signal(operatorTrigger)
-				case strings.HasPrefix(ev.Type, "ztd.v1.operator.status.updated."):
+				case isOperatorStatusUpdatedEvent(ev.Type):
 					signal(operatorTrigger)
 				}
 			})
@@ -470,12 +468,11 @@ func (b *Bridge) notifyNewPending(ctx context.Context, ev PendingEnrollmentEvent
 		return
 	}
 	b.mu.Lock()
-	if b.notifiedPending[ev.RequestID] {
-		b.mu.Unlock()
+	alreadyNotified := b.notifiedPending[ev.RequestID]
+	b.mu.Unlock()
+	if alreadyNotified {
 		return
 	}
-	b.notifiedPending[ev.RequestID] = true
-	b.mu.Unlock()
 
 	approveCmd := fmt.Sprintf("./ztd auth enroll approve %s --yes", ev.RequestID)
 	statusNote := "unmatched listing"
@@ -503,14 +500,32 @@ func (b *Bridge) notifyNewPending(ctx context.Context, ev PendingEnrollmentEvent
 		CapabilitiesMatch: resp.CapabilitiesMatch,
 		ApproveCommand:    approveCmd,
 	}
-	if err := PostNotification(ctx, b.notifyHTTPClient, b.notifyWebhookURL, note); err != nil {
+	if err := PostNotification(ctx, b.notifyHTTPClient, b.notifyWebhookURL, b.allowInsecureLocal, note); err != nil {
 		b.logger.Warn("owner notification webhook failed", "request_id", ev.RequestID, "error", err)
+		return
+	}
+	b.mu.Lock()
+	b.notifiedPending[ev.RequestID] = true
+	b.mu.Unlock()
+}
+
+func isOperatorStatusUpdatedEvent(evType string) bool {
+	switch constants.EventType(evType) {
+	case constants.EventOperatorStatusUpdatedActive,
+		constants.EventOperatorStatusUpdatedOffline,
+		constants.EventOperatorStatusUpdatedStale,
+		constants.EventOperatorStatusUpdatedStopped,
+		constants.EventOperatorStatusUpdatedTerminated:
+		return true
+	default:
+		return false
 	}
 }
 
 func pendingDigest(ev PendingEnrollmentEvent) string {
 	return strings.Join([]string{
 		ev.Hostname,
+		ev.ExternalBindingID,
 		strings.Join(ev.Capabilities, ","),
 		ev.SystemFingerprint,
 		ev.ExpiresAt,

@@ -37,8 +37,9 @@ jobs:
       - name: Test release procedure and injected failures offline
         run: make test-release-scripts
 
-      - name: Validate dataset release catalog and Python tooling
+      - name: Validate model manifest, dataset release catalog, and Python tooling
         run: |
+          make models-check
           make datasets-check
           make py-test
 

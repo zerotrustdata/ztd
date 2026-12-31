@@ -62,6 +62,8 @@ make claude-plugin-test            # Hook tests, shellcheck, claude plugin valid
 # Protocol / Code Generation
 make proto-generate       # Regenerate Go and TypeScript bindings (never hand-edit output)
 make constants-check      # Verify generated event/action-type constants match protocol definitions
+make models-check         # Validate compiled-in local model manifest offline
+make models-verify-mirrors # Verify pinned model mirrors over anonymous HTTPS
 make swagger-generate     # Regenerate Gateway OpenAPI spec from Go Swagger annotations
 make doctrines-validate   # Validate doctrine definitions
 ```
@@ -110,7 +112,7 @@ Each executing runtime (Gateway, each Operator) is strictly authoritative for it
 
 ```text
 cmd/ztd/              Binary entry point
-internal/cli/cmd/     Cobra CLI command groups (gw, auth, consensus, mcp, operator, autochthon, vault,
+internal/cli/cmd/     Cobra CLI command groups (up, down, models, gw, auth, consensus, mcp, operator, autochthon, vault,
                       test, audit, report, public, swagger, tui, version, compliance, eval, harness, engine)
 internal/services/    Gateway, outbound Operator, governance (L1–L5), consensus, storage, network,
                       vault, SSE, pubsub, MCP native tools, evaluation, compliance

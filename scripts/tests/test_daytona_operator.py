@@ -14,14 +14,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import daytona_operator as mod
+
+
+def _repo_scratch_dir() -> tempfile.TemporaryDirectory[str]:
+    scratch = REPO_ROOT / ".ztd" / "tmp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=scratch)
 
 
 class DaytonaOperatorUnitTests(unittest.TestCase):
     def test_parse_api_key_text_handles_env_file_and_raw_file(self) -> None:
         env_text = "# comment\nOTHER_KEY=abc\nDAYTONA_API_KEY=\"dtn_secret_123\"\n"
         self.assertEqual(mod.parse_api_key_text(env_text), "dtn_secret_123")
+        self.assertEqual(mod.parse_api_key_text("export DAYTONA_API_KEY='dtn_exp_789'\n"), "dtn_exp_789")
         self.assertEqual(mod.parse_api_key_text("dtn_raw_456\n"), "dtn_raw_456")
         self.assertEqual(mod.parse_api_key_text("# empty\nOTHER=1\n"), "")
 
@@ -48,7 +56,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
                 mod.validate_endpoint(bad)
 
     def test_build_up_config_defaults_for_data_and_inference(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -129,7 +137,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
         self.assertEqual(matched["operator_id"], "op-1")  # type: ignore[index]
 
     def test_build_up_config_llamacpp_auto_select_and_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -271,8 +279,198 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
         self.assertIn("--decision-model tev1:0.8b", script)
         self.assertIn("--allow-hosted-decision", script)
 
+    def test_ztd_engine_backend_config_script_and_prereqs(self) -> None:
+        with _repo_scratch_dir() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            gguf = root / "SmolLM2-135M-Instruct-Q4_K_M.gguf"
+            gguf.write_bytes(b"GGUF")
+
+            parser = mod.build_parser()
+            cpu_args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "ztd-engine",
+                    "--gpu",
+                    "0",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--gguf-file",
+                    str(gguf),
+                ]
+            )
+            cpu_cfg = mod.build_up_config(cpu_args)
+            self.assertEqual(cpu_cfg.backend, "ztd-engine")
+            self.assertEqual(cpu_cfg.image, mod.DEFAULT_ZTD_ENGINE_CPU_IMAGE)
+            self.assertEqual(cpu_cfg.llamacpp_gpu_layers, "0")
+            self.assertEqual(cpu_cfg.gguf_files, (gguf.resolve(),))
+
+            gpu_args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "ztd-engine",
+                    "--gpu",
+                    "1",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            gpu_cfg = mod.build_up_config(gpu_args)
+            self.assertEqual(gpu_cfg.image, mod.DEFAULT_LLAMACPP_CUDA_IMAGE)
+            self.assertEqual(gpu_cfg.llamacpp_gpu_layers, "all")
+
+            bad_parallel = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "ztd-engine",
+                    "--gpu",
+                    "0",
+                    "--llamacpp-parallel",
+                    "2",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_up_config(bad_parallel)
+
+            bad_pull = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "ztd-engine",
+                    "--gpu",
+                    "0",
+                    "--pull-model",
+                    "gemma4:e2b",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_up_config(bad_pull)
+
+            bad_server_bin = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "ztd-engine",
+                    "--gpu",
+                    "0",
+                    "--llamacpp-server-bin",
+                    "/usr/local/bin/llama-server",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_up_config(bad_server_bin)
+
+            bad_port = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "ztd-engine",
+                    "--gpu",
+                    "0",
+                    "--llamacpp-port",
+                    "19999",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_up_config(bad_port)
+
+        script = mod.build_remote_operator_script(
+            "gateway.example.com",
+            "inference,provenance",
+            role="inference",
+            backend="ztd-engine",
+            llamacpp_ctx_size=8192,
+            llamacpp_gpu_layers="0",
+            llamacpp_models_max=1,
+        )
+        self.assertIn("--inference-engine", script)
+        self.assertIn("--inference-llamacpp-model-root /workspace/models", script)
+        self.assertIn("--inference-llamacpp-ctx-size 8192", script)
+        self.assertIn("--inference-llamacpp-gpu-layers 0", script)
+        self.assertIn("--inference-llamacpp-device none", script)
+        self.assertIn("--model-storage-format llamacpp", script)
+        self.assertNotIn("--inference-llamacpp-managed", script)
+
+        exec_calls: list[str] = []
+
+        def fake_exec(cmd: str, timeout: int = 30) -> types.SimpleNamespace:
+            exec_calls.append(cmd)
+            return types.SimpleNamespace(exit_code=0, result="ok")
+
+        fake_sandbox = types.SimpleNamespace(process=types.SimpleNamespace(exec=fake_exec))
+        self.assertIsNone(mod.ensure_sandbox_prereqs(fake_sandbox, "inference", "ztd-engine"))
+        self.assertEqual(len(exec_calls), 1)
+
+    def test_stage_llamacpp_models_enforces_https_only_curl(self) -> None:
+        exec_calls: list[str] = []
+
+        def fake_exec(cmd: str, timeout: int = 30) -> types.SimpleNamespace:
+            exec_calls.append(cmd)
+            return types.SimpleNamespace(exit_code=0, result="")
+
+        fake_sandbox = types.SimpleNamespace(
+            id="sbx-dl",
+            fs=types.SimpleNamespace(create_folder=mock.Mock(), upload_file=mock.Mock()),
+            process=types.SimpleNamespace(exec=fake_exec),
+        )
+        mod.stage_llamacpp_models(fake_sandbox, (), ("https://huggingface.co/badoot/m.gguf",))
+        self.assertEqual(len(exec_calls), 1)
+        self.assertIn("--proto '=https'", exec_calls[0])
+        self.assertIn("--proto-redir '=https'", exec_calls[0])
+        self.assertIn("--connect-timeout 30", exec_calls[0])
+
     def test_build_up_config_hosted_provider_vm_and_key_loading(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -350,7 +548,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
                 mod.build_up_config(missing_provider)
 
     def test_load_provider_api_key_never_leaks_raw_daytona_api_key_or_shadows_env(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             raw_daytona_key = root / "daytona.key"
             raw_daytona_key.write_text("dtn_raw_secret_must_not_leak\n", encoding="utf-8")
@@ -401,7 +599,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
                 )
 
     def test_pull_models_and_decision_models_reject_leading_dash_flags(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -490,7 +688,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
         fake_v0.Resources = lambda **kwargs: types.SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
         fake_v0.SessionExecuteRequest = lambda **kwargs: types.SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -562,7 +760,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
             create_mock.assert_not_called()
 
     def test_main_exit_codes_for_usage_runtime_and_interrupt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -613,7 +811,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
             self.assertEqual(rc_interrupt, 130)
 
     def test_build_keepalive_config_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()
@@ -670,7 +868,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
             self.assertTrue(cfg.json_output)
 
     def test_refresh_sandboxes_once_filters_stopped_inactive_and_idle_runs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _repo_scratch_dir() as tmp:
             root = Path(tmp)
             prod_dir = root / "prod"
             prod_dir.mkdir()

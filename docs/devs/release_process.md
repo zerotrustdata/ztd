@@ -3,8 +3,8 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.17.1
-last_updated: 2026-12-22
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - VERSION
   - Makefile
@@ -22,6 +22,9 @@ owners:
   - scripts/release-r2.sh
   - scripts/release-artifacts.sh
   - scripts/release_datasets.py
+  - scripts/release_models.py
+  - scripts/build-sovereign-bundle.sh
+  - internal/services/inference/model_manifest.json
   - internal/tools/versionsync/
   - internal/cli/cmd/test/release_smoke.go
   - website/worker.js
@@ -69,7 +72,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 | INV-REL-DUTY-01 | Coding agents MUST NOT run `git commit`, `git push`, `gh pr create`, or `make release`. |
 | INV-REL-DUTY-02 | The maintainer commits, merges to `main`, and runs `make release` from an up-to-date `main`. |
 | INV-REL-VER-01 | `VERSION` (`vX.Y.Z\n`) is the single source of truth for the platform and protocol version. |
-| INV-REL-VER-02 | `make version-sync-check` MUST pass: protocol doc headers, first-party `package.json`/`package-lock.json` versions, the `README.md` badge, and the website hero chip match `VERSION`. |
+| INV-REL-VER-02 | `make version-sync-check` MUST pass: protocol doc headers, first-party `package.json`/`package-lock.json` versions, the `README.md` badge, the website hero chip, and `internal/services/inference/model_manifest.json` (`release`) match `VERSION`. |
 | INV-REL-VER-04 | Each release has `docs/release_notes/vX.Y.x/vX.Y.Z.md` and a row under `## vX.Y.x` in `CHANGELOG.md`. A new minor version creates both the section and the directory. |
 | INV-REL-VER-09 | Release notes start with `## [X.Y.Z] - YYYY-MM-DD - <Title>`, where the date is the planned tag date in UTC and the title names what the release delivers. The `CHANGELOG.md` row carries the same date. |
 | INV-REL-VER-10 | While the major version is 1, a release that breaks a CLI, wire, or evidence contract, or that requires the Gateway and Operators to upgrade together, bumps the minor version. Patch releases stay compatible within their minor series. |
@@ -79,6 +82,8 @@ IDs are stable and never reused. Gaps are retired IDs.
 | INV-REL-DATA-01 | `make datasets-check` MUST pass before tagging: `eval/datasets-release.json` MUST validate fail-closed against schema, SHA-256, Apache 2.0 license, denylist, and Tier 1 source checks. |
 | INV-REL-DATA-02 | Published Hugging Face bucket objects under `benchmarks/v<VERSION>/`, `eval-runs/`, `datasets/`, and `releases/v<VERSION>/` are immutable and MUST NOT be overwritten or deleted; rollbacks MUST update only `latest.json`. |
 | INV-REL-DATA-03 | `HF_DATASETS_PUBLISH_TOKEN` MUST be stored as a repository-level secret (not shadowed in the `release` environment) with write access scoped strictly to the `badoot/ztd-datasets` storage bucket and `badoot/ztd-datasets` dataset repository, plus read-only access to the `badoot/ztd-datasets-staging` storage bucket. |
+| INV-REL-MOD-01 | `make models-check` MUST pass offline before tagging: `internal/services/inference/model_manifest.json` MUST validate fail-closed against schema, 64-hex SHA-256, GGUF metadata expectations, Apache 2.0 license, HTTPS-only mirror, and hardware profile integrity rules. |
+| INV-REL-MOD-02 | `make models-verify-mirrors` MUST pass before tagging (enforced automatically by `make release`; override only with `SKIP_MODEL_MIRROR_CHECK=1`): every compiled-in GGUF mirror URL MUST be publicly reachable over anonymous HTTPS with matching `Content-Length` and remote LFS SHA-256 digest (`X-Linked-Etag`). |
 
 ## Owned surfaces
 
@@ -91,6 +96,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 | Release smoke | `internal/cli/cmd/test/release_smoke.go` | `make test-release-smoke` (`./ztd test release-smoke`) |
 | Tag and publish | `Makefile` (`make release`), `scripts/release.sh`, `.github/workflows/release-binary.yml` | Maintainer only, on `main` |
 | Dataset release catalog | `eval/datasets-release.json`, `eval/NOTICE`, `scripts/release_datasets.py`, `scripts/release-datasets.sh`, `.github/workflows/release-datasets.yml` | `make datasets-check`, `make py-test`, `make datasets-verify-public-overlap`, `make datasets-verify-staging`, `make datasets-reconcile-staging`, `make datasets-release`, `make release-datasets-rehearse` |
+| Local model manifest & sovereign bundle | `internal/services/inference/model_manifest.json`, `scripts/release_models.py`, `scripts/build-sovereign-bundle.sh` | `make models-check`, `make models-verify-mirrors`, `make py-test`, `make release-sovereign-bundle` |
 
 ## Procedures
 
@@ -98,11 +104,12 @@ IDs are stable and never reused. Gaps are retired IDs.
 
 On a release branch:
 
-1. Write `vX.Y.Z` to `VERSION`, then run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip).
+1. Write `vX.Y.Z` to `VERSION`, then run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip, and `internal/services/inference/model_manifest.json`).
 2. Rebuild embeds: `make explorer-embed`, then `make console-embed-check` (run `make console-embed` if it fails).
 3. Write `docs/release_notes/vX.Y.x/vX.Y.Z.md` (Overview, Added, Changed, Fixed, Compatibility), add its `CHANGELOG.md` row, and add it to the Documentation Catalog in `docs/devs/docs.md` (`INV-DOC-STYLE-05`).
-4. Validate catalogs, build, and smoke-test: `make datasets-check && make py-test && make build && ./ztd test release-smoke`.
-5. Commit, open a PR, wait for CI to pass, and merge.
+4. Validate catalogs, compiled-in local model manifest, build, and smoke-test: `make datasets-check && make models-check && make py-test && make build && ./ztd test release-smoke`.
+5. Publish any newly pinned Apache 2.0 GGUF artifacts to Hugging Face Hub before tagging and confirm `make models-verify-mirrors` passes cleanly over anonymous HTTPS.
+6. Commit, open a PR, wait for CI to pass, and merge.
 
 ### Tag and publish
 
@@ -111,19 +118,22 @@ git checkout main && git pull
 make release
 ```
 
-`make release` (`scripts/release.sh`) aborts unless all of the following hold:
+`make release` (`scripts/release.sh`) is the single idempotent release command — safe to re-run after any pre-tag failure without duplicating staging commits or rehearsals. It aborts unless all of the following hold (automatically handling local dataset staging, CI waiting, and dataset rehearsal):
 
 - you are on `main`, and `HEAD` equals `origin/main`;
 - version sync leaves the tree clean;
 - the release notes file exists;
 - `make datasets-check` passes;
+- `make models-check` passes (offline compiled-in manifest schema, SHA-256, GGUF, license, and profile checks);
 - the tag does not already exist;
+- any unstaged local verified campaigns, proofs, or curated post-training datasets are staged automatically: `scripts/release.sh` checks freshness via `scripts/release_datasets.py check-freshness --fail-on-stale` (building `./ztd` if absent). If new local artifacts exist and `HF_DATASETS_PUBLISH_TOKEN`/`HF_TOKEN` is exported, it runs `stage-local`, re-validates the catalog, runs `verify-staging --scan-leaks`, commits and pushes `eval/datasets-release.json` to `origin/main`, and waits for the newly triggered `CI` run to pass (`gh run watch --exit-status`). If unstaged local artifacts exist without an HF token, it fails closed (override only with `SKIP_DATASET_STAGE=1`);
 - `CI` (`build-and-test.yml`) has succeeded on `HEAD` (override only for emergencies with `SKIP_CI_CHECK=1`);
-- dataset staging/public bucket compatibility is verified: when `uv` is available it runs `verify-staging --scan-leaks` locally if `HF_DATASETS_PUBLISH_TOKEN`/`HF_TOKEN` is exported or anonymous `verify-staging --public-only` otherwise, and confirms a passing `release-datasets.yml` rehearsal on `HEAD` (automatically running `scripts/release-datasets-rehearse.sh` if `HEAD` has not yet rehearsed; override only with `SKIP_DATASET_REHEARSE=1`).
+- `make models-verify-mirrors` passes over anonymous HTTPS (`Content-Length` + remote LFS SHA-256 match on every compiled-in GGUF mirror; override only with `SKIP_MODEL_MIRROR_CHECK=1`);
+- dataset staging/public bucket compatibility is verified: when `uv` is available and staging was not already verified in this run, it runs `verify-staging --scan-leaks` locally if `HF_DATASETS_PUBLISH_TOKEN`/`HF_TOKEN` is exported or anonymous `verify-staging --public-only` otherwise, and confirms a passing `release-datasets.yml` rehearsal on `HEAD` (automatically running `scripts/release-datasets-rehearse.sh` if `HEAD` has not yet rehearsed; override only with `SKIP_DATASET_REHEARSE=1`).
 
 It then tags `vX.Y.Z` and pushes. The tag triggers `release-binary.yml`, which runs these jobs in order. Nothing public changes until `publish`:
 
-1. `validate` and `credentials`: check the tag against `VERSION` and probe R2 with the publish credential.
+1. `validate` and `credentials`: run `scripts/release-preflight.sh` (checking tag/VERSION/revision agreement, clean checkout, release notes, and offline `scripts/release_models.py validate-manifest`) and probe R2 with the publish credential.
 2. `build`: build, checksum, and sign every target, then store the signed set as a workflow artifact.
 3. `verify-download`: run the full publication procedure against a temporary GitHub draft and an isolated R2 prefix, then clean up.
 4. `publish`: publish the GitHub release, upload the versioned R2 set, and promote website downloads.
@@ -146,8 +156,8 @@ For verification steps, see [Verify a release binary](../guides/getting_started.
 
 Every `v*` release tag also triggers `.github/workflows/release-datasets.yml` in parallel with binary publication, publishing Apache 2.0 benchmarks, built-in suites, verified publishable evaluation runs, cryptographic proofs, curated post-training datasets, and compacted Parquet rollups to the Hugging Face public storage bucket `hf://buckets/badoot/ztd-datasets`, and syncing the Apache 2.0 Hugging Face Dataset Card (`README.md` with YAML frontmatter, `LICENSE`, `NOTICE`, `latest.json`, `catalog.json`, and signed `releases/v<VERSION>/` manifests) to `https://huggingface.co/datasets/badoot/ztd-datasets`.
 
-1. **Stage host-generated datasets, verify every pinned digest, and sync the live Dataset Card (`make datasets-release`, before cutting the release PR):**
-   Run `make datasets-release` on the campaign host (with `HF_DATASETS_PUBLISH_TOKEN` or `HF_TOKEN` exported). In one command it checks credentials across both buckets and the companion dataset repo, builds `ztd`, runs incremental merge-preserving `stage-local` (skipping re-exports when no new verified runs exist), validates `eval/datasets-release.json` (`make datasets-check`), runs `verify-staging --scan-leaks` across every pinned entry against both `badoot/ztd-datasets-staging` and immutable `badoot/ztd-datasets`, and syncs the Apache 2.0 Dataset Card to `https://huggingface.co/datasets/badoot/ztd-datasets` for the live promoted release (`latest.json`). You can inspect unstaged local deltas at any time with `make datasets-status`, verify all pinned digests standalone with `make datasets-verify-staging` (or anonymously against immutable public objects with `make datasets-verify-public-overlap`), repair drifted non-content-addressed digests (such as `evaluation_summary.json` or `run_summary.json` timestamp drift in `eval/datasets-release.json`) from verified staging objects with `make datasets-reconcile-staging` (or `RECONCILE_STAGING=1 make datasets-release`), skip staging with `SKIP_STAGE=1 make datasets-release`, or run `make datasets-stage-local` directly. Commit the updated `eval/datasets-release.json` on the release branch.
+1. **Stage host-generated datasets, verify every pinned digest, and sync the live Dataset Card (automatic in `make release`, or standalone via `make datasets-release`):**
+   On a campaign host with `HF_DATASETS_PUBLISH_TOKEN` or `HF_TOKEN` exported, running `make release` automatically detects any unstaged local verified campaigns, proofs, or curated post-training datasets (`check-freshness --fail-on-stale`), runs incremental merge-preserving `stage-local` + `verify-staging --scan-leaks`, commits and pushes `eval/datasets-release.json` to `origin/main`, watches CI, rehearses `release-datasets.yml`, and tags the release (use `SKIP_DATASET_STAGE=1` to skip auto-staging). You can also run `make datasets-release` standalone at any time on a release branch to stage locally and sync the live Dataset Card (`latest.json`), inspect unstaged deltas with `make datasets-status`, verify pinned digests with `make datasets-verify-staging` (or anonymously with `make datasets-verify-public-overlap`), repair drifted non-content-addressed digests (such as `evaluation_summary.json` or `run_summary.json` timestamp drift) with `make datasets-reconcile-staging` (or `RECONCILE_STAGING=1 make datasets-release`), skip staging with `SKIP_STAGE=1 make datasets-release`, or run `make datasets-stage-local` directly.
 2. **Rehearse before tagging (automatic in `make release`, or manual via `make release-datasets-rehearse`):**
    Run `make release-datasets-rehearse` on a clean `main` checkout after changing `.github/workflows/release-datasets.yml`, `scripts/release_datasets.py`, or `eval/datasets-release.json` (if you do not run it manually, `make release` runs it automatically on `HEAD` before tagging).
 3. **Tag publication (`.github/workflows/release-datasets.yml`):**

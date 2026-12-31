@@ -105,6 +105,8 @@ def vllm_server(spec: ModelSpec, log_path: Path, *, model: str | None = None, re
         if spec.effective_revision is not None:
             command += ["--tokenizer-revision", spec.effective_revision]
     command += ["--host", HOST, "--port", str(port), *spec.serve_args, *extra_args]
+    if spec.trust_remote_code:
+        command.append("--trust-remote-code")
     env = {**os.environ, "VLLM_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
     if render_only:
         env["VLLM_TARGET_DEVICE"] = "cpu"

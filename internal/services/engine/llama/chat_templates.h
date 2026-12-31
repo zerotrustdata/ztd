@@ -521,6 +521,21 @@ inline bool is_olmo3_function_calls_template(const std::string & arch, const std
     return src.find("<|im_start|>environment") != std::string::npos;
 }
 
+// is_functiongemma_template detects Google's FunctionGemma chat template
+// using <start_function_declaration>/<end_function_declaration>,
+// <start_function_call>call:name{arg:<escape>val<escape>}<end_function_call>,
+// and <start_function_response>/<end_function_response>.
+inline bool is_functiongemma_template(const std::string & src) {
+    if (src.empty()) {
+        return false;
+    }
+    return src.find("<start_function_declaration>") != std::string::npos &&
+           src.find("<end_function_declaration>") != std::string::npos &&
+           src.find("<start_function_call>") != std::string::npos &&
+           src.find("<end_function_call>") != std::string::npos &&
+           src.find("<escape>") != std::string::npos;
+}
+
 // requires_strict_role_alternation detects templates (such as Ministral 3 /
 // Mistral Large 3) that throw a Jinja exception when two non-tool messages of
 // the same role appear consecutively after the optional leading system prompt.
@@ -767,6 +782,201 @@ inline common_chat_params build_olmo3_chat_params(const common_chat_templates * 
     return data;
 }
 
+// build_functiongemma_chat_params renders FunctionGemma prompts through
+// llama.cpp's template engine (preserving <start_of_turn>developer and
+// <start_function_declaration> blocks) and attaches a native PEG parser and
+// grammar mapped via common_chat_peg_gemma4_mapper for
+// <start_function_call>call:name{k:<escape>v<escape>}<end_function_call>.
+inline common_chat_params build_functiongemma_chat_params(const common_chat_templates * tmpls,
+                                                          const llama_vocab * vocab,
+                                                          const common_chat_templates_inputs & inputs) {
+    common_chat_templates_inputs render_inputs = inputs;
+    render_inputs.force_pure_content           = true;
+    render_inputs.grammar                      = "";
+    render_inputs.json_schema                  = "";
+    common_chat_params data                    = common_chat_templates_apply(tmpls, render_inputs);
+
+    using gemma4 = common_chat_peg_gemma4_mapper;
+
+    const std::string TOOL_CALL_START = "<start_function_call>";
+    const std::string TOOL_CALL_END   = "<end_function_call>";
+    const std::string TOOL_RESP_START = "<start_function_response>";
+    const std::string ESCAPE_DELIM    = "<escape>";
+
+    const common_json tools_json      = common_chat_tools_to_json_oaicompat(inputs.tools);
+    const bool has_response_format    = !inputs.json_schema.empty();
+    const common_json response_schema = has_response_format ? common_json::parse(inputs.json_schema) : common_json();
+
+    size_t allowed_tools = 0;
+    if (tools_json.is_array() && !tools_json.empty() && !inputs.tool_choice.is_none()) {
+        common_chat_foreach_tool(tools_json, inputs.tool_choice, [&](size_t, const common_json &) {
+            allowed_tools++;
+        });
+    }
+    const bool has_tools         = allowed_tools > 0;
+    const bool require_tool_call = has_tools && (inputs.tool_choice.is_required() || !inputs.tool_choice.allowed.empty());
+    const bool include_grammar   = has_response_format || has_tools;
+
+    data.format            = COMMON_CHAT_FORMAT_PEG_GEMMA4;
+    data.supports_thinking = false;
+    data.additional_stops  = { TOOL_RESP_START };
+    data.preserved_tokens  = {
+        "<start_function_declaration>",
+        "<end_function_declaration>",
+        TOOL_CALL_START,
+        TOOL_CALL_END,
+        TOOL_RESP_START,
+        "<end_function_response>",
+        ESCAPE_DELIM,
+    };
+    data.message_delimiters.add(COMMON_CHAT_ROLE_USER, "<start_of_turn>user\n");
+    data.message_delimiters.add(COMMON_CHAT_ROLE_ASSISTANT, "<start_of_turn>model\n");
+
+    const common_peg_tokens specials = vocab != nullptr ? common_peg_tokens(vocab) : common_peg_tokens();
+    data.parser = build_chat_peg_parser(specials, [&](common_chat_peg_builder & p) {
+        auto tok = [&](const std::string & s) -> common_peg_parser {
+            return vocab != nullptr ? p.token(s) : p.literal(s);
+        };
+        auto gen_prompt = p.optional(p.literal(data.generation_prompt));
+        auto end        = p.end();
+
+        if (has_response_format) {
+            return gen_prompt +
+                   p.content(p.schema(p.json(), "response-format-schema", response_schema)) + end;
+        }
+        if (!has_tools) {
+            return gen_prompt + p.content(p.rest()) + end;
+        }
+
+        auto string_delim = tok(ESCAPE_DELIM);
+        auto call_start   = tok(TOOL_CALL_START);
+        auto call_end     = tok(TOOL_CALL_END);
+        auto resp_start   = tok(TOOL_RESP_START);
+
+        p.rule("gemma4-string", p.tag(gemma4::STRING, string_delim + p.tag(gemma4::STRING_CONTENT, p.until(string_delim)) + string_delim));
+        p.rule("gemma4-bool", p.tag(gemma4::BOOL, p.json_bool()));
+        p.rule("gemma4-null", p.tag(gemma4::NULL_, p.json_null()));
+        p.rule("gemma4-number", p.tag(gemma4::NUMBER, p.json_number()));
+
+        p.rule("gemma4-dict-key", p.tag(gemma4::DICT_KEY, p.choice({
+            string_delim + p.tag(gemma4::DICT_KEY_NAME, p.until(string_delim)) + string_delim,
+            p.literal("\"") + p.tag(gemma4::DICT_KEY_NAME, p.chars("[^\"]", 1, -1)) + p.literal("\""),
+            p.literal("'") + p.tag(gemma4::DICT_KEY_NAME, p.chars("[^']", 1, -1)) + p.literal("'"),
+            p.tag(gemma4::DICT_KEY_NAME, p.chars("[^:}, \t\r\n]", 1, -1)),
+        }) + p.literal(":")));
+
+        p.rule("gemma4-dict-kv", p.tag(gemma4::DICT_KV, p.ref("gemma4-dict-key") + p.space() + p.ref("gemma4-value")));
+
+        p.rule("gemma4-dict", [&]() {
+            auto ws      = p.space();
+            auto member  = p.ref("gemma4-dict-kv");
+            auto members = p.sequence({ member, p.zero_or_more(p.sequence({ p.literal(","), ws, member })) });
+            return p.tag(gemma4::DICT, p.sequence({
+                p.literal("{"), ws,
+                p.choice({ p.literal("}"), p.sequence({ members, ws, p.literal("}") }) }),
+            }));
+        });
+
+        p.rule("gemma4-array", [&]() {
+            auto ws       = p.space();
+            auto value    = p.ref("gemma4-value");
+            auto elements = p.sequence({ value, p.zero_or_more(p.sequence({ p.literal(","), ws, value })) });
+            return p.tag(gemma4::ARRAY, p.sequence({
+                p.literal("["), ws,
+                p.choice({ p.literal("]"), p.sequence({ elements, ws, p.literal("]") }) }),
+            }));
+        });
+
+        p.rule("gemma4-value", [&]() {
+            return p.choice({
+                p.ref("gemma4-string"), p.ref("gemma4-dict"), p.ref("gemma4-array"),
+                p.ref("gemma4-number"), p.ref("gemma4-bool"), p.ref("gemma4-null"),
+            });
+        });
+
+        auto tool_choices = p.choice();
+        common_chat_foreach_tool(tools_json, inputs.tool_choice, [&](size_t idx, const common_json & tool_def) {
+            if (!tool_def.contains("function")) {
+                return;
+            }
+            const auto & function  = tool_def.at("function");
+            const std::string name = function.at("name").get<std::string>();
+            const common_json params = common_chat_tool_parameters(function);
+
+            auto args_rule = p.ref("gemma4-dict");
+            if (params.contains("properties") && params.at("properties").is_object()) {
+                const auto & props = params.at("properties");
+                if (props.empty()) {
+                    args_rule = p.rule("tool-" + std::to_string(idx) + "-args",
+                                       p.tag(gemma4::DICT, p.literal("{") + p.space() + p.literal("}")));
+                } else {
+                    auto prop_kv_choice = p.choice();
+                    for (const auto & el : props.items()) {
+                        const std::string & prop_name = el.key();
+                        const auto & prop_def         = el.value();
+                        std::string prop_type;
+                        if (prop_def.is_object() && prop_def.contains("type") && prop_def.at("type").is_string()) {
+                            prop_type = prop_def.at("type").get<std::string>();
+                        }
+                        common_peg_parser val_parser = p.ref("gemma4-value");
+                        if (prop_type == "string") {
+                            val_parser = p.ref("gemma4-string");
+                        } else if (prop_type == "boolean") {
+                            val_parser = p.ref("gemma4-bool");
+                        } else if (prop_type == "integer" || prop_type == "number") {
+                            val_parser = p.ref("gemma4-number");
+                        } else if (prop_type == "array") {
+                            val_parser = p.ref("gemma4-array");
+                        } else if (prop_type == "object") {
+                            val_parser = p.ref("gemma4-dict");
+                        }
+                        auto key_parser = p.tag(gemma4::DICT_KEY, p.tag(gemma4::DICT_KEY_NAME, p.literal(prop_name)) + p.literal(":"));
+                        prop_kv_choice |= p.tag(gemma4::DICT_KV, key_parser + p.space() + val_parser);
+                    }
+                    bool has_required = params.contains("required") && params.at("required").is_array() && !params.at("required").empty();
+                    auto ws           = p.space();
+                    auto non_empty    = prop_kv_choice + p.zero_or_more(p.literal(",") + ws + prop_kv_choice);
+                    auto body         = has_required ? non_empty : p.optional(non_empty);
+                    args_rule         = p.rule("tool-" + std::to_string(idx) + "-args",
+                                               p.tag(gemma4::DICT, p.literal("{") + ws + body + ws + p.literal("}")));
+                }
+            }
+
+            auto tool_parser = p.tool(p.sequence({
+                p.tool_open(p.tool_name(p.literal(name)) + p.peek(p.literal("{"))),
+                p.tool_args(args_rule),
+            }));
+            tool_choices |= p.rule("tool-" + std::to_string(idx), tool_parser);
+        });
+
+        auto call_rest  = p.literal("call:") + tool_choices + call_end;
+        auto single     = p.rule("tool-call", call_start + call_rest);
+        auto more       = inputs.parallel_tool_calls ? p.zero_or_more(p.space() + single) : p.eps();
+        auto tail_stop  = p.optional(resp_start);
+        auto tool_calls = p.trigger_rule("tool-calls", call_start + call_rest + more + p.space() + tail_stop);
+
+        if (require_tool_call) {
+            return gen_prompt + tool_calls + p.space() + end;
+        }
+        return gen_prompt + p.content(p.until(call_start)) +
+               p.optional(tool_calls + p.space()) + end;
+    });
+
+    if (include_grammar) {
+        data.grammar_lazy = !(has_response_format || require_tool_call);
+        data.grammar      = build_grammar([&](const common_grammar_builder & builder) {
+            data.parser.build_grammar(builder, data.grammar_lazy);
+        });
+        if (data.grammar_lazy) {
+            data.grammar_triggers = {
+                { COMMON_GRAMMAR_TRIGGER_TYPE_WORD, TOOL_CALL_START }
+            };
+        }
+    }
+
+    return data;
+}
+
 // chat_session wraps llama.cpp's common_chat_session while supporting custom
 // specialized parsers (Olmo 3 Pythonic <function_calls>), lossless message
 // normalization, and fail-closed autoparser grammar validation.
@@ -786,6 +996,12 @@ class chat_session {
         if (is_olmo3_function_calls_template("", tmpl_src)) {
             custom_ = true;
             auto applied = build_olmo3_chat_params(tmpls, inputs);
+            init_custom(vocab, std::move(applied));
+            return;
+        }
+        if (is_functiongemma_template(tmpl_src)) {
+            custom_ = true;
+            auto applied = build_functiongemma_chat_params(tmpls, vocab, inputs);
             init_custom(vocab, std::move(applied));
             return;
         }

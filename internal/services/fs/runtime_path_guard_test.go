@@ -90,6 +90,7 @@ var runtimeStateConstants = map[string]bool{
 	"TmpDirname":                  true,
 	"OperatorsDirname":            true,
 	"UIAppsDirname":               true,
+	"LocalModelsDirname":          true,
 }
 
 // rawOSRuntimeAccessAllowlist maps a repository-relative source file to the

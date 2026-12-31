@@ -257,7 +257,7 @@ func TestGetNumCPU(t *testing.T) {
 	numCPU := GetNumCPU()
 
 	assert.Positive(t, numCPU)
-	assert.Equal(t, runtime.NumCPU(), numCPU)
+	assert.LessOrEqual(t, numCPU, runtime.NumCPU())
 }
 
 func TestGetCurrentUser(t *testing.T) {

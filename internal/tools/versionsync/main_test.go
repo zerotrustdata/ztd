@@ -47,6 +47,10 @@ func heroChip(version string) string {
 	return fmt.Sprintf("<span class=\"chip\"><span class=\"dot\"></span>ztd <b>v%s</b></span>\n", version)
 }
 
+func modelManifest(version string) string {
+	return fmt.Sprintf("{\n  \"schema_version\": \"1.0.0\",\n  \"release\": \"v%s\",\n  \"artifacts\": [\n    {\n      \"release\": \"v9.9.9\"\n    }\n  ]\n}\n", version)
+}
+
 // newRepo lays out a synthetic repo with every declaration at the given version.
 // website has no top-level version, mirroring the real repo.
 func newRepo(t *testing.T, platform, declared string) string {
@@ -58,6 +62,7 @@ func newRepo(t *testing.T, platform, declared string) string {
 	}
 	writeFile(t, root, "README.md", readme(declared))
 	writeFile(t, root, "website/src/index.html", heroChip(declared))
+	writeFile(t, root, "internal/services/inference/model_manifest.json", modelManifest(declared))
 	for _, pkg := range npmPackages {
 		if pkg == "website" {
 			writeFile(t, root, pkg+"/package.json", "{\n  \"name\": \"site\"\n}\n")
@@ -73,8 +78,8 @@ func TestRun_CheckPassesWhenInSync(t *testing.T) {
 	root := newRepo(t, "1.2.3", "1.2.3")
 	var stdout, stderr bytes.Buffer
 	require.Equal(t, 0, run([]string{"-check"}, root, &stdout, &stderr), stderr.String())
-	// 4 docs + 2 pages + 4 packages x (package.json, lock root, lock packages[""]).
-	assert.Contains(t, stdout.String(), "Version sync OK: 1.2.3 (18 declarations)")
+	// 4 docs + 3 pages + 4 packages x (package.json, lock root, lock packages[""]).
+	assert.Contains(t, stdout.String(), "Version sync OK: 1.2.3 (19 declarations)")
 }
 
 func TestRun_CheckReportsDriftWithoutWriting(t *testing.T) {
@@ -99,6 +104,7 @@ func TestRun_WriteSyncsOnlyVersionSpans(t *testing.T) {
 	assert.Equal(t, "# Doc\n\nVersion: v2.0.0\n", readFile(t, root, "protocol/docs/mcp.md"))
 	assert.Equal(t, readme("2.0.0"), readFile(t, root, "README.md"))
 	assert.Equal(t, heroChip("2.0.0"), readFile(t, root, "website/src/index.html"))
+	assert.Equal(t, modelManifest("2.0.0"), readFile(t, root, "internal/services/inference/model_manifest.json"))
 
 	stdout.Reset()
 	require.Equal(t, 0, run([]string{"-check"}, root, &stdout, &stderr))

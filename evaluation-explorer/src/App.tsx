@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useFeedStatus, useConnection, useStoreState, evalStore } from './state/store';
 import { startFeed, stopFeed } from './state/startup';
 import {
@@ -17,6 +17,7 @@ import { ErrorBanner, FreshnessBadge } from './components/shared';
 import { AboutView } from './views/AboutView';
 import { DatasetsView } from './views/DatasetsView';
 import { DatasetClaimView } from './views/DatasetClaimView';
+import { ExchangeView } from './views/ExchangeView';
 import { OverviewView } from './views/OverviewView';
 import { LeaderboardView } from './views/LeaderboardView';
 import { ModelsView } from './views/ModelsView';
@@ -144,9 +145,12 @@ function Shell() {
           </div>
           <div className="header-utilities">
             <ThemeToggle />
-            <Link className="header-cta" to="/datasets">
+            <NavLink className="header-cta" to="/exchange">
+              Exchange
+            </NavLink>
+            <NavLink className="header-cta" to="/datasets">
               Datasets
-            </Link>
+            </NavLink>
             {feedStatus ? <FreshnessBadge feedStatus={feedStatus} /> : null}
           </div>
         </div>
@@ -174,6 +178,7 @@ function Shell() {
               <Route path="/about" element={<AboutView />} />
               <Route path="/datasets" element={<DatasetsView />} />
               <Route path="/datasets/claim" element={<DatasetClaimView />} />
+              <Route path="/exchange" element={<ExchangeView />} />
               <Route path="/sponsors" element={<Navigate to="/datasets" replace />} />
               <Route path="/tasks" element={<TasksView />} />
               <Route path="/tasks/:taskId" element={<TasksView />} />

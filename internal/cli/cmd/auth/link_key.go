@@ -36,8 +36,7 @@ func LinkKeyCmdWithConfig(
 	var (
 		ttl               time.Duration
 		count             int
-		inferenceOnly     bool
-		autoApprove       bool
+		capabilities      constants.OperatorCapabilities
 		externalBindingID string
 		jsonOutput        bool
 		quiet             bool
@@ -79,10 +78,9 @@ CA trust bundle beforehand.`,
 				TTLSeconds: int(ttl / time.Second),
 				Count:      count,
 			}
-			if inferenceOnly || autoApprove {
+			if len(capabilities) > 0 {
 				createReq.AllowedComponentKind = models.PlatformComponentOperator
-				createReq.AllowedCapabilities = constants.OperatorCapabilities{constants.OperatorCapabilityInference}
-				createReq.AutoApprove = autoApprove
+				createReq.AllowedCapabilities = capabilities
 			}
 			createReq.ExternalBindingID = externalBindingID
 
@@ -123,7 +121,11 @@ CA trust bundle beforehand.`,
 			}
 			if len(resp.Keys) == 1 {
 				cmd.Printf("\nEnroll an Operator over TLS 1.3 without a prior CA bundle pull:\n")
-				cmd.Printf("  %s operator start -e <gateway-host> --%s %s\n", constants.LocalBinaryName, constants.Flag.LinkKey, resp.Keys[0].LinkKey)
+				if len(capabilities) > 0 {
+					cmd.Printf("  %s operator start -e <gateway-host> --capabilities %s --%s %s\n", constants.LocalBinaryName, capabilities.String(), constants.Flag.LinkKey, resp.Keys[0].LinkKey)
+				} else {
+					cmd.Printf("  %s operator start -e <gateway-host> --%s %s\n", constants.LocalBinaryName, constants.Flag.LinkKey, resp.Keys[0].LinkKey)
+				}
 			}
 			return nil
 		},
@@ -131,8 +133,7 @@ CA trust bundle beforehand.`,
 
 	cmd.Flags().DurationVar(&ttl, "ttl", constants.DeviceLinkKeyDefaultTTL, "Key validity duration (1s to 5m)")
 	cmd.Flags().IntVar(&count, "count", 1, "Number of one-time Device Link Keys to mint")
-	cmd.Flags().BoolVar(&inferenceOnly, "inference-only", false, "Pin key scope strictly to inference-only Operator enrollment")
-	cmd.Flags().BoolVar(&autoApprove, "auto-approve", false, "Auto-admit inference-only Operator enrollment through L1-L5 under non-notary postures (implies --inference-only)")
+	cmd.Flags().Var(&capabilities, "capabilities", "Optional comma-separated operator capabilities to pin on this key (e.g. inference or inference,provenance)")
 	cmd.Flags().StringVar(&externalBindingID, "external-binding-id", "", "Optional opaque correlation ID stamped onto the enrolled Operator")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output minted key metadata as JSON")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Print only raw Device Link Key string(s), one per line")

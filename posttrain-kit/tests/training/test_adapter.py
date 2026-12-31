@@ -30,10 +30,13 @@ MLP_PROJS = {"mlp.down_proj", "mlp.up_proj", "mlp.gate_proj"}
 @pytest.mark.parametrize("name", SPECS)
 def test_lora_targets(name: str) -> None:
     spec = SPECS[name]
-    config = AutoConfig.from_pretrained(spec.repo, revision=spec.revision)
+    config = AutoConfig.from_pretrained(spec.repo, **spec.pretrained_kwargs)
     layers = config.get_text_config().num_hidden_layers
     with torch.device("meta"):
-        model = get_peft_model(AUTO_CLASSES[spec.auto_class].from_config(config), lora_config(spec, LoraSettings()))
+        model = get_peft_model(
+            AUTO_CLASSES[spec.auto_class].from_config(config, trust_remote_code=spec.trust_remote_code),
+            lora_config(spec, LoraSettings()),
+        )
     targeted = {re.sub(r"\.lora_[AB]\.default\.weight$", "", n) for n, p in model.named_parameters() if p.requires_grad}
     assert targeted and not [n for n in targeted if OUTSIDE.search(n)]
     per_layer = {i: {n.split(f".{i}.", 1)[1] for n in targeted if f"layers.{i}." in n} for i in range(layers)}
@@ -46,11 +49,11 @@ def test_lora_targets(name: str) -> None:
 def test_lora_targets_mlp_only(name: str) -> None:
     """Law 2: `lora.targets: mlp` lands solely on text decoder MLP projections, never self_attn or towers."""
     spec = SPECS[name]
-    config = AutoConfig.from_pretrained(spec.repo, revision=spec.revision)
+    config = AutoConfig.from_pretrained(spec.repo, **spec.pretrained_kwargs)
     layers = config.get_text_config().num_hidden_layers
     with torch.device("meta"):
         model = get_peft_model(
-            AUTO_CLASSES[spec.auto_class].from_config(config),
+            AUTO_CLASSES[spec.auto_class].from_config(config, trust_remote_code=spec.trust_remote_code),
             lora_config(spec, LoraSettings(targets="mlp")),
         )
     targeted = {re.sub(r"\.lora_[AB]\.default\.weight$", "", n) for n, p in model.named_parameters() if p.requires_grad}
@@ -122,3 +125,27 @@ def test_load_adapter_weights_rejects_mismatched_target_modules(tmp_path, tiny_s
     peft_mlp = get_peft_model(base_mlp, lora_config(tiny_spec, LoraSettings(r=4, alpha=8, targets="mlp")))
     with pytest.raises(ConfigError, match="targets"):
         load_adapter_weights(peft_mlp, saved)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "bad_value"),
+    [
+        ("trust_remote_code", '"false"'),
+        ("trust_remote_code", "1"),
+        ("require_reasoning_field", '"true"'),
+        ("require_reasoning_field", "0"),
+    ],
+)
+def test_load_specs_rejects_non_bool_security_flags(tmp_path, field_name: str, bad_value: str) -> None:
+    models_yaml = tmp_path / "models.yaml"
+    models_yaml.write_text(
+        "models:\n"
+        "  test-model:\n"
+        "    repo: org/test-model\n"
+        "    revision: '0123456789abcdef0123456789abcdef01234567'\n"
+        "    end_of_turn: ['</s>']\n"
+        f"    {field_name}: {bad_value}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match=f"{field_name} must be a boolean"):
+        load_specs(models_yaml)

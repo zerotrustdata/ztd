@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.19.2
+last_updated: 2026-12-31
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
@@ -366,7 +366,7 @@ All command dispatches, health heartbeats, and signed event receipts flow across
 
 ### Ephemeral Cloud Operators (Daytona)
 
-Because Governed Operators connect strictly outbound over PQ mTLS without opening inbound ports, ephemeral cloud sandboxes (such as Daytona) serve as burst execution targets for isolated CPU Data Operator fleets (`fleet_operations`, `containment`, red-team missions), isolated per-provider Hosted Inference/Judge Operators (`--role hosted --provider <provider>`), and GPU Inference Operators (`ollama` or `llamacpp`) while keeping the stateful Gateway on its dedicated cloud VM (`INV-DEPLOY-HOST-01`).
+Because Governed Operators connect strictly outbound over PQ mTLS without opening inbound ports, ephemeral cloud sandboxes (such as Daytona) serve as burst execution targets for isolated CPU Data Operator fleets (`fleet_operations`, `containment`, red-team missions), isolated per-provider Hosted Inference/Judge Operators (`--role hosted --provider <provider>`), and GPU or CPU Inference Operators (`ztd-engine`, `llamacpp`, or `ollama`) while keeping the stateful Gateway on its dedicated cloud VM (`INV-DEPLOY-HOST-01`).
 
 `scripts/daytona_operator.py` (PEP 723 `uv run --script`) automates sandbox creation, binary upload, ephemeral in-memory `ssh-agent` sealing, one-time Device Link Key and single-provider API key transfer (mode `0600` files deleted before `exec`), enrollment approval, and teardown:
 
@@ -382,7 +382,14 @@ uv run --script scripts/daytona_operator.py \
   up --role hosted --provider meta --provider-key-file /path/to/provider.env \
   --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
 
-# Provision a GPU Inference Operator with Ollama or llama.cpp (GPU sandboxes default --auto-delete 0)
+# Provision an Inference Operator using built-in ZTD Engine (in-process, no external llama-server binary)
+uv run --script scripts/daytona_operator.py \
+  --api-key-file /path/to/daytona.key \
+  up --role inference --gpu 1 --gpu-type RTX-4090 --backend ztd-engine \
+  --gguf-file /path/to/model.gguf \
+  --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
+
+# Provision a GPU Inference Operator with Ollama (GPU sandboxes default --auto-delete 0)
 uv run --script scripts/daytona_operator.py \
   --api-key-file /path/to/daytona.key \
   up --role inference --gpu 1 --gpu-type RTX-4090 --backend ollama --pull-model gemma4:e2b \
@@ -400,7 +407,7 @@ uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key 
   down --all --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod
 ```
 
-Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`), `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Because Daytona's idle timer only tracks control-plane/SDK activity and does not observe outbound-only PQ mTLS traffic, keep `--auto-stop` enabled (default `30` minutes) and run `keepalive` during active waves (or pass `--while-pid <runner_pid>`) instead of disabling auto-stop with `--auto-stop 0 --auto-delete -1`. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
+Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`), `--backend ztd-engine` (native in-process ZTD Engine requiring no external `llama-server` binary) and `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Because Daytona's idle timer only tracks control-plane/SDK activity and does not observe outbound-only PQ mTLS traffic, keep `--auto-stop` enabled (default `30` minutes) and run `keepalive` during active waves (or pass `--while-pid <runner_pid>`) instead of disabling auto-stop with `--auto-stop 0 --auto-delete -1`. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
 
 ## Anti-patterns
 

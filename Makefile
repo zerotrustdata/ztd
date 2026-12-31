@@ -267,6 +267,9 @@ help:
 		'  fips-verify               Build and verify the FIPS variant' \
 		'  verify-static             Check a built Linux binary is fully static (STATIC_BINARY=...)' \
 		'  version-sync              Sync version declarations to VERSION' \
+		'  models-check              Validate compiled-in local model manifest offline' \
+		'  models-verify-mirrors     Verify pinned model mirrors over anonymous HTTPS' \
+		'  release-sovereign-bundle  Build air-gapped sovereign offline bundle (PROFILE=..., MODE=...)' \
 		'  release-rehearse          Optional: run the release workflow on main without publishing' \
 		'  release                   Tag and push the release in VERSION' \
 		'' \
@@ -779,6 +782,17 @@ build-go: build-llamacpp
 	INSTALL_SRC=$$ZTD_BINARY INSTALL_DST=$$ROOT_COPY; $(INSTALL_EXECUTABLE)
 	@echo "Build complete. Binary: $(BIN_DIR)/ztd-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)"
 
+# Air-gapped sovereign offline bundle (./ztd + SHA-256-verified profile GGUFs + bundle-manifest.json).
+# Override PROFILE=local-16g|local-8g|local-pro|local-edge, MODE=hybrid|sovereign, MODELS_DIR=.ztd/models.
+.PHONY: release-sovereign-bundle
+release-sovereign-bundle: build-go
+	@./scripts/build-sovereign-bundle.sh \
+		--profile "$(or $(PROFILE),local-16g)" \
+		--mode "$(or $(MODE),hybrid)" \
+		--models-dir "$(or $(MODELS_DIR),.ztd/models)" \
+		--binary "./ztd$(if $(filter windows,$(HOST_OS)),.exe,)" \
+		$(if $(OUTPUT),--output "$(OUTPUT)",)
+
 .PHONY: build-compressed
 build-compressed: build
 	@echo "Compressing binary with UPX..."
@@ -932,7 +946,7 @@ test:
 .PHONY: test-quality test-platform test-components test-scripts test-process
 test-quality:
 	@$(MAKE) fmt
-	@$(MAKE) lint license-headers-check version-sync-check constants-check explorer-catalog-check benchmark-suites-check third-party-notices-check
+	@$(MAKE) lint license-headers-check version-sync-check constants-check models-check explorer-catalog-check benchmark-suites-check third-party-notices-check
 	@$(MAKE) console-lint explorer-lint adapter-lint protocol-lint
 	@$(MAKE) adapter-contract-check console-embed-check explorer-embed-check website-bundle-check
 
@@ -954,7 +968,7 @@ test-components:
 	@$(MAKE) adapter-test
 	@$(MAKE) protocol-test
 	@$(MAKE) website-test
-	@$(MAKE) demos-test
+	@$(MAKE) py-test
 	@$(MAKE) claude-plugin-test
 
 test-scripts:
@@ -1326,7 +1340,7 @@ stop: down
 # refreshes local artifacts; GitHub Actions separately enforces committed freshness.
 .PHONY: ci
 ci: dev-check
-	@$(MAKE) demos-test
+	@$(MAKE) py-test
 	@$(MAKE) ci-console
 	@$(MAKE) ci-explorer
 	@$(MAKE) ci-platform
@@ -1340,6 +1354,7 @@ ci-platform: dev-check
 	@$(MAKE) _ci-verify-proto
 	@$(MAKE) _ci-swagger
 	@$(MAKE) constants-check
+	@$(MAKE) models-check
 	@$(MAKE) explorer-catalog-check
 	@$(MAKE) benchmark-suites-check
 	@$(MAKE) lint
@@ -1479,6 +1494,14 @@ release:
 .PHONY: release-rehearse
 release-rehearse:
 	@bash scripts/release-rehearse.sh
+
+# Compiled-in local model manifest validation and mirror verification.
+.PHONY: models-check models-verify-mirrors
+models-check:
+	@python3 -B scripts/release_models.py validate-manifest
+
+models-verify-mirrors:
+	@python3 -B scripts/release_models.py verify-mirrors
 
 # Apache 2.0 dataset & benchmark release tooling (Hugging Face Public Buckets + Dataset Card).
 .PHONY: datasets-release datasets-check datasets-verify-staging datasets-reconcile-staging datasets-verify-public-overlap datasets-status datasets-build-tier1 datasets-stage-local datasets-card-preview datasets-sync-card release-datasets-rehearse

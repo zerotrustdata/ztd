@@ -48,6 +48,8 @@ class ModelSpec:
     lora_targets_mlp: str | None = None
     serve_args: tuple[str, ...] = ()
     weights: bool = True
+    trust_remote_code: bool = False
+    require_reasoning_field: bool = False
     local_path: Path | None = None  # runtime-only override for local merged HF bases; never set in models.yaml
 
     @property
@@ -63,7 +65,10 @@ class ModelSpec:
     @property
     def pretrained_kwargs(self) -> dict[str, Any]:
         """Keyword arguments pinning either the Hub revision or local-only directory loading."""
-        return {"local_files_only": True} if self.local_path is not None else {"revision": self.revision}
+        kwargs: dict[str, Any] = {"local_files_only": True} if self.local_path is not None else {"revision": self.revision}
+        if self.trust_remote_code:
+            kwargs["trust_remote_code"] = True
+        return kwargs
 
     def thinking_kwargs(self, enabled: bool | None) -> dict[str, Any]:
         """Template kwargs for a row's enable_thinking. Models without the switch ignore it."""
@@ -86,6 +91,9 @@ def load_specs(path: Path = MODELS_FILE) -> dict[str, ModelSpec]:
             raise ConfigError(f"{where}: unknown feature in supports: {sorted(unknown)}")
         if entry.get("auto_class", "causal-lm") not in AUTO_CLASSES:
             raise ConfigError(f"{where}: auto_class must be one of {', '.join(AUTO_CLASSES)}")
+        for bool_field in ("trust_remote_code", "require_reasoning_field"):
+            if bool_field in entry and not isinstance(entry[bool_field], bool):
+                raise ConfigError(f"{where}: {bool_field} must be a boolean, got {entry[bool_field]!r}")
         if entry.get("reasoning"):
             entry["reasoning"] = build(ReasoningMarks, entry["reasoning"], f"{where}: reasoning")
         elif "reasoning" in entry.get("supports", ()):

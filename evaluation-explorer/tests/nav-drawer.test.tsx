@@ -14,6 +14,17 @@ const run = { ...fixtureEvaluationSummaries[0]!, run_status: 'running' as const 
 beforeEach(() => {
   window.history.replaceState(null, '', '/');
   evalStore.loadFixtures([run], []);
+  vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'));
+      });
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('Navigation and runs drawer', () => {
@@ -23,11 +34,11 @@ describe('Navigation and runs drawer', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     const drawer = screen.getByRole('complementary', { name: 'Navigation and runs' });
     const nav = within(drawer).getByRole('navigation', { name: 'Primary navigation' });
-    expect(within(nav).getAllByRole('link')).toHaveLength(8);
+    expect(within(nav).getAllByRole('link')).toHaveLength(9);
     const runs = within(drawer).getByRole('region', { name: 'Runs' });
     expect(within(runs).getByText('running')).toBeInTheDocument();
 
-    for (const label of ['Leaderboard', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Datasets', 'Live']) {
+    for (const label of ['Leaderboard', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Exchange', 'Datasets', 'Live']) {
       fireEvent.click(within(nav).getByRole('link', { name: new RegExp(`^${label}`) }));
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByRole('region', { name: 'Runs' })).toBe(runs);
@@ -88,7 +99,7 @@ describe('Navigation and runs drawer', () => {
     render(<App />);
     const nav = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
     expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How formations & models compare' })).toBeInTheDocument();
-    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Leaderboard', 'Live', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Datasets']);
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Leaderboard', 'Live', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Exchange', 'Datasets']);
     expect(nav.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(nav.getByRole('link', { name: 'Live' }));
     expect(window.location.pathname).toBe('/live');

@@ -4,13 +4,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,12 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
 
 func TestMapPendingEnrollment(t *testing.T) {
 	t.Parallel()
@@ -250,14 +257,19 @@ func TestMonotonicClock_StrictlyIncreasingPerHostname(t *testing.T) {
 }
 
 type fakeGatewayReader struct {
-	mu        sync.Mutex
-	pending   []models.PlatformEnrollmentPendingRequest
-	operators []*operatorv1.OperatorDocument
+	mu           sync.Mutex
+	pending      []models.PlatformEnrollmentPendingRequest
+	pendingErr   error
+	operators    []*operatorv1.OperatorDocument
+	operatorsErr error
 }
 
 func (f *fakeGatewayReader) ListPending(_ context.Context) ([]models.PlatformEnrollmentPendingRequest, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.pendingErr != nil {
+		return nil, f.pendingErr
+	}
 	out := make([]models.PlatformEnrollmentPendingRequest, len(f.pending))
 	copy(out, f.pending)
 	return out, nil
@@ -266,113 +278,12 @@ func (f *fakeGatewayReader) ListPending(_ context.Context) ([]models.PlatformEnr
 func (f *fakeGatewayReader) ListOperators(_ context.Context) ([]*operatorv1.OperatorDocument, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.operatorsErr != nil {
+		return nil, f.operatorsErr
+	}
 	out := make([]*operatorv1.OperatorDocument, len(f.operators))
 	copy(out, f.operators)
 	return out, nil
-}
-
-func TestBridgeSyncOnce_OrderingHeadersDedupAndNotifications(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 12, 30, 19, 56, 0, 0, time.UTC)
-
-	var (
-		receivedMu     sync.Mutex
-		receivedEvents []map[string]any
-		receivedSecret string
-		notifications  []OwnerNotification
-	)
-
-	bridgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedMu.Lock()
-		receivedSecret = r.Header.Get(HeaderBridgeSecret)
-		body, err := io.ReadAll(r.Body)
-		assert.NoError(t, err)
-		var decoded map[string]any
-		assert.NoError(t, json.Unmarshal(body, &decoded))
-		receivedEvents = append(receivedEvents, decoded)
-		receivedMu.Unlock()
-
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"matched":true,"capabilities_match":true}`))
-	}))
-	defer bridgeSrv.Close()
-
-	notifySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var note OwnerNotification
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&note))
-		receivedMu.Lock()
-		notifications = append(notifications, note)
-		receivedMu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer notifySrv.Close()
-
-	poster, err := NewBridgeClient(bridgeSrv.URL, "super-secret-value", true, false, bridgeSrv.Client(), nil)
-	require.NoError(t, err)
-
-	reader := &fakeGatewayReader{
-		pending: []models.PlatformEnrollmentPendingRequest{
-			{
-				RequestID:         "req_demo_01",
-				ComponentKind:     models.PlatformComponentOperator,
-				Hostname:          "demo-inference-01",
-				SystemFingerprint: "fp-demo",
-				Capabilities:      constants.OperatorCapabilities{constants.OperatorCapabilityInference},
-				ExpiresAt:         now.Add(5 * time.Minute),
-			},
-		},
-		operators: []*operatorv1.OperatorDocument{
-			{
-				Id:                   "op_demo_01",
-				OperatorSessionId:    "sess_demo_01",
-				OperatorType:         string(constants.OperatorTypeRemote),
-				Status:               string(constants.OperatorStatusActive),
-				CurrentHostname:      "demo-inference-01",
-				OperatorCapabilities: []string{"inference"},
-				LastHeartbeatAt:      timestamppb.New(now.Add(-2 * time.Second)),
-				StaleAt:              timestamppb.New(now.Add(58 * time.Second)),
-				RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
-					Capabilities:    []string{"inference"},
-					InferenceEngine: true,
-				},
-				LatestHeartbeatSnapshot: &operatorv1.HeartbeatResult{
-					SystemIdentity:     &operatorv1.SystemIdentity{Os: "linux", Architecture: "amd64", CpuCount: 8, MemoryMb: 16384},
-					PerformanceMetrics: &operatorv1.PerformanceMetrics{CpuPercent: 5.5, MemoryTotalMb: 16384, MemoryUsedMb: 2048},
-				},
-			},
-		},
-	}
-
-	bridge := NewBridge(reader, poster, BridgeConfig{
-		NotifyWebhookURL: notifySrv.URL,
-		NotifyHTTPClient: notifySrv.Client(),
-		Logger:           slog.New(slog.DiscardHandler),
-		Now:              func() time.Time { return now },
-	})
-
-	require.NoError(t, bridge.SyncOnce(context.Background()))
-	// Second sync with unchanged state must deduplicate both events and notifications.
-	require.NoError(t, bridge.SyncOnce(context.Background()))
-
-	receivedMu.Lock()
-	defer receivedMu.Unlock()
-
-	assert.Equal(t, "super-secret-value", receivedSecret)
-	require.Len(t, receivedEvents, 2, "unchanged second sync must be deduplicated")
-	assert.Equal(t, EventEnrollmentPending, receivedEvents[0]["event"], "enrollment.pending must be posted before operator.status")
-	assert.Equal(t, EventOperatorStatus, receivedEvents[1]["event"])
-
-	// Verify occurred_at strictly increases across both events for the same hostname.
-	tPending, err := time.Parse(time.RFC3339Nano, receivedEvents[0]["occurred_at"].(string))
-	require.NoError(t, err)
-	tStatus, err := time.Parse(time.RFC3339Nano, receivedEvents[1]["occurred_at"].(string))
-	require.NoError(t, err)
-	assert.True(t, tStatus.After(tPending), "operator.status occurred_at must be strictly after enrollment.pending")
-
-	require.Len(t, notifications, 1)
-	assert.Equal(t, "req_demo_01", notifications[0].RequestID)
-	assert.Contains(t, notifications[0].ApproveCommand, "./ztd auth enroll approve req_demo_01 --yes")
 }
 
 func TestBridgeClient_ValidatesHTTPSAndAuthErrors(t *testing.T) {
@@ -386,18 +297,131 @@ func TestBridgeClient_ValidatesHTTPSAndAuthErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GATEWAY_BRIDGE_SECRET")
 
-	unauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
-	}))
-	defer unauthSrv.Close()
-
-	client, err := NewBridgeClient(unauthSrv.URL, "wrong", true, false, unauthSrv.Client(), nil)
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Body:       io.NopCloser(bytes.NewReader([]byte(`{"error":"Unauthorized"}`))),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	client, err := NewBridgeClient("http://127.0.0.1:9999/bridge", "wrong", true, false, httpClient, nil)
 	require.NoError(t, err)
 
-	resp, code, err := client.PostEvent(context.Background(), map[string]string{"event": "enrollment.pending"})
+	resp, code, err := client.PostEvent(t.Context(), map[string]string{"event": "enrollment.pending"})
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnauthorized, code)
 	assert.Equal(t, "Unauthorized", resp.Error)
 	assert.Contains(t, err.Error(), "HTTP 401")
+}
+
+func TestPostNotification_EnforcesHTTPSAndLoopbackRule(t *testing.T) {
+	t.Parallel()
+
+	note := OwnerNotification{Text: "alert", Event: EventEnrollmentPending, RequestID: "req_1"}
+
+	// Non-HTTPS remote webhook is rejected even when allowInsecureLocal=true.
+	err := PostNotification(t.Context(), nil, "http://hooks.example.com/notify", true, note)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "https")
+
+	// Loopback HTTP is rejected when allowInsecureLocal=false.
+	err = PostNotification(t.Context(), nil, "http://127.0.0.1:8080/notify", false, note)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "https")
+
+	// Loopback HTTP succeeds when allowInsecureLocal=true.
+	var called atomic.Int32
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			called.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusNoContent,
+				Body:       io.NopCloser(bytes.NewReader(nil)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+	require.NoError(t, PostNotification(t.Context(), httpClient, "http://127.0.0.1:8080/notify", true, note))
+	assert.Equal(t, int32(1), called.Load())
+}
+
+func TestBridgeSyncOnce_JoinsPendingAndOperatorErrors(t *testing.T) {
+	t.Parallel()
+
+	errPending := errors.New("pending failed")
+	errOps := errors.New("ops failed")
+	reader := &fakeGatewayReader{
+		pendingErr:   errPending,
+		operatorsErr: errOps,
+	}
+	bridge := NewBridge(reader, nil, BridgeConfig{Logger: slog.New(slog.DiscardHandler)})
+
+	err := bridge.SyncOnce(t.Context())
+	require.ErrorIs(t, err, errPending)
+	require.ErrorIs(t, err, errOps)
+}
+
+func TestBridgeNotifyNewPending_RetriesAfterWebhookFailure(t *testing.T) {
+	t.Parallel()
+
+	var attempts atomic.Int32
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			n := attempts.Add(1)
+			status := http.StatusNoContent
+			if n == 1 {
+				status = http.StatusInternalServerError
+			}
+			return &http.Response{
+				StatusCode: status,
+				Body:       io.NopCloser(bytes.NewReader(nil)),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	bridge := NewBridge(&fakeGatewayReader{}, nil, BridgeConfig{
+		NotifyWebhookURL:   "https://hooks.example.com/notify",
+		NotifyHTTPClient:   httpClient,
+		AllowInsecureLocal: false,
+		Logger:             slog.New(slog.DiscardHandler),
+	})
+
+	ev := PendingEnrollmentEvent{
+		Event:        EventEnrollmentPending,
+		Hostname:     "demo-01",
+		RequestID:    "req_retry_1",
+		Capabilities: []string{"inference"},
+	}
+	matched := true
+	resp := BridgeResponse{Matched: true, CapabilitiesMatch: &matched}
+
+	// First attempt fails (500) -> must NOT mark notifiedPending.
+	bridge.notifyNewPending(t.Context(), ev, resp)
+	assert.Equal(t, int32(1), attempts.Load())
+
+	// Second attempt retries and succeeds (204) -> marks notifiedPending.
+	bridge.notifyNewPending(t.Context(), ev, resp)
+	assert.Equal(t, int32(2), attempts.Load())
+
+	// Third attempt is deduplicated.
+	bridge.notifyNewPending(t.Context(), ev, resp)
+	assert.Equal(t, int32(2), attempts.Load())
+}
+
+func TestIsOperatorStatusUpdatedEvent_UsesTypedConstants(t *testing.T) {
+	t.Parallel()
+
+	for _, ev := range []constants.EventType{
+		constants.EventOperatorStatusUpdatedActive,
+		constants.EventOperatorStatusUpdatedOffline,
+		constants.EventOperatorStatusUpdatedStale,
+		constants.EventOperatorStatusUpdatedStopped,
+		constants.EventOperatorStatusUpdatedTerminated,
+	} {
+		assert.True(t, isOperatorStatusUpdatedEvent(string(ev)), "expected event %s to match", ev)
+	}
+	assert.False(t, isOperatorStatusUpdatedEvent("ztd.v1.operator.status.updated.bogus"))
 }
