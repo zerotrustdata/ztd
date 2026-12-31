@@ -3172,6 +3172,11 @@ def stage_local(
         {e.path: e.size_bytes for e in client.list_tree(config.staging_bucket)} if client is not None else {}
     )
     existing_staging = set(existing_staging_sizes)
+    existing_public_eval_runs = (
+        {e.path: e.size_bytes for e in client.list_tree(config.public_bucket, prefix="eval-runs/runs/")}
+        if client is not None
+        else {}
+    )
 
     def _staged_file_intact(remote_path: str, file_rec: dict[str, Any]) -> bool:
         if client is None:
@@ -3181,12 +3186,45 @@ def stage_local(
             return False
         return existing_staging_sizes.get(remote_path) == expected_size
 
-    def _stage_or_verify_object(local_path: Path, remote_rel: str, label: str) -> tuple[str, int]:
+    def _stage_or_verify_object(
+        local_path: Path,
+        remote_rel: str,
+        label: str,
+        *,
+        allow_unpinned_staging_replace: bool = False,
+    ) -> tuple[str, int]:
         local_size = local_path.stat().st_size
         local_sha = sha256_file(local_path)
         if remote_rel not in existing_staging or replace_existing:
             upload_queue.append((local_path, remote_rel))
             return local_sha, local_size
+        if allow_unpinned_staging_replace:
+            if remote_rel not in existing_public_eval_runs:
+                # Non-content-addressed eval-run export left in staging by an earlier
+                # interrupted stage-local (never pinned in catalog or published publicly):
+                # replace cleanly with the fresh leak-scanned local export.
+                upload_queue.append((local_path, remote_rel))
+                return local_sha, local_size
+            if client is not None:
+                # Already published in immutable public_bucket (INV-REL-DATA-02):
+                # adopt the immutable public digest without overwriting staging.
+                pub_path = safe_join(stage_root, "_public-verify.bin")
+                try:
+                    if not client.download_file(config.public_bucket, remote_rel, pub_path):
+                        raise DatasetReleaseError(
+                            f"existing public object disappeared: {config.public_bucket}/{remote_rel}"
+                        )
+                    pub_sha = sha256_file(pub_path)
+                    pub_size = pub_path.stat().st_size
+                    if existing_staging_sizes.get(remote_rel) != pub_size:
+                        raise DatasetReleaseError(
+                            f"existing staging object {config.staging_bucket}/{remote_rel} size "
+                            f"({existing_staging_sizes.get(remote_rel)}) differs from immutable public object ({pub_size})"
+                        )
+                    return pub_sha, pub_size
+                finally:
+                    if pub_path.exists():
+                        pub_path.unlink()
         if existing_staging_sizes[remote_rel] != local_size:
             raise DatasetReleaseError(
                 f"existing staging object {config.staging_bucket}/{remote_rel} size "
@@ -3374,7 +3412,12 @@ def stage_local(
                         run_files.append(prev_run_files[fpath.name])
                     else:
                         rows_cnt = _count_jsonl_rows(dst) if dst.suffix == ".jsonl" else None
-                        local_sha, local_size = _stage_or_verify_object(dst, remote_rel, "locally staged file")
+                        local_sha, local_size = _stage_or_verify_object(
+                            dst,
+                            remote_rel,
+                            "locally staged file",
+                            allow_unpinned_staging_replace=(fpath.name not in prev_run_files),
+                        )
                         run_files.append(
                             {
                                 "path": fpath.name,
@@ -3393,7 +3436,10 @@ def stage_local(
                             pq_path = safe_join(run_stage_dir, pq_name)
                             pq_rows = _jsonl_to_parquet(dst, pq_path)
                             pq_sha, pq_size = _stage_or_verify_object(
-                                pq_path, pq_remote, "locally generated parquet"
+                                pq_path,
+                                pq_remote,
+                                "locally generated parquet",
+                                allow_unpinned_staging_replace=(pq_name not in prev_run_files),
                             )
                             run_files.append(
                                 {

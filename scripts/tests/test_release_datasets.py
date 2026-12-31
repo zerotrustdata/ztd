@@ -1827,6 +1827,104 @@ sys.exit(2)
             self.assertEqual(fresh["unstaged_verified_runs"], 0)
             self.assertEqual(fresh["excluded_local_runs"], 1)
 
+    def test_stage_local_recovers_idempotently_from_unpinned_staging_timestamp_drift(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+        prod_root = tmp / "ztd-prod"
+        prod_root.mkdir(parents=True, exist_ok=True)
+        fake_ztd = tmp / "ztd-fake"
+        fake_ztd.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_ztd.chmod(0o755)
+        client = self.mod.LocalBucketClient(buckets_root)
+
+        # 1. Seed an unpinned, unpublished staging file from a simulated interrupted run (T1)
+        old_bytes = b'{"exported_at":"2026-12-31T12:00:00Z","run_id":"prod-retry-run"}\n'
+        new_bytes = b'{"exported_at":"2026-12-31T12:35:00Z","run_id":"prod-retry-run"}\n'
+        self.assertEqual(len(old_bytes), len(new_bytes))
+        seed_path = tmp / "old_eval_summary.json"
+        seed_path.write_bytes(old_bytes)
+        client.upload_files(
+            "badoot/ztd-datasets-staging",
+            [(seed_path, "eval-runs/runs/prod-retry-run/evaluation_summary.json")],
+        )
+
+        # 2. Seed an already-published immutable public file + matching staging copy for a second run
+        pub_bytes = b'{"exported_at":"2026-12-30T00:00:00Z","run_id":"prod-pub-run"}\n'
+        fresh_pub_bytes = b'{"exported_at":"2026-12-31T12:35:00Z","run_id":"prod-pub-run"}\n'
+        pub_seed = tmp / "pub_eval_summary.json"
+        pub_seed.write_bytes(pub_bytes)
+        client.upload_files(
+            "badoot/ztd-datasets",
+            [(pub_seed, "eval-runs/runs/prod-pub-run/evaluation_summary.json")],
+        )
+        client.upload_files(
+            "badoot/ztd-datasets-staging",
+            [(pub_seed, "eval-runs/runs/prod-pub-run/evaluation_summary.json")],
+        )
+
+        def fake_run_cmd(argv, *, check=True, cwd=None):
+            if "list" in argv:
+                payload = {
+                    "runs": [
+                        {"run_id": "prod-retry-run", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+                        {"run_id": "prod-pub-run", "expected_assignments": 1, "terminal": 1, "queued": 0, "running": 0},
+                    ]
+                }
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(payload), stderr="")
+            if "export" in argv:
+                run_id = argv[4]
+                out_rel = argv[argv.index("--output-dir") + 1]
+                out_abs = prod_root / ".ztd" / out_rel
+                out_abs.mkdir(parents=True, exist_ok=True)
+                (out_abs / "run_summary.json").write_text(
+                    json.dumps({"run_id": run_id, "campaign_id": "camp-1", "catalog_id": "default-suite", "release": "v1.19.2"}) + "\n",
+                    encoding="utf-8",
+                )
+                (out_abs / "evaluation_summary.json").write_bytes(
+                    new_bytes if run_id == "prod-retry-run" else fresh_pub_bytes
+                )
+                (out_abs / "model_summaries.jsonl").write_text(
+                    json.dumps({"variant_id": "ztd-dash-e4b-v1-Q4_K_M"}) + "\n",
+                    encoding="utf-8",
+                )
+                return subprocess.CompletedProcess(argv, 0, stdout="{}", stderr="")
+            raise AssertionError(f"unexpected argv: {argv}")
+
+        with mock.patch.object(self.mod, "_run_cmd", side_effect=fake_run_cmd):
+            res = self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.19.2",
+                work_dir=tmp / "w-idem",
+                client=client,
+                eval_project_root=prod_root,
+                write_parquet=False,
+            )
+            self.assertEqual(res["staged_eval_runs"], 2)
+
+        updated = json.loads(cat_path.read_text(encoding="utf-8"))
+        by_run = {r["run_id"]: {f["path"]: f for f in r["files"]} for r in updated["staged_eval_runs"]}
+        # Unpinned non-public staging object was cleanly replaced with the fresh export
+        self.assertEqual(
+            by_run["prod-retry-run"]["evaluation_summary.json"]["sha256"],
+            self.mod.sha256_bytes(new_bytes),
+        )
+        self.assertEqual(
+            client.download_bytes("badoot/ztd-datasets-staging", "eval-runs/runs/prod-retry-run/evaluation_summary.json"),
+            new_bytes,
+        )
+        # Published public object was NEVER overwritten; catalog adopted immutable public SHA-256
+        self.assertEqual(
+            by_run["prod-pub-run"]["evaluation_summary.json"]["sha256"],
+            self.mod.sha256_bytes(pub_bytes),
+        )
+        self.assertEqual(
+            client.download_bytes("badoot/ztd-datasets-staging", "eval-runs/runs/prod-pub-run/evaluation_summary.json"),
+            pub_bytes,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
