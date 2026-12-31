@@ -118,7 +118,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PKG-01 | A Cobra group package name MUST match its directory. When that name would collide with an existing import, the package MUST be the directory plus `cmd`: `authcmd`, `autochthoncmd`, `compliancecmd`, `consensuscmd`, `operatorcmd`, `testcmd`, `tuicmd`, `vaultcmd`. Where a new group lives is governed by `INV-CLI-01`. |
+| INV-PKG-01 | A Cobra group package name MUST match its directory. When that name would collide with an existing import, the package MUST be the directory plus `cmd`: `authcmd`, `autochthoncmd`, `compliancecmd`, `consensuscmd`, `modelscmd`, `operatorcmd`, `testcmd`, `tuicmd`, `vaultcmd`. Where a new group lives is governed by `INV-CLI-01`. |
 | INV-PKG-02 | `ztd test public-loop` MUST stay in `internal/cli/cmd/test/public_loop.go` (`package testcmd`). It MUST NOT move into the `public` spectator group. `public restore` MUST be constructed by `eval.PublicRestoreCmdWithConfig` in `internal/cli/cmd/eval/public_restore_cmd.go` and registered on the `public` command in `internal/cli/cmd/public/public.go`. |
 | INV-PKG-03 | `internal/cli/cmd/shared/`, `internal/cli/cmd/gwremote/`, and `internal/cli/cmd/cmdtest/` MUST NOT be registered from `internal/cli/cmd/main.go`. They are shared helper packages, not Cobra groups. |
 
@@ -229,6 +229,8 @@ Live group inventory: `./ztd --help`. Group placement: `INV-CLI-01`. Name except
 | `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `jobs`, `formations`, `gates`, `conformance`, `pareto`, `suites`, `query`, `compact`, `backup`, `restore`, `export`, `import`, and `quickstart`, plus `BuildManageCatalog` for the Gateway Console control plane. Also constructs `public restore`. |
 | `harness` | `harness` | `internal/cli/cmd/harness/` | | Universal BYOA agent harness CLI: `template`, `validate`, and OpenAI/Anthropic-compatible governed `proxy` backed by Gateway `/mcp`. |
 | `engine` | `engine` | `internal/cli/cmd/engine/` | | In-process llama.cpp inference engine CLI: `serve` (baked into the single `ztd` binary on native builds via `scripts/build-llamacpp.sh`), `verify-log`, `validate-policy`, and `keygen`. |
+| `models` | `modelscmd` | `internal/cli/cmd/models/` | | Local zero-config SHA-256-pinned model store and hardware co-residency CLI: `catalog`, `status`, `pull`, `verify`, `import` (offline sovereign bundles), and `prune` under `.ztd/models/`. |
+| `up`, `down` | `up` | `internal/cli/cmd/up/` | | Zero-config local-first stack lifecycle (`ztd up` / `ztd down`): hardware detection, verified model staging or offline bundle import, loopback Gateway startup, isolated outbound local Operator deployment (data, ztd-engine, dedicated 5-seat Tribunal), model provenance freeze, ML-DSA-65 Tribunal binding, and clean teardown. |
 
 Files at `internal/cli/cmd/` root own the root command, CLI renewal lifecycle wiring, and root and shared dependency tests. Factory-error tests reside beside the group they cover (`factory_error_<group>_test.go`). Factory rule is `INV-FS-08`.
 

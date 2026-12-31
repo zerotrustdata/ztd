@@ -22,6 +22,9 @@ owners:
   - scripts/release-r2.sh
   - scripts/release-artifacts.sh
   - scripts/release_datasets.py
+  - scripts/release_models.py
+  - scripts/build-sovereign-bundle.sh
+  - internal/services/inference/model_manifest.json
   - internal/tools/versionsync/
   - internal/cli/cmd/test/release_smoke.go
   - website/worker.js
@@ -69,7 +72,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 | INV-REL-DUTY-01 | Coding agents MUST NOT run `git commit`, `git push`, `gh pr create`, or `make release`. |
 | INV-REL-DUTY-02 | The maintainer commits, merges to `main`, and runs `make release` from an up-to-date `main`. |
 | INV-REL-VER-01 | `VERSION` (`vX.Y.Z\n`) is the single source of truth for the platform and protocol version. |
-| INV-REL-VER-02 | `make version-sync-check` MUST pass: protocol doc headers, first-party `package.json`/`package-lock.json` versions, the `README.md` badge, and the website hero chip match `VERSION`. |
+| INV-REL-VER-02 | `make version-sync-check` MUST pass: protocol doc headers, first-party `package.json`/`package-lock.json` versions, the `README.md` badge, the website hero chip, and `internal/services/inference/model_manifest.json` (`release`) match `VERSION`. |
 | INV-REL-VER-04 | Each release has `docs/release_notes/vX.Y.x/vX.Y.Z.md` and a row under `## vX.Y.x` in `CHANGELOG.md`. A new minor version creates both the section and the directory. |
 | INV-REL-VER-09 | Release notes start with `## [X.Y.Z] - YYYY-MM-DD - <Title>`, where the date is the planned tag date in UTC and the title names what the release delivers. The `CHANGELOG.md` row carries the same date. |
 | INV-REL-VER-10 | While the major version is 1, a release that breaks a CLI, wire, or evidence contract, or that requires the Gateway and Operators to upgrade together, bumps the minor version. Patch releases stay compatible within their minor series. |
@@ -79,6 +82,8 @@ IDs are stable and never reused. Gaps are retired IDs.
 | INV-REL-DATA-01 | `make datasets-check` MUST pass before tagging: `eval/datasets-release.json` MUST validate fail-closed against schema, SHA-256, Apache 2.0 license, denylist, and Tier 1 source checks. |
 | INV-REL-DATA-02 | Published Hugging Face bucket objects under `benchmarks/v<VERSION>/`, `eval-runs/`, `datasets/`, and `releases/v<VERSION>/` are immutable and MUST NOT be overwritten or deleted; rollbacks MUST update only `latest.json`. |
 | INV-REL-DATA-03 | `HF_DATASETS_PUBLISH_TOKEN` MUST be stored as a repository-level secret (not shadowed in the `release` environment) with write access scoped strictly to the `badoot/ztd-datasets` storage bucket and `badoot/ztd-datasets` dataset repository, plus read-only access to the `badoot/ztd-datasets-staging` storage bucket. |
+| INV-REL-MOD-01 | `make models-check` MUST pass offline before tagging: `internal/services/inference/model_manifest.json` MUST validate fail-closed against schema, 64-hex SHA-256, GGUF metadata expectations, Apache 2.0 license, HTTPS-only mirror, and hardware profile integrity rules. |
+| INV-REL-MOD-02 | `make models-verify-mirrors` MUST pass before tagging (enforced automatically by `make release`; override only with `SKIP_MODEL_MIRROR_CHECK=1`): every compiled-in GGUF mirror URL MUST be publicly reachable over anonymous HTTPS with matching `Content-Length` and remote LFS SHA-256 digest (`X-Linked-Etag`). |
 
 ## Owned surfaces
 
@@ -91,6 +96,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 | Release smoke | `internal/cli/cmd/test/release_smoke.go` | `make test-release-smoke` (`./ztd test release-smoke`) |
 | Tag and publish | `Makefile` (`make release`), `scripts/release.sh`, `.github/workflows/release-binary.yml` | Maintainer only, on `main` |
 | Dataset release catalog | `eval/datasets-release.json`, `eval/NOTICE`, `scripts/release_datasets.py`, `scripts/release-datasets.sh`, `.github/workflows/release-datasets.yml` | `make datasets-check`, `make py-test`, `make datasets-verify-public-overlap`, `make datasets-verify-staging`, `make datasets-reconcile-staging`, `make datasets-release`, `make release-datasets-rehearse` |
+| Local model manifest & sovereign bundle | `internal/services/inference/model_manifest.json`, `scripts/release_models.py`, `scripts/build-sovereign-bundle.sh` | `make models-check`, `make models-verify-mirrors`, `make py-test`, `make release-sovereign-bundle` |
 
 ## Procedures
 
@@ -98,11 +104,12 @@ IDs are stable and never reused. Gaps are retired IDs.
 
 On a release branch:
 
-1. Write `vX.Y.Z` to `VERSION`, then run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip).
+1. Write `vX.Y.Z` to `VERSION`, then run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip, and `internal/services/inference/model_manifest.json`).
 2. Rebuild embeds: `make explorer-embed`, then `make console-embed-check` (run `make console-embed` if it fails).
 3. Write `docs/release_notes/vX.Y.x/vX.Y.Z.md` (Overview, Added, Changed, Fixed, Compatibility), add its `CHANGELOG.md` row, and add it to the Documentation Catalog in `docs/devs/docs.md` (`INV-DOC-STYLE-05`).
-4. Validate catalogs, build, and smoke-test: `make datasets-check && make py-test && make build && ./ztd test release-smoke`.
-5. Commit, open a PR, wait for CI to pass, and merge.
+4. Validate catalogs, compiled-in local model manifest, build, and smoke-test: `make datasets-check && make models-check && make py-test && make build && ./ztd test release-smoke`.
+5. Publish any newly pinned Apache 2.0 GGUF artifacts to Hugging Face Hub before tagging and confirm `make models-verify-mirrors` passes cleanly over anonymous HTTPS.
+6. Commit, open a PR, wait for CI to pass, and merge.
 
 ### Tag and publish
 
@@ -117,6 +124,8 @@ make release
 - version sync leaves the tree clean;
 - the release notes file exists;
 - `make datasets-check` passes;
+- `make models-check` passes (offline compiled-in manifest schema, SHA-256, GGUF, license, and profile checks);
+- `make models-verify-mirrors` passes over anonymous HTTPS (`Content-Length` + remote LFS SHA-256 match on every compiled-in GGUF mirror; override only with `SKIP_MODEL_MIRROR_CHECK=1`);
 - the tag does not already exist;
 - `CI` (`build-and-test.yml`) has succeeded on `HEAD` (override only for emergencies with `SKIP_CI_CHECK=1`);
 - dataset staging/public bucket compatibility is verified: when `uv` is available it runs `verify-staging --scan-leaks` locally if `HF_DATASETS_PUBLISH_TOKEN`/`HF_TOKEN` is exported or anonymous `verify-staging --public-only` otherwise, and confirms a passing `release-datasets.yml` rehearsal on `HEAD` (automatically running `scripts/release-datasets-rehearse.sh` if `HEAD` has not yet rehearsed; override only with `SKIP_DATASET_REHEARSE=1`).

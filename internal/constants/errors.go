@@ -1814,4 +1814,15 @@ var (
 	ErrEnginePromptCacheConfig  = errors.New("inference engine: invalid prompt cache configuration")
 	ErrEnginePromptCacheInvalid = errors.New("inference engine: prompt cache entry failed verification")
 	ErrInferenceEngineNotBuilt  = errors.New("inference engine: llama.cpp not linked into this binary")
+
+	// Local zero-config model manifest, hardware profile, and offline bundle errors.
+	ErrModelManifestInvalid      = errors.New("local models: compiled-in model manifest is invalid")
+	ErrModelManifestNotFound     = errors.New("local models: model not found in manifest")
+	ErrModelDigestMismatch       = errors.New("local models: file size or SHA-256 digest does not match manifest pin")
+	ErrModelGGUFMetadataMismatch = errors.New("local models: GGUF header metadata does not match manifest expectations")
+	ErrModelProfileUnsupported   = errors.New("local models: hardware profile or stack mode is unsupported")
+	ErrModelOfflineMissing       = errors.New("local models: required model artifact is missing in offline mode")
+	ErrModelBundleInvalid        = errors.New("local models: offline sovereign bundle is missing or invalid")
+	ErrLocalStackInvalid         = errors.New("local stack: invalid configuration or posture combination")
+	ErrLocalStackStateCorrupt    = errors.New("local stack: persisted local-stack.json is invalid")
 )

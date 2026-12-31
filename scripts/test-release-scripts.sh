@@ -514,16 +514,66 @@ echo 'PASS: shared publication rehearsal, cleanup, asset read-back, authorizatio
 # HEAD has not yet rehearsed, skipping duplicate rehearsal when already green,
 # and full staging verification when an HF token is exported.
 REL_REPO="$SCRATCH/release-repo"
-mkdir -p "$REL_REPO/scripts" "$REL_REPO/docs/release_notes/v1.0.x" "$REL_REPO/eval/investigations"
+mkdir -p "$REL_REPO/scripts" "$REL_REPO/docs/release_notes/v1.0.x" "$REL_REPO/eval/investigations" "$REL_REPO/internal/services/inference"
 cp "$SOURCE_ROOT/scripts/release.sh" "$REL_REPO/scripts/"
 cp "$SOURCE_ROOT/scripts/release-datasets-rehearse.sh" "$REL_REPO/scripts/"
 cp "$SOURCE_ROOT/scripts/release_datasets.py" "$REL_REPO/scripts/"
+cp "$SOURCE_ROOT/scripts/release_models.py" "$REL_REPO/scripts/"
 cp "$SOURCE_ROOT/Makefile" "$REL_REPO/"
 printf 'v1.0.0\n' > "$REL_REPO/VERSION"
 printf 'Apache License\nVersion 2.0, January 2004\n' > "$REL_REPO/LICENSE"
 printf 'Copyright (c) 2026 Lateralus Labs, LLC.\n' > "$REL_REPO/eval/NOTICE"
 printf '{"id":"case1"}\n' > "$REL_REPO/eval/investigations/case1.json"
 printf 'Synthetic release notes.\n' > "$REL_REPO/docs/release_notes/v1.0.x/v1.0.0.md"
+cat > "$REL_REPO/internal/services/inference/model_manifest.json" <<'EOF'
+{
+  "schema_version": "1.0.0",
+  "release": "v1.0.0",
+  "artifacts": [
+    {
+      "id": "fixture-arbiter-Q4_K_M",
+      "role": "arbiter",
+      "display_name": "Fixture Arbiter",
+      "filename": "fixture-arbiter-Q4_K_M.gguf",
+      "size_bytes": 1024,
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "license": "Apache-2.0",
+      "est_vram_mib": 256,
+      "gguf": {
+        "architecture": "gemma4",
+        "quantization": "Q4_K_M",
+        "decision_type": "pplx-decider"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/fixture-arbiter/resolve/main/fixture-arbiter-Q4_K_M.gguf"
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "id": "local-edge",
+      "display_name": "Fixture Edge",
+      "description": "Fixture profile",
+      "min_vram_mib": 0,
+      "min_host_ram_mib": 1024,
+      "ctx_size": 8192,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "0",
+      "models_max": 1,
+      "dedicated_tribunal": false,
+      "supported_modes": ["hybrid"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "fixture-arbiter-Q4_K_M", "modes": ["hybrid"] }
+      ]
+    }
+  ]
+}
+EOF
 cat > "$REL_REPO/eval/datasets-release.json" <<'EOF'
 {
   "schema_version": 1,
@@ -561,7 +611,7 @@ EOF
 	git config user.email 'release-fixture@example.invalid'
 	git config commit.gpgsign false
 	git config tag.gpgsign false
-	git add VERSION LICENSE Makefile docs eval scripts
+	git add VERSION LICENSE Makefile docs eval internal scripts
 	fixture_commit baseline
 	git clone -q --bare . "$SCRATCH/rel-origin.git"
 	git remote add origin "$SCRATCH/rel-origin.git"
@@ -621,7 +671,21 @@ case "$1 $2" in
 	*) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 EOF
-chmod +x "$REL_BIN/go" "$REL_BIN/uv" "$REL_BIN/gh"
+cat > "$REL_BIN/python3" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == *"scripts/release_models.py verify-mirrors"* ]]; then
+	printf 'python3 %s\n' "$*" >> "$REL_CASE/calls"
+	if [ "${REL_MODEL_MIRROR_FAIL:-0}" = "1" ]; then
+		echo 'release-models: mirror verification failed: HTTP 404' >&2
+		exit 1
+	fi
+	echo 'release-models: verified 1 public HTTPS model mirror(s)'
+	exit 0
+fi
+exec "$(command -v -p python3)" "$@"
+EOF
+chmod +x "$REL_BIN/go" "$REL_BIN/uv" "$REL_BIN/gh" "$REL_BIN/python3"
 
 run_release_case() {
 	local name=$1
@@ -639,6 +703,14 @@ run_release_case() {
 expect_rejection 'CI (build-and-test.yml) has not succeeded' \
 	run_release_case ci-pending REL_CI_PASSED=0
 [ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when CI had not succeeded'
+
+# 1b. Model mirror verification failure aborts before dataset rehearsal or tagging
+expect_rejection 'mirror verification failed' \
+	run_release_case model-mirror-fail REL_CI_PASSED=1 REL_MODEL_MIRROR_FAIL=1
+[ -z "$(git -C "$REL_REPO" tag -l v1.0.0)" ] || fail 'tag created when model mirror verification failed'
+if grep -q '^gh workflow run' "$SCRATCH/rel-case-model-mirror-fail/calls"; then
+	fail 'dispatched dataset rehearsal after model mirror verification failure'
+fi
 
 # 2. Public bucket overlap mismatch aborts before rehearsal or tagging
 expect_rejection 'public bucket overlap verification failed' \
@@ -658,6 +730,8 @@ if ! run_release_case rehearse-pass REL_CI_PASSED=1 REL_DATASET_REHEARSED=0 REL_
 	cat "$SCRATCH/result" >&2
 	fail 'make release failed when CI and auto-dispatched dataset rehearsal passed'
 fi
+grep -q '^python3 -B scripts/release_models.py verify-mirrors' "$SCRATCH/rel-case-rehearse-pass/calls" \
+	|| fail 'make release did not verify compiled-in local model mirrors'
 grep -q '^uv run --script scripts/release_datasets.py verify-staging --public-only' "$SCRATCH/rel-case-rehearse-pass/calls" \
 	|| fail 'make release without HF token did not run --public-only check'
 grep -q '^gh workflow run release-datasets.yml' "$SCRATCH/rel-case-rehearse-pass/calls" \
@@ -678,4 +752,4 @@ if grep -q '^gh workflow run' "$SCRATCH/rel-case-already-rehearsed/calls"; then
 	fail 'make release dispatched duplicate dataset rehearsal on already-rehearsed HEAD'
 fi
 [ "$(git --git-dir="$SCRATCH/rel-origin.git" tag -l v1.0.0)" = v1.0.0 ] || fail 'make release did not push tag on already-rehearsed HEAD'
-echo 'PASS: make release CI gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'
+echo 'PASS: make release CI gate, model manifest/mirror gate, public-overlap gate, full staging check, auto-rehearsal, and duplicate-rehearsal skip'

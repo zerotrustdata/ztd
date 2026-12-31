@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gw"
 	harnesscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/harness"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/mcp"
+	modelscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/models"
 	operatorcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/operator"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/public"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/report"
@@ -31,6 +32,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/swagger"
 	testcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/test"
 	tuicmd "github.com/zerotrustdata/ztd/internal/cli/cmd/tui"
+	upcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/up"
 	vaultcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/vault"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/version"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -150,6 +152,9 @@ ztd tui`,
 		eval.Cmd(),
 		harnesscmd.Cmd(),
 		shared.DeclareNoCLIRenewal(enginecmd.Cmd()),
+		shared.DeclareNoCLIRenewal(modelscmd.Cmd()),
+		shared.DeclareNoCLIRenewal(upcmd.UpCmd()),
+		shared.DeclareNoCLIRenewal(upcmd.DownCmd()),
 	)
 	wrapCLIRenewal(rootCmd)
 	wrapSSHAgentUnlock(rootCmd)

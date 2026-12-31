@@ -126,6 +126,17 @@ const (
 	// inside the runtime root via RuntimeFileService.
 	EnginePromptCacheDirname     = "engine-prompt-cache"
 	EnginePromptCacheKeyFilename = "cache.key"
+
+	// Local zero-config model store under .ztd/models/, managed strictly
+	// through RuntimeFileService. Each verified model lives under
+	// .ztd/models/<model_id>/<filename> so llamacpp.ResolveModel and
+	// EngineBackend load it directly without symlinks or copies.
+	LocalModelsDirname               = "models"
+	LocalModelsStagingDirname        = ".staging"
+	LocalModelsPartSuffix            = ".part"
+	LocalModelsLockSuffix            = ".lock"
+	LocalModelBundleManifestFilename = "bundle-manifest.json"
+	LocalModelBundleSchemaVersion    = "1.0.0"
 )
 
 // SSH path constants for known_hosts and config locations.
@@ -402,6 +413,11 @@ const (
 	// base URL). Ephemeral network identity is re-detected on restart, not
 	// persisted. Stored under .ztd/pids/ alongside the PID file.
 	OperatorLaunchProfileFilename = "operator-launch-profile.json"
+
+	// LocalStackStateFilename persists the active zero-config `ztd up` local
+	// stack topology (profile, posture, ports, deployed Operator IDs/sessions,
+	// Tribunal binding) under .ztd/pids/ so `ztd down` can stop it cleanly.
+	LocalStackStateFilename = "local-stack.json"
 )
 
 // RuntimeArchiveTimestampLayout is the MMDDHHMM suffix appended to

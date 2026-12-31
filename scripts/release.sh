@@ -50,6 +50,7 @@ if [ ! -f "$NOTES_FILE" ]; then
 fi
 
 python3 -B scripts/release_datasets.py validate-catalog --check-sources >/dev/null
+python3 -B scripts/release_models.py validate-manifest >/dev/null
 
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
 	echo "Error: tag $TAG already exists." >&2
@@ -69,6 +70,12 @@ if [ "${SKIP_CI_CHECK:-0}" != "1" ]; then
 		exit 1
 	fi
 	echo "CI (build-and-test.yml) passed on HEAD (${HEAD_SHA:0:8})."
+fi
+
+if [ "${SKIP_MODEL_MIRROR_CHECK:-0}" != "1" ]; then
+	echo "Verifying all compiled-in local model mirrors over anonymous HTTPS..."
+	python3 -B scripts/release_models.py verify-mirrors >/dev/null
+	echo "All compiled-in local model mirrors verified."
 fi
 
 if [ "${SKIP_DATASET_REHEARSE:-0}" != "1" ]; then

@@ -1,0 +1,187 @@
+{
+  "schema_version": "1.0.0",
+  "release": "v1.19.1",
+  "artifacts": [
+    {
+      "id": "ztd-arbiter-e2b-v3-Q4_K_M",
+      "role": "arbiter",
+      "display_name": "ZTD Arbiter E2B v3 (Router + 5-Seat Tribunal)",
+      "filename": "ztd-arbiter-e2b-v3-Q4_K_M.gguf",
+      "size_bytes": 3426660224,
+      "sha256": "ead973e8eb6a018f390b2c9eef7eadca20f799e0c10e0282b073d6e0a9d52cd7",
+      "license": "Apache-2.0",
+      "est_vram_mib": 3277,
+      "gguf": {
+        "architecture": "gemma4",
+        "quantization": "Q4_K_M",
+        "decision_type": "pplx-decider"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/ztd-arbiter-e2b-v3/resolve/main/ztd-arbiter-e2b-v3-Q4_K_M.gguf"
+        }
+      ]
+    },
+    {
+      "id": "ztd-dash-k2-4b-v1-Q4_K_M",
+      "role": "dash",
+      "display_name": "ZTD Dash K2 4B v1 (local-16g Executor)",
+      "filename": "ztd-dash-k2-4b-v1-Q4_K_M.gguf",
+      "size_bytes": 3156608608,
+      "sha256": "01b991a2bbabd2f850241eda7dd809805f983725c95b746ef46a8bcc08aa1813",
+      "license": "Apache-2.0",
+      "est_vram_mib": 3900,
+      "gguf": {
+        "architecture": "k2-horizon",
+        "quantization": "Q4_K_M"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/ztd-dash-k2-4b-v1/resolve/main/ztd-dash-k2-4b-v1-Q4_K_M.gguf"
+        }
+      ]
+    },
+    {
+      "id": "ztd-dash-granite42-3b-v1-Q4_K_M",
+      "role": "dash",
+      "display_name": "ZTD Dash Granite 4.2 3B v1 (local-8g Executor)",
+      "filename": "ztd-dash-granite42-3b-v1-Q4_K_M.gguf",
+      "size_bytes": 2244011520,
+      "sha256": "158afe828dd246b2d24b50e1c40e12542b8bed346483a8e5b15892a4ce021ce3",
+      "license": "Apache-2.0",
+      "est_vram_mib": 3100,
+      "gguf": {
+        "architecture": "granite",
+        "quantization": "Q4_K_M"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/ztd-dash-granite42-3b-v1/resolve/main/ztd-dash-granite42-3b-v1-Q4_K_M.gguf"
+        }
+      ]
+    },
+    {
+      "id": "functiongemma-270m-ztd-v2-Q8_0",
+      "role": "edge",
+      "display_name": "FunctionGemma 270M ZTD v2 (local-edge Ultra-Lite Executor)",
+      "filename": "functiongemma-270m-ztd-v2-Q8_0.gguf",
+      "size_bytes": 291557792,
+      "sha256": "a0b0769d34901407b2f305026e006f2707263c545cfe83a60162155c85e8fdd1",
+      "license": "Apache-2.0",
+      "est_vram_mib": 512,
+      "gguf": {
+        "architecture": "gemma3",
+        "quantization": "Q8_0"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/functiongemma-270m-ztd-v2/resolve/main/functiongemma-270m-ztd-v2-Q8_0.gguf"
+        }
+      ]
+    },
+    {
+      "id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M",
+      "role": "primary",
+      "display_name": "ZTD Primary Gemma 4 E4B v2 (Sovereign Offline Primary)",
+      "filename": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M.gguf",
+      "size_bytes": 5479241152,
+      "sha256": "0448c3ab5b527a4e3cf8196c67e4a33e2496b8dab4adce2eb2794e546e0eef26",
+      "license": "Apache-2.0",
+      "est_vram_mib": 6400,
+      "gguf": {
+        "architecture": "gemma4",
+        "quantization": "Q4_K_M"
+      },
+      "mirrors": [
+        {
+          "name": "huggingface",
+          "url": "https://huggingface.co/badoot/ztd-primary-e4b-v2/resolve/main/gemma4-e4b-ztd-primary-v2-w050-Q4_K_M.gguf"
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "id": "local-pro",
+      "display_name": "Workstation Pro (24 GB+ GPU / 48 GB+ Apple Silicon)",
+      "description": "Full 3-tier sovereign stack (Primary + Dash + Arbiter Router + isolated 5-seat Tribunal) with zero VRAM evictions.",
+      "min_vram_mib": 22528,
+      "min_host_ram_mib": 16384,
+      "ctx_size": 32768,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "all",
+      "models_max": 3,
+      "dedicated_tribunal": true,
+      "supported_modes": ["hybrid", "sovereign"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid", "sovereign"] },
+        { "role": "dash", "artifact_id": "ztd-dash-k2-4b-v1-Q4_K_M", "modes": ["hybrid", "sovereign"] },
+        { "role": "primary", "artifact_id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", "modes": ["sovereign"] }
+      ]
+    },
+    {
+      "id": "local-16g",
+      "display_name": "Flagship Desktop (16 GB GPU / 24-32 GB Apple Silicon)",
+      "description": "Zero-swap co-resident Dash K2-4B + Arbiter-v3 Router + isolated 5-seat Tribunal in ~14 GiB VRAM; optional Sovereign Primary.",
+      "min_vram_mib": 14336,
+      "min_host_ram_mib": 16384,
+      "ctx_size": 32768,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "all",
+      "models_max": 2,
+      "dedicated_tribunal": true,
+      "supported_modes": ["hybrid", "sovereign"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid", "sovereign"] },
+        { "role": "dash", "artifact_id": "ztd-dash-k2-4b-v1-Q4_K_M", "modes": ["hybrid", "sovereign"] },
+        { "role": "primary", "artifact_id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", "modes": ["sovereign"] }
+      ]
+    },
+    {
+      "id": "local-8g",
+      "display_name": "Mainstream GPU / Laptop (8-12 GB GPU / 16 GB Apple Silicon)",
+      "description": "Zero-swap Dash Granite-3B (16K ctx) + shared Arbiter-v3 decision engine under 7.4 GiB VRAM.",
+      "min_vram_mib": 7168,
+      "min_host_ram_mib": 8192,
+      "ctx_size": 16384,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "all",
+      "models_max": 2,
+      "dedicated_tribunal": false,
+      "supported_modes": ["hybrid"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid"] },
+        { "role": "dash", "artifact_id": "ztd-dash-granite42-3b-v1-Q4_K_M", "modes": ["hybrid"] }
+      ]
+    },
+    {
+      "id": "local-edge",
+      "display_name": "Edge / CPU-Only (8 GB+ Host RAM)",
+      "description": "Ultra-lite FunctionGemma-270M tool caller + CPU Arbiter-v3 decision engine with zero GPU VRAM required.",
+      "min_vram_mib": 0,
+      "min_host_ram_mib": 6144,
+      "ctx_size": 8192,
+      "decision_ctx_size": 8192,
+      "kv_cache_type": "q8_0",
+      "flash_attn": "auto",
+      "gpu_layers": "0",
+      "models_max": 2,
+      "dedicated_tribunal": false,
+      "supported_modes": ["hybrid"],
+      "roles": [
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid"] },
+        { "role": "edge", "artifact_id": "functiongemma-270m-ztd-v2-Q8_0", "modes": ["hybrid"] }
+      ]
+    }
+  ]
+}
