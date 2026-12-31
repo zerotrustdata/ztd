@@ -642,17 +642,30 @@ func TestGovernedFormationChat_SystemOneRouterTriageAndEscalation(t *testing.T) 
 			assert.Equal(t, "e4b-dash", req.GetModel())
 			return makeToolCallDispatchResponse("e4b-dash", "call-1", "read_file", `{"path":"README.md"}`, "tx-dash-1"), nil
 		case 3:
-			// System One Escalation Controller predicts risk (0.82 >= 0.50) after round 1 -> escalate to Sage!
+			// System One Escalation Controller predicts risk (P(escalate)=0.82 >= 0.50) after round 1 -> escalate to Sage!
 			require.NotNil(t, req.GetDecision())
 			assert.Equal(t, "gemma4-e2b-ztd-controller-v1", req.GetModel())
 			require.Len(t, req.GetDecision().GetQuestions(), 1)
+			require.NotNil(t, req.GetDecision().GetQuestions()[0].GetChoice())
 			return &operatorv1.InferenceDispatchResponse{
 				Result: &operatorv1.InferenceResult{
 					Model:        req.GetModel(),
 					FinishReason: "stop",
 					Decision: &operatorv1.InferenceDecisionResult{
 						Answers: []*operatorv1.InferenceDecisionAnswer{
-							{Name: "controller_escalate_to_primary", Kind: &operatorv1.InferenceDecisionAnswer_Noul{Noul: 0.82}},
+							{
+								Name: "controller_escalate_to_primary",
+								Kind: &operatorv1.InferenceDecisionAnswer_Choice{
+									Choice: &operatorv1.InferenceChoiceAnswer{
+										Selection:  "escalate",
+										Confidence: 0.82,
+										Probabilities: []*operatorv1.InferenceDecisionProbability{
+											{Label: "stay", Probability: 0.18},
+											{Label: "escalate", Probability: 0.82},
+										},
+									},
+								},
+							},
 						},
 					},
 				},
