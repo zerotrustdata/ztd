@@ -2863,8 +2863,16 @@ def verify_public(
 
 INELIGIBLE_EXPORT_MARKERS = (
     "compliance: stale evidence",
+    "compliance: evidence sealed under a retired schema version",
+    "compliance: evidence schema or version mismatch",
     "evidence scope mismatch",
     "population incomplete",
+)
+
+_PERMANENT_SKIP_PREFIXES = (
+    "ineligible_export:",
+    "excluded_catalog:",
+    "excluded_model:",
 )
 
 
@@ -3259,6 +3267,10 @@ def stage_local(
         run_id = _expect_str(row.get("run_id"), "run.run_id")
         if not SAFE_ID_RE.match(run_id):
             skipped_runs.append({"run_id": run_id, "reason": "unsafe_run_id"})
+            continue
+        cached_reason = cached_skipped.get(run_id)
+        if not replace_existing and cached_reason and cached_reason.startswith(_PERMANENT_SKIP_PREFIXES):
+            skipped_runs.append({"run_id": run_id, "reason": cached_reason})
             continue
         if not _is_complete_run_row(row):
             _log(

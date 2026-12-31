@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1621,6 +1622,70 @@ sys.exit(2)
                 rehearsal_namespace="_rehearsal/42-1",
                 require_signatures=False,
             )
+
+    def test_stage_local_skips_retired_schema_runs_and_uses_permanent_skip_cache(self) -> None:
+        tmp = self._make_tempdir()
+        repo, _ = self._create_mini_repo(tmp, with_staged=False)
+        cat_path = repo / "eval" / "datasets-release.json"
+        fake_ztd = tmp / "ztd-fake"
+        fake_ztd.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_ztd.chmod(0o755)
+
+        calls: list[list[str]] = []
+
+        def fake_run_cmd(argv, *, check=True, cwd=None):
+            calls.append(list(argv))
+            if "list" in argv:
+                payload = {
+                    "runs": [
+                        {"run_id": "legacy-v10-run", "expected_assignments": 2, "terminal": 2, "queued": 0, "running": 0},
+                        {"run_id": "legacy-mismatch-run", "expected_assignments": 2, "terminal": 2, "queued": 0, "running": 0},
+                    ]
+                }
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(payload), stderr="")
+            if "export" in argv and "legacy-v10-run" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    stdout="",
+                    stderr='Error: evaluation: runs export: schema version "agent-trace.v10": compliance: evidence sealed under a retired schema version: compliance: malformed evidence artifact\n',
+                )
+            if "export" in argv and "legacy-mismatch-run" in argv:
+                return subprocess.CompletedProcess(
+                    argv,
+                    1,
+                    stdout="",
+                    stderr="Error: evaluation: runs export: compliance: evidence schema or version mismatch\n",
+                )
+            raise AssertionError(f"unexpected argv: {argv}")
+
+        with mock.patch.object(self.mod, "_run_cmd", side_effect=fake_run_cmd):
+            res1 = self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.19.2",
+                work_dir=tmp / "w-ret-1",
+                client=None,
+                write_parquet=False,
+            )
+            self.assertEqual(res1["staged_eval_runs"], 0)
+            self.assertEqual(res1["skipped_eval_runs"], 2)
+
+            # Second run should short-circuit permanently skipped runs without invoking `eval runs export` again
+            calls.clear()
+            res2 = self.mod.stage_local(
+                repo_root=repo,
+                catalog_path=cat_path,
+                ztd_bin=fake_ztd,
+                version="1.19.2",
+                work_dir=tmp / "w-ret-2",
+                client=None,
+                write_parquet=False,
+            )
+            self.assertEqual(res2["skipped_eval_runs"], 2)
+            export_calls = [c for c in calls if "export" in c]
+            self.assertEqual(export_calls, [])
 
 
 if __name__ == "__main__":
