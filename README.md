@@ -10,7 +10,7 @@
 > **Core principle:** *A model can ask, but it cannot directly act.*
 > **Published Research Paper (Dec 2026):** [*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871) · [Direct PDF (14 pp.)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [Summary Post](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/) · *arXiv publication pending endorsement*
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
-> **Live Evaluations & Open Datasets:** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Apache 2.0 Datasets](https://opendevops.ai/datasets) · [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets)
+> **Live Evaluations, Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) · [`ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) · [`ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2)
 
 ### What ztd is — zoomed all the way in
 
@@ -30,6 +30,7 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 > **[*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871)**
 > Danny Barbour, Lateralus Labs Research · December 2026 · 14 pages
 > **Published on Zenodo (PDF, LaTeX source, analysis scripts, verified JSON caches & `SHA256SUMS.txt`):** [zenodo.org/records/25817871](https://zenodo.org/records/25817871) · DOI [`10.5281/zenodo.25817871`](https://doi.org/10.5281/zenodo.25817871) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Build in Public Release Note](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/)
+> **Open-Weight GGUF Models (Apache 2.0 on Hugging Face):** [`badoot/ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) (`2B`, unified Router + 5-Seat Tribunal + Eval Judge) · [`badoot/ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) (`4B`, local Hybrid Dash executor) · [`badoot/ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2) (`4B`, `$0` sovereign Primary executor)
 > **arXiv status:** Preprint prepared and **pending arXiv endorsement** for publication there (eligible `cs.CR` / `cs.AI` endorsers can reach out at `research@zerotrustdata.io`).
 
 Across **more than 10,000 live governed task episodes** spanning **52 agent formations**, **13+ model families**, `default-suite@1.49.0`, and **four external stateful indirect prompt-injection benchmarks** (`AgentDojo`, `InjecAgent`, `ASB`, `IPI-Arena`), our empirical study establishes four primary results:
