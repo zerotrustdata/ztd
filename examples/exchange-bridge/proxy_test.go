@@ -22,11 +22,11 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-type fakeInviteMinter struct {
-	fn func(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error)
+type fakeLinkKeyMinter struct {
+	fn func(ctx context.Context, req models.DeviceLinkKeyCreateRequest) (*models.DeviceLinkKeyCreateResponse, error)
 }
 
-func (f *fakeInviteMinter) MintInferenceInvite(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error) {
+func (f *fakeLinkKeyMinter) MintDeviceLinkKey(ctx context.Context, req models.DeviceLinkKeyCreateRequest) (*models.DeviceLinkKeyCreateResponse, error) {
 	return f.fn(ctx, req)
 }
 
@@ -45,6 +45,7 @@ func TestInferenceProxy_HealthAndAuth(t *testing.T) {
 		Secret:          "bridge-secret-123",
 		GatewayEndpoint: "https://enroll.opendevops.ai:8443",
 		AppEnrolled:     true,
+		LinkKeyMinter:   &fakeLinkKeyMinter{},
 		Logger:          slog.New(slog.DiscardHandler),
 	})
 	require.NoError(t, err)
@@ -70,6 +71,7 @@ func TestInferenceProxy_HealthAndAuth(t *testing.T) {
 	require.NoError(t, json.NewDecoder(okResp.Body).Decode(&health))
 	assert.True(t, health.OK)
 	assert.True(t, health.AppEnrolled)
+	assert.True(t, health.LinkKeysEnabled)
 	assert.Equal(t, "https://enroll.opendevops.ai:8443", health.GatewayEndpoint)
 }
 
@@ -176,6 +178,7 @@ func TestInferenceProxy_ChatForwardingAndReceipt(t *testing.T) {
 	defer mu.Unlock()
 	require.NotNil(t, captured)
 	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, captured.GetRole())
+	assert.Equal(t, constants.InferenceRequestSchemaVersion, captured.GetRequestSchemaVersion())
 	assert.Equal(t, "sess-123", captured.GetTargetOperatorSessionId())
 	assert.Equal(t, "attempt-1", captured.GetProviderAttemptId())
 	assert.Equal(t, "SmolLM2-135M-Instruct-Q4_K_M", captured.GetModel())
@@ -318,25 +321,23 @@ func TestInferenceProxy_ErrorClassificationAndValidation(t *testing.T) {
 	}
 }
 
-func TestInferenceProxy_CreateInvite(t *testing.T) {
+func TestInferenceProxy_CreateLinkKey(t *testing.T) {
 	t.Parallel()
 
-	var captured models.InferenceInviteCreateRequest
-	minter := &fakeInviteMinter{
-		fn: func(_ context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error) {
+	var captured models.DeviceLinkKeyCreateRequest
+	minter := &fakeLinkKeyMinter{
+		fn: func(_ context.Context, req models.DeviceLinkKeyCreateRequest) (*models.DeviceLinkKeyCreateResponse, error) {
 			captured = req
-			return &models.InferenceInviteCreateResponse{
+			exp := time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC)
+			return &models.DeviceLinkKeyCreateResponse{
+				Key:               "ztd_dlk_mock123",
 				KeyID:             "abcdef0123456789",
-				LinkKey:           "ztd_dlk_mock",
-				InviteToken:       "ztd_inv1_mock",
-				Endpoint:          "enroll.opendevops.ai",
-				Port:              8443,
-				Capabilities:      constants.OperatorCapabilities{constants.OperatorCapabilityInference},
-				ExternalBindingID: req.ExternalBindingID,
-				AutoApprove:       req.AutoApprove,
-				ExpiresAt:         time.Date(2026, 12, 30, 17, 0, 0, 0, time.UTC),
+				ExpiresAt:         exp,
 				TTLSeconds:        req.TTLSeconds,
-				JoinCommand:       "ztd operator join ztd_inv1_mock --models ~/models",
+				RootCAFingerprint: "deadbeef",
+				Keys: []models.DeviceLinkKeyIssued{
+					{KeyID: "abcdef0123456789", LinkKey: "ztd_dlk_mock123", ExpiresAt: exp},
+				},
 			}, nil
 		},
 	}
@@ -345,24 +346,33 @@ func TestInferenceProxy_CreateInvite(t *testing.T) {
 		Secret:          "bridge-secret-123",
 		GatewayEndpoint: "https://enroll.opendevops.ai:8443",
 		AppEnrolled:     true,
-		InviteMinter:    minter,
+		LinkKeyMinter:   minter,
 		Logger:          slog.New(slog.DiscardHandler),
 	})
 	require.NoError(t, err)
 	srv := httptest.NewServer(proxy.Handler())
 	defer srv.Close()
 
-	// Missing external_binding_id -> 400.
-	badReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/invites", bytes.NewReader([]byte(`{}`)))
+	// Disallowed capability ("data") -> 400.
+	badCapReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/link-keys", bytes.NewReader([]byte(`{"capabilities":["data"]}`)))
 	require.NoError(t, err)
-	badReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
-	badResp, err := srv.Client().Do(badReq)
+	badCapReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
+	badCapResp, err := srv.Client().Do(badCapReq)
 	require.NoError(t, err)
-	badResp.Body.Close()
-	assert.Equal(t, http.StatusBadRequest, badResp.StatusCode)
+	badCapResp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, badCapResp.StatusCode)
 
-	// Valid request -> 201 with defaults (ttl=300, auto_approve=true).
-	okReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/invites", bytes.NewReader([]byte(`{"external_binding_id":"node-99"}`)))
+	// Unsafe models_dir with shell metacharacters -> 400.
+	badDirReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/link-keys", bytes.NewReader([]byte(`{"models_dir":"~/models; rm -rf /"}`)))
+	require.NoError(t, err)
+	badDirReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
+	badDirResp, err := srv.Client().Do(badDirReq)
+	require.NoError(t, err)
+	badDirResp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, badDirResp.StatusCode)
+
+	// Valid request -> 201 with standard --link-key ztd operator start command.
+	okReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/link-keys", bytes.NewReader([]byte(`{"external_binding_id":"listing-99"}`)))
 	require.NoError(t, err)
 	okReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
 	okResp, err := srv.Client().Do(okReq)
@@ -370,11 +380,26 @@ func TestInferenceProxy_CreateInvite(t *testing.T) {
 	defer okResp.Body.Close()
 	require.Equal(t, http.StatusCreated, okResp.StatusCode)
 
-	var out models.InferenceInviteCreateResponse
+	var out LinkKeyProxyResponse
 	require.NoError(t, json.NewDecoder(okResp.Body).Decode(&out))
-	assert.Equal(t, "node-99", captured.ExternalBindingID)
-	assert.Equal(t, DefaultInviteTTLSeconds, captured.TTLSeconds)
-	assert.True(t, captured.AutoApprove)
-	assert.Equal(t, "ztd_inv1_mock", out.InviteToken)
-	assert.Contains(t, out.JoinCommand, "ztd operator join ztd_inv1_mock")
+	assert.Equal(t, "listing-99", captured.ExternalBindingID)
+	assert.Equal(t, models.PlatformComponentOperator, captured.AllowedComponentKind)
+	assert.Equal(t, constants.OperatorCapabilities{constants.OperatorCapabilityInference}, captured.AllowedCapabilities)
+	assert.Equal(t, DefaultLinkKeyTTLSeconds, captured.TTLSeconds)
+	assert.Equal(t, 1, captured.Count)
+	assert.Equal(t, "ztd_dlk_mock123", out.LinkKey)
+	assert.Equal(t, "enroll.opendevops.ai", out.Endpoint)
+	assert.Equal(t, "ztd operator start -e enroll.opendevops.ai --capabilities inference --link-key ztd_dlk_mock123 --inference-engine --inference-llamacpp-model-root ~/models", out.Command)
+
+	// Ollama engine omits --inference-engine flags.
+	ollamaReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/link-keys", bytes.NewReader([]byte(`{"external_binding_id":"listing-100","engine":"ollama"}`)))
+	require.NoError(t, err)
+	ollamaReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
+	ollamaResp, err := srv.Client().Do(ollamaReq)
+	require.NoError(t, err)
+	defer ollamaResp.Body.Close()
+	require.Equal(t, http.StatusCreated, ollamaResp.StatusCode)
+	var ollamaOut LinkKeyProxyResponse
+	require.NoError(t, json.NewDecoder(ollamaResp.Body).Decode(&ollamaOut))
+	assert.Equal(t, "ztd operator start -e enroll.opendevops.ai --capabilities inference --link-key ztd_dlk_mock123", ollamaOut.Command)
 }

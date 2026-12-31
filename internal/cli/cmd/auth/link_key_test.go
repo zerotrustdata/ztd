@@ -72,6 +72,19 @@ func TestLinkKeyCmd_MintsAndPrintsKey(t *testing.T) {
 		assert.Equal(t, "ztd_dlk_samplekey\n", out.String())
 	})
 
+	t.Run("scoped capabilities and external binding id", func(t *testing.T) {
+		cmd := LinkKeyCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), MockClientFactory(client), cmdtest.FileSvcFactoryFor(fileSvc))
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"--capabilities", "inference", "--external-binding-id", "listing-42"})
+		require.NoError(t, cmd.Execute())
+		assert.Equal(t, models.PlatformComponentOperator, client.gotBody.AllowedComponentKind)
+		assert.Equal(t, constants.OperatorCapabilities{constants.OperatorCapabilityInference}, client.gotBody.AllowedCapabilities)
+		assert.Equal(t, "listing-42", client.gotBody.ExternalBindingID)
+		assert.Contains(t, out.String(), "--capabilities inference --link-key ztd_dlk_samplekey")
+	})
+
 	t.Run("rejects out-of-bounds TTL", func(t *testing.T) {
 		cmd := LinkKeyCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), PanickingClientFactory(), cmdtest.FileSvcFactoryFor(fileSvc))
 		cmd.SetArgs([]string{"--ttl", "10m"})

@@ -15,6 +15,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,20 +45,23 @@ const (
 	// MaxRevokeRequestBytes bounds inbound /v1/rentals/revoke JSON bodies.
 	MaxRevokeRequestBytes = 16 * 1024
 
-	// MaxInviteRequestBytes bounds inbound /v1/invites JSON bodies.
-	MaxInviteRequestBytes = 16 * 1024
+	// MaxLinkKeyRequestBytes bounds inbound /v1/link-keys JSON bodies.
+	MaxLinkKeyRequestBytes = 16 * 1024
 
-	// DefaultInviteTTLSeconds defaults freshly minted Exchange invites to 5 minutes.
-	DefaultInviteTTLSeconds = 300
+	// DefaultLinkKeyTTLSeconds defaults freshly minted Exchange link keys to 5 minutes.
+	DefaultLinkKeyTTLSeconds = 300
 
 	// DefaultInferenceTimeout caps a single forwarded chat completion.
 	DefaultInferenceTimeout = 5 * time.Minute
 )
 
+var safeModelsDirPattern = regexp.MustCompile(`^[A-Za-z0-9._/~-]+$`)
+
 // ProxyHealthResponse is returned by GET /health.
 type ProxyHealthResponse struct {
 	OK              bool   `json:"ok"`
 	AppEnrolled     bool   `json:"app_enrolled"`
+	LinkKeysEnabled bool   `json:"link_keys_enabled"`
 	GatewayEndpoint string `json:"gateway_endpoint"`
 }
 
@@ -141,13 +146,28 @@ func (e *DispatchHTTPError) Error() string {
 	return fmt.Sprintf("gateway inference dispatch HTTP %d (%s)", e.Status, e.Code.String())
 }
 
-// InviteProxyRequest is accepted by POST /v1/invites from the Exchange backend.
-type InviteProxyRequest struct {
-	ExternalBindingID string `json:"external_binding_id"`
-	TTLSeconds        int    `json:"ttl_seconds,omitempty"`
-	AutoApprove       *bool  `json:"auto_approve,omitempty"`
-	Endpoint          string `json:"endpoint,omitempty"`
-	Port              int    `json:"port,omitempty"`
+// LinkKeyProxyRequest is accepted by POST /v1/link-keys from the Exchange backend.
+type LinkKeyProxyRequest struct {
+	ExternalBindingID string   `json:"external_binding_id,omitempty"`
+	Capabilities      []string `json:"capabilities,omitempty"`
+	TTLSeconds        int      `json:"ttl_seconds,omitempty"`
+	Engine            string   `json:"engine,omitempty"`
+	ModelsDir         string   `json:"models_dir,omitempty"`
+}
+
+// LinkKeyProxyResponse is returned by POST /v1/link-keys with the freshly
+// minted one-time Device Link Key and a ready-to-paste `ztd operator start`
+// command using the standard `--link-key` flow.
+type LinkKeyProxyResponse struct {
+	KeyID             string    `json:"key_id"`
+	LinkKey           string    `json:"link_key"`
+	Endpoint          string    `json:"endpoint"`
+	Capabilities      []string  `json:"capabilities"`
+	ExternalBindingID string    `json:"external_binding_id,omitempty"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	TTLSeconds        int       `json:"ttl_seconds"`
+	RootCAFingerprint string    `json:"root_ca_fingerprint"`
+	Command           string    `json:"command"`
 }
 
 // InferenceDispatcher abstracts POST /api/v1/inference/dispatch for testing.
@@ -155,9 +175,9 @@ type InferenceDispatcher interface {
 	Dispatch(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
 }
 
-// InviteMinter abstracts POST /api/v1/inference/invites for testing.
-type InviteMinter interface {
-	MintInferenceInvite(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error)
+// LinkKeyMinter abstracts Gateway POST /api/v1/auth/device-link-keys for testing.
+type LinkKeyMinter interface {
+	MintDeviceLinkKey(ctx context.Context, req models.DeviceLinkKeyCreateRequest) (*models.DeviceLinkKeyCreateResponse, error)
 }
 
 // AppInferenceDispatcher calls Gateway POST /api/v1/inference/dispatch using an
@@ -256,81 +276,21 @@ func (d *AppInferenceDispatcher) Dispatch(ctx context.Context, req *operatorv1.I
 	return out, nil
 }
 
-// MintInferenceInvite calls Gateway POST /api/v1/inference/invites over app mTLS.
-func (d *AppInferenceDispatcher) MintInferenceInvite(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error) {
-	body, err := json.Marshal(req)
-	if err != nil {
-		return nil, fmt.Errorf("marshal inference invite request: %w", err)
-	}
-	targetURL := d.baseURL + constants.APIPaths.InferenceInvites
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create inference invite request: %w", err)
-	}
-	httpReq.Header.Set(constants.HeaderContentType, constants.HeaderValueApplicationJSON)
-
-	resp, err := d.httpClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	if err != nil {
-		return nil, fmt.Errorf("read inference invite response: %w", err)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("gateway inference invite HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-	}
-	var out models.InferenceInviteCreateResponse
-	if err := json.Unmarshal(respBody, &out); err != nil {
-		return nil, fmt.Errorf("decode inference invite response: %w", err)
-	}
-	return &out, nil
-}
-
-// ListInferenceOperators calls Gateway GET /api/v1/inference/operators over app mTLS.
-func (d *AppInferenceDispatcher) ListInferenceOperators(ctx context.Context) ([]*operatorv1.OperatorDocument, error) {
-	targetURL := d.baseURL + constants.APIPaths.InferenceOperators
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create inference operators request: %w", err)
-	}
-	resp, err := d.httpClient.Do(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("read inference operators response: %w", err)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("gateway inference operators HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-	}
-	var slotResp models.OperatorSlotResponse
-	if err := json.Unmarshal(respBody, &slotResp); err != nil {
-		return nil, fmt.Errorf("decode inference operators response: %w", err)
-	}
-	return slotResp.Operators, nil
-}
-
-// InferenceProxyConfig configures the server-to-server Exchange inference proxy.
+// InferenceProxyConfig configures the server-to-server Exchange proxy.
 type InferenceProxyConfig struct {
 	Secret          string
 	GatewayEndpoint string
 	AppEnrolled     bool
-	InviteMinter    InviteMinter
+	LinkKeyMinter   LinkKeyMinter
 	Logger          *slog.Logger
 	Now             func() time.Time
 }
 
-// InferenceProxy serves GET /health, POST /v1/invites, POST /v1/inference/chat,
+// InferenceProxy serves GET /health, POST /v1/link-keys, POST /v1/inference/chat,
 // and POST /v1/rentals/revoke for the Exchange backend.
 type InferenceProxy struct {
 	dispatcher      InferenceDispatcher
-	inviteMinter    InviteMinter
+	linkKeyMinter   LinkKeyMinter
 	secret          []byte
 	gatewayEndpoint string
 	appEnrolled     bool
@@ -354,15 +314,9 @@ func NewInferenceProxy(dispatcher InferenceDispatcher, cfg InferenceProxyConfig)
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	minter := cfg.InviteMinter
-	if minter == nil {
-		if m, ok := dispatcher.(InviteMinter); ok {
-			minter = m
-		}
-	}
 	return &InferenceProxy{
 		dispatcher:      dispatcher,
-		inviteMinter:    minter,
+		linkKeyMinter:   cfg.LinkKeyMinter,
 		secret:          []byte(secret),
 		gatewayEndpoint: cfg.GatewayEndpoint,
 		appEnrolled:     cfg.AppEnrolled,
@@ -376,58 +330,171 @@ func NewInferenceProxy(dispatcher InferenceDispatcher, cfg InferenceProxyConfig)
 func (p *InferenceProxy) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", p.withAuth(p.handleHealth))
-	mux.HandleFunc("/v1/invites", p.withAuth(p.handleCreateInvite))
+	mux.HandleFunc("/v1/link-keys", p.withAuth(p.handleCreateLinkKey))
 	mux.HandleFunc("/v1/inference/chat", p.withAuth(p.handleChat))
 	mux.HandleFunc("/v1/rentals/revoke", p.withAuth(p.handleRevoke))
 	return mux
 }
 
-func (p *InferenceProxy) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
+func (p *InferenceProxy) handleCreateLinkKey(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeProxyError(w, http.StatusMethodNotAllowed, "INVALID_REQUEST", "Method not allowed", false)
 		return
 	}
-	if p.inviteMinter == nil || !p.appEnrolled {
-		writeProxyError(w, http.StatusServiceUnavailable, "BRIDGE_UNAVAILABLE", "Inference bridge app identity is not enrolled", false)
+	if p.linkKeyMinter == nil {
+		writeProxyError(w, http.StatusServiceUnavailable, "BRIDGE_UNAVAILABLE", "Gateway owner link-key minting is not enabled", false)
 		return
 	}
-	var req InviteProxyRequest
-	if err := decodeStrictJSON(r.Body, MaxInviteRequestBytes, &req); err != nil {
+	var req LinkKeyProxyRequest
+	if err := decodeStrictJSON(r.Body, MaxLinkKeyRequestBytes, &req); err != nil {
 		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), false)
 		return
 	}
-	if strings.TrimSpace(req.ExternalBindingID) == "" {
-		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "external_binding_id is required", false)
-		return
-	}
-	ttl := req.TTLSeconds
-	if ttl <= 0 {
-		ttl = DefaultInviteTTLSeconds
-	}
-	autoApprove := true
-	if req.AutoApprove != nil {
-		autoApprove = *req.AutoApprove
-	}
-	resp, err := p.inviteMinter.MintInferenceInvite(r.Context(), models.InferenceInviteCreateRequest{
-		ExternalBindingID: strings.TrimSpace(req.ExternalBindingID),
-		TTLSeconds:        ttl,
-		AutoApprove:       autoApprove,
-		Endpoint:          strings.TrimSpace(req.Endpoint),
-		Port:              req.Port,
-	})
+
+	caps, err := parseExchangeLinkKeyCapabilities(req.Capabilities)
 	if err != nil {
-		p.logger.Warn("inference invite mint failed",
-			"external_binding_id", req.ExternalBindingID,
-			"error", err)
-		writeProxyError(w, http.StatusBadGateway, "INVITE_MINT_FAILED", err.Error(), true)
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), false)
 		return
 	}
-	p.logger.Info("minted inference-only operator invite",
-		"key_id", resp.KeyID,
-		"external_binding_id", resp.ExternalBindingID,
-		"auto_approve", resp.AutoApprove,
+
+	ttl := req.TTLSeconds
+	if ttl == 0 {
+		ttl = DefaultLinkKeyTTLSeconds
+	}
+	if ttl < int(constants.DeviceLinkKeyMinTTL/time.Second) || ttl > int(constants.DeviceLinkKeyMaxTTL/time.Second) {
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "ttl_seconds must be between 1 and 300", false)
+		return
+	}
+
+	engine := strings.ToLower(strings.TrimSpace(req.Engine))
+	if engine == "" && caps.Has(constants.OperatorCapabilityInference) {
+		engine = string(constants.InferenceProviderZTDEngine)
+	}
+	switch engine {
+	case "", string(constants.InferenceProviderZTDEngine), string(constants.InferenceProviderOllama), string(constants.InferenceProviderLlamaCpp):
+	default:
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", fmt.Sprintf("unsupported engine %q (expected ztd-engine, ollama, or llamacpp)", engine), false)
+		return
+	}
+
+	modelsDir := strings.TrimSpace(req.ModelsDir)
+	if modelsDir == "" && (engine == string(constants.InferenceProviderZTDEngine) || engine == string(constants.InferenceProviderLlamaCpp)) {
+		modelsDir = "~/models"
+	}
+	if modelsDir != "" && !safeModelsDirPattern.MatchString(modelsDir) {
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "models_dir contains unsupported characters", false)
+		return
+	}
+
+	bindingID := strings.TrimSpace(req.ExternalBindingID)
+	createReq := models.DeviceLinkKeyCreateRequest{
+		TTLSeconds: ttl,
+		Count:      1,
+		DeviceLinkKeyScope: models.DeviceLinkKeyScope{
+			AllowedComponentKind: models.PlatformComponentOperator,
+			AllowedCapabilities:  caps,
+			ExternalBindingID:    bindingID,
+		},
+	}
+
+	resp, err := p.linkKeyMinter.MintDeviceLinkKey(r.Context(), createReq)
+	if err != nil {
+		p.logger.Warn("device link key mint failed",
+			"external_binding_id", bindingID,
+			"capabilities", caps.String(),
+			"error", err)
+		writeProxyError(w, http.StatusBadGateway, "LINK_KEY_MINT_FAILED", err.Error(), true)
+		return
+	}
+
+	linkKey := strings.TrimSpace(resp.Key)
+	keyID := strings.TrimSpace(resp.KeyID)
+	if linkKey == "" && len(resp.Keys) > 0 {
+		linkKey = strings.TrimSpace(resp.Keys[0].LinkKey)
+		keyID = strings.TrimSpace(resp.Keys[0].KeyID)
+	}
+	if linkKey == "" {
+		writeProxyError(w, http.StatusBadGateway, "LINK_KEY_MINT_FAILED", "Gateway returned empty device link key", true)
+		return
+	}
+
+	endpointArg := formatCLIEndpointArg(p.gatewayEndpoint)
+	command := buildOperatorStartCommand(endpointArg, caps, linkKey, engine, modelsDir)
+	capStrings := make([]string, 0, len(caps))
+	for _, c := range caps {
+		capStrings = append(capStrings, string(c))
+	}
+
+	p.logger.Info("minted one-time device link key for operator",
+		"key_id", keyID,
+		"external_binding_id", bindingID,
+		"capabilities", caps.String(),
 		"expires_at", resp.ExpiresAt.Format(time.RFC3339))
-	writeProxyJSON(w, http.StatusCreated, resp)
+
+	writeProxyJSON(w, http.StatusCreated, LinkKeyProxyResponse{
+		KeyID:             keyID,
+		LinkKey:           linkKey,
+		Endpoint:          endpointArg,
+		Capabilities:      capStrings,
+		ExternalBindingID: bindingID,
+		ExpiresAt:         resp.ExpiresAt,
+		TTLSeconds:        resp.TTLSeconds,
+		RootCAFingerprint: resp.RootCAFingerprint,
+		Command:           command,
+	})
+}
+
+func parseExchangeLinkKeyCapabilities(raw []string) (constants.OperatorCapabilities, error) {
+	if len(raw) == 0 {
+		return constants.OperatorCapabilities{constants.OperatorCapabilityInference}, nil
+	}
+	var parsed constants.OperatorCapabilities
+	if err := parsed.Set(strings.Join(raw, ",")); err != nil {
+		return nil, fmt.Errorf("invalid capabilities: %w", err)
+	}
+	for _, c := range parsed {
+		switch c {
+		case constants.OperatorCapabilityInference, constants.OperatorCapabilityProvenance, constants.OperatorCapabilityObserver:
+		default:
+			return nil, fmt.Errorf("capability %q is not permitted via Exchange link-key minting", c)
+		}
+	}
+	return parsed, nil
+}
+
+func formatCLIEndpointArg(gatewayEndpoint string) string {
+	trimmed := strings.TrimSpace(gatewayEndpoint)
+	if trimmed == "" {
+		return "enroll.opendevops.ai"
+	}
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Hostname() != "" {
+		port := parsed.Port()
+		if port == "" || port == fmt.Sprintf("%d", constants.Ports.OperatorHttps) {
+			return parsed.Hostname()
+		}
+		return parsed.Host
+	}
+	return strings.TrimSuffix(trimmed, fmt.Sprintf(":%d", constants.Ports.OperatorHttps))
+}
+
+func buildOperatorStartCommand(endpoint string, caps constants.OperatorCapabilities, linkKey, engine, modelsDir string) string {
+	parts := []string{
+		"ztd", "operator", "start",
+		"-e", endpoint,
+		"--capabilities", caps.String(),
+		"--link-key", linkKey,
+	}
+	if caps.Has(constants.OperatorCapabilityInference) {
+		switch engine {
+		case string(constants.InferenceProviderZTDEngine):
+			parts = append(parts, "--inference-engine", "--inference-llamacpp-model-root", modelsDir)
+		case string(constants.InferenceProviderLlamaCpp):
+			parts = append(parts, "--inference-llamacpp-managed", "--inference-llamacpp-model-root", modelsDir)
+		case string(constants.InferenceProviderOllama), "":
+			// Ollama is the default external provider; no extra flags needed.
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (p *InferenceProxy) withAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -450,6 +517,7 @@ func (p *InferenceProxy) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeProxyJSON(w, http.StatusOK, ProxyHealthResponse{
 		OK:              p.dispatcher != nil && p.appEnrolled,
 		AppEnrolled:     p.appEnrolled,
+		LinkKeysEnabled: p.linkKeyMinter != nil,
 		GatewayEndpoint: p.gatewayEndpoint,
 	})
 }
@@ -675,6 +743,7 @@ func buildInferenceDispatchRequest(req ChatProxyRequest) (*operatorv1.InferenceD
 		Model:                   model,
 		Temperature:             temp,
 		MaxTokens:               maxTokens,
+		RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
 		TargetOperatorSessionId: sessionID,
 		ProviderAttemptId:       attemptID,
 		Messages:                protoMsgs,
@@ -717,6 +786,7 @@ func classifyProxyDispatchError(ctx context.Context, err error) (int, string, st
 	if errors.As(err, &httpErr) {
 		switch httpErr.Code {
 		case operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_OPERATOR_NOT_FOUND,
+			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_OPERATOR_NOT_CAPABLE,
 			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_NO_DELIVERY,
 			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_UNAVAILABLE,
 			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_NOT_REGISTERED:
@@ -729,8 +799,7 @@ func classifyProxyDispatchError(ctx context.Context, err error) (int, string, st
 		case operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_CONTEXT_OVERFLOW:
 			return http.StatusUnprocessableEntity, "CONTEXT_OVERFLOW", "Prompt exceeds the model context window", false
 		case operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_GOVERNANCE_REJECTED,
-			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_OVERRIDE_DENIED,
-			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_OPERATOR_NOT_CAPABLE:
+			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_OVERRIDE_DENIED:
 			return http.StatusForbidden, "GOVERNANCE_REJECTED", "Request was rejected by ztd governance policy", false
 		case operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_CANCELED,
 			operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_CALLER_DISCONNECTED:
@@ -746,13 +815,13 @@ func classifyProxyDispatchError(ctx context.Context, err error) (int, string, st
 			return http.StatusBadRequest, "INVALID_REQUEST", "Invalid inference request parameters", false
 		default:
 			if httpErr.Status == http.StatusUnauthorized || httpErr.Status == http.StatusForbidden {
-				return http.StatusBadGateway, "INTERNAL", "Bridge application identity rejected by Gateway", false
+				return http.StatusServiceUnavailable, "INTERNAL", "Bridge application identity rejected by Gateway", false
 			}
-			return http.StatusBadGateway, "INTERNAL", "Gateway inference dispatch failed", false
+			return http.StatusServiceUnavailable, "INTERNAL", "Gateway inference dispatch failed", false
 		}
 	}
 
-	return http.StatusBadGateway, "INTERNAL", "Unable to reach ztd Gateway", true
+	return http.StatusServiceUnavailable, "INTERNAL", "Unable to reach ztd Gateway", true
 }
 
 func decodeStrictJSON(r io.Reader, maxBytes int64, dst any) error {

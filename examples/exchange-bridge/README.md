@@ -1,19 +1,20 @@
 # ztd Exchange Gateway Bridge
 
-A thin, **single-identity** adapter connecting a `ztd` Gateway (over native ML-DSA-65 TLS 1.3 mTLS) to **ztd Exchange** using one enrolled application identity (`./ztd auth enroll app ztd-exchange`) — **zero owner CLI credentials required on the bridge host**, **zero manual per-node approvals**, and **zero fragile hostname matching**:
+A thin adapter connecting a `ztd` Gateway (over native ML-DSA-65 TLS 1.3 mTLS) to **ztd Exchange** using the standard `ztd` **Device Link Key (`--link-key`)** enrollment flow — zero special-case inference bypasses:
 
-1. **Inference Operator Status Sync:** Polls Gateway `GET /api/v1/inference/operators` over app mTLS and pushes `operator.status` updates (with cryptographically bound `external_binding_id`, live status, models, and hardware telemetry) to `POST https://ztd-exchange.lovable.app/api/public/gateway/bridge-sync`.
+1. **Real-Time Enrollment & Operator Status Sync:** Streams Gateway SSE events (`ztd.v1.platform.approvals.changed`, `ztd.v1.operator.status.updated.*`, `ztd.v1.operator.heartbeat.received`) + periodic reconciliation and pushes `enrollment.pending` and `operator.status` updates (including `external_binding_id`, live status, models, and hardware telemetry) to `POST https://ztd-exchange.lovable.app/api/public/gateway/bridge-sync`.
 2. **Server-to-Server Exchange API (`--proxy-listen`, `X-Bridge-Secret`):**
    - `GET /health`
-   - `POST /v1/invites` — calls Gateway `POST /api/v1/inference/invites` (hard-clamped by the Gateway to `component_kind=operator`, `capabilities=["inference"]`, `auto_approve=true`, `external_binding_id=<node_id>`) and returns a ready-to-paste `ztd operator join ztd_inv1_... --models ~/models` command.
-   - `POST /v1/inference/chat` — forwards governed inference requests to Gateway `POST /api/v1/inference/dispatch` and returns verified L5 `EventReceipt` metadata.
+   - `POST /v1/link-keys` — calls Gateway's standard `POST /api/v1/auth/device-link-keys` (scoped to `component_kind=operator`, requested marketplace capabilities, and `external_binding_id=<listing_id>`, 5-minute single-use TTL) and returns a ready-to-paste `ztd operator start -e ... --link-key ztd_dlk_...` command. Every enrollment still goes through standard Gateway owner approval.
+   - `POST /v1/inference/chat` — forwards governed inference requests over the enrolled `ztd-exchange` App mTLS identity to Gateway `POST /api/v1/inference/dispatch` and returns verified L5 `EventReceipt` metadata.
    - `POST /v1/rentals/revoke` — immediately cancels any in-flight generation for `rental_id`.
 
 ## Security Properties
 
-- **Single least-privileged app identity:** Uses only the enrolled `ztd-exchange` application certificate. Gateway strictly refuses non-inference capabilities (`data`, `observer`, `provenance`) on `/api/v1/inference/invites`, filters `/api/v1/inference/operators` to remote `inference`-capable Operators only, and still executes the full L1–L5 `PLATFORM_ENROLLMENT_CREATE` → `DECIDE` → `ISSUE` → `CREATE_SESSION` audit saga on every auto-admitted GPU node.
-- **Cryptographic node correlation (`external_binding_id`):** The Gateway stamps `external_binding_id` from the consumed invite onto the persisted `OperatorDocument`, eliminating hostname collisions.
-- **One-command revocation:** Revoking the `ztd-exchange` app on the Gateway immediately cuts off invite minting, operator listing, and inference dispatch.
+- **Standard zero-trust enrollment:** Uses the exact same TLS 1.3 Root-CA-pinned one-time `ztd_dlk_...` Device Link Key and owner approval workflow (`ztd auth enroll approve` / Console) for every Operator capability (`inference`, `provenance`, `observer`).
+- **Capability guard:** `POST /v1/link-keys` permits only marketplace capabilities (`inference`, `provenance`, `observer`) and refuses `data` or `web`.
+- **Cryptographic listing correlation (`external_binding_id`):** The Gateway stamps `external_binding_id` from the consumed Device Link Key onto both the pending enrollment and the persisted `OperatorDocument`, eliminating fragile hostname matching.
+- **Least-privileged inference dispatch:** Buyer inference executes via the separate enrolled `ztd-exchange` application identity (`POST /api/v1/inference/dispatch`), revocable independently on the Gateway.
 
 ## Quick Start
 
@@ -31,12 +32,12 @@ export GATEWAY_BRIDGE_SECRET="your-shared-secret"
   --app-name ztd-exchange
 ```
 
-## Provider Onboarding Flow (5 Seconds, Zero Back-and-Forth)
+## Provider Onboarding Flow (1 Copy-Paste Command + Standard Approval)
 
-1. Provider clicks **Connect My GPU** in ztd Exchange → Lovable calls `POST https://bridge.opendevops.ai/v1/invites` with `{"external_binding_id": "<node_id>"}`.
-2. Provider pastes the single returned command:
+1. Provider clicks **Connect Operator** in ztd Exchange → Lovable calls `POST https://bridge.g8e.ai/v1/link-keys` with `{"external_binding_id": "<listing_id>", "capabilities": ["inference"], "engine": "ztd-engine"}`.
+2. Provider copies and pastes the single returned command:
    ```bash
-   ztd operator join ztd_inv1_... --models ~/models
+   ztd operator start -e enroll.opendevops.ai --capabilities inference --link-key ztd_dlk_... --inference-engine --inference-llamacpp-model-root ~/models
    ```
-3. Gateway verifies the Root CA pin + one-time key + `capabilities == ["inference"]`, executes the full L1–L5 enrollment saga automatically, stamps `external_binding_id`, and delivers the ML-DSA-65 cert.
-4. Bridge syncs `operator.status` (`online`, `external_binding_id`, models, hardware) within 5 seconds → Exchange UI flips to **Online & Verified**.
+3. Operator connects over TLS 1.3 using the pinned link-key → Gateway creates a pending enrollment stamped with `external_binding_id` → Bridge pushes `enrollment.pending` to Lovable + notifies the owner webhook.
+4. Owner approves via standard `ztd auth enroll approve <request_id> --yes` (or Console) → Operator receives its ML-DSA-65 cert → Bridge pushes `operator.status: online` → Exchange UI flips to **Online & Verified**.

@@ -1169,8 +1169,6 @@ definitions:
         type: array
       allowed_component_kind:
         $ref: '#/definitions/models.PlatformComponentKind'
-      auto_approve:
-        type: boolean
       count:
         type: integer
       external_binding_id:
@@ -1828,48 +1826,6 @@ definitions:
         $ref: '#/definitions/constants.GatewayMode'
       version:
         type: string
-    type: object
-  models.InferenceInviteCreateRequest:
-    properties:
-      auto_approve:
-        type: boolean
-      endpoint:
-        type: string
-      external_binding_id:
-        type: string
-      port:
-        type: integer
-      ttl_seconds:
-        type: integer
-    type: object
-  models.InferenceInviteCreateResponse:
-    properties:
-      auto_approve:
-        type: boolean
-      capabilities:
-        items:
-          $ref: '#/definitions/constants.OperatorCapability'
-        type: array
-      endpoint:
-        type: string
-      expires_at:
-        type: string
-      external_binding_id:
-        type: string
-      invite_token:
-        type: string
-      join_command:
-        type: string
-      key_id:
-        type: string
-      link_key:
-        type: string
-      port:
-        type: integer
-      root_ca_fingerprint:
-        type: string
-      ttl_seconds:
-        type: integer
     type: object
   models.LocalOSUser:
     properties:
@@ -6443,47 +6399,6 @@ paths:
           schema:
             $ref: '#/definitions/operatorv1.InferenceDispatchFailure'
       summary: Dispatch a governed inference request
-      tags:
-      - inference
-  /api/v1/inference/invites:
-    post:
-      consumes:
-      - application/json
-      description: Platform-internal app mTLS endpoint that mints one short-TTL, inference-only
-        Device Link Key and compact invite token (`ztd_inv1_...`) optionally correlated
-        by external_binding_id.
-      parameters:
-      - description: Optional TTL, external_binding_id, and auto_approve
-        in: body
-        name: request
-        schema:
-          $ref: '#/definitions/models.InferenceInviteCreateRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/models.InferenceInviteCreateResponse'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "401":
-          description: Unauthorized
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "403":
-          description: Forbidden
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      summary: Mint a scoped inference-only Operator invite token
       tags:
       - inference
   /api/v1/inference/model-provenance/attestations/{provider_attempt_id}:

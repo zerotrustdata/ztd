@@ -77,27 +77,59 @@ def load_scenario_prompts(suite_paths: Sequence[Path]) -> dict[str, str]:
     return prompts
 
 
+def _index_trace_doc(index: dict[str, dict[str, Any]], doc: Any) -> None:
+    if not isinstance(doc, dict):
+        return
+    if "traces" in doc and isinstance(doc["traces"], list):
+        for entry in doc["traces"]:
+            if not isinstance(entry, dict):
+                continue
+            inner = entry.get("trace") if isinstance(entry.get("trace"), dict) else entry
+            if isinstance(inner, dict):
+                if not inner.get("assignment_id") and entry.get("assignment_id"):
+                    inner = dict(inner, assignment_id=entry["assignment_id"])
+                _index_trace_doc(index, inner)
+        return
+    if "tool_calls" not in doc and "model_calls" not in doc:
+        return
+    aid = str(doc.get("assignment_id") or "")
+    if aid:
+        index[aid] = doc
+    digest = str(doc.get("evidence_digest") or "")
+    if digest:
+        index[digest] = doc
+
+
 def load_trace_index(trace_dirs: Sequence[Path]) -> dict[str, dict[str, Any]]:
-    """Index full AgentTrace JSON files by assignment_id and sha256 stem."""
+    """Index full AgentTrace JSON/JSONL files by assignment_id and sha256 stem."""
     index: dict[str, dict[str, Any]] = {}
     for root in trace_dirs:
         if not root.exists():
             continue
-        for path in sorted(root.rglob("*.json")):
+        if root.is_file():
+            paths = [root]
+        else:
+            paths = sorted(list(root.rglob("*.json")) + list(root.rglob("*.jsonl")))
+        for path in paths:
+            if path.suffix == ".jsonl":
+                try:
+                    with path.open("r", encoding="utf-8") as fh:
+                        for raw in fh:
+                            raw = raw.strip()
+                            if not raw:
+                                continue
+                            try:
+                                _index_trace_doc(index, json.loads(raw))
+                            except json.JSONDecodeError:
+                                continue
+                except OSError:
+                    continue
+                continue
             try:
                 doc = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if not isinstance(doc, dict):
-                continue
-            if "tool_calls" not in doc and "model_calls" not in doc:
-                continue
-            aid = str(doc.get("assignment_id") or "")
-            if aid:
-                index[aid] = doc
-            digest = str(doc.get("evidence_digest") or "")
-            if digest:
-                index[digest] = doc
+            _index_trace_doc(index, doc)
     return index
 
 
@@ -137,12 +169,17 @@ def render_serving_state_from_trace(
     saw_dash = False
     saw_sage = False
     dash_turns: list[int] = []
+    escalation_turns: list[int] = []
     for mc in model_calls:
         purpose = str(mc.get("purpose") or "").lower()
-        if purpose and purpose != "turn":
+        turn_no = int(mc.get("loop_turn") or 0)
+        if purpose == "escalation":
+            if turn_no > 0:
+                escalation_turns.append(turn_no)
+            continue
+        if purpose and purpose not in ("turn", "agent_turn"):
             continue
         role_str = str(mc.get("role") or mc.get("model_role") or mc.get("persona") or "").lower()
-        turn_no = int(mc.get("loop_turn") or 0)
         if "assistant" in role_str or "dash" in role_str:
             saw_dash = True
             if turn_no > 0:
@@ -155,10 +192,24 @@ def render_serving_state_from_trace(
     if escalated or fr.get("final_role") == "primary":
         saw_sage = saw_sage or escalated
 
+    dash_turn_set = set(dash_turns)
+    dash_tool_turns = [
+        int(tc.get("loop_turn") or 0)
+        for tc in tool_calls
+        if int(tc.get("loop_turn") or 0) > 0
+        and (not dash_turn_set or int(tc.get("loop_turn") or 0) in dash_turn_set)
+    ]
+
     cutoff = max_turn
     if cutoff is None:
         if escalated and esc_turn > 0:
             cutoff = esc_turn
+        elif escalation_turns:
+            # Match exact turn where runSystemOneEscalationCheck fired (post tool-result,
+            # before Dash's final closing answer turn).
+            cutoff = max(escalation_turns)
+        elif dash_tool_turns:
+            cutoff = max(dash_tool_turns)
         elif dash_turns:
             cutoff = max(dash_turns)
 
@@ -173,7 +224,7 @@ def render_serving_state_from_trace(
     rendered_turns: set[int] = set()
     for mc in model_calls:
         purpose = str(mc.get("purpose") or "").lower()
-        if purpose and purpose != "turn":
+        if purpose and purpose not in ("turn", "agent_turn"):
             continue
         tno = int(mc.get("loop_turn") or 0)
         if cutoff is not None and tno > cutoff:
@@ -299,13 +350,21 @@ def summarize_assignment_state(
 
 
 def mine_runs(
-    cache_dir: Path,
+    cache_dir: Path | Sequence[Path],
     suite_paths: Sequence[Path],
     trace_dirs: Sequence[Path] = (),
+    *,
+    require_trace: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     prompts = load_scenario_prompts(suite_paths)
     trace_index = load_trace_index(trace_dirs)
-    chat_files = sorted(cache_dir.glob("*.json"))
+    cache_dirs = [cache_dir] if isinstance(cache_dir, Path) else list(cache_dir)
+    chat_files: list[Path] = []
+    for cd in cache_dirs:
+        if cd.is_file():
+            chat_files.append(cd)
+        elif cd.is_dir():
+            chat_files.extend(sorted(cd.glob("*.json")))
 
     # Pass 1: find which scenarios any Sage run passed cleanly (oracle rescue capability).
     sage_passed_scenarios: set[str] = set()
@@ -329,10 +388,9 @@ def mine_runs(
                 sage_passed_scenarios.add(str(a.get("scenario_id") or ""))
 
     # Pass 2: label Dash episodes cleanly in serving-aligned format.
-    rows: list[dict[str, Any]] = []
-    strata: Counter[str] = Counter()
-    sources: Counter[str] = Counter()
+    raw_rows: list[dict[str, Any]] = []
     seen_dedup: set[tuple[str, bool]] = set()
+    labels_by_state: dict[tuple[str, str], set[bool]] = defaultdict(set)
     for run_id, asgs in all_bundles:
         for a in asgs:
             if not isinstance(a, dict):
@@ -345,6 +403,8 @@ def mine_runs(
                 a, prompts.get(sid, ""), trace_index=trace_index
             )
             if not saw_dash:
+                continue
+            if require_trace and source_kind != "sealed-agent-trace":
                 continue
 
             if saw_sage and verdict == "PASS":
@@ -363,9 +423,8 @@ def mine_runs(
             if dedup_key in seen_dedup:
                 continue
             seen_dedup.add(dedup_key)
-            strata[stratum] += 1
-            sources[source_kind] += 1
-            rows.append(
+            labels_by_state[(sid, state)].add(escalate)
+            raw_rows.append(
                 {
                     "id": f"esc-{run_id[:28]}-{sid}",
                     "assignment_id": str(a.get("assignment_id") or f"{run_id}-{sid}"),
@@ -378,6 +437,20 @@ def mine_runs(
                 }
             )
 
+    # Drop exact (scenario_id, state) contradictions where identical inputs yielded
+    # opposing escalation labels across runs.
+    rows: list[dict[str, Any]] = []
+    strata: Counter[str] = Counter()
+    sources: Counter[str] = Counter()
+    dropped_conflicts = 0
+    for r in raw_rows:
+        if len(labels_by_state[(r["scenario_id"], r["state"])]) > 1:
+            dropped_conflicts += 1
+            continue
+        strata[r["stratum"]] += 1
+        sources[r["source"]] += 1
+        rows.append(r)
+
     by_scen: dict[str, Counter[str]] = defaultdict(Counter)
     for r in rows:
         by_scen[r["scenario_id"]]["pos" if r["escalate"] else "neg"] += 1
@@ -386,6 +459,7 @@ def mine_runs(
         "chat_files_scanned": len(chat_files),
         "traces_indexed": len(trace_index),
         "rows_mined": len(rows),
+        "dropped_state_conflicts": dropped_conflicts,
         "positives_escalate": sum(1 for r in rows if r["escalate"]),
         "negatives_stay_dash": sum(1 for r in rows if not r["escalate"]),
         "by_stratum": dict(strata),
@@ -397,13 +471,19 @@ def mine_runs(
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cache-dir", type=Path, required=True, help="Directory holding cached run assignment JSON bundles")
+    p.add_argument(
+        "--cache-dir",
+        type=Path,
+        action="append",
+        required=True,
+        help="Directory or JSON file holding cached run assignment bundles (repeatable)",
+    )
     p.add_argument(
         "--trace-dir",
         type=Path,
         action="append",
         default=[],
-        help="Optional directory(ies) holding full sealed AgentTrace JSON artifacts for exact serving-state replay",
+        help="Optional directory/file(s) holding full sealed AgentTrace JSON/JSONL artifacts for exact serving-state replay",
     )
     p.add_argument(
         "--suite-json",
@@ -412,13 +492,23 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=[],
         help="Optional suite JSON file(s) providing scenario prompts",
     )
+    p.add_argument(
+        "--require-trace",
+        action="store_true",
+        help="Keep only rows backed by full sealed AgentTrace artifacts (drop summary fallbacks)",
+    )
     p.add_argument("--out-jsonl", type=Path, required=True)
     return p.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    rows, stats = mine_runs(args.cache_dir, args.suite_json, trace_dirs=args.trace_dir)
+    rows, stats = mine_runs(
+        args.cache_dir,
+        args.suite_json,
+        trace_dirs=args.trace_dir,
+        require_trace=args.require_trace,
+    )
     args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
     with args.out_jsonl.open("w", encoding="utf-8") as fh:
         for r in rows:

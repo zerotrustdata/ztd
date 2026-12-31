@@ -169,26 +169,6 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 		return err
 	}
 
-	// Scoped inference-only Device Link Keys minted with auto_approve under
-	// non-notary postures execute the canonical L1-L5 PLATFORM_ENROLLMENT_DECIDE
-	// envelope immediately under the minting owner's verified authority.
-	if consumedLinkKey != nil && consumedLinkKey.AutoApprove {
-		if err := consumedLinkKey.EnforceOperatorEnrollment(enrollment.Operator.Capabilities); err != nil {
-			return err
-		}
-		reason := fmt.Sprintf("auto-approved by inference-only scoped link key %s", consumedLinkKey.KeyID)
-		if consumedLinkKey.IssuedByAppID != "" {
-			reason = fmt.Sprintf("%s (app=%s)", reason, consumedLinkKey.IssuedByAppID)
-		}
-		if _, decideErr := e.c.enrollSvc.Decide(ctx, consumedLinkKey.CreatedByUserID, models.PlatformEnrollmentDecisionRequest{
-			RequestID: created.RequestID,
-			Decision:  models.PlatformEnrollmentDecisionApprove,
-			Reason:    reason,
-		}); decideErr != nil && !errors.Is(decideErr, constants.ErrPlatformEnrollmentAlreadyDecided) {
-			return decideErr
-		}
-	}
-
 	if err := e.write(models.OperatorBootstrapFrame{Type: models.OperatorBootstrapFrameCreated, Created: created}); err != nil {
 		return err
 	}

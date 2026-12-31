@@ -18,7 +18,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 
 	"github.com/spf13/cobra"
-	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -76,7 +75,6 @@ func Cmd() *cobra.Command {
 		shared.DeclareNoCLIRenewal(operatorResetIdentityCmd()),
 		operatorTerminateCmd(),
 		shared.DeclareNoCLIRenewal(operatorStartCmd()),
-		shared.DeclareNoCLIRenewal(operatorJoinCmd()),
 		shared.DeclareNoCLIRenewal(operatorRecoverCmd()),
 		shared.DeclareNoCLIRenewal(operatorCpCmd()),
 		shared.DeclareNoCLIRenewal(operatorScpCmd()),
@@ -216,7 +214,6 @@ func operatorStartCmdWithConfig(
 ) *cobra.Command {
 	var trustBundle string
 	var linkKey string
-	var inviteToken string
 	var workingDir string
 	var deploymentID string
 	var cloud bool
@@ -267,24 +264,6 @@ The first start that creates a master key prints a recovery key once and stores 
 				return fmt.Errorf("operator start: --working-dir: %w", err)
 			}
 			endpoint, _ := cmd.Flags().GetString("endpoint")
-			if strings.TrimSpace(inviteToken) != "" {
-				inv, invErr := certs.ParseOperatorInvite(inviteToken)
-				if invErr != nil {
-					return fmt.Errorf("operator start: --invite: %w", invErr)
-				}
-				if strings.TrimSpace(endpoint) == "" {
-					endpoint = inv.Endpoint
-				}
-				if gatewayHTTPSPort == 0 && inv.Port > 0 {
-					gatewayHTTPSPort = inv.Port
-				}
-				if strings.TrimSpace(linkKey) == "" {
-					linkKey = inv.LinkKey
-				}
-				if len(capabilities) == 0 && len(inv.Capabilities) > 0 {
-					capabilities = inv.Capabilities
-				}
-			}
 			opts := serve.ServeOperatorOptions{
 				OperatorCapabilities:         capabilities,
 				LogLevel:                     logLevel,
@@ -349,7 +328,6 @@ The first start that creates a master key prints a recovery key once and stores 
 
 	cmd.Flags().StringVar(&trustBundle, "trust-bundle", "", "Path to an explicit CA trust bundle (read-only; overrides the bundle delivered at enrollment)")
 	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "", "One-time Device Link Key minted on the Gateway for TLS 1.3 handshake pinning and enrollment without a prior CA bundle pull")
-	cmd.Flags().StringVar(&inviteToken, "invite", "", "Compact Operator invite token (ztd_inv1_...) bundling Gateway endpoint, TLS-pinned link key, and capabilities")
 	cmd.Flags().BoolVar(&acceptUnrecoverable, shared.FlagAcceptUnrecoverable, false, shared.AcceptUnrecoverableHelp)
 	cmd.Flags().StringVar(&workingDir, "working-dir", "", "Working directory for command execution")
 	cmd.Flags().StringVar(&deploymentID, "deployment-id", "", "Launch identifier for structured deployment progress")

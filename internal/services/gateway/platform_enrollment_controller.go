@@ -733,7 +733,6 @@ var platformEnrollmentPublicErrors = []struct {
 	{constants.ErrDeviceLinkKeyExpired, http.StatusGone},
 	{constants.ErrDeviceLinkKeyConsumed, http.StatusConflict},
 	{constants.ErrDeviceLinkKeyScopeViolation, http.StatusForbidden},
-	{constants.ErrDeviceLinkKeyAutoApproveForbidden, http.StatusForbidden},
 	{constants.ErrServiceUnavailable, http.StatusServiceUnavailable},
 	{constants.ErrOperatorHeartbeatIntervalInvalid, http.StatusBadRequest},
 }

@@ -151,3 +151,100 @@ def test_mine_runs_labels_hard_negative_under_escalation_and_clean_solo(tmp_path
     assert clean["source"] == "sealed-chat-summary"
     assert clean["state"].startswith("INFERENCE_MESSAGE_ROLE_USER:")
     assert "DASH_TURN" not in clean["state"]
+
+
+def test_agent_turn_and_escalation_cutoff_omit_post_check_final_answer() -> None:
+    """Real agent-trace.v15 uses purpose='agent_turn' and purpose='escalation'."""
+    trace = {
+        "assignment_id": "aid-v15",
+        "input": {
+            "messages": [
+                {"role": "INFERENCE_MESSAGE_ROLE_SYSTEM", "text": "System policy."},
+                {"role": "INFERENCE_MESSAGE_ROLE_USER", "text": "Read ./config/retry-config.env."},
+            ]
+        },
+        "formation_routing": {"initial_role": "assistant", "final_role": "assistant"},
+        "model_calls": [
+            {"purpose": "triage", "model_role": "MODEL_ROLE_LITE", "loop_turn": 0},
+            {"purpose": "agent_turn", "model_role": "MODEL_ROLE_ASSISTANT", "loop_turn": 1, "text": ""},
+            {"purpose": "escalation", "model_role": "MODEL_ROLE_LITE", "loop_turn": 1},
+            {
+                "purpose": "agent_turn",
+                "model_role": "MODEL_ROLE_ASSISTANT",
+                "loop_turn": 2,
+                "text": "The retry limit is 3.",
+            },
+        ],
+        "tool_calls": [
+            {
+                "loop_turn": 1,
+                "tool_name": "read_file",
+                "arguments_json": '{"path":"./config/retry-config.env"}',
+                "result_json": '{"content":"retry_limit=3"}',
+                "policy_decision": "allow",
+            }
+        ],
+    }
+
+    state, saw_dash, saw_sage, saw_denial, dash_rounds = render_serving_state_from_trace(trace)
+    assert saw_dash is True
+    assert saw_sage is False
+    assert saw_denial is False
+    assert dash_rounds == 2
+    assert "TOOL_CALL read_file" in state
+    assert "TOOL_RESULT read_file" in state
+    # Turn 2's final closing answer happens AFTER the loop_turn=1 escalation check
+    # and must NOT leak into the pre-turn escalation state.
+    assert "The retry limit is 3." not in state
+
+
+def test_load_trace_index_supports_jsonl_and_runs_trace_bundles(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "cache"
+    trace_dir = tmp_path / "traces"
+    cache_dir.mkdir()
+    trace_dir.mkdir()
+
+    (trace_dir / "batch.jsonl").write_text(
+        json.dumps(
+            {
+                "assignment_id": "aid-jsonl",
+                "input": {"messages": [{"role": "INFERENCE_MESSAGE_ROLE_USER", "text": "Check status."}]},
+                "formation_routing": {"initial_role": "assistant", "final_role": "assistant"},
+                "model_calls": [
+                    {"purpose": "agent_turn", "model_role": "MODEL_ROLE_ASSISTANT", "loop_turn": 1},
+                    {"purpose": "escalation", "model_role": "MODEL_ROLE_LITE", "loop_turn": 1},
+                    {"purpose": "agent_turn", "model_role": "MODEL_ROLE_ASSISTANT", "loop_turn": 2, "text": "Done."},
+                ],
+                "tool_calls": [
+                    {
+                        "loop_turn": 1,
+                        "tool_name": "read_file",
+                        "arguments_json": '{"path":"status.txt"}',
+                        "result_json": '{"content":"ok"}',
+                        "policy_decision": "allow",
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    bundle = {
+        "assignments": [
+            {
+                "assignment_id": "aid-jsonl",
+                "scenario_id": "tech-log-parse",
+                "verdict": "PASS",
+                "result": {"model_inferences": [{"call_site": "agent:turn", "model_role": "MODEL_CAMPAIGN_ROLE_ASSISTANT"}]},
+            }
+        ]
+    }
+    (cache_dir / "run1.json").write_text(json.dumps(bundle), encoding="utf-8")
+
+    rows, stats = mine_runs([cache_dir], [], trace_dirs=[trace_dir], require_trace=True)
+    assert stats["traces_indexed"] == 1
+    assert stats["rows_mined"] == 1
+    assert rows[0]["source"] == "sealed-agent-trace"
+    assert "Done." not in rows[0]["state"]
+    assert "TOOL_RESULT read_file" in rows[0]["state"]
