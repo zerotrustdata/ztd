@@ -1,17 +1,20 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // SPDX-License-Identifier: Apache-2.0
 
-// Command exchange-bridge connects a local ztd Gateway (over native ML-DSA-65
-// TLS 1.3 mTLS) to ztd Exchange:
+// Command exchange-bridge connects a ztd Gateway (over native ML-DSA-65 TLS 1.3
+// mTLS) to ztd Exchange using a SINGLE platform-enrolled application identity
+// (`./ztd auth enroll app ztd-exchange`):
 //
-//  1. Read-only reporter (owner CLI mTLS identity): streams pending enrollments
-//     and live operator status/heartbeats to POST /api/public/gateway/bridge-sync.
-//     It never mints Device Link Keys and never approves enrollments.
-//  2. Optional server-to-server inference proxy (--proxy-listen, enrolled App
-//     mTLS identity via `ztd auth enroll app`): serves GET /health,
-//     POST /v1/inference/chat, and POST /v1/rentals/revoke authenticated by
-//     X-Bridge-Secret and forwards governed inference calls to Gateway
-//     POST /api/v1/inference/dispatch.
+//  1. Status Reporter: polls GET /api/v1/inference/operators over app mTLS and
+//     pushes `operator.status` updates (including `external_binding_id`) to
+//     POST /api/public/gateway/bridge-sync. Requires ZERO owner CLI credentials.
+//  2. Server-to-Server Proxy (--proxy-listen): serves GET /health,
+//     POST /v1/invites (mints short-TTL inference-only auto-admitting
+//     `ztd_inv1_...` invite tokens via Gateway POST /api/v1/inference/invites),
+//     POST /v1/inference/chat (forwards governed inference via Gateway
+//     POST /api/v1/inference/dispatch), and POST /v1/rentals/revoke.
+//
+// Pass --cli-sync only for legacy owner-CLI manual-approval workflows.
 package main
 
 import (
@@ -31,6 +34,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
+	"github.com/zerotrustdata/ztd/internal/cli/sse"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
@@ -45,6 +49,7 @@ func main() {
 		proxyListen        string
 		appName            string
 		inferenceTimeout   time.Duration
+		cliSync            bool
 		once               bool
 		dryRun             bool
 		allowInsecureLocal bool
@@ -55,12 +60,13 @@ func main() {
 	flag.StringVar(&gatewayEndpoint, "endpoint", "", "Optional ztd Gateway endpoint override (host or host:port)")
 	flag.IntVar(&gatewayPort, "port", 0, "Optional ztd Gateway HTTPS/mTLS port override")
 	flag.StringVar(&projectRoot, "project-root", "", "Path to the ztd project root holding .ztd/ (defaults to cwd)")
-	flag.DurationVar(&syncInterval, "sync-interval", 30*time.Second, "Periodic reconciliation interval for derived staleness")
-	flag.StringVar(&notifyWebhook, "notify-webhook", "", "Optional owner notification webhook URL (defaults to OWNER_NOTIFY_WEBHOOK_URL env var)")
-	flag.StringVar(&proxyListen, "proxy-listen", "", "Optional HTTP listen address for the inference proxy (e.g. 127.0.0.1:8787 behind HTTPS/Cloudflare Tunnel)")
-	flag.StringVar(&appName, "app-name", DefaultProxyAppName, "Enrolled ztd app identity name for --proxy-listen (enroll via './ztd auth enroll app <name>')")
+	flag.DurationVar(&syncInterval, "sync-interval", 5*time.Second, "Periodic reconciliation interval for operator status & staleness")
+	flag.StringVar(&notifyWebhook, "notify-webhook", "", "Optional owner notification webhook URL (legacy --cli-sync mode; defaults to OWNER_NOTIFY_WEBHOOK_URL)")
+	flag.StringVar(&proxyListen, "proxy-listen", "", "Optional HTTP listen address for the Exchange API proxy (/health, /v1/invites, /v1/inference/chat, /v1/rentals/revoke)")
+	flag.StringVar(&appName, "app-name", DefaultProxyAppName, "Enrolled ztd app identity name (enroll once via './ztd auth enroll app <name>')")
 	flag.DurationVar(&inferenceTimeout, "inference-timeout", DefaultInferenceTimeout, "Per-request timeout for forwarded inference calls")
-	flag.BoolVar(&once, "once", false, "Run a single pending+operator sync pass and exit")
+	flag.BoolVar(&cliSync, "cli-sync", false, "Use legacy owner CLI mTLS identity for SSE pending-enrollment sync instead of single-identity app mode")
+	flag.BoolVar(&once, "once", false, "Run a single sync pass and exit")
 	flag.BoolVar(&dryRun, "dry-run", false, "Print mapped bridge-sync JSON payloads without posting")
 	flag.BoolVar(&allowInsecureLocal, "allow-insecure-local", false, "Allow http://localhost or http://127.0.0.1 bridge URLs for local testing")
 	flag.BoolVar(&verbose, "verbose", false, "Enable debug logging")
@@ -102,29 +108,52 @@ func main() {
 		os.Exit(1)
 	}
 
-	creds, err := auth.LoadCredentials(fileSvc, cfg)
-	if err != nil || creds == nil {
-		logger.Error("not authenticated to ztd Gateway; run './ztd auth enroll user' first", "error", err)
-		os.Exit(1)
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Renew CLI certificate up front if due (or reinstate within the 7-day window).
-	if renewed, renewErr := auth.RenewCLIIdentityIfDue(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, time.Now); renewErr != nil {
-		logger.Warn("startup CLI certificate renewal check returned warning", "error", renewErr)
-	} else if renewed {
-		logger.Info("renewed CLI certificate before starting bridge")
-	}
-
-	apiClient, err := api.NewClientWithTimeout(fileSvc, cfg, 15*time.Second)
-	if err != nil {
-		logger.Error("failed to create Gateway mTLS API client", "error", err)
+	// Prefer single-identity enrolled app mode (zero owner CLI credentials required).
+	appDispatcher, appErr := NewAppInferenceDispatcher(fileSvc, cfg, appName, inferenceTimeout)
+	if appErr != nil && !cliSync {
+		logger.Error("app identity not ready; enroll once with './ztd auth enroll app "+appName+"' or pass --cli-sync",
+			"app_name", appName,
+			"error", appErr)
 		os.Exit(1)
 	}
 
-	reader := NewAPIGatewayReader(apiClient, creds.UserID)
+	var (
+		reader    GatewayReader
+		sseClient *sse.Client
+		bgWG      sync.WaitGroup
+		mode      = "app-single-identity"
+	)
+	if cliSync {
+		mode = "legacy-cli-sync"
+		creds, credErr := auth.LoadCredentials(fileSvc, cfg)
+		if credErr != nil || creds == nil {
+			logger.Error("not authenticated to ztd Gateway; run './ztd auth enroll user' first", "error", credErr)
+			os.Exit(1)
+		}
+		if renewed, renewErr := auth.RenewCLIIdentityIfDue(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, time.Now); renewErr != nil {
+			logger.Warn("startup CLI certificate renewal check returned warning", "error", renewErr)
+		} else if renewed {
+			logger.Info("renewed CLI certificate before starting bridge")
+		}
+		apiClient, clientErr := api.NewClientWithTimeout(fileSvc, cfg, 15*time.Second)
+		if clientErr != nil {
+			logger.Error("failed to create Gateway mTLS API client", "error", clientErr)
+			os.Exit(1)
+		}
+		reader = NewAPIGatewayReader(apiClient, creds.UserID)
+		sseClient = apiClient.NewSSEClient()
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			auth.CLIRenewalLoop(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, logger)
+		}()
+	} else {
+		reader = NewAppGatewayReader(appDispatcher)
+	}
+
 	bridge := NewBridge(reader, poster, BridgeConfig{
 		SyncInterval:     syncInterval,
 		NotifyWebhookURL: notifyWebhook,
@@ -132,6 +161,8 @@ func main() {
 	})
 
 	logger.Info("starting ztd Exchange bridge",
+		"mode", mode,
+		"app_name", appName,
 		"gateway", cfg.OperatorPublicURL(),
 		"bridge_url", bridgeURL,
 		"proxy_listen", proxyListen,
@@ -147,23 +178,17 @@ func main() {
 		return
 	}
 
-	var bgWG sync.WaitGroup
-
-	// Optionally start the server-to-server inference proxy backed by an
-	// enrolled ztd application identity (POST /api/v1/inference/dispatch).
 	var proxySrv *http.Server
 	if listenAddr := strings.TrimSpace(proxyListen); listenAddr != "" {
-		dispatcher, appErr := NewAppInferenceDispatcher(fileSvc, cfg, appName, inferenceTimeout)
-		if appErr != nil {
-			logger.Error("cannot start inference proxy: app identity not ready",
-				"app_name", appName,
-				"error", appErr)
+		if appDispatcher == nil {
+			logger.Error("cannot start proxy: app identity not ready", "app_name", appName, "error", appErr)
 			os.Exit(1)
 		}
-		proxy, proxyErr := NewInferenceProxy(dispatcher, InferenceProxyConfig{
+		proxy, proxyErr := NewInferenceProxy(appDispatcher, InferenceProxyConfig{
 			Secret:          secret,
 			GatewayEndpoint: cfg.OperatorPublicURL(),
 			AppEnrolled:     true,
+			InviteMinter:    appDispatcher,
 			Logger:          logger,
 		})
 		if proxyErr != nil {
@@ -179,22 +204,14 @@ func main() {
 		bgWG.Add(1)
 		go func() {
 			defer bgWG.Done()
-			logger.Info("inference proxy listening", "addr", listenAddr, "app_name", appName)
+			logger.Info("exchange proxy listening", "addr", listenAddr, "app_name", appName)
 			if serveErr := proxySrv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-				logger.Error("inference proxy server failed", "error", serveErr)
+				logger.Error("exchange proxy server failed", "error", serveErr)
 				stop()
 			}
 		}()
 	}
 
-	// Keep the 7-day CLI certificate renewed automatically during long runs.
-	bgWG.Add(1)
-	go func() {
-		defer bgWG.Done()
-		auth.CLIRenewalLoop(ctx, fileSvc, cfg, auth.NewEnrollmentClient(cfg, nil), auth.FileKeyProvider{}, logger)
-	}()
-
-	sseClient := apiClient.NewSSEClient()
 	bridge.Run(ctx, sseClient)
 
 	stop()

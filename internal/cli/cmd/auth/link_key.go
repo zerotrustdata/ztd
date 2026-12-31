@@ -34,10 +34,13 @@ func LinkKeyCmdWithConfig(
 	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error),
 ) *cobra.Command {
 	var (
-		ttl        time.Duration
-		count      int
-		jsonOutput bool
-		quiet      bool
+		ttl               time.Duration
+		count             int
+		inferenceOnly     bool
+		autoApprove       bool
+		externalBindingID string
+		jsonOutput        bool
+		quiet             bool
 	)
 
 	cmd := &cobra.Command{
@@ -72,10 +75,18 @@ CA trust bundle beforehand.`,
 				return err
 			}
 
-			respBytes, err := client.Post(constants.APIPaths.AuthDeviceLinkKeys, models.DeviceLinkKeyCreateRequest{
+			createReq := models.DeviceLinkKeyCreateRequest{
 				TTLSeconds: int(ttl / time.Second),
 				Count:      count,
-			})
+			}
+			if inferenceOnly || autoApprove {
+				createReq.AllowedComponentKind = models.PlatformComponentOperator
+				createReq.AllowedCapabilities = constants.OperatorCapabilities{constants.OperatorCapabilityInference}
+				createReq.AutoApprove = autoApprove
+			}
+			createReq.ExternalBindingID = externalBindingID
+
+			respBytes, err := client.Post(constants.APIPaths.AuthDeviceLinkKeys, createReq)
 			if err != nil {
 				return err
 			}
@@ -120,6 +131,9 @@ CA trust bundle beforehand.`,
 
 	cmd.Flags().DurationVar(&ttl, "ttl", constants.DeviceLinkKeyDefaultTTL, "Key validity duration (1s to 5m)")
 	cmd.Flags().IntVar(&count, "count", 1, "Number of one-time Device Link Keys to mint")
+	cmd.Flags().BoolVar(&inferenceOnly, "inference-only", false, "Pin key scope strictly to inference-only Operator enrollment")
+	cmd.Flags().BoolVar(&autoApprove, "auto-approve", false, "Auto-admit inference-only Operator enrollment through L1-L5 under non-notary postures (implies --inference-only)")
+	cmd.Flags().StringVar(&externalBindingID, "external-binding-id", "", "Optional opaque correlation ID stamped onto the enrolled Operator")
 	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Output minted key metadata as JSON")
 	cmd.Flags().BoolVarP(&quiet, "quiet", "q", false, "Print only raw Device Link Key string(s), one per line")
 	return cmd

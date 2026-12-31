@@ -27,13 +27,14 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 const (
 	// DefaultProxyAppName is the platform-enrolled ztd application identity
-	// used to call POST /api/v1/inference/dispatch over ML-DSA-65 mTLS.
+	// used to call Gateway /api/v1/inference/* endpoints over ML-DSA-65 mTLS.
 	DefaultProxyAppName = "ztd-exchange"
 
 	// MaxChatRequestBytes bounds inbound /v1/inference/chat JSON bodies.
@@ -41,6 +42,12 @@ const (
 
 	// MaxRevokeRequestBytes bounds inbound /v1/rentals/revoke JSON bodies.
 	MaxRevokeRequestBytes = 16 * 1024
+
+	// MaxInviteRequestBytes bounds inbound /v1/invites JSON bodies.
+	MaxInviteRequestBytes = 16 * 1024
+
+	// DefaultInviteTTLSeconds defaults freshly minted Exchange invites to 5 minutes.
+	DefaultInviteTTLSeconds = 300
 
 	// DefaultInferenceTimeout caps a single forwarded chat completion.
 	DefaultInferenceTimeout = 5 * time.Minute
@@ -134,9 +141,23 @@ func (e *DispatchHTTPError) Error() string {
 	return fmt.Sprintf("gateway inference dispatch HTTP %d (%s)", e.Status, e.Code.String())
 }
 
+// InviteProxyRequest is accepted by POST /v1/invites from the Exchange backend.
+type InviteProxyRequest struct {
+	ExternalBindingID string `json:"external_binding_id"`
+	TTLSeconds        int    `json:"ttl_seconds,omitempty"`
+	AutoApprove       *bool  `json:"auto_approve,omitempty"`
+	Endpoint          string `json:"endpoint,omitempty"`
+	Port              int    `json:"port,omitempty"`
+}
+
 // InferenceDispatcher abstracts POST /api/v1/inference/dispatch for testing.
 type InferenceDispatcher interface {
 	Dispatch(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
+}
+
+// InviteMinter abstracts POST /api/v1/inference/invites for testing.
+type InviteMinter interface {
+	MintInferenceInvite(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error)
 }
 
 // AppInferenceDispatcher calls Gateway POST /api/v1/inference/dispatch using an
@@ -235,19 +256,81 @@ func (d *AppInferenceDispatcher) Dispatch(ctx context.Context, req *operatorv1.I
 	return out, nil
 }
 
+// MintInferenceInvite calls Gateway POST /api/v1/inference/invites over app mTLS.
+func (d *AppInferenceDispatcher) MintInferenceInvite(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal inference invite request: %w", err)
+	}
+	targetURL := d.baseURL + constants.APIPaths.InferenceInvites
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create inference invite request: %w", err)
+	}
+	httpReq.Header.Set(constants.HeaderContentType, constants.HeaderValueApplicationJSON)
+
+	resp, err := d.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		return nil, fmt.Errorf("read inference invite response: %w", err)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("gateway inference invite HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var out models.InferenceInviteCreateResponse
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		return nil, fmt.Errorf("decode inference invite response: %w", err)
+	}
+	return &out, nil
+}
+
+// ListInferenceOperators calls Gateway GET /api/v1/inference/operators over app mTLS.
+func (d *AppInferenceDispatcher) ListInferenceOperators(ctx context.Context) ([]*operatorv1.OperatorDocument, error) {
+	targetURL := d.baseURL + constants.APIPaths.InferenceOperators
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create inference operators request: %w", err)
+	}
+	resp, err := d.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, fmt.Errorf("read inference operators response: %w", err)
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("gateway inference operators HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	var slotResp models.OperatorSlotResponse
+	if err := json.Unmarshal(respBody, &slotResp); err != nil {
+		return nil, fmt.Errorf("decode inference operators response: %w", err)
+	}
+	return slotResp.Operators, nil
+}
+
 // InferenceProxyConfig configures the server-to-server Exchange inference proxy.
 type InferenceProxyConfig struct {
 	Secret          string
 	GatewayEndpoint string
 	AppEnrolled     bool
+	InviteMinter    InviteMinter
 	Logger          *slog.Logger
 	Now             func() time.Time
 }
 
-// InferenceProxy serves GET /health, POST /v1/inference/chat, and
-// POST /v1/rentals/revoke for the Exchange backend.
+// InferenceProxy serves GET /health, POST /v1/invites, POST /v1/inference/chat,
+// and POST /v1/rentals/revoke for the Exchange backend.
 type InferenceProxy struct {
 	dispatcher      InferenceDispatcher
+	inviteMinter    InviteMinter
 	secret          []byte
 	gatewayEndpoint string
 	appEnrolled     bool
@@ -271,8 +354,15 @@ func NewInferenceProxy(dispatcher InferenceDispatcher, cfg InferenceProxyConfig)
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	minter := cfg.InviteMinter
+	if minter == nil {
+		if m, ok := dispatcher.(InviteMinter); ok {
+			minter = m
+		}
+	}
 	return &InferenceProxy{
 		dispatcher:      dispatcher,
+		inviteMinter:    minter,
 		secret:          []byte(secret),
 		gatewayEndpoint: cfg.GatewayEndpoint,
 		appEnrolled:     cfg.AppEnrolled,
@@ -286,9 +376,58 @@ func NewInferenceProxy(dispatcher InferenceDispatcher, cfg InferenceProxyConfig)
 func (p *InferenceProxy) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", p.withAuth(p.handleHealth))
+	mux.HandleFunc("/v1/invites", p.withAuth(p.handleCreateInvite))
 	mux.HandleFunc("/v1/inference/chat", p.withAuth(p.handleChat))
 	mux.HandleFunc("/v1/rentals/revoke", p.withAuth(p.handleRevoke))
 	return mux
+}
+
+func (p *InferenceProxy) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeProxyError(w, http.StatusMethodNotAllowed, "INVALID_REQUEST", "Method not allowed", false)
+		return
+	}
+	if p.inviteMinter == nil || !p.appEnrolled {
+		writeProxyError(w, http.StatusServiceUnavailable, "BRIDGE_UNAVAILABLE", "Inference bridge app identity is not enrolled", false)
+		return
+	}
+	var req InviteProxyRequest
+	if err := decodeStrictJSON(r.Body, MaxInviteRequestBytes, &req); err != nil {
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error(), false)
+		return
+	}
+	if strings.TrimSpace(req.ExternalBindingID) == "" {
+		writeProxyError(w, http.StatusBadRequest, "INVALID_REQUEST", "external_binding_id is required", false)
+		return
+	}
+	ttl := req.TTLSeconds
+	if ttl <= 0 {
+		ttl = DefaultInviteTTLSeconds
+	}
+	autoApprove := true
+	if req.AutoApprove != nil {
+		autoApprove = *req.AutoApprove
+	}
+	resp, err := p.inviteMinter.MintInferenceInvite(r.Context(), models.InferenceInviteCreateRequest{
+		ExternalBindingID: strings.TrimSpace(req.ExternalBindingID),
+		TTLSeconds:        ttl,
+		AutoApprove:       autoApprove,
+		Endpoint:          strings.TrimSpace(req.Endpoint),
+		Port:              req.Port,
+	})
+	if err != nil {
+		p.logger.Warn("inference invite mint failed",
+			"external_binding_id", req.ExternalBindingID,
+			"error", err)
+		writeProxyError(w, http.StatusBadGateway, "INVITE_MINT_FAILED", err.Error(), true)
+		return
+	}
+	p.logger.Info("minted inference-only operator invite",
+		"key_id", resp.KeyID,
+		"external_binding_id", resp.ExternalBindingID,
+		"auto_approve", resp.AutoApprove,
+		"expires_at", resp.ExpiresAt.Format(time.RFC3339))
+	writeProxyJSON(w, http.StatusCreated, resp)
 }
 
 func (p *InferenceProxy) withAuth(next http.HandlerFunc) http.HandlerFunc {

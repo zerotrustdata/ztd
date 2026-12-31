@@ -557,6 +557,11 @@ message OperatorDocument {
   string auditor_public_key = 38;
   // auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes.
   string auditor_key_id = 39;
+  // external_binding_id is an optional opaque correlation identifier minted
+  // onto a scoped Device Link Key and propagated onto the enrolled Operator so
+  // external systems (such as inference marketplaces) match Operators without
+  // relying on mutable hostnames.
+  string external_binding_id = 40;
 }
 
 message ShutdownRequested {

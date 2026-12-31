@@ -17,8 +17,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
+
+type fakeInviteMinter struct {
+	fn func(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error)
+}
+
+func (f *fakeInviteMinter) MintInferenceInvite(ctx context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error) {
+	return f.fn(ctx, req)
+}
 
 type fakeInferenceDispatcher struct {
 	fn func(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
@@ -306,4 +316,65 @@ func TestInferenceProxy_ErrorClassificationAndValidation(t *testing.T) {
 			assert.Equal(t, tc.wantCode, code)
 		})
 	}
+}
+
+func TestInferenceProxy_CreateInvite(t *testing.T) {
+	t.Parallel()
+
+	var captured models.InferenceInviteCreateRequest
+	minter := &fakeInviteMinter{
+		fn: func(_ context.Context, req models.InferenceInviteCreateRequest) (*models.InferenceInviteCreateResponse, error) {
+			captured = req
+			return &models.InferenceInviteCreateResponse{
+				KeyID:             "abcdef0123456789",
+				LinkKey:           "ztd_dlk_mock",
+				InviteToken:       "ztd_inv1_mock",
+				Endpoint:          "enroll.opendevops.ai",
+				Port:              8443,
+				Capabilities:      constants.OperatorCapabilities{constants.OperatorCapabilityInference},
+				ExternalBindingID: req.ExternalBindingID,
+				AutoApprove:       req.AutoApprove,
+				ExpiresAt:         time.Date(2026, 12, 30, 17, 0, 0, 0, time.UTC),
+				TTLSeconds:        req.TTLSeconds,
+				JoinCommand:       "ztd operator join ztd_inv1_mock --models ~/models",
+			}, nil
+		},
+	}
+
+	proxy, err := NewInferenceProxy(&fakeInferenceDispatcher{}, InferenceProxyConfig{
+		Secret:          "bridge-secret-123",
+		GatewayEndpoint: "https://enroll.opendevops.ai:8443",
+		AppEnrolled:     true,
+		InviteMinter:    minter,
+		Logger:          slog.New(slog.DiscardHandler),
+	})
+	require.NoError(t, err)
+	srv := httptest.NewServer(proxy.Handler())
+	defer srv.Close()
+
+	// Missing external_binding_id -> 400.
+	badReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/invites", bytes.NewReader([]byte(`{}`)))
+	require.NoError(t, err)
+	badReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
+	badResp, err := srv.Client().Do(badReq)
+	require.NoError(t, err)
+	badResp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, badResp.StatusCode)
+
+	// Valid request -> 201 with defaults (ttl=300, auto_approve=true).
+	okReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/invites", bytes.NewReader([]byte(`{"external_binding_id":"node-99"}`)))
+	require.NoError(t, err)
+	okReq.Header.Set(HeaderBridgeSecret, "bridge-secret-123")
+	okResp, err := srv.Client().Do(okReq)
+	require.NoError(t, err)
+	defer okResp.Body.Close()
+	require.Equal(t, http.StatusCreated, okResp.StatusCode)
+
+	var out models.InferenceInviteCreateResponse
+	require.NoError(t, json.NewDecoder(okResp.Body).Decode(&out))
+	assert.Equal(t, "node-99", captured.ExternalBindingID)
+	assert.Equal(t, DefaultInviteTTLSeconds, captured.TTLSeconds)
+	assert.True(t, captured.AutoApprove)
+	assert.Equal(t, "ztd_inv1_mock", out.InviteToken)
+	assert.Contains(t, out.JoinCommand, "ztd operator join ztd_inv1_mock")
 }

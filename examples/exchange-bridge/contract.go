@@ -35,6 +35,7 @@ type PendingEnrollmentEvent struct {
 	Event             string   `json:"event"`
 	OccurredAt        string   `json:"occurred_at"`
 	Hostname          string   `json:"hostname"`
+	ExternalBindingID string   `json:"external_binding_id,omitempty"`
 	Capabilities      []string `json:"capabilities"`
 	RequestID         string   `json:"request_id"`
 	SystemFingerprint string   `json:"system_fingerprint"`
@@ -46,6 +47,7 @@ type OperatorStatusEvent struct {
 	Event             string               `json:"event"`
 	OccurredAt        string               `json:"occurred_at"`
 	Hostname          string               `json:"hostname"`
+	ExternalBindingID string               `json:"external_binding_id,omitempty"`
 	Capabilities      []string             `json:"capabilities"`
 	OperatorID        string               `json:"operator_id"`
 	OperatorSessionID string               `json:"operator_session_id"`

@@ -125,9 +125,11 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 
 	// Bind the validated declaration to the governed issuance request: the
 	// owner approves the capabilities and the hosted provider classes the
-	// Operator will serve.
+	// Operator will serve. ExternalBindingID is strictly server-authored from
+	// the consumed Device Link Key and never trusted from the remote peer.
 	enrollment.Operator.Capabilities = models.OperatorCapabilitiesFromProto(runtimeConfig.GetCapabilities()).WithDefault()
 	enrollment.Operator.HostedProviders = slices.Clone(runtimeConfig.GetInferenceHostedProviders())
+	enrollment.ExternalBindingID = ""
 
 	// Require and atomically consume a JIT one-time Device Link Key before
 	// creating a new enrollment request. A peer redialing an already-created
@@ -137,13 +139,19 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var consumedLinkKey *models.DeviceLinkKeyRecord
 	if !resumable {
 		if e.c.deviceLinkKeySvc == nil {
 			return constants.ErrServiceUnavailable
 		}
-		if _, err := e.c.deviceLinkKeySvc.ValidateAndConsume(ctx, frame.Request.DeviceLinkKey, string(models.PlatformComponentOperator), enrollment.TokenHash); err != nil {
+		consumedLinkKey, err = e.c.deviceLinkKeySvc.ValidateAndConsume(ctx, frame.Request.DeviceLinkKey, string(models.PlatformComponentOperator), enrollment.TokenHash)
+		if err != nil {
 			return err
 		}
+		if err := consumedLinkKey.EnforceOperatorEnrollment(enrollment.Operator.Capabilities); err != nil {
+			return err
+		}
+		enrollment.ExternalBindingID = consumedLinkKey.ExternalBindingID
 	}
 
 	// Request creation is rejected before bootstrap; an Operator started
@@ -160,6 +168,27 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+
+	// Scoped inference-only Device Link Keys minted with auto_approve under
+	// non-notary postures execute the canonical L1-L5 PLATFORM_ENROLLMENT_DECIDE
+	// envelope immediately under the minting owner's verified authority.
+	if consumedLinkKey != nil && consumedLinkKey.AutoApprove {
+		if err := consumedLinkKey.EnforceOperatorEnrollment(enrollment.Operator.Capabilities); err != nil {
+			return err
+		}
+		reason := fmt.Sprintf("auto-approved by inference-only scoped link key %s", consumedLinkKey.KeyID)
+		if consumedLinkKey.IssuedByAppID != "" {
+			reason = fmt.Sprintf("%s (app=%s)", reason, consumedLinkKey.IssuedByAppID)
+		}
+		if _, decideErr := e.c.enrollSvc.Decide(ctx, consumedLinkKey.CreatedByUserID, models.PlatformEnrollmentDecisionRequest{
+			RequestID: created.RequestID,
+			Decision:  models.PlatformEnrollmentDecisionApprove,
+			Reason:    reason,
+		}); decideErr != nil && !errors.Is(decideErr, constants.ErrPlatformEnrollmentAlreadyDecided) {
+			return decideErr
+		}
+	}
+
 	if err := e.write(models.OperatorBootstrapFrame{Type: models.OperatorBootstrapFrameCreated, Created: created}); err != nil {
 		return err
 	}

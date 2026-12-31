@@ -171,6 +171,7 @@ type PlatformEnrollmentCreateRequest struct {
 	Hostname          string                      `json:"hostname"`
 	SystemFingerprint string                      `json:"system_fingerprint,omitempty"`
 	DeploymentID      string                      `json:"deployment_id,omitempty"`
+	ExternalBindingID string                      `json:"external_binding_id,omitempty"`
 	App               *PlatformAppCSRPayload      `json:"app,omitempty"`
 	Operator          *PlatformOperatorCSRPayload `json:"operator,omitempty"`
 }
@@ -355,6 +356,7 @@ type PlatformEnrollmentPendingRequest struct {
 	InstanceID        string                            `json:"instance_id"`
 	Hostname          string                            `json:"hostname"`
 	SystemFingerprint string                            `json:"system_fingerprint,omitempty"`
+	ExternalBindingID string                            `json:"external_binding_id,omitempty"`
 	Fingerprints      PlatformEnrollmentCSRFingerprints `json:"fingerprints"`
 	// Capabilities and HostedProviders are what an Operator request asks the
 	// owner to approve; both are empty for an application request.
@@ -542,6 +544,7 @@ type PlatformEnrollmentRequest struct {
 	InstanceID             string                            `json:"instance_id"`
 	Hostname               string                            `json:"hostname"`
 	SystemFingerprint      string                            `json:"system_fingerprint,omitempty"`
+	ExternalBindingID      string                            `json:"external_binding_id,omitempty"`
 	App                    *PlatformAppCSRPayload            `json:"app,omitempty"`
 	Operator               *PlatformOperatorCSRPayload       `json:"operator,omitempty"`
 	Fingerprints           PlatformEnrollmentCSRFingerprints `json:"fingerprints"`
@@ -585,6 +588,7 @@ func (r PlatformEnrollmentRequest) PendingMetadata() PlatformEnrollmentPendingRe
 		InstanceID:        r.InstanceID,
 		Hostname:          r.Hostname,
 		SystemFingerprint: r.SystemFingerprint,
+		ExternalBindingID: r.ExternalBindingID,
 		Fingerprints:      r.Fingerprints,
 		State:             r.State,
 		CreatedAt:         r.CreatedAt,

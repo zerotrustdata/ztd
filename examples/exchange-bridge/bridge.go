@@ -72,6 +72,29 @@ func (r *APIGatewayReader) ListOperators(ctx context.Context) ([]*operatorv1.Ope
 	return resp.Operators, nil
 }
 
+// AppGatewayReader implements GatewayReader using ONLY the enrolled
+// application mTLS identity (`GET /api/v1/inference/operators`), requiring
+// zero owner CLI credentials on the bridge host.
+type AppGatewayReader struct {
+	dispatcher *AppInferenceDispatcher
+}
+
+// NewAppGatewayReader constructs an app-identity GatewayReader.
+func NewAppGatewayReader(dispatcher *AppInferenceDispatcher) *AppGatewayReader {
+	return &AppGatewayReader{dispatcher: dispatcher}
+}
+
+// ListPending returns no pending items in single-identity app mode because
+// inference-only invites auto-admit cleanly through Gateway L1-L5.
+func (r *AppGatewayReader) ListPending(_ context.Context) ([]models.PlatformEnrollmentPendingRequest, error) {
+	return nil, nil
+}
+
+// ListOperators reads GET /api/v1/inference/operators over app mTLS.
+func (r *AppGatewayReader) ListOperators(ctx context.Context) ([]*operatorv1.OperatorDocument, error) {
+	return r.dispatcher.ListInferenceOperators(ctx)
+}
+
 // BridgeConfig tunes Bridge behavior.
 type BridgeConfig struct {
 	SyncInterval      time.Duration
@@ -321,34 +344,36 @@ func (b *Bridge) Run(ctx context.Context, sseClient *sse.Client) {
 		}
 	}
 
-	sseClient.SetReconnectOnClose(true)
-	sseClient.SetOnConnect(func() {
-		b.logger.Info("connected to Gateway SSE stream; scheduling full sync")
-		signal(fullTrigger)
-	})
-	sseClient.SetOnDisconnect(func(err error) {
-		b.logger.Warn("Gateway SSE stream disconnected", "error", err)
-	})
-
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		sseClient.Run(ctx, func(eventType, data string) {
-			ev, ok := sse.DecodeEvent(eventType, data)
-			if !ok {
-				return
-			}
-			switch {
-			case ev.Type == string(constants.EventPlatformApprovalsChanged):
-				signal(pendingTrigger)
-			case ev.Type == string(constants.EventOperatorHeartbeatReceived):
-				signal(operatorTrigger)
-			case strings.HasPrefix(ev.Type, "ztd.v1.operator.status.updated."):
-				signal(operatorTrigger)
-			}
+	if sseClient != nil {
+		sseClient.SetReconnectOnClose(true)
+		sseClient.SetOnConnect(func() {
+			b.logger.Info("connected to Gateway SSE stream; scheduling full sync")
+			signal(fullTrigger)
 		})
-	}()
+		sseClient.SetOnDisconnect(func(err error) {
+			b.logger.Warn("Gateway SSE stream disconnected", "error", err)
+		})
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sseClient.Run(ctx, func(eventType, data string) {
+				ev, ok := sse.DecodeEvent(eventType, data)
+				if !ok {
+					return
+				}
+				switch {
+				case ev.Type == string(constants.EventPlatformApprovalsChanged):
+					signal(pendingTrigger)
+				case ev.Type == string(constants.EventOperatorHeartbeatReceived):
+					signal(operatorTrigger)
+				case strings.HasPrefix(ev.Type, "ztd.v1.operator.status.updated."):
+					signal(operatorTrigger)
+				}
+			})
+		}()
+	}
 
 	// Initial sync before waiting on SSE/ticker so startup works even if SSE
 	// takes a moment to connect.
@@ -495,6 +520,7 @@ func pendingDigest(ev PendingEnrollmentEvent) string {
 func operatorDigest(ev OperatorStatusEvent) string {
 	return strings.Join([]string{
 		ev.Hostname,
+		ev.ExternalBindingID,
 		ev.OperatorSessionID,
 		ev.Status,
 		ev.LastHeartbeatAt,

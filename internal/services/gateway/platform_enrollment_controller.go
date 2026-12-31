@@ -142,6 +142,8 @@ func (c *PlatformEnrollmentController) handlePlatformEnrollmentRequest(w http.Re
 		return
 	}
 
+	// ExternalBindingID is strictly server-authored from a scoped Device Link Key.
+	req.ExternalBindingID = ""
 	if strings.TrimSpace(req.DeviceLinkKey) != "" {
 		resumable, resumeErr := c.enrollSvc.HasResumableRequest(r.Context(), req)
 		if resumeErr != nil {
@@ -153,10 +155,16 @@ func (c *PlatformEnrollmentController) handlePlatformEnrollmentRequest(w http.Re
 				c.writeEnrollmentError(w, constants.ErrServiceUnavailable)
 				return
 			}
-			if _, consumeErr := c.deviceLinkKeySvc.ValidateAndConsume(r.Context(), req.DeviceLinkKey, string(req.ComponentKind), req.TokenHash); consumeErr != nil {
+			linkKeyRec, consumeErr := c.deviceLinkKeySvc.ValidateAndConsume(r.Context(), req.DeviceLinkKey, string(req.ComponentKind), req.TokenHash)
+			if consumeErr != nil {
 				c.writeEnrollmentError(w, consumeErr)
 				return
 			}
+			if linkKeyRec.AllowedComponentKind != "" && linkKeyRec.AllowedComponentKind != req.ComponentKind {
+				c.writeEnrollmentError(w, constants.ErrDeviceLinkKeyScopeViolation)
+				return
+			}
+			req.ExternalBindingID = linkKeyRec.ExternalBindingID
 		}
 	}
 
@@ -724,6 +732,8 @@ var platformEnrollmentPublicErrors = []struct {
 	{constants.ErrDeviceLinkKeyCAMismatch, http.StatusUnauthorized},
 	{constants.ErrDeviceLinkKeyExpired, http.StatusGone},
 	{constants.ErrDeviceLinkKeyConsumed, http.StatusConflict},
+	{constants.ErrDeviceLinkKeyScopeViolation, http.StatusForbidden},
+	{constants.ErrDeviceLinkKeyAutoApproveForbidden, http.StatusForbidden},
 	{constants.ErrServiceUnavailable, http.StatusServiceUnavailable},
 	{constants.ErrOperatorHeartbeatIntervalInvalid, http.StatusBadRequest},
 }

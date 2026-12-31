@@ -97,6 +97,8 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	r.addPrefix(constants.APIPaths.EvalOperatorLeasesByRun, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.InferenceProviderObservations, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.InferenceModelProvenanceAttestations, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.InferenceInvites, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.InferenceOperators, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PKICSRSign, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PKIDevicesEnroll, RouteAuthNone)
 	r.addExact(constants.APIPaths.AuthBootstrap, RouteAuthNone)
@@ -353,7 +355,9 @@ func mtlsIdentityRouteAllowed(identity mtlsIdentityClass, method, path string) b
 	switch identity {
 	case mtlsIdentityApp:
 		switch {
-		case method == http.MethodPost && (path == constants.APIPaths.MCPEndpoint || path == constants.APIPaths.A2ACall || path == constants.APIPaths.GovernanceEnvelopes || path == constants.APIPaths.GovernanceDeliberations || path == constants.APIPaths.OperatorsIntents || path == constants.APIPaths.InferenceDispatch || path == constants.APIPaths.ObserveProducerAgentState || path == constants.APIPaths.ObserveProducerRunState || path == constants.APIPaths.ObserveProducerStop || path == constants.APIPaths.ObserveProducerAssignmentStarted || path == constants.APIPaths.ObserveProducerAssignmentCompleted || path == constants.APIPaths.ObserveProducerToolCallFannedOut || path == constants.APIPaths.GatewayReputationSign):
+		case method == http.MethodPost && (path == constants.APIPaths.MCPEndpoint || path == constants.APIPaths.A2ACall || path == constants.APIPaths.GovernanceEnvelopes || path == constants.APIPaths.GovernanceDeliberations || path == constants.APIPaths.OperatorsIntents || path == constants.APIPaths.InferenceDispatch || path == constants.APIPaths.InferenceInvites || path == constants.APIPaths.ObserveProducerAgentState || path == constants.APIPaths.ObserveProducerRunState || path == constants.APIPaths.ObserveProducerStop || path == constants.APIPaths.ObserveProducerAssignmentStarted || path == constants.APIPaths.ObserveProducerAssignmentCompleted || path == constants.APIPaths.ObserveProducerToolCallFannedOut || path == constants.APIPaths.GatewayReputationSign):
+			return true
+		case method == http.MethodGet && path == constants.APIPaths.InferenceOperators:
 			return true
 		case method == http.MethodGet && path == constants.APIPaths.AuditEventReceipts:
 			return true
