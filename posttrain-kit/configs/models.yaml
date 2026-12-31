@@ -17,8 +17,10 @@
 #                    need a regex, or the towers get adapters too.
 # lora_targets_mlp   Regex for MLP-only LoRA on text decoder layers (required when lora_targets is a
 #                    custom regex so `lora.targets: mlp` cannot adapt multimodal towers).
-# serve_args         Extra `vllm serve` flags. The parity tests start the server with the same flags.
-# weights            false for models that are here only for tokenizer and template coverage.
+# serve_args               Extra `vllm serve` flags. The parity tests start the server with the same flags.
+# weights                  false for models that are here only for tokenizer and template coverage.
+# trust_remote_code        true for pinned-SHA models whose architecture/tokenizer loads via HF auto_map.
+# require_reasoning_field  true for templates that require a thinking field on every assistant turn (empty when absent).
 
 models:
   gemma-4-12b:
@@ -151,6 +153,16 @@ models:
     reasoning: {open: "<think>\n", close: "</think>"}
     lora_targets: '.*model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
     lora_targets_mlp: '.*model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'
+
+  k2-horizon-4b:
+    # Dense 36-layer Apache 2.0 model (GGUF ships as K2-Horizon-4B-Q4_K_M.gguf).
+    repo: IFM/K2-Horizon-3.7B
+    revision: be17816c7c029f94a87ffd45602019cc1dfc750c
+    end_of_turn: ["<|ifm|im_end|>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    reasoning: {open: "<ifm|think>\n", close: "</ifm|think>"}
+    trust_remote_code: true
+    require_reasoning_field: true
 
   smollm2-135m:
     # Small enough for CPU smoke runs.

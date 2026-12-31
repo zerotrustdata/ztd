@@ -243,6 +243,10 @@ class Renderer:
             if reasoning:
                 self._require("reasoning", True, "reasoning")
                 out["reasoning"] = out["reasoning_content"] = reasoning
+            elif role == "assistant" and self.spec.require_reasoning_field:
+                # Matches llama.cpp/common/parsers/k2-horizon.cpp: templates that require a thinking
+                # field on every assistant turn receive an empty string when no reasoning is present.
+                out["reasoning"] = out["reasoning_content"] = ""
             calls = message.get("tool_calls")
             if calls:
                 self._require("tools", True, "tool calls")

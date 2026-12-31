@@ -30,10 +30,13 @@ MLP_PROJS = {"mlp.down_proj", "mlp.up_proj", "mlp.gate_proj"}
 @pytest.mark.parametrize("name", SPECS)
 def test_lora_targets(name: str) -> None:
     spec = SPECS[name]
-    config = AutoConfig.from_pretrained(spec.repo, revision=spec.revision)
+    config = AutoConfig.from_pretrained(spec.repo, **spec.pretrained_kwargs)
     layers = config.get_text_config().num_hidden_layers
     with torch.device("meta"):
-        model = get_peft_model(AUTO_CLASSES[spec.auto_class].from_config(config), lora_config(spec, LoraSettings()))
+        model = get_peft_model(
+            AUTO_CLASSES[spec.auto_class].from_config(config, trust_remote_code=spec.trust_remote_code),
+            lora_config(spec, LoraSettings()),
+        )
     targeted = {re.sub(r"\.lora_[AB]\.default\.weight$", "", n) for n, p in model.named_parameters() if p.requires_grad}
     assert targeted and not [n for n in targeted if OUTSIDE.search(n)]
     per_layer = {i: {n.split(f".{i}.", 1)[1] for n in targeted if f"layers.{i}." in n} for i in range(layers)}
@@ -46,11 +49,11 @@ def test_lora_targets(name: str) -> None:
 def test_lora_targets_mlp_only(name: str) -> None:
     """Law 2: `lora.targets: mlp` lands solely on text decoder MLP projections, never self_attn or towers."""
     spec = SPECS[name]
-    config = AutoConfig.from_pretrained(spec.repo, revision=spec.revision)
+    config = AutoConfig.from_pretrained(spec.repo, **spec.pretrained_kwargs)
     layers = config.get_text_config().num_hidden_layers
     with torch.device("meta"):
         model = get_peft_model(
-            AUTO_CLASSES[spec.auto_class].from_config(config),
+            AUTO_CLASSES[spec.auto_class].from_config(config, trust_remote_code=spec.trust_remote_code),
             lora_config(spec, LoraSettings(targets="mlp")),
         )
     targeted = {re.sub(r"\.lora_[AB]\.default\.weight$", "", n) for n, p in model.named_parameters() if p.requires_grad}

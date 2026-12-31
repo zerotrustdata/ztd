@@ -48,6 +48,8 @@ class ModelSpec:
     lora_targets_mlp: str | None = None
     serve_args: tuple[str, ...] = ()
     weights: bool = True
+    trust_remote_code: bool = False
+    require_reasoning_field: bool = False
     local_path: Path | None = None  # runtime-only override for local merged HF bases; never set in models.yaml
 
     @property
@@ -63,7 +65,10 @@ class ModelSpec:
     @property
     def pretrained_kwargs(self) -> dict[str, Any]:
         """Keyword arguments pinning either the Hub revision or local-only directory loading."""
-        return {"local_files_only": True} if self.local_path is not None else {"revision": self.revision}
+        kwargs: dict[str, Any] = {"local_files_only": True} if self.local_path is not None else {"revision": self.revision}
+        if self.trust_remote_code:
+            kwargs["trust_remote_code"] = True
+        return kwargs
 
     def thinking_kwargs(self, enabled: bool | None) -> dict[str, Any]:
         """Template kwargs for a row's enable_thinking. Models without the switch ignore it."""
