@@ -16,7 +16,7 @@ This file provides guidance and operational constraints for AI coding agents, au
 - **Go** (`cmd/ztd/`, `internal/`) — The single static `ztd` binary. Runs as Gateway (`ztd gw start`), Operator (`ztd operator start`), CLI, TUI, and evaluation/compliance tooling.
 - **`protocol/`** — Canonical Protobuf contracts (`protocol/proto/ztd/`) plus generated Go and TypeScript bindings and JSON constant registries. Shared wire contract for every service.
 - **`console/`** — Browser frontend: React + TypeScript (Vite) SPA, embedded in the Go binary and served by the Gateway at `/console/`. Handles passkey authentication, human approvals, Operator inventory/binding, and evaluation management (its committed embed is compiled by `make build` and refreshed with `make console-embed`). The browser communicates only with the Gateway.
-- **`ztd-adapter/` and `evaluation-explorer/`** — Audited browser adapter + contract pack for generated observe frontends, and the evaluation explorer SPA (its committed embed is compiled by `make build` and refreshed with `make explorer-embed`).
+- **`ztd-adapter/` and `evaluation-explorer/`** — Audited browser adapter + contract pack for generated observe frontends, and the **Governed Scaling Index (GSI)** evaluation explorer SPA (its committed embed is compiled by `make build` and refreshed with `make explorer-embed`).
 - **`eval/`** — Evaluation fixtures, campaign schemas, and benchmark datasets.
 
 Full architectural specifications live in `docs/` — see [Where to look before making changes](#where-to-look-before-making-changes).
@@ -120,7 +120,7 @@ protocol/             Canonical Protobuf contracts, constants registries, genera
 console/              Browser console (React + TypeScript + Vite), embedded in Gateway at /console/
 ztd-adapter/          Audited browser adapter + observe-frontend contract pack
 claude-plugin/        Claude Code plugin (marketplace manifest in .claude-plugin/)
-evaluation-explorer/  Frontend SPA for live model-campaign inspection
+evaluation-explorer/  Frontend SPA for live Governed Scaling Index (GSI) model-campaign inspection
 mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
 posttrain-kit/        Local SFT, preference, GRPO, System One decider, and Phase-0 eval gate toolkit
 eval/                 Evaluation fixtures, campaign schemas, benchmark datasets

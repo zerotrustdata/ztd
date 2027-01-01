@@ -26,6 +26,11 @@ export const AMAZON_AFFILIATE_DISCLOSURE =
 
 export const PLATFORM_SITE_URL = 'https://opendevops.ai';
 
+export const BENCHMARK_BRAND_NAME = 'Governed Scaling Index';
+export const BENCHMARK_BRAND_SHORT = 'GSI';
+export const BENCHMARK_BRAND_TAGLINE =
+  'Witness-verified agent & formation benchmarks under post-quantum zero-trust governance.';
+
 export const PLATFORM_CONTACT_EMAIL = 'danny@lateraluslabs.com';
 
 export const PLATFORM_CONTACT_CALENDLY = 'https://calendly.com/danny-lateraluslabs/quick_discovery';
@@ -35,15 +40,15 @@ export const PLATFORM_CONTACT_LINKEDIN = 'https://www.linkedin.com/in/dannybarbo
 export const PLATFORM_SOLO_NOTE = 'Solo operator · home-PC hardware · live pipeline';
 
 export const PLATFORM_OVERVIEW_LEDE =
-  'This site is a live deployment of the ztd cryptographic events protocol and execution governance platform (zerotrustdata.io), not a synthetic API benchmark. Every evaluation runs through the governed PDP/PEP path and publishes public-safe results to this Explorer.';
+  'The Governed Scaling Index (GSI) is a live deployment of the ztd cryptographic events protocol and execution governance platform (zerotrustdata.io), not a synthetic API benchmark. Every evaluation runs through the governed PDP/PEP path and publishes public-safe results to this Explorer.';
 
-export const ABOUT_SITE_INTRO_BEFORE = 'This Evaluation Explorer is the live public proof surface for ';
+export const ABOUT_SITE_INTRO_BEFORE = 'The Governed Scaling Index (GSI) on OpenDevOps.AI is the live public proof surface for ';
 export const ABOUT_SITE_INTRO_AFTER =
   ' (zerotrustdata.io) — a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local small models, and sovereign infrastructure. Follow live runs, compare compact local and hybrid teams against frontier monoliths, inspect signed receipts, and download Apache 2.0 datasets.';
 
 export const ABOUT_PURPOSE_HEADING = 'Building a zero-trust execution protocol in the open.';
 export const ABOUT_EVALUATION_INTRO =
-  'Most benchmarks score a model API in isolation. These evaluations exercise the complete governed execution stack — layered revocable intent, post-quantum PDP/PEP enforcement, local small-model specialists, and offline-verifiable evidence. Six questions guide the work:';
+  'Most benchmarks score a model API in isolation. The Governed Scaling Index (GSI) exercises the complete governed execution stack — layered revocable intent, post-quantum PDP/PEP enforcement, local small-model specialists, and offline-verifiable evidence. Six questions guide the index:';
 export const ABOUT_EVALUATION_GOALS = [
   {
     label: 'Does the protocol hold under real multi-turn agent workloads?',
@@ -187,10 +192,11 @@ export const ZTD_ARCHITECTURE_DOCS = {
   governance: 'https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/governance.md',
   operator: 'https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/operator.md',
   evals: 'https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/evals.md',
+  glossary: 'https://github.com/zerotrustdata/ztd/blob/main/docs/reference/glossary.md#governed-scaling-index-gsi',
 } as const;
 
 export const ZTD_DIFFERENTIATORS_LEDE =
-  'Most benchmarks score a model API in isolation. ztd scores the full governed execution path — cryptographic proofs, host-bound operators, and the same governed inference path a production workload would traverse.';
+  'Most benchmarks score a model API in isolation. The Governed Scaling Index (GSI) scores the full governed execution path — cryptographic proofs, host-bound operators, and the same governed inference path a production workload would traverse.';
 
 export const ZTD_DIFFERENTIATORS = [
   {

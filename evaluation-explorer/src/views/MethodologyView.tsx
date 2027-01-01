@@ -237,25 +237,30 @@ export function MethodologyView() {
       </aside>
 
       <div className="docs-main">
-        <h1 className="sr-only">Evaluation programs</h1>
+        <h1 className="sr-only">Governed Scaling Index (GSI) methodology</h1>
         <div id="architecture" className="panel docs-card docs-diagram-card">
           <ArchitectureDiagram />
         </div>
 
-        <DocsSection id="purpose" title="Evaluation programs">
+        <DocsSection id="purpose" title="Governed Scaling Index (GSI)">
           <div className="docs-overview-callout">
-            <p className="docs-eyebrow">Architecture guide</p>
+            <p className="docs-eyebrow">GSI Methodology &amp; Architecture Guide</p>
             <h3>Layered revocable intent, real inference, cryptographic evidence.</h3>
             <p>
-              ztd is a post-quantum cryptographic events protocol and PDP/PEP execution boundary
+              The <strong>Governed Scaling Index (GSI)</strong> is the witness-verified benchmark program powered by{' '}
+              <code>ztd</code>, a post-quantum cryptographic events protocol and PDP/PEP execution boundary
               (<a href={ZTD_SITE_URL} target="_blank" rel="noopener noreferrer">zerotrustdata.io</a>).
-              Its two evaluation programs — governance conformance and model/formation campaigns —
-              exercise that live Gateway and Operator trust boundary, then persist canonical,
+              Its evaluation tracks — <strong>GSI Formations &amp; Models</strong> (frozen suite campaigns across postures),{' '}
+              <strong>GSI Pareto (BYOA)</strong> (stateful IPI counterfactuals via <code>ztd eval pareto</code>),{' '}
+              <strong>GSI Conformance</strong> (model-free L1–L5 protocol verification via <code>ztd eval conformance</code>), and{' '}
+              <strong>GSI System One</strong> (held-out local controller calibration) —
+              exercise the live Gateway and Operator trust boundary, then persist canonical,
               content-addressed ML-DSA-65 evidence that can be verified offline without re-running scored work.
             </p>
           </div>
           <p className="docs-section-intro">
-            This page follows the maintained <a href={ZTD_ARCHITECTURE_DOCS.evals} target="_blank" rel="noopener noreferrer">Evaluation Programs architecture document</a>.
+            This page follows the maintained <a href={ZTD_ARCHITECTURE_DOCS.evals} target="_blank" rel="noopener noreferrer">Evaluation Programs architecture document</a>
+            {' '}and the canonical <a href={ZTD_ARCHITECTURE_DOCS.glossary} target="_blank" rel="noopener noreferrer">Governed Scaling Index (GSI) glossary entry</a>.
             It explains how evaluations execute, how in-process <code>ztd-engine</code>, System One L2 Tribunal consensus, and opt-in decode-time guards are recorded separately in provenance, and what each receipt proves.
             You can also inspect interactive execution traces in the{' '}
             <a href={ZTD_VISUALIZER_URL} target="_blank" rel="noopener noreferrer">3D Attack Visualizer ↗</a>.

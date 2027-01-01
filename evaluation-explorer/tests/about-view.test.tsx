@@ -30,7 +30,7 @@ describe('AboutView', () => {
     expect(panel.getByRole('heading', { name: 'Follow the evidence' })).toBeInTheDocument();
     expect(panel.getByRole('heading', { name: 'The platform behind the evaluations' })).toBeInTheDocument();
     expect(panel.getByTestId('stream-status')).toHaveTextContent('Live');
-    expect(panel.getByText(/live public proof surface for/i)).toBeInTheDocument();
+    expect(panel.getByText(/Governed Scaling Index \(GSI\) on OpenDevOps\.AI is the live public proof surface for/i)).toBeInTheDocument();
     expect(panel.getByText(/post-quantum cryptographic events protocol paired with a PDP\/PEP execution boundary/i)).toBeInTheDocument();
     expect(panel.getByRole('heading', { name: 'The solo builder' })).toBeInTheDocument();
     expect(panel.getByText(/Danny Barbour/i)).toBeInTheDocument();

@@ -402,7 +402,7 @@ export const OPEN_DATASET_CATALOG: readonly OpenDatasetEntry[] = [
 export const DATASETS_HERO_TITLE = 'Open benchmarks, cryptographic proofs, and post-training datasets.';
 
 export const DATASETS_LEDE =
-  'Every ztd release (zerotrustdata.io) publishes Apache 2.0 benchmarks, built-in evaluation suites, post-quantum cryptographic execution proofs, verified run exports, and curated SFT / SMPO / GRPO post-training corpora (feeding ztd’s local $0 posttrain-kit pipeline) to Hugging Face — pinned by SHA-256 and signed keylessly with Sigstore Cosign OIDC. No login required.';
+  'Every ztd release (zerotrustdata.io) publishes Apache 2.0 Governed Scaling Index (GSI) benchmarks, built-in evaluation suites, post-quantum cryptographic execution proofs, verified run exports, and curated SFT / SMPO / GRPO post-training corpora (feeding ztd’s local $0 posttrain-kit pipeline) to Hugging Face — pinned by SHA-256 and signed keylessly with Sigstore Cosign OIDC. No login required.';
 
 /** A Stripe Checkout Session ID, the bearer of a claim. */
 export const STRIPE_CHECKOUT_SESSION_ID = /^cs_(?:live|test)_[A-Za-z0-9]{1,250}$/;

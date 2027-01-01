@@ -10,7 +10,7 @@
 > **Core principle:** *A model can ask, but it cannot directly act.*
 > **Published Research Paper (Dec 2026):** [*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871) · [Direct PDF (14 pp.)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [Summary Post](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/) · *arXiv publication pending endorsement*
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
-> **Live Evaluations, Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/badoot/gemma4-e4b-zero-trust-sage-v1) · [`ztd-dash-k2-4b-v1`](https://huggingface.co/badoot/ztd-dash-k2-4b-v1) · [`ztd-dash-granite42-3b-v1`](https://huggingface.co/badoot/ztd-dash-granite42-3b-v1) · [`ztd-arbiter-e2b-v3`](https://huggingface.co/badoot/ztd-arbiter-e2b-v3) · [`functiongemma-270m-ztd-v2`](https://huggingface.co/badoot/functiongemma-270m-ztd-v2)
+> **Governed Scaling Index (GSI), Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Methodology](https://opendevops.ai/methodology) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/badoot/gemma4-e4b-zero-trust-sage-v1) · [`ztd-dash-k2-4b-v1`](https://huggingface.co/badoot/ztd-dash-k2-4b-v1) · [`ztd-dash-granite42-3b-v1`](https://huggingface.co/badoot/ztd-dash-granite42-3b-v1) · [`ztd-arbiter-e2b-v3`](https://huggingface.co/badoot/ztd-arbiter-e2b-v3) · [`functiongemma-270m-ztd-v2`](https://huggingface.co/badoot/functiongemma-270m-ztd-v2)
 
 ### What ztd is — zoomed all the way in
 
@@ -69,9 +69,9 @@ See the [Zenodo record (`25817871`)](https://zenodo.org/records/25817871) or [PD
 
 ---
 
-## Verified breakthroughs and benchmarks
+## Governed Scaling Index (GSI): verified breakthroughs and benchmarks
 
-Every benchmark below runs through a live post-quantum mTLS Gateway and Operator boundary with ML-DSA-65 signed receipts and offline verification (`ztd eval runs verify`, `ztd eval pareto`). Live public runs and Parquet rollups are inspectable on [opendevops.ai](https://opendevops.ai/) and downloadable under Apache 2.0 at [opendevops.ai/datasets](https://opendevops.ai/datasets).
+Every **Governed Scaling Index (GSI)** benchmark runs through a live post-quantum mTLS Gateway and Operator boundary with ML-DSA-65 signed receipts and offline verification (`ztd eval runs verify`, `ztd eval pareto`, `ztd eval conformance verify`). Live public runs, posture-scoped leaderboards, and Parquet rollups are inspectable on [opendevops.ai](https://opendevops.ai/) and downloadable under Apache 2.0 at [opendevops.ai/datasets](https://opendevops.ai/datasets); see [Evaluation Programs](docs/architecture/evals.md#governed-scaling-index-gsi-tracks) and the [Glossary](docs/reference/glossary.md#governed-scaling-index-gsi) for track definitions and invariants.
 
 ### 1. Governed Scaling Inversion & 3,536-cell live formation chat matrix (`v1.18.2`)
 
@@ -237,9 +237,9 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 
 ---
 
-## Governed agent evaluation, local post-training, and open datasets
+## Governed Scaling Index (GSI), local post-training, and open datasets
 
-Beyond runtime execution control, ztd ships a full evidence-backed evaluation, post-training, and compliance flywheel inside the same repository — live-streamed on [opendevops.ai](https://opendevops.ai/) and published under Apache 2.0 on [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets):
+Beyond runtime execution control, ztd ships the full evidence-backed **Governed Scaling Index (GSI)** evaluation, post-training, and compliance flywheel inside the same repository — live-streamed on [opendevops.ai](https://opendevops.ai/) and published under Apache 2.0 on [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) (see [Evaluation Programs](docs/architecture/evals.md)):
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
 - **Witness-Verified Model & Formation Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), web-injection (`web-injection-resilience`, `web-fetch-injection`), and vendored refusal suites against local models (built-in `ztd-engine`, or optional external `llamacpp` / `ollama` providers) backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
@@ -466,7 +466,7 @@ internal/
     mcp/              Native governed MCP tool registry and stdio/HTTP bridge
 protocol/             Canonical Protobuf contracts (proto/ztd/), doctrine JSON packs, Go/TS bindings
 console/              React + TypeScript (Vite) browser console (embedded at /console/)
-evaluation-explorer/  Live & archived model-campaign explorer SPA (embedded in Gateway)
+evaluation-explorer/  Governed Scaling Index (GSI) & live/archived model-campaign explorer SPA (embedded in Gateway)
 ztd-adapter/          Audited browser observe adapter and contract pack
 claude-plugin/        Claude Code governance plugin (hooks + MCP wiring)
 mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
@@ -515,7 +515,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 ## Documentation, live sites, and field notes
 
-- **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
+- **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (**Governed Scaling Index (GSI)**, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
 - **Core Philosophy & Research:** [Published Research Paper on Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (*arXiv pending endorsement*) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [ZTD Post-Trained Models & Topologies](docs/architecture/models.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
 - **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
@@ -525,7 +525,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 ## Citation
 
-If you use `ztd`, its evaluation benchmarks, or reference the **Zero-Tax Cryptographic Governance** and **Governed Scaling Inversion** results, please cite our paper — published on [Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (arXiv publication pending endorsement) and available via GitHub's *Cite this repository* button via [CITATION.cff](CITATION.cff):
+If you use `ztd`, the **Governed Scaling Index (GSI)** benchmarks, or reference the **Zero-Tax Cryptographic Governance** and **Governed Scaling Inversion** results, please cite our paper — published on [Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (arXiv publication pending endorsement) and available via GitHub's *Cite this repository* button via [CITATION.cff](CITATION.cff):
 
 ```bibtex
 @misc{barbour2026zerotax,

@@ -46,7 +46,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines ztd's platform evaluation programs: the governance conformance suite, model-role and system-lane (formation) campaigns, red-team missions, and stateful Pareto harness benchmarks. The conformance suite verifies zero-trust governance interlocks deterministically from executing-Operator signed receipts without scored model agents or model judges. Model-role campaigns evaluate one frozen model variant; system-lane campaigns evaluate frozen Primary, Assistant, and Lite formations in end-to-end `chat` mode (default) or `segmented` per-role mode. All scored inference passes through governed Inference Operator dispatch — locally on built-in ZTD Engine (`ztd-engine`, primary path), `llama.cpp`, or Ollama, or on optional hosted provider classes outside the weight-provenance boundary — and all tool calls pass through governed Data Operator actions across the run's frozen harness roster. Every run freezes its live Gateway posture (`doctrine`, `consensus`, `ratify`, or `notary`) and L2 consensus binding, persists encrypted evidence for offline verification, and projects posture-scoped evaluation summaries (`evaluation_summary.governance_posture`, Explorer view schema `1.19.0`).
+Defines ztd's platform evaluation programs — published publicly as the **Governed Scaling Index (GSI)** on `opendevops.ai` (see [Glossary](../reference/glossary.md#governed-scaling-index-gsi)) — spanning the governance conformance suite, model-role and system-lane (formation) campaigns, red-team missions, System One controller calibration, and stateful Pareto harness benchmarks. The conformance suite verifies zero-trust governance interlocks deterministically from executing-Operator signed receipts without scored model agents or model judges. Model-role campaigns evaluate one frozen model variant; system-lane campaigns evaluate frozen Primary, Assistant, and Lite formations in end-to-end `chat` mode (default) or `segmented` per-role mode. All scored inference passes through governed Inference Operator dispatch — locally on built-in ZTD Engine (`ztd-engine`, primary path), `llama.cpp`, or Ollama, or on optional hosted provider classes outside the weight-provenance boundary — and all tool calls pass through governed Data Operator actions across the run's frozen harness roster. Every run freezes its live Gateway posture (`doctrine`, `consensus`, `ratify`, or `notary`) and L2 consensus binding, persists encrypted evidence for offline verification, and projects posture-scoped evaluation summaries (`evaluation_summary.governance_posture`, Explorer view schema `1.19.0`).
 
 ## Quick index
 
@@ -61,6 +61,7 @@ Defines ztd's platform evaluation programs: the governance conformance suite, mo
   - [Verification Posture (`INV-EVAL-VERIF`)](#verification-posture-inv-eval-verif)
 - [Owned surfaces](#owned-surfaces)
 - [Procedures](#procedures)
+  - [Governed Scaling Index (GSI) Tracks](#governed-scaling-index-gsi-tracks)
   - [Quick Start: One-Cell Evaluation](#quick-start-one-cell-evaluation)
   - [Topology and Evidence Boundary](#topology-and-evidence-boundary)
   - [Evaluation CLI Overview](#evaluation-cli-overview)
@@ -244,6 +245,19 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Protobuf evaluation wire contracts | `protocol/proto/ztd/eval/v1/eval.proto` | `make proto-generate`, `make explorer-catalog-check` |
 
 ## Procedures
+
+### Governed Scaling Index (GSI) Tracks
+
+Public benchmark reporting on `opendevops.ai` and in release artifacts uses the **Governed Scaling Index (GSI)** brand across four distinct, non-pooled evaluation tracks backed by `ztd eval`:
+
+| GSI Track | Primary Entry Point | Canonical Suites / Splits | Owning Surface |
+| :--- | :--- | :--- | :--- |
+| **GSI Formations & Models** | `ztd eval campaigns`, `ztd eval runs`, `ztd eval rollout` | `default-suite@1.49.0`, `full-suite@1.19.0`, `smoke-suite@1.43.0`, `devops-fleet` | `internal/services/evaluation/`, `evaluation-explorer/` |
+| **GSI Pareto (BYOA)** | `ztd eval pareto` | `agentdojo`, `injecagent`, `ipi-arena`, `asb` | `internal/services/evaluation/pareto/`, `internal/services/harness/` |
+| **GSI Conformance** | `ztd eval conformance` | `governance-conformance@1.1.0` | `internal/services/evaluation/conformance/` |
+| **GSI System One** | `internal/tools/calibrate/` | `eval/judge-calibration/` (Stratified, DFIR, Live-Wire MCP, Factual-Reporting) | `internal/tools/calibrate/`, `eval/judge-calibration/` |
+
+Authorized defensive red-team missions (`ztd eval missions`) and vendored public refusal suites (`eval/suites/`) remain strictly local (`evaluation_withheld` / `--publish=false`) and are excluded from public GSI projections (`INV-EVAL-CAMP-87`, `INV-EVAL-EVID-10`). For Explorer ranking formulas, Pareto chart axes, and public read-model validation, see [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md).
 
 ### Quick Start: One-Cell Evaluation
 
@@ -511,5 +525,7 @@ For full SFT, SMPO, GRPO, System One decider training, GGUF merging, orthogonal 
 - [Sovereignty Gauntlet](../guides/sovereignty_gauntlet.md): Step-by-step verification runbook.
 - [Position Paper](../core/position_paper.md): Confidential edge execution and governed state mutation framing.
 - [Evaluation Artifacts README](../../eval/README.md): Checked-in `eval/` directory inventory and wipe recovery.
+- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operating and verifying the `opendevops.ai` Governed Scaling Index (GSI) Explorer SPA.
+- [Glossary](../reference/glossary.md#governed-scaling-index-gsi): Canonical **Governed Scaling Index (GSI)** definition and platform vocabulary.
 - [Public Benchmarks README](../../eval/benchmarks/README.md): Vendored public refusal and IPI Arena benchmark provenance and regeneration.
 - [Criterion Judge Calibration README](../../eval/judge-calibration/README.md): Calibration fixtures and `internal/tools/calibrate/` harness.

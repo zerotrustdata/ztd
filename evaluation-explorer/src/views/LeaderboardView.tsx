@@ -14,6 +14,7 @@ import { RoleLeadersPanel } from '../components/RoleLeadersPanel';
 import { ReleaseSelector } from '../components/ReleaseSelector';
 import { matchesRelease, toReleaseSeries } from '../content/release';
 import { resolveModelProfile } from '../content/framework-catalog';
+import { BENCHMARK_BRAND_NAME } from '../content/platform';
 import { SectionHeading } from '../components/shared';
 import type { GovernancePosture } from '../contract/types';
 import {
@@ -160,7 +161,7 @@ export function LeaderboardView() {
 
   const scoreExplainer = (
     <details className="models-score-notes leaderboard-explainer">
-      <summary>How the score works</summary>
+      <summary>How the GSI score works</summary>
       <div className="models-score" role="math" aria-label={`${LEADERBOARD_SCORE_FORMULA}. Quality only: ${LEADERBOARD_QUALITY_SCORE_FORMULA}`}>
         <div className="models-score-equation" aria-hidden="true">
           <span className="models-score-label">Score = 100</span>
@@ -207,8 +208,8 @@ export function LeaderboardView() {
     <div className="leaderboard-view">
       <div className="models-header">
         <SectionHeading
-          kicker="EVALUATION LEADERBOARD · POWERED BY ZTD"
-          title="How formations & models compare"
+          kicker="GSI · WITNESS-VERIFIED ZERO-TRUST BENCHMARKS · POWERED BY ZTD"
+          title={BENCHMARK_BRAND_NAME}
           description="Every score comes from live governed runs through ztd’s post-quantum PDP/PEP events protocol — comparing compact local specialists, hybrid teams, and frontier models side by side on accuracy, security, and cost."
         />
       </div>

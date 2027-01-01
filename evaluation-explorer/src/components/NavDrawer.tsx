@@ -12,15 +12,15 @@ interface NavItemConfig {
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { to: '/', label: 'Leaderboard', description: 'How formations & models compare: overall, blended stacks & role leaders' },
-  { to: '/live', label: 'Live', description: 'Real-time campaign feed & telemetry' },
+  { to: '/', label: 'Leaderboard', description: 'Governed Scaling Index (GSI): how formations & models compare across overall, blended stacks & role leaders' },
+  { to: '/live', label: 'Live', description: 'Real-time GSI campaign feed & telemetry' },
   { to: '/evaluations', label: 'Evals', description: 'Campaign runs & assignment outcomes' },
-  { to: '/tasks', label: 'Tasks', description: 'Benchmark scenarios & task suite' },
+  { to: '/tasks', label: 'Tasks', description: 'GSI benchmark scenarios & task suite' },
   { to: '/models', label: 'Models', description: 'Evaluated models & scorecards' },
-  { to: '/methodology', label: 'Docs', description: 'Methodology & governance specifications' },
-  { to: '/about', label: 'About', description: 'Evaluation goals, project & builder' },
+  { to: '/methodology', label: 'Docs', description: 'Governed Scaling Index (GSI) methodology & governance specifications' },
+  { to: '/about', label: 'About', description: 'About the Governed Scaling Index, ztd & builder' },
   { to: '/join', label: 'Join', description: 'Join this Gateway with an Operator & test live governed inference' },
-  { to: '/datasets', label: 'Datasets', description: 'Apache 2.0 benchmarks, proofs, and post-training datasets' },
+  { to: '/datasets', label: 'Datasets', description: 'Apache 2.0 Governed Scaling Index benchmarks, proofs, and post-training datasets' },
 ];
 
 interface NavDrawerProps {

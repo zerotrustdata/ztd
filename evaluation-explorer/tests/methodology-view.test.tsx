@@ -19,6 +19,11 @@ describe('MethodologyView', () => {
       expect(section.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
       expect(link).toHaveAttribute('aria-current', 'location');
     }
+    expect(screen.getByRole('heading', { level: 2, name: 'Governed Scaling Index (GSI)' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Governed Scaling Index \(GSI\) glossary entry/ })).toHaveAttribute(
+      'href',
+      'https://github.com/zerotrustdata/ztd/blob/main/docs/reference/glossary.md#governed-scaling-index-gsi',
+    );
     expect(screen.getByRole('link', { name: /Read the 14-page Paper \(PDF\)/ })).toHaveAttribute(
       'href',
       'https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf',

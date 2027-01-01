@@ -51,7 +51,7 @@ export function AboutView() {
   return (
     <section className="about" aria-label="About this deployment">
       <PageHero
-        kicker="About this live evaluation project"
+        kicker="About the Governed Scaling Index (GSI)"
         title={ABOUT_PURPOSE_HEADING}
         tone="info"
         verdict={

@@ -1,6 +1,6 @@
 # Evaluation artifacts (`eval/`)
 
-Checked-in evaluation program data, fixtures, and generated benchmark suites live here. **Runtime** campaign state (provider freezes, per-model inventories, rollout queues, sealed evidence) lives under `.ztd/eval/` and `.ztd/data/eval/` on the campaign host and is gitignored.
+Checked-in evaluation program data, fixtures, and generated benchmark suites for the **Governed Scaling Index (GSI)** live here (see [Evaluation Programs](../docs/architecture/evals.md#governed-scaling-index-gsi-tracks) and [Glossary](../docs/reference/glossary.md#governed-scaling-index-gsi)). **Runtime** campaign state (provider freezes, per-model inventories, rollout queues, sealed evidence) lives under `.ztd/eval/` and `.ztd/data/eval/` on the campaign host and is gitignored.
 
 **First run:** with a Gateway and an Inference Operator serving light models (primary local provider: built-in ZTD Engine `--inference-engine`; optional: `llama-server` or Ollama), run `./ztd eval models freeze` once, then `./ztd eval quickstart` (or `make eval-quickstart`). Add `--formation formation-lite` to run the same cell through the light formation. See [Quick Start](../docs/architecture/evals.md#quick-start-one-cell-evaluation).
 

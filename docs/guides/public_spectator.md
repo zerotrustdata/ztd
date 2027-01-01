@@ -24,7 +24,7 @@ do_not_use_for:
 
 # Public Spectator Operations Guide
 
-This guide covers the Gateway-owned anonymous public mirror and evaluation explorer. It is separate from the passkey-authenticated owner-local observe frontend connected with `./ztd gw connect <origin>`; see [Generator-Neutral Builder Guide](./build_observe_frontend.md) and [Build a ztd-Compatible Frontend](./build_frontend.md).
+This guide covers the Gateway-owned anonymous public mirror and evaluation explorer serving the **Governed Scaling Index (GSI)** (see [Evaluation Programs](../architecture/evals.md#governed-scaling-index-gsi-tracks) and [Public Spectator Architecture](../architecture/public_spectator.md)). It is separate from the passkey-authenticated owner-local observe frontend connected with `./ztd gw connect <origin>`; see [Generator-Neutral Builder Guide](./build_observe_frontend.md) and [Build a ztd-Compatible Frontend](./build_frontend.md).
 
 ## Runtime boundaries
 

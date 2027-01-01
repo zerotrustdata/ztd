@@ -25,7 +25,7 @@ export function AppFooter() {
   return (
     <footer className="app-footer" aria-label="Evaluation feed status, endpoints, and site links">
       <span className="app-footer-label" title="Anonymous, read-only. Feed availability is not verification evidence.">
-        Evaluation feed · read-only
+        Governed Scaling Index · read-only feed
       </span>
       {feedStatus ? (
         <span className="app-footer-telemetry" data-testid="footer-telemetry">

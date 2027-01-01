@@ -82,7 +82,7 @@ async function build() {
     writeFile(resolve(OUTPUT_DIRECTORY, 'styles.css'), homepage.styles),
     writeFile(resolve(OUTPUT_DIRECTORY, 'site.js'), homepage.script),
     writeFile(resolve(OUTPUT_DIRECTORY, 'llms-full.txt'), readme),
-    writeFile(resolve(OUTPUT_DIRECTORY, 'llms.txt'), '# ztd: a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents\n\n- Canonical overview: https://zerotrustdata.io/llms-full.txt\n- Research Paper (PDF & Zenodo DOI): https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf · https://doi.org/10.5281/zenodo.25817871\n- Platform & 3D Visualizer: https://zerotrustdata.io/ · https://zerotrustdata.io/visualizer/\n- Live Evaluation Explorer & Apache 2.0 Datasets: https://opendevops.ai/ · https://opendevops.ai/datasets\n- Source repository: https://github.com/zerotrustdata/ztd\n')
+    writeFile(resolve(OUTPUT_DIRECTORY, 'llms.txt'), '# ztd: a post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents\n\n- Canonical overview: https://zerotrustdata.io/llms-full.txt\n- Research Paper (PDF & Zenodo DOI): https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf · https://doi.org/10.5281/zenodo.25817871\n- Platform & 3D Visualizer: https://zerotrustdata.io/ · https://zerotrustdata.io/visualizer/\n- Governed Scaling Index (GSI) & Apache 2.0 Datasets: https://opendevops.ai/ · https://opendevops.ai/datasets\n- Source repository: https://github.com/zerotrustdata/ztd\n')
   ]);
 }
 

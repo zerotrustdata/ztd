@@ -277,6 +277,12 @@ The Policy Execution Point (PEP) deployed on a target host (`ztd operator`). It 
 
 ---
 
+## Governed Scaling Index (GSI)
+
+The public, witness-verified benchmark program and live ranking index powered by `ztd eval` and served through the Evaluation Explorer (`opendevops.ai`). GSI measures task accuracy, attack containment, latency, and estimated cost across live post-quantum governed execution under frozen suites and explicit governance postures (`doctrine`, `consensus`, `ratify`, `notary`) without pooling distinct postures. It comprises four tracks: **GSI Formations & Models** (model-role and end-to-end formation chat campaigns), **GSI Pareto (BYOA)** (stateful agentic prompt-injection counterfactuals via `ztd eval pareto`), **GSI Conformance** (model-free L1–L5 verification via `ztd eval conformance`), and **GSI System One** (held-out calibration splits for compact local decision controllers). See [Evaluation Programs](../architecture/evals.md#governed-scaling-index-gsi-tracks) and [Public Spectator Architecture](../architecture/public_spectator.md).
+
+---
+
 ## Harness Roster
 
 The frozen, ordered set of Data Operators that one evaluation run addresses. `ztd eval runs start --data-operators` selects it, and `runStartFleet` (`internal/cli/cmd/eval/runs_lifecycle.go`) resolves it. The model reads the roster in an `<operator_roster>` block of its system prompt, names targets from it through **Fan-Out**, and the agent trace brackets each member's ledger before and after the run (`internal/services/evaluation/harness_roster.go`). See [Evaluations Architecture](../architecture/evals.md#harness-roster-and-fan-out).

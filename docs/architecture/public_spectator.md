@@ -32,7 +32,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines the architecture, trust boundaries, data classification, network listener isolation, signed export bindings, threat model, and availability policies for public spectator observation of ztd evaluation campaigns. Specifies what anonymous visitors observe under Explorer View Schema `1.19.0`, how public-safe records and proof objects are exported and signed, and what data is prohibited from crossing the projection boundary.
+Defines the architecture, trust boundaries, data classification, network listener isolation, signed export bindings, threat model, and availability policies for public spectator observation of ztd's **Governed Scaling Index (GSI)** evaluation campaigns (see [Evaluation Programs](evals.md#governed-scaling-index-gsi-tracks) and [Glossary](../reference/glossary.md#governed-scaling-index-gsi)). Specifies what anonymous visitors observe under Explorer View Schema `1.19.0`, how public-safe records and proof objects are exported and signed, and what data is prohibited from crossing the projection boundary.
 
 Owner-local observe mode and anonymous public spectator mode are non-interchangeable browser modes with separate authentication, network paths, endpoint allowlists, and disclosure boundaries.
 
