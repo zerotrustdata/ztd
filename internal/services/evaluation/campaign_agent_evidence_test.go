@@ -1174,11 +1174,28 @@ func TestVerifyV7ModelCallTranscript_ThinkingAndCacheTokens(t *testing.T) {
 		baseCall(true, proto.Uint32(12), proto.Uint32(0)),
 		baseResult(true, proto.Int32(12), proto.Int32(0)),
 	))
-	// Historical traces without ThinkingTokens/CacheTokens fields stay verifiable.
+	// Historical traces without ThinkingTokens/CacheTokens/PromptEvalDurationNanos fields stay verifiable.
+	historicalResult := baseResult(true, proto.Int32(12), proto.Int32(8))
+	historicalResult.PromptEvalDurationNs = proto.Int64(25_000_000)
 	require.NoError(t, verifyV7ModelCallTranscript(
 		baseCall(true, nil, nil),
-		baseResult(true, proto.Int32(12), proto.Int32(40)),
+		historicalResult,
 	))
+	// Matching PromptEvalDurationNanos verifies cleanly; mismatches or negative values fail closed.
+	withPrefillCall := baseCall(true, proto.Uint32(12), proto.Uint32(8))
+	withPrefillCall.PromptEvalDurationNanos = proto.Uint64(25_000_000)
+	require.NoError(t, verifyV7ModelCallTranscript(withPrefillCall, historicalResult))
+	mismatchPrefillCall := withPrefillCall
+	mismatchPrefillCall.PromptEvalDurationNanos = proto.Uint64(26_000_000)
+	require.ErrorIs(t, verifyV7ModelCallTranscript(mismatchPrefillCall, historicalResult), constants.ErrEvaluationEvidenceTraceMismatch)
+	negPrefillResult := baseResult(true, proto.Int32(12), proto.Int32(8))
+	negPrefillResult.PromptEvalDurationNs = proto.Int64(-1)
+	require.ErrorIs(t, verifyV7ModelCallTranscript(baseCall(true, nil, nil), negPrefillResult), constants.ErrEvaluationEvidenceTraceMismatch)
+	// Cache tokens exceeding prompt tokens fail closed.
+	require.ErrorIs(t, verifyV7ModelCallTranscript(
+		baseCall(true, nil, nil),
+		baseResult(true, proto.Int32(12), proto.Int32(11)),
+	), constants.ErrEvaluationEvidenceTraceMismatch)
 	// Mismatched or fabricated thinking/cache tokens fail closed.
 	require.ErrorIs(t, verifyV7ModelCallTranscript(
 		baseCall(true, proto.Uint32(13), proto.Uint32(0)),

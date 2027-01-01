@@ -1194,6 +1194,8 @@ message ModelInferenceRecord {
   // Which chain the call belongs to, stated by the producer at the call site.
   // Aggregators select scored calls by this field, never by persona or span.
   EvaluationCallClassification classification = 35;
+  // Provider-reported prompt evaluation (prefill) duration in nanoseconds.
+  optional uint64 prompt_eval_duration_nanos = 36;
 }
 
 message ToolDecisionRecord {
@@ -1564,6 +1566,7 @@ message PublicModelActivityRecord {
   optional uint32 retry_count = 11;
   PublicFinishState finish_state = 12;
   EvaluationLoadState load_state = 13;
+  optional uint64 prompt_eval_duration_nanos = 14;
 }
 
 message PublicToolDecisionActivityRecord {
@@ -1810,6 +1813,8 @@ message PublicLiveAgentActivity {
   optional uint64 elapsed_ms = 24;
   // Retry ordinal (>0 when retrying a transient provider failure).
   optional uint32 retry_count = 25;
+  // Provider-reported prompt evaluation (prefill) duration in nanoseconds.
+  optional uint64 prompt_eval_duration_ns = 26;
 }
 
 // One deterministic grade of the assignment the event names, carrying what the

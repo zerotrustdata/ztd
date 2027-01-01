@@ -38,7 +38,7 @@ describe('Navigation and runs drawer', () => {
     const runs = within(drawer).getByRole('region', { name: 'Runs' });
     expect(within(runs).getByText('running')).toBeInTheDocument();
 
-    for (const label of ['Leaderboard', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Exchange', 'Datasets', 'Live']) {
+    for (const label of ['Leaderboard', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Join', 'Datasets', 'Live']) {
       fireEvent.click(within(nav).getByRole('link', { name: new RegExp(`^${label}`) }));
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByRole('region', { name: 'Runs' })).toBe(runs);
@@ -99,7 +99,7 @@ describe('Navigation and runs drawer', () => {
     render(<App />);
     const nav = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
     expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How formations & models compare' })).toBeInTheDocument();
-    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Leaderboard', 'Live', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Exchange', 'Datasets']);
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Leaderboard', 'Live', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Join', 'Datasets']);
     expect(nav.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(nav.getByRole('link', { name: 'Live' }));
     expect(window.location.pathname).toBe('/live');
@@ -113,6 +113,13 @@ describe('Navigation and runs drawer', () => {
     expect(window.location.pathname).toBe('/');
     expect(window.location.search).toBe('?release=all&judge=all');
     expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How formations & models compare' })).toBeInTheDocument();
+  });
+
+  it('redirects a legacy /exchange link to /join', () => {
+    window.history.replaceState(null, '', '/exchange');
+    render(<App />);
+    expect(window.location.pathname).toBe('/join');
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 1, name: 'Join This ztd Gateway' })).toBeInTheDocument();
   });
 
   it('stays open after a link opens a page on desktop', () => {

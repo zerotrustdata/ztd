@@ -50,18 +50,20 @@ func TestBuildPublicAssignmentEvidence(t *testing.T) {
 func TestBuildPublicAssignmentEvidence_ProjectsOptionalThinkingAndCachePresence(t *testing.T) {
 	zero := uint32(0)
 	cache := uint32(4)
+	promptEval := uint64(25_000_000)
 	result := &evalv1.EvaluationAssignmentResult{
 		ModelInferences: []*evalv1.ModelInferenceRecord{{
-			Classification:    evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
-			ModelRole:         evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
-			AgentPersona:      "primary",
-			ModelVariant:      &evalv1.ModelVariant{VariantId: "variant-a"},
-			UsageAvailability: evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
-			PromptTokens:      1,
-			CompletionTokens:  2,
-			ThinkingTokens:    &zero,
-			CacheTokens:       &cache,
-			FinishReason:      "stop",
+			Classification:          evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+			ModelRole:               evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+			AgentPersona:            "primary",
+			ModelVariant:            &evalv1.ModelVariant{VariantId: "variant-a"},
+			UsageAvailability:       evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+			PromptTokens:            10,
+			CompletionTokens:        2,
+			ThinkingTokens:          &zero,
+			CacheTokens:             &cache,
+			PromptEvalDurationNanos: &promptEval,
+			FinishReason:            "stop",
 		}},
 	}
 	activity, _, err := BuildPublicAssignmentEvidence(PublicAssignmentEvidenceInput{Result: result})
@@ -71,6 +73,8 @@ func TestBuildPublicAssignmentEvidence_ProjectsOptionalThinkingAndCachePresence(
 	assert.Zero(t, record.GetThinkingTokens())
 	require.NotNil(t, record.CacheTokens)
 	assert.Equal(t, uint64(4), record.GetCacheTokens())
+	require.NotNil(t, record.PromptEvalDurationNanos)
+	assert.Equal(t, uint64(25_000_000), record.GetPromptEvalDurationNanos())
 
 	absent := &evalv1.EvaluationAssignmentResult{
 		ModelInferences: []*evalv1.ModelInferenceRecord{{
@@ -89,6 +93,7 @@ func TestBuildPublicAssignmentEvidence_ProjectsOptionalThinkingAndCachePresence(
 	record = activity.Summary.ModelActivity.Records[0]
 	assert.Nil(t, record.ThinkingTokens)
 	assert.Nil(t, record.CacheTokens)
+	assert.Nil(t, record.PromptEvalDurationNanos)
 }
 
 func TestBuildPublicAssignmentEvidence_MissingCaptureAndEmptyObservedList(t *testing.T) {

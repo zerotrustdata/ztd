@@ -7,6 +7,7 @@
 import type { LiveJudgeActivity, LiveJudgeFailure } from '../contract/types';
 import { formatProviderClassLabel } from '../content/provider';
 import { formatLatency, formatNumber, formatThroughput } from '../utils/format';
+import { prefillThroughput, prefillTokens } from '../views/derived';
 
 const NANOS_PER_MILLISECOND = 1_000_000;
 
@@ -61,7 +62,14 @@ function judgeThroughput(judgment: LiveJudgeActivity): string | undefined {
   return formatThroughput(completion / (generation / 1_000_000_000));
 }
 
+/** Prefill tokens per second using uncached prompt tokens and provider prompt eval time. */
+function judgePrefillThroughput(judgment: LiveJudgeActivity): string | undefined {
+  const rate = prefillThroughput(judgment.prompt_tokens, judgment.cache_tokens, judgment.prompt_eval_duration_ns);
+  return rate === undefined ? undefined : formatThroughput(rate);
+}
+
 function judgmentDetails(judgment: LiveJudgeActivity, providerClass?: string): Array<[string, string | undefined]> {
+  const prefill = prefillTokens(judgment.prompt_tokens, judgment.cache_tokens);
   return [
     ['Judge model', judgment.served_model_tag],
     ['Judge variant', judgment.judge_variant_id],
@@ -74,9 +82,11 @@ function judgmentDetails(judgment: LiveJudgeActivity, providerClass?: string): A
     ['Tokens out', tokens(judgment.completion_tokens)],
     ['Thinking tokens', tokens(judgment.thinking_tokens)],
     ['Cache tokens', tokens(judgment.cache_tokens)],
+    ['Prefill tokens', tokens(prefill)],
     ['Usage', judgment.state === 'judging' ? undefined : judgment.usage_reported ? 'reported' : 'not reported'],
     ['Load', nanos(judgment.load_duration_ns)],
     ['Prompt eval', nanos(judgment.prompt_eval_duration_ns)],
+    ['Prefill throughput', judgePrefillThroughput(judgment)],
     ['Generation', nanos(judgment.generation_duration_ns)],
     ['Total (provider)', nanos(judgment.total_duration_ns)],
     ['Time to first token', nanos(judgment.time_to_first_token_ns)],

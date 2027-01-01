@@ -566,6 +566,44 @@ export function assignmentOutputThroughput(assignment: AssignmentResult): number
     : undefined;
 }
 
+/** Freshly prefilled (uncached) prompt tokens when both total input and cached
+ *  counts are observed and consistent (0 <= cache <= prompt). */
+export function prefillTokens(promptTokens: number | undefined, cacheTokens: number | undefined): number | undefined {
+  if (promptTokens === undefined || cacheTokens === undefined) return undefined;
+  if (promptTokens < 0 || cacheTokens < 0 || cacheTokens > promptTokens) return undefined;
+  return promptTokens - cacheTokens;
+}
+
+/** Observed prefill throughput in uncached prompt tokens per second using
+ *  provider-reported prompt evaluation duration. */
+export function prefillThroughput(
+  promptTokens: number | undefined,
+  cacheTokens: number | undefined,
+  promptEvalDurationNanos: number | undefined,
+): number | undefined {
+  const prefill = prefillTokens(promptTokens, cacheTokens);
+  if (prefill === undefined || promptEvalDurationNanos === undefined || promptEvalDurationNanos <= 0) return undefined;
+  return prefill / (promptEvalDurationNanos / 1_000_000_000);
+}
+
+/** Assignment-level prefill throughput aggregated across all observed model
+ *  activity records. Requires complete input_tokens, cache_tokens, and
+ *  prompt_eval_duration_nanos on every contributing record. */
+export function assignmentPrefillThroughput(assignment: AssignmentResult): number | undefined {
+  const activity = assignment.activity_summary?.model_activity;
+  if (activity?.availability !== 'observed' || activity.records.length === 0) return undefined;
+  let totalPrefill = 0;
+  let totalDurationNanos = 0;
+  for (const record of activity.records) {
+    const prefill = prefillTokens(record.input_tokens?.value, record.cache_tokens?.value);
+    const duration = record.prompt_eval_duration_nanos?.value;
+    if (prefill === undefined || duration === undefined || duration <= 0) return undefined;
+    totalPrefill += prefill;
+    totalDurationNanos += duration;
+  }
+  return totalDurationNanos > 0 ? totalPrefill / (totalDurationNanos / 1_000_000_000) : undefined;
+}
+
 const ASSIGNMENT_METRIC_LABELS: Record<string, string> = {
   pass: 'Pass',
   task_score: 'Task score',

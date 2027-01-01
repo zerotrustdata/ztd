@@ -4,16 +4,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ExchangeView,
+  JoinView,
   isChatEligible,
   isChatPayload,
-  isExchangeListing,
+  isJoinOperatorEntry,
   isLinkKeyCommandPayload,
-  isListingsPayload,
-  type ExchangeListing,
+  isOperatorsPayload,
+  type JoinOperatorEntry,
   type LinkKeyCommandPayload,
-  type ListingsPayload,
-} from '../src/views/ExchangeView';
+  type OperatorsPayload,
+} from '../src/views/JoinView';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -22,7 +22,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function makeListing(overrides: Partial<ExchangeListing> = {}): ExchangeListing {
+function makeOperatorEntry(overrides: Partial<JoinOperatorEntry> = {}): JoinOperatorEntry {
   return {
     id: 'listing-demo-1',
     name: 'Daytona SmolLM2 CPU',
@@ -54,12 +54,12 @@ function makeListing(overrides: Partial<ExchangeListing> = {}): ExchangeListing 
   };
 }
 
-function makeListingsPayload(overrides: Partial<ListingsPayload> = {}): ListingsPayload {
+function makeOperatorsPayload(overrides: Partial<OperatorsPayload> = {}): OperatorsPayload {
   return {
     gateway_endpoint: 'enroll.opendevops.ai',
     passcode_required: false,
     synced_at: '2026-12-31T15:00:00Z',
-    listings: [makeListing()],
+    listings: [makeOperatorEntry()],
     ...overrides,
   };
 }
@@ -67,7 +67,7 @@ function makeListingsPayload(overrides: Partial<ListingsPayload> = {}): Listings
 function makeLinkKeyPayload(overrides: Partial<LinkKeyCommandPayload> = {}): LinkKeyCommandPayload {
   const futureIso = new Date(Date.now() + 300_000).toISOString();
   return {
-    listing: makeListing({
+    listing: makeOperatorEntry({
       id: 'listing-new-42',
       name: 'My RTX Node',
       model: 'SmolLM2-135M-Instruct-Q4_K_M',
@@ -101,10 +101,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('ExchangeView', () => {
-  it('loads listings, renders PanelSection header signals, switches selected cards, and handles empty state', async () => {
-    const first = makeListing({ id: 'listing-1', name: 'Alpha Node', model: 'Model-A' });
-    const second = makeListing({
+describe('JoinView', () => {
+  it('defaults to Join Gateway, loads connected Operators, switches Playground cards, and handles empty state', async () => {
+    const first = makeOperatorEntry({ id: 'listing-1', name: 'Alpha Node', model: 'Model-A' });
+    const second = makeOperatorEntry({
       id: 'listing-2',
       name: 'Beta Node',
       model: 'Model-B',
@@ -127,13 +127,15 @@ describe('ExchangeView', () => {
     });
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      jsonResponse(makeListingsPayload({ listings: [first, second] })),
+      jsonResponse(makeOperatorsPayload({ listings: [first, second] })),
     );
 
-    const { unmount } = render(<ExchangeView />);
+    const { unmount } = render(<JoinView />);
 
-    expect(await screen.findByRole('heading', { level: 3, name: 'Alpha Node' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: 'Beta Node' })).toBeInTheDocument();
+    // Defaults to the Join Gateway tab with Join-oriented verbiage
+    expect(screen.getByRole('heading', { level: 1, name: 'Join This ztd Gateway' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Join Gateway' })).toHaveAttribute('aria-selected', 'true');
+    const operatorsTab = await screen.findByRole('tab', { name: 'Operators & Playground (2 online)' });
 
     // Verify fetch security headers/options
     expect(fetchMock).toHaveBeenCalledWith(
@@ -144,18 +146,24 @@ describe('ExchangeView', () => {
       }),
     );
 
-    // PanelSection header signals are actually rendered in non-collapsed sections
-    const operatorsSection = screen.getByRole('region', { name: 'Live Governed Operators' });
-    expect(within(operatorsSection).getByRole('button', { name: '+ Connect machine' })).toBeInTheDocument();
-
-    const playgroundSection = screen.getByRole('region', { name: 'Governed Inference Playground' });
-    expect(within(playgroundSection).getByText('Alpha Node', { selector: '.exchange-status-badge' })).toBeInTheDocument();
-    expect(within(playgroundSection).getByText('L1–L5 Governed Dispatch → L5 Signed Receipt')).toBeInTheDocument();
-    expect(screen.queryByText(/3-of-5 Tribunal/i)).not.toBeInTheDocument();
-
     // Valid synced_at renders a semantic <time> element
     const timeEl = document.querySelector('time[datetime="2026-12-31T15:00:00Z"]');
     expect(timeEl).not.toBeNull();
+
+    // Switch to Operators & Playground tab
+    fireEvent.click(operatorsTab);
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'Alpha Node' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Beta Node' })).toBeInTheDocument();
+
+    // PanelSection header signals are actually rendered in non-collapsed sections
+    const operatorsSection = screen.getByRole('region', { name: 'Connected Operators' });
+    expect(within(operatorsSection).getByRole('button', { name: '+ Join Gateway' })).toBeInTheDocument();
+
+    const playgroundSection = screen.getByRole('region', { name: 'Governed Inference Playground' });
+    expect(within(playgroundSection).getByText('Alpha Node', { selector: '.join-status-badge' })).toBeInTheDocument();
+    expect(within(playgroundSection).getByText('L1–L5 Governed Dispatch → L5 Signed Receipt')).toBeInTheDocument();
+    expect(screen.queryByText(/3-of-5 Tribunal/i)).not.toBeInTheDocument();
 
     // Switch card selection to Beta Node
     const openButtons = screen.getAllByRole('button', { name: 'Open Playground' });
@@ -164,17 +172,18 @@ describe('ExchangeView', () => {
     expect(selectedBtn).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(openButtons[0]!);
-    expect(within(playgroundSection).getByText('Beta Node', { selector: '.exchange-status-badge' })).toBeInTheDocument();
+    expect(within(playgroundSection).getByText('Beta Node', { selector: '.join-status-badge' })).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Ask Model-B anything…')).toBeInTheDocument();
 
     unmount();
 
     // Empty state
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      jsonResponse(makeListingsPayload({ listings: [], synced_at: 'not-a-date' })),
+      jsonResponse(makeOperatorsPayload({ listings: [], synced_at: 'not-a-date' })),
     );
-    render(<ExchangeView />);
-    expect(await screen.findByText('No Operators listed yet.')).toBeInTheDocument();
+    render(<JoinView />);
+    fireEvent.click(screen.getByRole('tab', { name: /Operators & Playground/i }));
+    expect(await screen.findByText('No Operators connected yet.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect the first Operator' })).toBeInTheDocument();
     // Invalid synced_at does not render NaN / Invalid Date
     expect(document.querySelector('time')).toBeNull();
@@ -189,7 +198,7 @@ describe('ExchangeView', () => {
       }),
     );
 
-    render(<ExchangeView />);
+    render(<JoinView />);
 
     await act(async () => {
       await Promise.resolve();
@@ -197,7 +206,7 @@ describe('ExchangeView', () => {
     });
 
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent(/Exchange service not available on this host/i);
+    expect(alert).toHaveTextContent(/Gateway join service not available on this host/i);
     expect(alert.textContent).not.toMatch(/SyntaxError|Unexpected token/i);
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -232,15 +241,15 @@ describe('ExchangeView', () => {
       }),
     );
 
-    render(<ExchangeView />);
+    render(<JoinView />);
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/unexpected listings payload/i);
+    expect(alert).toHaveTextContent(/unexpected operators payload/i);
 
     // Direct runtime validator assertions
-    expect(isListingsPayload(null)).toBe(false);
-    expect(isExchangeListing({ id: '', state: 'online' })).toBe(false);
-    expect(isLinkKeyCommandPayload({ listing: makeListing(), key_id: 'k' })).toBe(false);
+    expect(isOperatorsPayload(null)).toBe(false);
+    expect(isJoinOperatorEntry({ id: '', state: 'online' })).toBe(false);
+    expect(isLinkKeyCommandPayload({ listing: makeOperatorEntry(), key_id: 'k' })).toBe(false);
     expect(isChatPayload({ listing_id: '1', content: 'hi', usage: { total_tokens: 'bad' } })).toBe(false);
   });
 
@@ -248,7 +257,7 @@ describe('ExchangeView', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === '/api/exchange/listings' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse(makeListingsPayload({ passcode_required: true, listings: [] }));
+        return jsonResponse(makeOperatorsPayload({ passcode_required: true, listings: [] }));
       }
       if (url === '/api/exchange/listings' && init?.method === 'POST') {
         return jsonResponse(makeLinkKeyPayload(), 201);
@@ -256,14 +265,11 @@ describe('ExchangeView', () => {
       return jsonResponse({ error: 'Not found' }, 404);
     });
 
-    render(<ExchangeView />);
-    expect(await screen.findByText('No Operators listed yet.')).toBeInTheDocument();
+    render(<JoinView />);
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Connect Operator' }));
-
-    const submitBtn = screen.getByRole('button', { name: 'Generate Connect Command' });
+    const passcodeInput = await screen.findByPlaceholderText('Enter join passcode');
+    const submitBtn = screen.getByRole('button', { name: 'Generate Join Command' });
     const nameInput = screen.getByPlaceholderText('e.g. my-rtx4090-node');
-    const passcodeInput = screen.getByPlaceholderText('Enter provider passcode');
 
     // Whitespace-only name or missing passcode keeps submit disabled
     fireEvent.change(nameInput, { target: { value: '   ' } });
@@ -322,7 +328,7 @@ describe('ExchangeView', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === '/api/exchange/listings' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse(makeListingsPayload({ listings: [] }));
+        return jsonResponse(makeOperatorsPayload({ listings: [] }));
       }
       if (url === '/api/exchange/listings' && init?.method === 'POST') {
         return jsonResponse(firstPayload, 201);
@@ -334,10 +340,10 @@ describe('ExchangeView', () => {
       return jsonResponse({ error: 'Not found' }, 404);
     });
 
-    render(<ExchangeView />);
-    expect(await screen.findByText('No Operators listed yet.')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Connect Operator' }));
+    render(<JoinView />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/api/exchange/listings', expect.anything());
+    });
 
     // Engine helper note updates with selection
     expect(screen.getByText('Single binary, zero external daemon')).toBeInTheDocument();
@@ -346,7 +352,7 @@ describe('ExchangeView', () => {
     fireEvent.change(screen.getByLabelText(/Inference engine/i), { target: { value: 'ztd-engine' } });
 
     fireEvent.change(screen.getByPlaceholderText('e.g. my-rtx4090-node'), { target: { value: 'My RTX Node' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate Connect Command' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Join Command' }));
 
     expect(await screen.findByText(/--link-key ztd_dlk_first/)).toBeInTheDocument();
 
@@ -395,7 +401,7 @@ describe('ExchangeView', () => {
   });
 
   it('prevents non-inference online operators from being selected for Playground chat', async () => {
-    const observerOnly = makeListing({
+    const observerOnly = makeOperatorEntry({
       id: 'listing-observer',
       name: 'Witness Observer Node',
       capabilities: ['observer', 'provenance'],
@@ -420,17 +426,18 @@ describe('ExchangeView', () => {
     expect(isChatEligible(observerOnly)).toBe(false);
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      jsonResponse(makeListingsPayload({ listings: [observerOnly] })),
+      jsonResponse(makeOperatorsPayload({ listings: [observerOnly] })),
     );
 
-    render(<ExchangeView />);
+    render(<JoinView />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Operators & Playground (1 online)' }));
 
     expect(await screen.findByText('Witness Observer Node')).toBeInTheDocument();
     const cardButton = screen.getByRole('button', { name: 'No inference capability' });
     expect(cardButton).toBeDisabled();
     expect(cardButton).toHaveAttribute('aria-pressed', 'false');
 
-    // Playground must NOT render chat form or select the observer-only listing
+    // Playground must NOT render chat form or select the observer-only entry
     expect(screen.queryByLabelText('Prompt')).not.toBeInTheDocument();
     const playgroundSection = screen.getByRole('region', { name: 'Governed Inference Playground' });
     expect(within(playgroundSection).getByText(/inference-capable Operator/i)).toBeInTheDocument();
@@ -443,7 +450,7 @@ describe('ExchangeView', () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === '/api/exchange/listings') {
-        return jsonResponse(makeListingsPayload());
+        return jsonResponse(makeOperatorsPayload());
       }
       if (url === '/api/exchange/chat' && init?.method === 'POST') {
         chatCallNum += 1;
@@ -454,7 +461,7 @@ describe('ExchangeView', () => {
           return jsonResponse({
             listing_id: 'listing-demo-1',
             model: 'SmolLM2-135M-Instruct-Q4_K_M',
-            content: 'Hello from Exchange!',
+            content: 'Hello from Gateway!',
             finish_reason: 'stop',
             usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
             latency_ms: 120,
@@ -509,7 +516,8 @@ describe('ExchangeView', () => {
       return jsonResponse({ error: 'Not found' }, 404);
     });
 
-    render(<ExchangeView />);
+    render(<JoinView />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Operators & Playground (1 online)' }));
     expect(await screen.findByRole('heading', { level: 3, name: 'Daytona SmolLM2 CPU' })).toBeInTheDocument();
 
     const promptInput = screen.getByLabelText('Prompt');
@@ -518,7 +526,7 @@ describe('ExchangeView', () => {
     // Turn 1
     fireEvent.change(promptInput, { target: { value: 'First question' } });
     fireEvent.click(sendBtn);
-    expect(await screen.findByText('Hello from Exchange!')).toBeInTheDocument();
+    expect(await screen.findByText('Hello from Gateway!')).toBeInTheDocument();
     expect(screen.getByText('Verified L5 ML-DSA-65 Receipt')).toBeInTheDocument();
 
     // Turn 2 (empty assistant reply)
@@ -534,7 +542,7 @@ describe('ExchangeView', () => {
     expect(chatBodies[2]?.messages).toEqual([
       { role: 'system', content: 'Be clear and concise.' },
       { role: 'user', content: 'First question' },
-      { role: 'assistant', content: 'Hello from Exchange!' },
+      { role: 'assistant', content: 'Hello from Gateway!' },
       { role: 'user', content: 'Second question' },
       { role: 'user', content: 'Third question' },
     ]);
@@ -556,11 +564,12 @@ describe('ExchangeView', () => {
   it('supports WAI-ARIA tab keyboard navigation, Step 3 enrollment state transitions, and role="status" copy feedback', async () => {
     vi.useFakeTimers();
 
-    const listingId = 'listing-states';
+    const entryId = 'listing-states';
     let pollStep = 0;
-    const states: ExchangeListing[] = [
-      makeListing({
-        id: listingId,
+    let currentEntry: JoinOperatorEntry | null = null;
+    const states: JoinOperatorEntry[] = [
+      makeOperatorEntry({
+        id: entryId,
         name: 'State Tracker Node',
         state: 'pending_approval',
         operator: undefined,
@@ -572,28 +581,30 @@ describe('ExchangeView', () => {
           approve_command: 'ztd auth enroll approve req-99 --yes',
         },
       }),
-      makeListing({ id: listingId, name: 'State Tracker Node', state: 'stale', operator: undefined }),
-      makeListing({ id: listingId, name: 'State Tracker Node', state: 'offline', operator: undefined }),
-      makeListing({ id: listingId, name: 'State Tracker Node', state: 'stopped', operator: undefined }),
-      makeListing({ id: listingId, name: 'State Tracker Node', state: 'online' }),
+      makeOperatorEntry({ id: entryId, name: 'State Tracker Node', state: 'stale', operator: undefined }),
+      makeOperatorEntry({ id: entryId, name: 'State Tracker Node', state: 'offline', operator: undefined }),
+      makeOperatorEntry({ id: entryId, name: 'State Tracker Node', state: 'stopped', operator: undefined }),
+      makeOperatorEntry({ id: entryId, name: 'State Tracker Node', state: 'online' }),
     ];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === '/api/exchange/listings' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse(makeListingsPayload({ listings: [] }));
+        return jsonResponse(makeOperatorsPayload({ listings: currentEntry ? [currentEntry] : [] }));
       }
       if (url === '/api/exchange/listings' && init?.method === 'POST') {
+        currentEntry = makeOperatorEntry({ id: entryId, name: 'State Tracker Node', state: 'waiting', operator: undefined });
         return jsonResponse(
           makeLinkKeyPayload({
-            listing: makeListing({ id: listingId, name: 'State Tracker Node', state: 'waiting', operator: undefined }),
+            listing: currentEntry,
           }),
           201,
         );
       }
-      if (url === `/api/exchange/listings/${listingId}`) {
+      if (url === `/api/exchange/listings/${entryId}`) {
         const next = states[Math.min(pollStep, states.length - 1)]!;
         pollStep += 1;
+        currentEntry = next;
         return jsonResponse(next);
       }
       return jsonResponse({ error: 'Not found' }, 404);
@@ -605,31 +616,34 @@ describe('ExchangeView', () => {
       value: { writeText: vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined) },
     });
 
-    render(<ExchangeView />);
+    render(<JoinView />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    const marketTab = screen.getByRole('tab', { name: /Market & Playground/i });
-    const connectTab = screen.getByRole('tab', { name: 'Connect Operator' });
-    expect(marketTab).toHaveAttribute('aria-controls', 'exchange-panel-market');
-    expect(connectTab).toHaveAttribute('aria-controls', 'exchange-panel-connect');
+    const joinTab = screen.getByRole('tab', { name: 'Join Gateway' });
+    const operatorsTab = screen.getByRole('tab', { name: /Operators & Playground/i });
+    expect(joinTab).toHaveAttribute('aria-controls', 'join-panel-connect');
+    expect(operatorsTab).toHaveAttribute('aria-controls', 'join-panel-operators');
 
-    // Keyboard navigation: ArrowRight -> Connect, Home -> Market, End -> Connect
-    fireEvent.keyDown(marketTab, { key: 'ArrowRight' });
-    expect(connectTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tabpanel', { name: 'Connect Operator' })).toBeInTheDocument();
+    // Keyboard navigation: ArrowRight -> Operators, Home -> Join, End -> Operators, ArrowLeft -> Join
+    fireEvent.keyDown(joinTab, { key: 'ArrowRight' });
+    expect(operatorsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: /Operators & Playground/i })).toBeInTheDocument();
 
-    fireEvent.keyDown(connectTab, { key: 'Home' });
-    expect(marketTab).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(operatorsTab, { key: 'Home' });
+    expect(joinTab).toHaveAttribute('aria-selected', 'true');
 
-    fireEvent.keyDown(marketTab, { key: 'End' });
-    expect(connectTab).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(joinTab, { key: 'End' });
+    expect(operatorsTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.keyDown(operatorsTab, { key: 'ArrowLeft' });
+    expect(joinTab).toHaveAttribute('aria-selected', 'true');
 
     // Mint command
     fireEvent.change(screen.getByPlaceholderText('e.g. my-rtx4090-node'), { target: { value: 'State Tracker Node' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate Connect Command' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Join Command' }));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -670,16 +684,21 @@ describe('ExchangeView', () => {
       await vi.advanceTimersByTimeAsync(9000);
     });
     expect(pollStep).toBe(callsAfterOnline);
+
+    // Clicking Open in Playground switches to Operators & Playground with the joined Operator selected
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Playground →' }));
+    expect(operatorsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('heading', { level: 3, name: 'State Tracker Node' })).toBeInTheDocument();
   });
 
   it('clears chatError when switching to another Playground operator', async () => {
-    const first = makeListing({ id: 'listing-1', name: 'Alpha Node', model: 'Model-A' });
-    const second = makeListing({ id: 'listing-2', name: 'Beta Node', model: 'Model-B' });
+    const first = makeOperatorEntry({ id: 'listing-1', name: 'Alpha Node', model: 'Model-A' });
+    const second = makeOperatorEntry({ id: 'listing-2', name: 'Beta Node', model: 'Model-B' });
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (url === '/api/exchange/listings') {
-        return jsonResponse(makeListingsPayload({ listings: [first, second] }));
+        return jsonResponse(makeOperatorsPayload({ listings: [first, second] }));
       }
       if (url === '/api/exchange/chat' && init?.method === 'POST') {
         return jsonResponse({ error: 'Alpha inference timed out' }, 504);
@@ -687,7 +706,8 @@ describe('ExchangeView', () => {
       return jsonResponse({ error: 'Not found' }, 404);
     });
 
-    render(<ExchangeView />);
+    render(<JoinView />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Operators & Playground (2 online)' }));
     expect(await screen.findByRole('heading', { level: 3, name: 'Alpha Node' })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Trigger error' } });
@@ -713,7 +733,7 @@ describe('ExchangeView', () => {
       });
     });
 
-    const { unmount } = render(<ExchangeView />);
+    const { unmount } = render(<JoinView />);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(signals).toHaveLength(1);
     expect(signals[0]?.aborted).toBe(false);

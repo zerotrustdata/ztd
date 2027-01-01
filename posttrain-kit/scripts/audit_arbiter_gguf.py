@@ -19,12 +19,14 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -126,21 +128,31 @@ def truncate_middle_chars(text: str, max_chars: int = 20000) -> str:
 
 def post_systemone(url: str, model: str, state: str, questions: dict[str, Any]) -> tuple[dict[str, Any], float]:
     max_chars = 24000
+    last_err: Exception | None = None
     for _ in range(4):
         st = truncate_middle_chars(state, max_chars)
         payload = json.dumps({"model": model, "state": st, "questions": questions}).encode("utf-8")
         req = Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
         t0 = time.perf_counter()
         try:
-            with urlopen(req, timeout=90) as resp:
+            with urlopen(req, timeout=180) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             return body, (time.perf_counter() - t0) * 1000.0
-        except Exception as exc:
-            if "HTTP Error 400" in str(exc) and max_chars > 4000:
+        except HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", "replace")[:400]
+            except Exception:
+                pass
+            last_err = RuntimeError(f"HTTP {exc.code}: {err_body}")
+            if exc.code in (400, 413, 500) and max_chars > 4000:
                 max_chars //= 2
                 continue
+            raise last_err from exc
+        except Exception as exc:
+            last_err = exc
             raise
-    raise RuntimeError("post_systemone failed after truncation retries")
+    raise RuntimeError(f"post_systemone failed after truncation retries: {last_err}")
 
 
 def wait_health(base_url: str, proc: subprocess.Popen[bytes], timeout_s: float = 90.0) -> None:
@@ -295,13 +307,18 @@ def eval_5seat_quorum(answers: dict[str, Any]) -> tuple[float, dict[str, float]]
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--gguf", type=Path, required=True, help="Path to decision-stamped GGUF file")
+    ap.add_argument("--server-kind", choices=("ztd-engine", "llama-server"), default="ztd-engine",
+                    help="Backend server binary to launch (/v1/systemone)")
     ap.add_argument("--ztd-bin", type=Path, default=DEFAULT_ZTD_BIN)
+    ap.add_argument("--llama-server-bin", type=Path, default=None, help="Path to llama-server binary when --server-kind=llama-server")
+    ap.add_argument("--ld-library-path", type=str, default="", help="Optional LD_LIBRARY_PATH prepended for spawned server")
     ap.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
     ap.add_argument("--val-data", type=Path, default=DEFAULT_VAL_PATH)
     ap.add_argument("--fixture-dir", type=Path, default=DEFAULT_FIXTURE_DIR)
     ap.add_argument("--gpu-layers", type=int, default=-1, help="-1 for full GPU, 0 for CPU-only")
     ap.add_argument("--threads", type=int, default=16, help="CPU threads for llama.cpp (0 = default)")
     ap.add_argument("--ctx-size", type=int, default=8192)
+    ap.add_argument("--batch-size", type=int, default=4096, help="llama-server -b/-ub batch size (must fit full prompt for non-causal decision models)")
     ap.add_argument("--port", type=int, default=18094)
     ap.add_argument("--skip-val", action="store_true", help="Audit only the 4 held-out calibration fixtures")
     ap.add_argument("--save-preds", type=Path, default=None, help="Optional path to save per-case calibrated probabilities for cascade/jury analysis")
@@ -321,40 +338,73 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="ztd-arbiter-audit-") as tmpdir:
         tmp = Path(tmpdir)
-        cmd = [
-            str(args.ztd_bin.resolve()),
-            "engine",
-            "serve",
-            "--model",
-            str(gguf_path),
-            "--model-name",
-            model_name,
-            "--policy",
-            str(args.policy.resolve()),
-            "--bundle",
-            "none",
-            "--listen",
-            f"127.0.0.1:{args.port}",
-            "--ctx-size",
-            str(args.ctx_size),
-            "--kv-slots",
-            "1",
-            "--gpu-layers",
-            str(args.gpu_layers),
-            "--threads",
-            str(args.threads),
-            "--signing-key",
-            str(tmp / "ed25519.key"),
-            "--decision-log",
-            str(tmp / "decisions.jsonl"),
-        ]
+        env = os.environ.copy()
+        if args.ld_library_path:
+            prev_ld = env.get("LD_LIBRARY_PATH", "")
+            env["LD_LIBRARY_PATH"] = f"{args.ld_library_path}:{prev_ld}" if prev_ld else args.ld_library_path
+        if args.server_kind == "llama-server":
+            if args.llama_server_bin is None or not args.llama_server_bin.is_file():
+                print(f"error: --llama-server-bin not found: {args.llama_server_bin}", file=sys.stderr)
+                return 2
+            ngl = "999" if args.gpu_layers < 0 else str(args.gpu_layers)
+            cmd = [
+                str(args.llama_server_bin.resolve()),
+                "-m",
+                str(gguf_path),
+                "--alias",
+                model_name,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(args.port),
+                "-c",
+                str(args.ctx_size),
+                "-b",
+                str(args.batch_size),
+                "-ub",
+                str(args.batch_size),
+                "-ngl",
+                ngl,
+                "-np",
+                "1",
+            ]
+            if args.threads > 0:
+                cmd.extend(["-t", str(args.threads)])
+        else:
+            cmd = [
+                str(args.ztd_bin.resolve()),
+                "engine",
+                "serve",
+                "--model",
+                str(gguf_path),
+                "--model-name",
+                model_name,
+                "--policy",
+                str(args.policy.resolve()),
+                "--bundle",
+                "none",
+                "--listen",
+                f"127.0.0.1:{args.port}",
+                "--ctx-size",
+                str(args.ctx_size),
+                "--kv-slots",
+                "1",
+                "--gpu-layers",
+                str(args.gpu_layers),
+                "--threads",
+                str(args.threads),
+                "--signing-key",
+                str(tmp / "ed25519.key"),
+                "--decision-log",
+                str(tmp / "decisions.jsonl"),
+            ]
         log_path = tmp / "engine.log"
         with log_path.open("wb") as log_f:
-            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(cmd, stdout=log_f, stderr=subprocess.STDOUT, env=env)
             try:
-                wait_health(base_url, proc)
+                wait_health(base_url, proc, timeout_s=180.0)
                 mode = "cpu" if args.gpu_layers == 0 else f"gpu(ngl={args.gpu_layers})"
-                print(f"[audit] ztd engine serve ready ({mode}) -> {gguf_path.name}", flush=True)
+                print(f"[audit] {args.server_kind} ready ({mode}) -> {gguf_path.name}", flush=True)
 
                 # 1. Official held-out calibration fixtures (full 5-seat Tribunal + exact CompactDecisionState Judge)
                 fixtures = [
@@ -554,6 +604,7 @@ def main() -> int:
                 all_lats.sort()
                 report = {
                     "gguf": str(gguf_path),
+                    "server_kind": args.server_kind,
                     "size_bytes": gguf_path.stat().st_size,
                     "mode": mode,
                     "latency_p50_ms": round(all_lats[len(all_lats) // 2], 1) if all_lats else 0.0,
@@ -574,6 +625,13 @@ def main() -> int:
                     f"[done] {rt_str}overall p50={report['latency_p50_ms']:.1f}ms p95={report['latency_p95_ms']:.1f}ms -> {args.out_json}",
                     flush=True,
                 )
+            except Exception:
+                try:
+                    tail = "\n".join(log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+                    print(f"[audit-error] server log tail:\n{tail}", file=sys.stderr, flush=True)
+                except Exception:
+                    pass
+                raise
             finally:
                 proc.terminate()
                 try:

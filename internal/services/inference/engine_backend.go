@@ -341,14 +341,16 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 	}
 
 	stoppedRepeating := finishReason == constants.InferenceFinishReasonRepetition
+	if outcome.stats.PromptTokens < 0 || outcome.stats.CompletionTokens < 0 ||
+		outcome.stats.CachedTokens < 0 || outcome.stats.CachedTokens > outcome.stats.PromptTokens ||
+		int64(outcome.stats.PromptTokens)+int64(outcome.stats.CompletionTokens) > math.MaxInt32 {
+		return nil, fmt.Errorf("engine_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
+	}
 	promptTokens := int32(outcome.stats.PromptTokens)
 	completionTokens := int32(outcome.stats.CompletionTokens)
 	usageReported := outcome.stats.PromptTokens > 0 || outcome.stats.CompletionTokens > 0
-	if int64(promptTokens)+int64(completionTokens) > math.MaxInt32 {
-		return nil, fmt.Errorf("engine_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
-	}
 	var cacheTokens *int32
-	if outcome.stats.CachedTokens >= 0 && usageReported {
+	if usageReported {
 		cached := int32(outcome.stats.CachedTokens)
 		cacheTokens = &cached
 	}

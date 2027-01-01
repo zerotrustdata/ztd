@@ -616,6 +616,7 @@ function mapModelActivityRecord(record: WireModelActivityRecord): PublicModelAct
     thinking_tokens: mapDecimalStringMetric(record.thinking_tokens),
     cache_tokens: mapDecimalStringMetric(record.cache_tokens),
     total_duration_nanos: mapDecimalStringMetric(record.total_duration_nanos),
+    prompt_eval_duration_nanos: mapDecimalStringMetric(record.prompt_eval_duration_nanos),
     generation_duration_nanos: mapDecimalStringMetric(record.generation_duration_nanos),
     retry_count: record.retry_count === undefined ? undefined : { value: record.retry_count },
     finish_state: mapFinishState(record.finish_state),

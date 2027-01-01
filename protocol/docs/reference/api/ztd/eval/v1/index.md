@@ -1630,6 +1630,7 @@ ModelInferenceRecord captures one governed scored inference call.
 | tools_declared | [string](#string) | repeated | Tool names as sent to the provider for this call, captured at the provider boundary. tools_declared_reported distinguishes &#34;none declared&#34; from &#34;not reported&#34;. |
 | tools_declared_reported | [bool](#bool) |  |  |
 | classification | [EvaluationCallClassification](#ztd-eval-v1-EvaluationCallClassification) |  | Which chain the call belongs to, stated by the producer at the call site. Aggregators select scored calls by this field, never by persona or span. |
+| prompt_eval_duration_nanos | [uint64](#uint64) | optional | Provider-reported prompt evaluation (prefill) duration in nanoseconds. |
 
 
 
@@ -2161,6 +2162,7 @@ Raw tool arguments, file contents, hostnames, and prompts are never carried.
 | generation_duration_ns | [uint64](#uint64) | optional |  |
 | elapsed_ms | [uint64](#uint64) | optional | Wall-clock dispatch duration in milliseconds (model turn or tool call). |
 | retry_count | [uint32](#uint32) | optional | Retry ordinal (&gt;0 when retrying a transient provider failure). |
+| prompt_eval_duration_ns | [uint64](#uint64) | optional | Provider-reported prompt evaluation (prefill) duration in nanoseconds. |
 
 
 
@@ -2343,6 +2345,7 @@ exactly one of value and unavailable_reason is set.
 | retry_count | [uint32](#uint32) | optional |  |
 | finish_state | [PublicFinishState](#ztd-eval-v1-PublicFinishState) |  |  |
 | load_state | [EvaluationLoadState](#ztd-eval-v1-EvaluationLoadState) |  |  |
+| prompt_eval_duration_nanos | [uint64](#uint64) | optional |  |
 
 
 

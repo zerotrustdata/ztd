@@ -136,6 +136,7 @@ type AgentModelCall struct {
 	ThinkingTokens          *uint32             `json:"thinking_tokens,omitempty"`
 	CacheTokens             *uint32             `json:"cache_tokens,omitempty"`
 	TTFTNanos               uint64              `json:"ttft_nanos,omitempty"`
+	PromptEvalDurationNanos *uint64             `json:"prompt_eval_duration_nanos,omitempty"`
 	GenerationDurationNanos uint64              `json:"generation_duration_nanos,omitempty"`
 	FinishReason            string              `json:"finish_reason,omitempty"`
 	LoadState               string              `json:"load_state,omitempty"`

@@ -17,9 +17,12 @@ import {
   assignmentLifecycleEvents,
   assignmentMetricEntries,
   assignmentMetricFormatter,
+  assignmentPrefillThroughput,
   assignmentSecuritySignals,
   assignmentVerdictTone,
   isNonVerdictOutcome,
+  prefillThroughput,
+  prefillTokens,
   nativeResultTone,
   nativeScenarioTone,
   qualityStateTone,
@@ -1604,5 +1607,82 @@ describe('leaderboard suite selection and filtering', () => {
     const filtered = filterLeaderboardBySuite(models, evaluations, 'default-suite');
     expect(filtered.evaluations.map((run) => run.run_id)).toEqual(['run-a']);
     expect(Array.from(new Set(filtered.models.map((model) => model.variant_id)))).toEqual(['model-a']);
+  });
+});
+
+describe('prefill token and throughput derivation', () => {
+  it('derives freshly prefilled tokens only when both prompt and cache are observed and consistent', () => {
+    expect(prefillTokens(1000, 600)).toBe(400);
+    expect(prefillTokens(1000, 0)).toBe(1000);
+    expect(prefillTokens(1000, 1000)).toBe(0);
+    expect(prefillTokens(1000, undefined)).toBeUndefined();
+    expect(prefillTokens(undefined, 0)).toBeUndefined();
+    expect(prefillTokens(100, 101)).toBeUndefined();
+    expect(prefillTokens(-1, 0)).toBeUndefined();
+  });
+
+  it('computes prefill throughput from uncached prompt tokens and prompt eval duration', () => {
+    // 400 freshly prefilled tokens over 200ms = 2000 tok/s (not 1000/0.2 = 5000 tok/s).
+    expect(prefillThroughput(1000, 600, 200_000_000)).toBeCloseTo(2000, 6);
+    expect(prefillThroughput(1000, 600, 0)).toBeUndefined();
+    expect(prefillThroughput(1000, undefined, 200_000_000)).toBeUndefined();
+  });
+
+  it('aggregates assignment prefill throughput across all observed model activity records', () => {
+    const records = [
+      {
+        model_role: 'primary' as const,
+        variant_id: 'v1',
+        usage_availability: 'reported' as const,
+        input_tokens: { value: 500 },
+        output_tokens: { value: 40 },
+        cache_tokens: { value: 0 },
+        prompt_eval_duration_nanos: { value: 250_000_000 },
+        finish_state: 'stop' as const,
+        load_state: 'warm' as const,
+      },
+      {
+        model_role: 'primary' as const,
+        variant_id: 'v1',
+        usage_availability: 'reported' as const,
+        input_tokens: { value: 800 },
+        output_tokens: { value: 20 },
+        cache_tokens: { value: 500 },
+        prompt_eval_duration_nanos: { value: 150_000_000 },
+        finish_state: 'stop' as const,
+        load_state: 'warm' as const,
+      },
+    ];
+    const baseAssignment = {
+      activity_summary: {
+        model_activity: {
+          availability: 'observed' as const,
+          records,
+        },
+        tool_decisions: { availability: 'unavailable' as const, unavailable_reason: 'source_not_captured' as const },
+        tool_calls: { availability: 'unavailable' as const, unavailable_reason: 'source_not_captured' as const },
+        policy_decisions: { availability: 'unavailable' as const, unavailable_reason: 'source_not_captured' as const },
+        governed_actions: { availability: 'unavailable' as const, unavailable_reason: 'source_not_captured' as const },
+      },
+    } as unknown as AssignmentResult;
+
+    // Total prefill = (500 - 0) + (800 - 500) = 800 tokens over 400ms = 2000 tok/s.
+    expect(assignmentPrefillThroughput(baseAssignment)).toBeCloseTo(2000, 6);
+
+    // Missing prompt_eval_duration_nanos on any contributing call yields undefined.
+    const partial = {
+      ...baseAssignment,
+      activity_summary: {
+        ...baseAssignment.activity_summary!,
+        model_activity: {
+          availability: 'observed' as const,
+          records: [
+            records[0],
+            { ...records[1], prompt_eval_duration_nanos: undefined },
+          ],
+        },
+      },
+    } as unknown as AssignmentResult;
+    expect(assignmentPrefillThroughput(partial)).toBeUndefined();
   });
 });

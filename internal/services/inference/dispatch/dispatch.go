@@ -854,7 +854,7 @@ func validateInferenceResult(result *operatorv1.InferenceResult, req DispatchInf
 	if result.ThinkingTokens != nil && result.GetThinkingTokens() < 0 {
 		return constants.ErrInferenceProviderResponseInvalid
 	}
-	if result.CacheTokens != nil && result.GetCacheTokens() < 0 {
+	if result.CacheTokens != nil && (result.GetCacheTokens() < 0 || result.GetCacheTokens() > result.GetPromptTokens()) {
 		return constants.ErrInferenceProviderResponseInvalid
 	}
 	durations := []*int64{

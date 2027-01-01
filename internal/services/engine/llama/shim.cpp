@@ -1373,7 +1373,26 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
 
     const int32_t n_vocab = llama_vocab_n_tokens(m->vocab);
     std::vector<std::vector<std::vector<float>>> q_scores(questions.size());
-    int64_t total_input_tokens = 0;
+    int64_t total_input_tokens     = 0;
+    int64_t total_evaluated_tokens = 0;
+    int64_t prefill_ns             = 0;
+
+    auto decode_timed = [&](int32_t seq, const llama_token * toks, int32_t n, bool want_logits) -> int32_t {
+        const auto    t0 = std::chrono::steady_clock::now();
+        const int32_t rc = decode_chunks(m, seq, toks, n, want_logits);
+        if (rc == 0) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - t0)
+                                     .count();
+            if (elapsed > 0) {
+                prefill_ns += static_cast<int64_t>(elapsed);
+            }
+            if (n > 0) {
+                total_evaluated_tokens += static_cast<int64_t>(n);
+            }
+        }
+        return rc;
+    };
 
     try {
         size_t n_shared = tasks[0].tokens.size() > 1 ? tasks[0].tokens.size() - 1 : 0;
@@ -1397,7 +1416,7 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
         } else {
             clear_all_seqs();
             if (tasks.size() > 1 && n_shared > 0) {
-                if (decode_chunks(m, 0, tasks[0].tokens.data(), static_cast<int32_t>(n_shared), false) == 0) {
+                if (decode_timed(0, tasks[0].tokens.data(), static_cast<int32_t>(n_shared), false) == 0) {
                     shared_ready = true;
                 } else {
                     clear_all_seqs();
@@ -1431,8 +1450,8 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
                 start             = 0;
             }
 
-            const int32_t rc = decode_chunks(m, eval_seq, task.tokens.data() + start,
-                                             static_cast<int32_t>(task.tokens.size() - start), true);
+            const int32_t rc = decode_timed(eval_seq, task.tokens.data() + start,
+                                            static_cast<int32_t>(task.tokens.size() - start), true);
             if (rc != 0) {
                 clear_all_seqs();
                 set_err(err, "decision decode failed");
@@ -1552,10 +1571,15 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
         common_json out   = common_json::object();
         out["model"]      = std::string(model_name != nullptr ? model_name : "");
         out["answers"]    = answers;
+        const int64_t cached_tokens = total_input_tokens > total_evaluated_tokens
+                                          ? (total_input_tokens - total_evaluated_tokens)
+                                          : 0;
         common_json usage = common_json::object();
-        usage["input_tokens"]  = total_input_tokens;
-        usage["output_tokens"] = static_cast<int64_t>(0);
-        out["usage"]           = usage;
+        usage["input_tokens"]            = total_input_tokens;
+        usage["output_tokens"]           = static_cast<int64_t>(0);
+        usage["cached_tokens"]           = cached_tokens;
+        usage["prompt_eval_duration_ns"] = prefill_ns;
+        out["usage"]                     = usage;
         if (response_json != nullptr) {
             *response_json = dup_str(out.dump());
         }

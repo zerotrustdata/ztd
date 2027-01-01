@@ -394,7 +394,7 @@ func TestRecordInferenceResponseAndModelInferenceRecords_PropagateThinkingAndCac
 		Model:             "qwen3:32b",
 		RetryCount:        0,
 	}
-	makeResponse := func(usageReported bool, prompt, completion int32, thinking, cache *int32) *operatorv1.InferenceDispatchResponse {
+	makeResponse := func(usageReported bool, prompt, completion int32, thinking, cache *int32, promptEvalNS *int64) *operatorv1.InferenceDispatchResponse {
 		result := &operatorv1.InferenceResult{
 			ProviderAttemptId:    probe.ProviderAttemptID,
 			RequestedModel:       probe.Model,
@@ -405,6 +405,7 @@ func TestRecordInferenceResponseAndModelInferenceRecords_PropagateThinkingAndCac
 			TotalTokens:          prompt + completion,
 			ThinkingTokens:       thinking,
 			CacheTokens:          cache,
+			PromptEvalDurationNs: promptEvalNS,
 			GenerationDurationNs: proto.Int64(int64(2 * time.Second)),
 			FinishReason:         "stop",
 		}
@@ -419,23 +420,27 @@ func TestRecordInferenceResponseAndModelInferenceRecords_PropagateThinkingAndCac
 		var turn1, turn2 AgentModelCall
 		turn1.Purpose = agentModelCallPurposeTurn
 		turn1.ProviderAttemptID = probe.ProviderAttemptID
-		require.NoError(t, recordInferenceResponse(&turn1, probe, makeResponse(true, 400, 120, proto.Int32(45), proto.Int32(0))))
+		require.NoError(t, recordInferenceResponse(&turn1, probe, makeResponse(true, 400, 120, proto.Int32(45), proto.Int32(0), proto.Int64(int64(150*time.Millisecond)))))
 		require.NotNil(t, turn1.ThinkingTokens)
 		assert.Equal(t, uint32(45), *turn1.ThinkingTokens)
 		require.NotNil(t, turn1.CacheTokens)
 		assert.Equal(t, uint32(0), *turn1.CacheTokens)
+		require.NotNil(t, turn1.PromptEvalDurationNanos)
+		assert.Equal(t, uint64(150*time.Millisecond), *turn1.PromptEvalDurationNanos)
 
 		turn2.Purpose = agentModelCallPurposeTurn
 		turn2.ProviderAttemptID = "attempt-2"
 		probe2 := probe
 		probe2.ProviderAttemptID = "attempt-2"
-		resp2 := makeResponse(true, 500, 80, proto.Int32(15), proto.Int32(320))
+		resp2 := makeResponse(true, 500, 80, proto.Int32(15), proto.Int32(320), proto.Int64(int64(40*time.Millisecond)))
 		resp2.Result.ProviderAttemptId = "attempt-2"
 		require.NoError(t, recordInferenceResponse(&turn2, probe2, resp2))
 		require.NotNil(t, turn2.ThinkingTokens)
 		assert.Equal(t, uint32(15), *turn2.ThinkingTokens)
 		require.NotNil(t, turn2.CacheTokens)
 		assert.Equal(t, uint32(320), *turn2.CacheTokens)
+		require.NotNil(t, turn2.PromptEvalDurationNanos)
+		assert.Equal(t, uint64(40*time.Millisecond), *turn2.PromptEvalDurationNanos)
 
 		req := heterogeneousLiteRequest(t)
 		req.Assignment.GetHeterogeneous().DesignatedRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
@@ -454,10 +459,14 @@ func TestRecordInferenceResponseAndModelInferenceRecords_PropagateThinkingAndCac
 		assert.Equal(t, uint32(45), *records[0].ThinkingTokens)
 		require.NotNil(t, records[0].CacheTokens)
 		assert.Equal(t, uint32(0), *records[0].CacheTokens)
+		require.NotNil(t, records[0].PromptEvalDurationNanos)
+		assert.Equal(t, uint64(150*time.Millisecond), *records[0].PromptEvalDurationNanos)
 		require.NotNil(t, records[1].ThinkingTokens)
 		assert.Equal(t, uint32(15), *records[1].ThinkingTokens)
 		require.NotNil(t, records[1].CacheTokens)
 		assert.Equal(t, uint32(320), *records[1].CacheTokens)
+		require.NotNil(t, records[1].PromptEvalDurationNanos)
+		assert.Equal(t, uint64(40*time.Millisecond), *records[1].PromptEvalDurationNanos)
 
 		delta, err := modelInferencesMetricDelta(records)
 		require.NoError(t, err)
@@ -479,23 +488,32 @@ func TestRecordInferenceResponseAndModelInferenceRecords_PropagateThinkingAndCac
 		assert.InDelta(t, float64(320), *summary.CacheTokens.Value, 0)
 	})
 
-	t.Run("absent optional counters stay nil and negative values fail closed", func(t *testing.T) {
+	t.Run("absent optional counters stay nil and invalid values fail closed", func(t *testing.T) {
 		var absent AgentModelCall
-		require.NoError(t, recordInferenceResponse(&absent, probe, makeResponse(true, 100, 50, nil, nil)))
+		require.NoError(t, recordInferenceResponse(&absent, probe, makeResponse(true, 100, 50, nil, nil, nil)))
 		assert.Nil(t, absent.ThinkingTokens)
 		assert.Nil(t, absent.CacheTokens)
+		assert.Nil(t, absent.PromptEvalDurationNanos)
 
 		var unreported AgentModelCall
-		require.NoError(t, recordInferenceResponse(&unreported, probe, makeResponse(false, 0, 0, proto.Int32(5), proto.Int32(10))))
+		require.NoError(t, recordInferenceResponse(&unreported, probe, makeResponse(false, 0, 0, proto.Int32(5), proto.Int32(10), nil)))
 		assert.Nil(t, unreported.ThinkingTokens)
 		assert.Nil(t, unreported.CacheTokens)
 
 		var negThinking AgentModelCall
-		err := recordInferenceResponse(&negThinking, probe, makeResponse(true, 100, 50, proto.Int32(-1), nil))
+		err := recordInferenceResponse(&negThinking, probe, makeResponse(true, 100, 50, proto.Int32(-1), nil, nil))
 		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
 
 		var negCache AgentModelCall
-		err = recordInferenceResponse(&negCache, probe, makeResponse(true, 100, 50, nil, proto.Int32(-2)))
+		err = recordInferenceResponse(&negCache, probe, makeResponse(true, 100, 50, nil, proto.Int32(-2), nil))
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+
+		var excessCache AgentModelCall
+		err = recordInferenceResponse(&excessCache, probe, makeResponse(true, 100, 50, nil, proto.Int32(101), nil))
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+
+		var negPromptEval AgentModelCall
+		err = recordInferenceResponse(&negPromptEval, probe, makeResponse(true, 100, 50, nil, nil, proto.Int64(-1)))
 		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
 	})
 }

@@ -262,13 +262,13 @@ const LIVE_AGENT_ACTIVITY_FIELDS = [
   'tribunal_approves', 'tribunal_denies', 'tribunal_total', 'has_thinking',
   'tool_call_count', 'finish_reason', 'usage_reported', 'prompt_tokens',
   'completion_tokens', 'thinking_tokens', 'cache_tokens',
-  'generation_duration_ns', 'elapsed_ms', 'retry_count',
+  'prompt_eval_duration_ns', 'generation_duration_ns', 'elapsed_ms', 'retry_count',
 ] as const;
 const LIVE_AGENT_ACTIVITY_TOKEN_FIELDS = ['prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens'] as const;
 const LIVE_AGENT_ACTIVITY_INT_FIELDS = [
   'target_count', 'succeeded_count', 'tribunal_approves', 'tribunal_denies', 'tribunal_total',
   'tool_call_count', 'prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens',
-  'generation_duration_ns', 'elapsed_ms', 'retry_count',
+  'prompt_eval_duration_ns', 'generation_duration_ns', 'elapsed_ms', 'retry_count',
 ] as const;
 const LIVE_JUDGE_FIELDS = ['judge_variant_id', 'served_model_tag', 'model_digest', 'subject', 'criterion_id', 'index', 'count', 'rubric_version', 'state', 'score', 'rationale', 'failure', 'provider_attempt_id', 'transaction_id', 'usage_reported', 'prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens', 'load_duration_ns', 'prompt_eval_duration_ns', 'generation_duration_ns', 'total_duration_ns', 'time_to_first_token_ns', 'finish_reason', 'executed_at_unix_ms', 'dispatch_elapsed_ns'] as const;
 const LIVE_JUDGE_TOKEN_FIELDS = ['prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens'] as const;
@@ -949,12 +949,12 @@ function assertPublicActivityFamily(
 
 function assertPublicModelActivityRecord(value: unknown, path: string): void {
   assertObject(value, path);
-  rejectUnknown(value, ['model_role', 'agent_persona', 'variant_id', 'usage_availability', 'input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'generation_duration_nanos', 'retry_count', 'finish_state', 'load_state'], path);
+  rejectUnknown(value, ['model_role', 'agent_persona', 'variant_id', 'usage_availability', 'input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'prompt_eval_duration_nanos', 'generation_duration_nanos', 'retry_count', 'finish_state', 'load_state'], path);
   assertEnum(value.model_role, MODEL_ROLES, `${path}.model_role`);
   assertOptional(value.agent_persona, `${path}.agent_persona`, assertPublicIdentifier);
   assertPublicIdentifier(value.variant_id, `${path}.variant_id`);
   assertEnum(value.usage_availability, PUBLIC_USAGE_AVAILABILITIES, `${path}.usage_availability`);
-  for (const field of ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'generation_duration_nanos'] as const) {
+  for (const field of ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'prompt_eval_duration_nanos', 'generation_duration_nanos'] as const) {
     if (value[field] !== undefined) {
       assertPublicMetricValue(value[field], `${path}.${field}`);
       if (isObject(value[field]) && typeof value[field].value === 'number' && value[field].value !== undefined) {
@@ -1270,6 +1270,9 @@ function assertLiveJudgeActivity(value: unknown, completed: boolean, path: strin
   }
   assertOptional(value.score, `${path}.score`, assertInteger);
   if (!value.usage_reported) assert(LIVE_JUDGE_TOKEN_FIELDS.every((field) => value[field] === undefined), path, 'tokens require usage_reported');
+  if (value.cache_tokens !== undefined && value.prompt_tokens !== undefined) {
+    assert((value.cache_tokens as number) <= (value.prompt_tokens as number), `${path}.cache_tokens`, 'cannot exceed prompt_tokens');
+  }
   if (!completed) {
     const present = Object.keys(value).filter((key) => value[key] !== undefined && value[key] !== false);
     const allowed: readonly string[] = ['judge_variant_id', 'served_model_tag', 'model_digest', 'subject', 'criterion_id', 'index', 'count', 'rubric_version', 'state', 'provider_attempt_id'];
@@ -1341,9 +1344,13 @@ function assertLiveAgentActivity(value: unknown, path: string): void {
   if (!value.usage_reported) {
     assert(LIVE_AGENT_ACTIVITY_TOKEN_FIELDS.every((field) => value[field] === undefined), path, 'tokens require usage_reported');
   }
+  if (value.cache_tokens !== undefined && value.prompt_tokens !== undefined) {
+    assert((value.cache_tokens as number) <= (value.prompt_tokens as number), `${path}.cache_tokens`, 'cannot exceed prompt_tokens');
+  }
   const hasModelUsage =
     value.usage_reported ||
     LIVE_AGENT_ACTIVITY_TOKEN_FIELDS.some((field) => value[field] !== undefined) ||
+    value.prompt_eval_duration_ns !== undefined ||
     value.generation_duration_ns !== undefined ||
     value.has_thinking ||
     value.finish_reason !== undefined;

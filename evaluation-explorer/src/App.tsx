@@ -17,7 +17,7 @@ import { ErrorBanner, FreshnessBadge } from './components/shared';
 import { AboutView } from './views/AboutView';
 import { DatasetsView } from './views/DatasetsView';
 import { DatasetClaimView } from './views/DatasetClaimView';
-import { ExchangeView } from './views/ExchangeView';
+import { JoinView } from './views/JoinView';
 import { OverviewView } from './views/OverviewView';
 import { LeaderboardView } from './views/LeaderboardView';
 import { ModelsView } from './views/ModelsView';
@@ -145,8 +145,8 @@ function Shell() {
           </div>
           <div className="header-utilities">
             <ThemeToggle />
-            <NavLink className="header-cta" to="/exchange">
-              Exchange
+            <NavLink className="header-cta" to="/join">
+              Join
             </NavLink>
             <NavLink className="header-cta" to="/datasets">
               Datasets
@@ -178,7 +178,8 @@ function Shell() {
               <Route path="/about" element={<AboutView />} />
               <Route path="/datasets" element={<DatasetsView />} />
               <Route path="/datasets/claim" element={<DatasetClaimView />} />
-              <Route path="/exchange" element={<ExchangeView />} />
+              <Route path="/join" element={<JoinView />} />
+              <Route path="/exchange" element={<Navigate to="/join" replace />} />
               <Route path="/sponsors" element={<Navigate to="/datasets" replace />} />
               <Route path="/tasks" element={<TasksView />} />
               <Route path="/tasks/:taskId" element={<TasksView />} />

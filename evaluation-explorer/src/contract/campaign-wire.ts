@@ -181,6 +181,7 @@ export interface WireModelActivityRecord {
   thinking_tokens?: string;
   cache_tokens?: string;
   total_duration_nanos?: string;
+  prompt_eval_duration_nanos?: string;
   generation_duration_nanos?: string;
   retry_count?: number;
   finish_state: (typeof FINISH_STATES)[number];
@@ -570,12 +571,12 @@ function assertActivitySummary(value: unknown, path: string): void {
 
 function assertModelActivityRecord(value: unknown, path: string): void {
   assertObject(value, path);
-  rejectUnknown(value, ['model_role', 'agent_persona', 'variant_id', 'usage_availability', 'input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'generation_duration_nanos', 'retry_count', 'finish_state', 'load_state'], path);
+  rejectUnknown(value, ['model_role', 'agent_persona', 'variant_id', 'usage_availability', 'input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'prompt_eval_duration_nanos', 'generation_duration_nanos', 'retry_count', 'finish_state', 'load_state'], path);
   assertEnum(value.model_role, ROLES, `${path}.model_role`);
   assertOptionalString(value.agent_persona, `${path}.agent_persona`);
   assertString(value.variant_id, `${path}.variant_id`);
   assertEnum(value.usage_availability, USAGE_AVAILABILITIES, `${path}.usage_availability`);
-  for (const field of ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'generation_duration_nanos'] as const) {
+  for (const field of ['input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'total_duration_nanos', 'prompt_eval_duration_nanos', 'generation_duration_nanos'] as const) {
     if (value[field] !== undefined) assertUint64String(value[field], `${path}.${field}`);
   }
   if (value.retry_count !== undefined) assertInteger(value.retry_count, `${path}.retry_count`, 1000);

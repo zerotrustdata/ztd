@@ -57,12 +57,14 @@ import {
   assignmentLifecycleEvents,
   assignmentMetricEntries,
   assignmentOutputThroughput,
+  assignmentPrefillThroughput,
   assignmentMetricFormatter,
   assignmentSecuritySignals,
   assignmentVerdictTone,
   assignmentOutcomeLabel,
   isScenarioNotApplicableMetric,
   isNonVerdictOutcome,
+  prefillTokens,
   roleLabel,
   siblingRepetitions,
   type EvidenceChainStep,
@@ -360,6 +362,8 @@ function measureGroups(assignment: AssignmentResult): Array<{ title: string; mea
   const timing = assignment.benchmark_observations?.timing;
   const gpu = assignment.benchmark_observations?.gpu;
   const tokensPerSecond = assignmentOutputThroughput(assignment);
+  const prefill = prefillTokens(resource?.input_tokens?.value, resource?.cache_tokens?.value);
+  const prefillTokensPerSecond = assignmentPrefillThroughput(assignment);
   return [
     {
       title: 'Timing',
@@ -391,6 +395,8 @@ function measureGroups(assignment: AssignmentResult): Array<{ title: string; mea
         { label: 'Tokens/s', value: tokensPerSecond, format: formatThroughput },
         measured('Thinking', resource?.thinking_tokens, formatTokens),
         measured('Cache', resource?.cache_tokens, formatTokens),
+        { label: 'Prefill', value: prefill, format: formatTokens },
+        { label: 'Prefill tok/s', value: prefillTokensPerSecond, format: formatThroughput },
       ],
     },
     { title: 'Reliability', measures: [measured('Retries', resource?.retries, formatNumber)] },

@@ -1259,6 +1259,16 @@ func TestOllamaBackend_GenerateParsesCacheTokensWithoutInferringThinkingTokens(t
 			wantError:    true,
 		},
 		{
+			name:         "cached exceeds prompt",
+			responseBody: `{"model":"test-model","message":{"role":"assistant","content":"ok"},"done":true,"prompt_eval_count":10,"prompt_eval_cached_count":11,"eval_count":3}`,
+			wantError:    true,
+		},
+		{
+			name:         "cached without reported prompt usage",
+			responseBody: `{"model":"test-model","message":{"role":"assistant","content":"ok"},"done":true,"prompt_eval_cached_count":4}`,
+			wantError:    true,
+		},
+		{
 			name: "streaming terminal",
 			responseBody: `{"model":"test-model","message":{"role":"assistant","content":"ok"},"done":false}
 {"model":"test-model","message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":10,"prompt_eval_cached_count":4,"eval_count":3}`,

@@ -2180,8 +2180,9 @@ func recordInferenceResponse(call *AgentModelCall, probe InferenceProbeRequest, 
 	}
 	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 ||
 		(result.ThinkingTokens != nil && *result.ThinkingTokens < 0) ||
-		(result.CacheTokens != nil && *result.CacheTokens < 0) {
-		return fmt.Errorf("negative token usage: %w", constants.ErrInferenceProviderResponseInvalid)
+		(result.CacheTokens != nil && (*result.CacheTokens < 0 || (result.GetUsageReported() && *result.CacheTokens > result.GetPromptTokens()))) ||
+		(result.PromptEvalDurationNs != nil && *result.PromptEvalDurationNs < 0) {
+		return fmt.Errorf("invalid inference usage or timing: %w", constants.ErrInferenceProviderResponseInvalid)
 	}
 	call.UsageReported = result.GetUsageReported()
 	call.PromptTokens = uint32(result.GetPromptTokens())
@@ -2200,6 +2201,7 @@ func recordInferenceResponse(call *AgentModelCall, probe InferenceProbeRequest, 
 	if result.TimeToFirstTokenNs != nil && *result.TimeToFirstTokenNs > 0 {
 		call.TTFTNanos = uint64(*result.TimeToFirstTokenNs)
 	}
+	call.PromptEvalDurationNanos = nonNegativeUint64(result.PromptEvalDurationNs)
 	if result.GenerationDurationNs != nil && *result.GenerationDurationNs > 0 {
 		call.GenerationDurationNanos = uint64(*result.GenerationDurationNs)
 	}
@@ -3079,6 +3081,7 @@ func modelInferenceRecordsFromAgentTrace(req AssignmentExecutionRequest, trace *
 			ThinkingTokens:          cloneUint32Ptr(call.ThinkingTokens),
 			CacheTokens:             cloneUint32Ptr(call.CacheTokens),
 			FirstTokenAtUnixNanos:   call.TTFTNanos,
+			PromptEvalDurationNanos: cloneUint64Ptr(call.PromptEvalDurationNanos),
 			GenerationDurationNanos: call.GenerationDurationNanos,
 			FinishReason:            call.FinishReason,
 			LoadState:               evalv1.EvaluationLoadState(evalv1.EvaluationLoadState_value[call.LoadState]),
@@ -3101,6 +3104,13 @@ func cloneUint32Ptr(value *uint32) *uint32 {
 		return nil
 	}
 	return proto.Uint32(*value)
+}
+
+func cloneUint64Ptr(value *uint64) *uint64 {
+	if value == nil {
+		return nil
+	}
+	return proto.Uint64(*value)
 }
 
 func campaignRoleFromInferenceString(role string) evalv1.ModelCampaignRole {

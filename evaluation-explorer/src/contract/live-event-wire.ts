@@ -97,10 +97,10 @@ const AGENT_ACTIVITY_WIRE_FIELDS: readonly string[] = [
   'tribunal_approves', 'tribunal_denies', 'tribunal_total', 'has_thinking',
   'tool_call_count', 'finish_reason', 'usage_reported', 'prompt_tokens',
   'completion_tokens', 'thinking_tokens', 'cache_tokens',
-  'generation_duration_ns', 'elapsed_ms', 'retry_count',
+  'prompt_eval_duration_ns', 'generation_duration_ns', 'elapsed_ms', 'retry_count',
 ];
 
-const AGENT_ACTIVITY_WIRE_INT64_FIELDS = ['generation_duration_ns', 'elapsed_ms'] as const;
+const AGENT_ACTIVITY_WIRE_INT64_FIELDS = ['prompt_eval_duration_ns', 'generation_duration_ns', 'elapsed_ms'] as const;
 
 const AGENT_ACTIVITY_WIRE_ENUMS = [
   { field: 'step', values: AGENT_ACTIVITY_STEP_VALUES, prefix: 'AGENT_ACTIVITY_STEP_' },

@@ -67,9 +67,11 @@ describe('AssignmentActivitySummary', () => {
       model_role: 'primary',
       variant_id: 'test-variant',
       usage_availability: 'reported',
-      input_tokens: { value: 100 },
+      input_tokens: { value: 1000 },
       output_tokens: { value: 50 },
+      cache_tokens: { value: 600 },
       total_duration_nanos: { value: 5000000 }, // 5ms in nanoseconds
+      prompt_eval_duration_nanos: { value: 200000000 }, // 200ms in nanoseconds
       generation_duration_nanos: { value: 3000000 }, // 3ms in nanoseconds
       finish_state: 'stop',
       load_state: 'warm',
@@ -89,7 +91,10 @@ describe('AssignmentActivitySummary', () => {
       recordDetails.open = true;
     }
 
+    expect(screen.getByText('Prefill tokens')).toBeInTheDocument();
     expect(screen.getByText('Total duration')).toBeInTheDocument();
+    expect(screen.getByText('Prompt eval duration')).toBeInTheDocument();
+    expect(screen.getByText('Prefill throughput')).toBeInTheDocument();
     expect(screen.getByText('Generation duration')).toBeInTheDocument();
   });
 

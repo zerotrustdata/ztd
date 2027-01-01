@@ -279,6 +279,8 @@ describe('decodeLiveEventWire judge events', () => {
         prompt_tokens: 510,
         completion_tokens: 96,
         thinking_tokens: 24,
+        cache_tokens: 310,
+        prompt_eval_duration_ns: '50000000',
         generation_duration_ns: '1600000000',
         elapsed_ms: '1750',
       },
@@ -289,10 +291,23 @@ describe('decodeLiveEventWire judge events', () => {
       outcome: 'succeeded',
       has_thinking: true,
       tool_call_count: 0,
+      cache_tokens: 310,
+      prompt_eval_duration_ns: 50_000_000,
       generation_duration_ns: 1_600_000_000,
       elapsed_ms: 1750,
     });
     expect(() => decodeLiveEventWire({ ...agentActivityWire(), schema_version: '1.17.0' })).toThrow(ValidationError);
+    expect(() => decodeLiveEventWire({
+      ...agentActivityWire(),
+      agent_activity: {
+        step: 'AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED',
+        turn: 2,
+        outcome: 'AGENT_ACTIVITY_OUTCOME_SUCCEEDED',
+        usage_reported: true,
+        prompt_tokens: 100,
+        cache_tokens: 101,
+      },
+    })).toThrow(ValidationError);
   });
 
   it.each(['triage', 'escalation'] as const)('decodes formation chat %s model turn events', (purpose) => {

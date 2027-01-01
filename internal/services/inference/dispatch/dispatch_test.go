@@ -822,3 +822,29 @@ func TestDispatchInference_CampaignObservationFinalizeFailureFailsClosed(t *test
 	assert.Equal(t, 1, notifier.finalizeCalls)
 	assert.Equal(t, 1, dispatcher.calls, "inference may complete before finalize delivery is checked")
 }
+
+func TestValidateInferenceResult_EnforcesCacheTokenBounds(t *testing.T) {
+	t.Parallel()
+	req := baseRequest()
+	makeResult := func(prompt, completion int32, cache *int32) *operatorv1.InferenceResult {
+		res := &operatorv1.InferenceResult{
+			Parts:                 []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: "ok"}}},
+			Model:                 req.Model,
+			RequestedModel:        req.Model,
+			NormalizedRequestHash: "11aa22bb33cc44dd55ee66ff7788990011aa22bb33cc44dd55ee66ff77889900",
+			OutputHash:            "00aa11bb22cc33dd44ee55ff6677889900aa11bb22cc33dd44ee55ff66778899",
+			UsageReported:         true,
+			PromptTokens:          prompt,
+			CompletionTokens:      completion,
+			TotalTokens:           prompt + completion,
+			CacheTokens:           cache,
+		}
+		stampResultIdentity(res, req)
+		return res
+	}
+
+	require.NoError(t, validateInferenceResult(makeResult(10, 4, proto.Int32(0)), req))
+	require.NoError(t, validateInferenceResult(makeResult(10, 4, proto.Int32(10)), req))
+	require.ErrorIs(t, validateInferenceResult(makeResult(10, 4, proto.Int32(-1)), req), constants.ErrInferenceProviderResponseInvalid)
+	require.ErrorIs(t, validateInferenceResult(makeResult(10, 4, proto.Int32(11)), req), constants.ErrInferenceProviderResponseInvalid)
+}

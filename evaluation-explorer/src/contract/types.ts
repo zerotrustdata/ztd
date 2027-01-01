@@ -770,6 +770,7 @@ export interface PublicModelActivityRecord {
   thinking_tokens?: MetricValue<number>;
   cache_tokens?: MetricValue<number>;
   total_duration_nanos?: MetricValue<number>;
+  prompt_eval_duration_nanos?: MetricValue<number>;
   generation_duration_nanos?: MetricValue<number>;
   retry_count?: MetricValue<number>;
   finish_state: PublicFinishState;
@@ -987,6 +988,7 @@ export interface LiveAgentActivity {
   completion_tokens?: number;
   thinking_tokens?: number;
   cache_tokens?: number;
+  prompt_eval_duration_ns?: number;
   generation_duration_ns?: number;
   elapsed_ms?: number;
   retry_count?: number;

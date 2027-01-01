@@ -14,7 +14,8 @@ import type {
   PublicToolDecisionActivityRecord,
 } from '../contract/types';
 import { formatProviderClassLabel } from '../content/provider';
-import { formatNumber, formatTokens, formatLatency, DetailRow, UnavailableValue } from './shared';
+import { prefillThroughput, prefillTokens } from '../views/derived';
+import { formatNumber, formatTokens, formatLatency, formatThroughput, DetailRow, UnavailableValue } from './shared';
 
 function label(value: string): string {
   return value.replace(/_/g, ' ').replace(/^./, (letter) => letter.toUpperCase());
@@ -45,6 +46,12 @@ function ModelRecord({
 }) {
   const providerSummary = providerClass ? ` · ${formatProviderClassLabel(providerClass)}` : '';
   const summary = `${record.variant_id} · ${label(record.model_role)}${record.agent_persona ? ` · ${record.agent_persona}` : ''}${providerSummary}`;
+  const prefill = prefillTokens(record.input_tokens?.value, record.cache_tokens?.value);
+  const prefillRate = prefillThroughput(
+    record.input_tokens?.value,
+    record.cache_tokens?.value,
+    record.prompt_eval_duration_nanos?.value,
+  );
   return (
     <details className="activity-record-details" data-tone="neutral">
       <summary className="activity-record-summary">{summary}</summary>
@@ -70,10 +77,21 @@ function ModelRecord({
             {record.cache_tokens.value !== undefined ? formatTokens(record.cache_tokens.value) : <UnavailableValue reason={record.cache_tokens.unavailable_reason} />}
           </DetailRow>
         ) : null}
+        {prefill !== undefined ? (
+          <DetailRow label="Prefill tokens">{formatTokens(prefill)}</DetailRow>
+        ) : null}
         {record.total_duration_nanos ? (
           <DetailRow label="Total duration">
             {record.total_duration_nanos.value !== undefined ? formatLatency(record.total_duration_nanos.value / 1e6) : <UnavailableValue reason={record.total_duration_nanos.unavailable_reason} />}
           </DetailRow>
+        ) : null}
+        {record.prompt_eval_duration_nanos ? (
+          <DetailRow label="Prompt eval duration">
+            {record.prompt_eval_duration_nanos.value !== undefined ? formatLatency(record.prompt_eval_duration_nanos.value / 1e6) : <UnavailableValue reason={record.prompt_eval_duration_nanos.unavailable_reason} />}
+          </DetailRow>
+        ) : null}
+        {prefillRate !== undefined ? (
+          <DetailRow label="Prefill throughput">{formatThroughput(prefillRate)}</DetailRow>
         ) : null}
         {record.generation_duration_nanos ? (
           <DetailRow label="Generation duration">

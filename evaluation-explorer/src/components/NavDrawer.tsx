@@ -19,7 +19,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { to: '/models', label: 'Models', description: 'Evaluated models & scorecards' },
   { to: '/methodology', label: 'Docs', description: 'Methodology & governance specifications' },
   { to: '/about', label: 'About', description: 'Evaluation goals, project & builder' },
-  { to: '/exchange', label: 'Exchange', description: 'Governed inference market, playground & 1-click Operator connect' },
+  { to: '/join', label: 'Join', description: 'Join this Gateway with an Operator & test live governed inference' },
   { to: '/datasets', label: 'Datasets', description: 'Apache 2.0 benchmarks, proofs, and post-training datasets' },
 ];
 

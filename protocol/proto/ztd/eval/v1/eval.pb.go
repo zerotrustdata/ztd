@@ -8430,8 +8430,10 @@ type ModelInferenceRecord struct {
 	// Which chain the call belongs to, stated by the producer at the call site.
 	// Aggregators select scored calls by this field, never by persona or span.
 	Classification EvaluationCallClassification `protobuf:"varint,35,opt,name=classification,proto3,enum=ztd.eval.v1.EvaluationCallClassification" json:"classification,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Provider-reported prompt evaluation (prefill) duration in nanoseconds.
+	PromptEvalDurationNanos *uint64 `protobuf:"varint,36,opt,name=prompt_eval_duration_nanos,json=promptEvalDurationNanos,proto3,oneof" json:"prompt_eval_duration_nanos,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *ModelInferenceRecord) Reset() {
@@ -8700,6 +8702,13 @@ func (x *ModelInferenceRecord) GetClassification() EvaluationCallClassification 
 		return x.Classification
 	}
 	return EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_UNSPECIFIED
+}
+
+func (x *ModelInferenceRecord) GetPromptEvalDurationNanos() uint64 {
+	if x != nil && x.PromptEvalDurationNanos != nil {
+		return *x.PromptEvalDurationNanos
+	}
+	return 0
 }
 
 type ToolDecisionRecord struct {
@@ -11445,6 +11454,7 @@ type PublicModelActivityRecord struct {
 	RetryCount              *uint32                     `protobuf:"varint,11,opt,name=retry_count,json=retryCount,proto3,oneof" json:"retry_count,omitempty"`
 	FinishState             PublicFinishState           `protobuf:"varint,12,opt,name=finish_state,json=finishState,proto3,enum=ztd.eval.v1.PublicFinishState" json:"finish_state,omitempty"`
 	LoadState               EvaluationLoadState         `protobuf:"varint,13,opt,name=load_state,json=loadState,proto3,enum=ztd.eval.v1.EvaluationLoadState" json:"load_state,omitempty"`
+	PromptEvalDurationNanos *uint64                     `protobuf:"varint,14,opt,name=prompt_eval_duration_nanos,json=promptEvalDurationNanos,proto3,oneof" json:"prompt_eval_duration_nanos,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -11568,6 +11578,13 @@ func (x *PublicModelActivityRecord) GetLoadState() EvaluationLoadState {
 		return x.LoadState
 	}
 	return EvaluationLoadState_EVALUATION_LOAD_STATE_UNSPECIFIED
+}
+
+func (x *PublicModelActivityRecord) GetPromptEvalDurationNanos() uint64 {
+	if x != nil && x.PromptEvalDurationNanos != nil {
+		return *x.PromptEvalDurationNanos
+	}
+	return 0
 }
 
 type PublicToolDecisionActivityRecord struct {
@@ -13061,9 +13078,11 @@ type PublicLiveAgentActivity struct {
 	// Wall-clock dispatch duration in milliseconds (model turn or tool call).
 	ElapsedMs *uint64 `protobuf:"varint,24,opt,name=elapsed_ms,json=elapsedMs,proto3,oneof" json:"elapsed_ms,omitempty"`
 	// Retry ordinal (>0 when retrying a transient provider failure).
-	RetryCount    *uint32 `protobuf:"varint,25,opt,name=retry_count,json=retryCount,proto3,oneof" json:"retry_count,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RetryCount *uint32 `protobuf:"varint,25,opt,name=retry_count,json=retryCount,proto3,oneof" json:"retry_count,omitempty"`
+	// Provider-reported prompt evaluation (prefill) duration in nanoseconds.
+	PromptEvalDurationNs *uint64 `protobuf:"varint,26,opt,name=prompt_eval_duration_ns,json=promptEvalDurationNs,proto3,oneof" json:"prompt_eval_duration_ns,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *PublicLiveAgentActivity) Reset() {
@@ -13267,6 +13286,13 @@ func (x *PublicLiveAgentActivity) GetElapsedMs() uint64 {
 func (x *PublicLiveAgentActivity) GetRetryCount() uint32 {
 	if x != nil && x.RetryCount != nil {
 		return *x.RetryCount
+	}
+	return 0
+}
+
+func (x *PublicLiveAgentActivity) GetPromptEvalDurationNs() uint64 {
+	if x != nil && x.PromptEvalDurationNs != nil {
+		return *x.PromptEvalDurationNs
 	}
 	return 0
 }
@@ -15998,7 +16024,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\vcampaign_id\x18\v \x01(\tR\n" +
 	"campaignId\"l\n" +
 	"#ModelProvenanceObservationCompleted\x12E\n" +
-	"\x06window\x18\x01 \x01(\v2-.ztd.eval.v1.ModelProvenanceAttestationWindowR\x06window\"\xf1\r\n" +
+	"\x06window\x18\x01 \x01(\v2-.ztd.eval.v1.ModelProvenanceAttestationWindowR\x06window\"\xd2\x0e\n" +
 	"\x14ModelInferenceRecord\x12.\n" +
 	"\x13inference_record_id\x18\x01 \x01(\tR\x11inferenceRecordId\x12.\n" +
 	"\x13provider_attempt_id\x18\x02 \x01(\tR\x11providerAttemptId\x12#\n" +
@@ -16039,13 +16065,15 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\rresult_digest\x18\x1f \x01(\tR\fresultDigest\x12%\n" +
 	"\x0etools_declared\x18! \x03(\tR\rtoolsDeclared\x126\n" +
 	"\x17tools_declared_reported\x18\" \x01(\bR\x15toolsDeclaredReported\x12Q\n" +
-	"\x0eclassification\x18# \x01(\x0e2).ztd.eval.v1.EvaluationCallClassificationR\x0eclassificationB\b\n" +
+	"\x0eclassification\x18# \x01(\x0e2).ztd.eval.v1.EvaluationCallClassificationR\x0eclassification\x12@\n" +
+	"\x1aprompt_eval_duration_nanos\x18$ \x01(\x04H\x06R\x17promptEvalDurationNanos\x88\x01\x01B\b\n" +
 	"\x06_top_pB\b\n" +
 	"\x06_top_kB\a\n" +
 	"\x05_seedB\x12\n" +
 	"\x10_thinking_tokensB\x0f\n" +
 	"\r_cache_tokensB\x0e\n" +
-	"\f_retry_countJ\x04\b \x10!R!provider_boundary_observation_ref\"\xc8\x02\n" +
+	"\f_retry_countB\x1d\n" +
+	"\x1b_prompt_eval_duration_nanosJ\x04\b \x10!R!provider_boundary_observation_ref\"\xc8\x02\n" +
 	"\x12ToolDecisionRecord\x12\x1f\n" +
 	"\vdecision_id\x18\x01 \x01(\tR\n" +
 	"decisionId\x12#\n" +
@@ -16356,7 +16384,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x0egrading_method\x18\x03 \x01(\x0e2$.ztd.eval.v1.EvaluationGradingMethodR\rgradingMethod\x12(\n" +
 	"\x10judge_variant_id\x18\x04 \x01(\tR\x0ejudgeVariantId\x12R\n" +
 	"\x10explanation_code\x18\x05 \x01(\x0e2'.ztd.eval.v1.PublicGradeExplanationCodeR\x0fexplanationCode\x12\x16\n" +
-	"\x06detail\x18\x06 \x01(\tR\x06detail\"\xe2\x05\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail\"\xc3\x06\n" +
 	"\x19PublicModelActivityRecord\x12=\n" +
 	"\n" +
 	"model_role\x18\x01 \x01(\x0e2\x1e.ztd.eval.v1.ModelCampaignRoleR\tmodelRole\x12#\n" +
@@ -16375,10 +16403,12 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"retryCount\x88\x01\x01\x12A\n" +
 	"\ffinish_state\x18\f \x01(\x0e2\x1e.ztd.eval.v1.PublicFinishStateR\vfinishState\x12?\n" +
 	"\n" +
-	"load_state\x18\r \x01(\x0e2 .ztd.eval.v1.EvaluationLoadStateR\tloadStateB\x12\n" +
+	"load_state\x18\r \x01(\x0e2 .ztd.eval.v1.EvaluationLoadStateR\tloadState\x12@\n" +
+	"\x1aprompt_eval_duration_nanos\x18\x0e \x01(\x04H\x03R\x17promptEvalDurationNanos\x88\x01\x01B\x12\n" +
 	"\x10_thinking_tokensB\x0f\n" +
 	"\r_cache_tokensB\x0e\n" +
-	"\f_retry_count\"\xde\x02\n" +
+	"\f_retry_countB\x1d\n" +
+	"\x1b_prompt_eval_duration_nanos\"\xde\x02\n" +
 	" PublicToolDecisionActivityRecord\x12\x1d\n" +
 	"\n" +
 	"tool_label\x18\x01 \x01(\tR\ttoolLabel\x12\x1e\n" +
@@ -16527,7 +16557,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\".ztd.eval.v1.PublicLiveMetricValueR\x05value:\x028\x01B\f\n" +
 	"\n" +
 	"_completedB\b\n" +
-	"\x06_total\"\xa4\n" +
+	"\x06_total\"\xfc\n" +
 	"\n" +
 	"\x17PublicLiveAgentActivity\x122\n" +
 	"\x04step\x18\x01 \x01(\x0e2\x1e.ztd.eval.v1.AgentActivityStepR\x04step\x12\x12\n" +
@@ -16560,7 +16590,8 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\n" +
 	"elapsed_ms\x18\x18 \x01(\x04H\vR\telapsedMs\x88\x01\x01\x12$\n" +
 	"\vretry_count\x18\x19 \x01(\rH\fR\n" +
-	"retryCount\x88\x01\x01B\x0f\n" +
+	"retryCount\x88\x01\x01\x12:\n" +
+	"\x17prompt_eval_duration_ns\x18\x1a \x01(\x04H\rR\x14promptEvalDurationNs\x88\x01\x01B\x0f\n" +
 	"\r_target_countB\x12\n" +
 	"\x10_succeeded_countB\x14\n" +
 	"\x12_tribunal_approvesB\x12\n" +
@@ -16573,7 +16604,8 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\r_cache_tokensB\x19\n" +
 	"\x17_generation_duration_nsB\r\n" +
 	"\v_elapsed_msB\x0e\n" +
-	"\f_retry_count\"\x97\x01\n" +
+	"\f_retry_countB\x1a\n" +
+	"\x18_prompt_eval_duration_ns\"\x97\x01\n" +
 	"\x1cPublicLiveDeterministicGrade\x12!\n" +
 	"\fcriterion_id\x18\x01 \x01(\tR\vcriterionId\x12<\n" +
 	"\x06status\x18\x02 \x01(\x0e2$.ztd.eval.v1.EvaluationVerdictStatusR\x06status\x12\x16\n" +

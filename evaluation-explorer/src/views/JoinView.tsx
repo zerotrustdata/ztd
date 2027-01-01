@@ -12,9 +12,9 @@ import {
 } from 'react';
 import { PageHero, PanelSection } from '../components/evidence';
 
-export type ExchangeEngine = 'ztd-engine' | 'ollama' | 'llamacpp';
+export type JoinEngine = 'ztd-engine' | 'ollama' | 'llamacpp';
 
-export type ExchangeListingState =
+export type JoinOperatorState =
   | 'online'
   | 'pending_approval'
   | 'waiting'
@@ -22,7 +22,7 @@ export type ExchangeListingState =
   | 'offline'
   | 'stopped';
 
-export interface ExchangePending {
+export interface JoinPending {
   request_id: string;
   hostname: string;
   capabilities: string[];
@@ -31,7 +31,7 @@ export interface ExchangePending {
   approve_command: string;
 }
 
-export interface ExchangeHardware {
+export interface JoinHardware {
   os: string;
   arch: string;
   cpu_count: number;
@@ -40,7 +40,7 @@ export interface ExchangeHardware {
   memory_used_mb: number;
 }
 
-export interface ExchangeOperator {
+export interface JoinOperatorDetails {
   operator_id: string;
   operator_session_id: string;
   hostname: string;
@@ -50,10 +50,10 @@ export interface ExchangeOperator {
   engine?: string;
   compute?: string;
   last_heartbeat_at?: string;
-  hardware: ExchangeHardware;
+  hardware: JoinHardware;
 }
 
-export interface ExchangeListing {
+export interface JoinOperatorEntry {
   id: string;
   name: string;
   model: string;
@@ -63,20 +63,20 @@ export interface ExchangeListing {
   operator_id?: string;
   created_at: string;
   updated_at: string;
-  state: ExchangeListingState;
-  pending?: ExchangePending;
-  operator?: ExchangeOperator;
+  state: JoinOperatorState;
+  pending?: JoinPending;
+  operator?: JoinOperatorDetails;
 }
 
-export interface ListingsPayload {
+export interface OperatorsPayload {
   gateway_endpoint: string;
   passcode_required: boolean;
   synced_at?: string;
-  listings: ExchangeListing[];
+  listings: JoinOperatorEntry[];
 }
 
 export interface LinkKeyCommandPayload {
-  listing: ExchangeListing;
+  listing: JoinOperatorEntry;
   key_id: string;
   link_key: string;
   endpoint: string;
@@ -87,7 +87,7 @@ export interface LinkKeyCommandPayload {
   owner_token?: string;
 }
 
-interface ActiveConnect extends LinkKeyCommandPayload {
+interface ActiveJoin extends LinkKeyCommandPayload {
   owner_token?: string;
 }
 
@@ -129,11 +129,11 @@ interface CopyStatus {
   message: string;
 }
 
-type ExchangeTab = 'market' | 'connect';
-type ListingsFetchOutcome = 'ok' | 'error' | 'unavailable' | 'aborted';
+type JoinTab = 'join' | 'operators';
+type OperatorsFetchOutcome = 'ok' | 'error' | 'unavailable' | 'aborted';
 
-const EXCHANGE_UNAVAILABLE_MESSAGE = 'Exchange service not available on this host.';
-const LISTINGS_POLL_MS = 5000;
+const JOIN_UNAVAILABLE_MESSAGE = 'Gateway join service not available on this host.';
+const OPERATORS_POLL_MS = 5000;
 const ENROLLMENT_POLL_MS = 3000;
 const COUNTDOWN_TICK_MS = 1000;
 const COPY_FEEDBACK_MS = 1800;
@@ -141,16 +141,20 @@ const COPY_FEEDBACK_MS = 1800;
 const CAPABILITY_PRESETS: readonly { label: string; value: string; caps: string[] }[] = [
   { label: 'Inference only', value: 'inference', caps: ['inference'] },
   { label: 'Inference + Provenance', value: 'inference,provenance', caps: ['inference', 'provenance'] },
-  { label: 'Inference + Provenance + Observer', value: 'inference,provenance,observer', caps: ['inference', 'provenance', 'observer'] },
+  {
+    label: 'Inference + Provenance + Observer',
+    value: 'inference,provenance,observer',
+    caps: ['inference', 'provenance', 'observer'],
+  },
 ];
 
-const ENGINE_OPTIONS: readonly { label: string; value: ExchangeEngine; note: string }[] = [
+const ENGINE_OPTIONS: readonly { label: string; value: JoinEngine; note: string }[] = [
   { label: 'ZTD Engine (built-in GGUF)', value: 'ztd-engine', note: 'Single binary, zero external daemon' },
   { label: 'Ollama (local daemon)', value: 'ollama', note: 'Uses local http://127.0.0.1:11434' },
   { label: 'llama.cpp (managed llama-server)', value: 'llamacpp', note: 'Supervises loopback llama-server' },
 ];
 
-const ENGINE_NOTES: Readonly<Record<ExchangeEngine, string>> = {
+const ENGINE_NOTES: Readonly<Record<JoinEngine, string>> = {
   'ztd-engine': 'Single binary, zero external daemon',
   ollama: 'Uses local http://127.0.0.1:11434',
   llamacpp: 'Supervises loopback llama-server',
@@ -172,11 +176,11 @@ function isOptionalString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === 'string';
 }
 
-export function isExchangeEngine(value: unknown): value is ExchangeEngine {
+export function isJoinEngine(value: unknown): value is JoinEngine {
   return value === 'ztd-engine' || value === 'ollama' || value === 'llamacpp';
 }
 
-export function isExchangeListingState(value: unknown): value is ExchangeListingState {
+export function isJoinOperatorState(value: unknown): value is JoinOperatorState {
   return (
     value === 'online' ||
     value === 'pending_approval' ||
@@ -187,7 +191,7 @@ export function isExchangeListingState(value: unknown): value is ExchangeListing
   );
 }
 
-function isExchangeHardware(value: unknown): value is ExchangeHardware {
+function isJoinHardware(value: unknown): value is JoinHardware {
   if (!isRecord(value)) return false;
   return (
     typeof value.os === 'string' &&
@@ -199,7 +203,7 @@ function isExchangeHardware(value: unknown): value is ExchangeHardware {
   );
 }
 
-function isExchangePending(value: unknown): value is ExchangePending {
+function isJoinPending(value: unknown): value is JoinPending {
   if (!isRecord(value)) return false;
   return (
     typeof value.request_id === 'string' &&
@@ -211,7 +215,7 @@ function isExchangePending(value: unknown): value is ExchangePending {
   );
 }
 
-function isExchangeOperator(value: unknown): value is ExchangeOperator {
+function isJoinOperatorDetails(value: unknown): value is JoinOperatorDetails {
   if (!isRecord(value)) return false;
   return (
     typeof value.operator_id === 'string' &&
@@ -223,11 +227,11 @@ function isExchangeOperator(value: unknown): value is ExchangeOperator {
     isOptionalString(value.engine) &&
     isOptionalString(value.compute) &&
     isOptionalString(value.last_heartbeat_at) &&
-    isExchangeHardware(value.hardware)
+    isJoinHardware(value.hardware)
   );
 }
 
-export function isExchangeListing(value: unknown): value is ExchangeListing {
+export function isJoinOperatorEntry(value: unknown): value is JoinOperatorEntry {
   if (!isRecord(value)) return false;
   return (
     typeof value.id === 'string' &&
@@ -240,27 +244,27 @@ export function isExchangeListing(value: unknown): value is ExchangeListing {
     isOptionalString(value.operator_id) &&
     typeof value.created_at === 'string' &&
     typeof value.updated_at === 'string' &&
-    isExchangeListingState(value.state) &&
-    (value.pending === undefined || isExchangePending(value.pending)) &&
-    (value.operator === undefined || isExchangeOperator(value.operator))
+    isJoinOperatorState(value.state) &&
+    (value.pending === undefined || isJoinPending(value.pending)) &&
+    (value.operator === undefined || isJoinOperatorDetails(value.operator))
   );
 }
 
-export function isListingsPayload(value: unknown): value is ListingsPayload {
+export function isOperatorsPayload(value: unknown): value is OperatorsPayload {
   if (!isRecord(value)) return false;
   return (
     typeof value.gateway_endpoint === 'string' &&
     typeof value.passcode_required === 'boolean' &&
     isOptionalString(value.synced_at) &&
     Array.isArray(value.listings) &&
-    value.listings.every(isExchangeListing)
+    value.listings.every(isJoinOperatorEntry)
   );
 }
 
 export function isLinkKeyCommandPayload(value: unknown): value is LinkKeyCommandPayload {
   if (!isRecord(value)) return false;
   return (
-    isExchangeListing(value.listing) &&
+    isJoinOperatorEntry(value.listing) &&
     typeof value.key_id === 'string' &&
     value.key_id.length > 0 &&
     typeof value.link_key === 'string' &&
@@ -302,8 +306,8 @@ export function isChatPayload(value: unknown): value is ChatPayload {
   );
 }
 
-export function isChatEligible(listing: ExchangeListing): boolean {
-  return listing.state === 'online' && listing.capabilities.includes('inference');
+export function isChatEligible(entry: JoinOperatorEntry): boolean {
+  return entry.state === 'online' && entry.capabilities.includes('inference');
 }
 
 function isJsonResponse(res: Response): boolean {
@@ -314,7 +318,7 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-function stateLabel(state: ExchangeListingState): string {
+function stateLabel(state: JoinOperatorState): string {
   switch (state) {
     case 'online':
       return 'Online & Verified';
@@ -331,7 +335,7 @@ function stateLabel(state: ExchangeListingState): string {
   }
 }
 
-function stateToneClass(state: ExchangeListingState): string {
+function stateToneClass(state: JoinOperatorState): string {
   switch (state) {
     case 'online':
       return 'is-ok';
@@ -382,9 +386,9 @@ async function readErrorMessage(res: Response): Promise<string> {
   return `Request failed (HTTP ${res.status})`;
 }
 
-export function ExchangeView() {
-  const [tab, setTab] = useState<ExchangeTab>('market');
-  const [listings, setListings] = useState<ExchangeListing[]>([]);
+export function JoinView() {
+  const [tab, setTab] = useState<JoinTab>('join');
+  const [operators, setOperators] = useState<JoinOperatorEntry[]>([]);
   const [gatewayEndpoint, setGatewayEndpoint] = useState('enroll.opendevops.ai');
   const [passcodeRequired, setPasscodeRequired] = useState(false);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
@@ -394,27 +398,27 @@ export function ExchangeView() {
   const [retryNonce, setRetryNonce] = useState(0);
 
   // Playground state
-  const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
+  const [selectedOperatorId, setSelectedOperatorId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState('');
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
-  const [turnsByListing, setTurnsByListing] = useState<Record<string, PlaygroundTurn[]>>({});
+  const [turnsByOperator, setTurnsByOperator] = useState<Record<string, PlaygroundTurn[]>>({});
 
-  // Connect form state (owner_token stays strictly in React memory)
+  // Join form state (owner_token stays strictly in React memory)
   const [name, setName] = useState('');
   const [model, setModel] = useState('SmolLM2-135M-Instruct-Q4_K_M');
-  const [engine, setEngine] = useState<ExchangeEngine>('ztd-engine');
+  const [engine, setEngine] = useState<JoinEngine>('ztd-engine');
   const [modelsDir, setModelsDir] = useState('~/models');
   const [capPreset, setCapPreset] = useState('inference');
   const [passcode, setPasscode] = useState('');
   const [minting, setMinting] = useState(false);
   const [mintError, setMintError] = useState<string | null>(null);
-  const [activeConnect, setActiveConnect] = useState<ActiveConnect | null>(null);
+  const [activeJoin, setActiveJoin] = useState<ActiveJoin | null>(null);
   const [copyStatus, setCopyStatus] = useState<CopyStatus | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const marketTabRef = useRef<HTMLButtonElement>(null);
-  const connectTabRef = useRef<HTMLButtonElement>(null);
+  const joinTabRef = useRef<HTMLButtonElement>(null);
+  const operatorsTabRef = useRef<HTMLButtonElement>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mintControllerRef = useRef<AbortController | null>(null);
   const chatControllerRef = useRef<AbortController | null>(null);
@@ -437,7 +441,7 @@ export function ExchangeView() {
     };
   }, []);
 
-  const fetchListings = useCallback(async (signal: AbortSignal): Promise<ListingsFetchOutcome> => {
+  const fetchOperators = useCallback(async (signal: AbortSignal): Promise<OperatorsFetchOutcome> => {
     try {
       const res = await fetch('/api/exchange/listings', {
         signal,
@@ -449,15 +453,15 @@ export function ExchangeView() {
         throw new Error(await readErrorMessage(res));
       }
       if (!isJsonResponse(res)) {
-        setLoadError(EXCHANGE_UNAVAILABLE_MESSAGE);
+        setLoadError(JOIN_UNAVAILABLE_MESSAGE);
         setPollingPaused(true);
         return 'unavailable';
       }
       const data: unknown = await res.json();
-      if (!isListingsPayload(data)) {
-        throw new Error('Exchange API returned an unexpected listings payload.');
+      if (!isOperatorsPayload(data)) {
+        throw new Error('Gateway join API returned an unexpected operators payload.');
       }
-      setListings(data.listings);
+      setOperators(data.listings);
       if (data.gateway_endpoint) setGatewayEndpoint(data.gateway_endpoint);
       setPasscodeRequired(data.passcode_required);
       setSyncedAt(data.synced_at ?? null);
@@ -465,7 +469,7 @@ export function ExchangeView() {
       return 'ok';
     } catch (err) {
       if (isAbortError(err)) return 'aborted';
-      setLoadError(err instanceof Error ? err.message : 'Unable to reach Exchange API');
+      setLoadError(err instanceof Error ? err.message : 'Unable to reach Gateway join API');
       return 'error';
     } finally {
       if (!signal.aborted) {
@@ -474,7 +478,7 @@ export function ExchangeView() {
     }
   }, []);
 
-  // Poll listings with chained setTimeout + AbortController + document.hidden pause.
+  // Poll connected Operators with chained setTimeout + AbortController + document.hidden pause.
   useEffect(() => {
     if (pollingPaused) return;
     let cancelled = false;
@@ -493,12 +497,12 @@ export function ExchangeView() {
       clearTimer();
       controller?.abort();
       controller = new AbortController();
-      const outcome = await fetchListings(controller.signal);
+      const outcome = await fetchOperators(controller.signal);
       if (cancelled || outcome === 'aborted' || outcome === 'unavailable') return;
       if (!document.hidden) {
         timerId = window.setTimeout(() => {
           void runPoll();
-        }, LISTINGS_POLL_MS);
+        }, OPERATORS_POLL_MS);
       }
     };
 
@@ -522,20 +526,20 @@ export function ExchangeView() {
       controller?.abort();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [fetchListings, pollingPaused, retryNonce]);
+  }, [fetchOperators, pollingPaused, retryNonce]);
 
-  const activeConnectListingId = activeConnect?.listing.id ?? null;
-  const activeConnectState = activeConnect?.listing.state ?? null;
-  const activeConnectExpiresAt = activeConnect?.expires_at ?? null;
-  const activeExpiresMs = activeConnectExpiresAt ? Date.parse(activeConnectExpiresAt) : NaN;
+  const activeJoinEntryId = activeJoin?.listing.id ?? null;
+  const activeJoinState = activeJoin?.listing.state ?? null;
+  const activeJoinExpiresAt = activeJoin?.expires_at ?? null;
+  const activeExpiresMs = activeJoinExpiresAt ? Date.parse(activeJoinExpiresAt) : NaN;
   const activeKeyExpired = !Number.isFinite(activeExpiresMs) || nowMs >= activeExpiresMs;
   const shouldTrackEnrollment =
-    tab === 'connect' &&
-    activeConnectListingId !== null &&
-    activeConnectState !== 'online' &&
+    tab === 'join' &&
+    activeJoinEntryId !== null &&
+    activeJoinState !== 'online' &&
     !activeKeyExpired;
 
-  // 1s countdown clock: active only while in Connect flow, not online, and not expired.
+  // 1s countdown clock: active only while on the Join tab, not online, and not expired.
   useEffect(() => {
     if (!shouldTrackEnrollment) return;
     let cancelled = false;
@@ -587,7 +591,7 @@ export function ExchangeView() {
 
   // 3s enrollment poll: chained setTimeout + AbortController + document.hidden pause.
   useEffect(() => {
-    if (!shouldTrackEnrollment || !activeConnectListingId) return;
+    if (!shouldTrackEnrollment || !activeJoinEntryId) return;
     let cancelled = false;
     let timerId: number | null = null;
     let controller: AbortController | null = null;
@@ -612,7 +616,7 @@ export function ExchangeView() {
       controller?.abort();
       controller = new AbortController();
       try {
-        const res = await fetch(`/api/exchange/listings/${encodeURIComponent(activeConnectListingId)}`, {
+        const res = await fetch(`/api/exchange/listings/${encodeURIComponent(activeJoinEntryId)}`, {
           signal: controller.signal,
           credentials: 'omit',
           cache: 'no-store',
@@ -627,14 +631,18 @@ export function ExchangeView() {
           return;
         }
         const updated: unknown = await res.json();
-        if (!isExchangeListing(updated)) {
+        if (!isJoinOperatorEntry(updated)) {
           scheduleNext();
           return;
         }
-        setActiveConnect((prev) =>
+        setActiveJoin((prev) =>
           prev && prev.listing.id === updated.id ? { ...prev, listing: updated } : prev,
         );
-        setListings((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setOperators((prev) =>
+          prev.some((item) => item.id === updated.id)
+            ? prev.map((item) => (item.id === updated.id ? updated : item))
+            : [updated, ...prev],
+        );
         if (updated.state === 'online') {
           return;
         }
@@ -664,49 +672,49 @@ export function ExchangeView() {
       controller?.abort();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [shouldTrackEnrollment, activeConnectListingId]);
+  }, [shouldTrackEnrollment, activeJoinEntryId]);
 
-  const onlineListings = useMemo(() => listings.filter((l) => l.state === 'online'), [listings]);
-  const chatEligibleListings = useMemo(() => listings.filter(isChatEligible), [listings]);
+  const onlineOperators = useMemo(() => operators.filter((item) => item.state === 'online'), [operators]);
+  const chatEligibleOperators = useMemo(() => operators.filter(isChatEligible), [operators]);
 
-  const selectedListing = useMemo(() => {
-    if (selectedListingId) {
-      const explicit = listings.find((l) => l.id === selectedListingId);
+  const selectedOperator = useMemo(() => {
+    if (selectedOperatorId) {
+      const explicit = operators.find((item) => item.id === selectedOperatorId);
       if (explicit && isChatEligible(explicit)) {
         return explicit;
       }
     }
-    return chatEligibleListings[0] ?? null;
-  }, [listings, chatEligibleListings, selectedListingId]);
+    return chatEligibleOperators[0] ?? null;
+  }, [operators, chatEligibleOperators, selectedOperatorId]);
 
-  const activeSelectedListingId = selectedListing?.id ?? null;
+  const activeSelectedOperatorId = selectedOperator?.id ?? null;
 
-  // Refresh countdown clock whenever returning to the Connect tab.
+  // Refresh countdown clock whenever returning to the Join tab.
   useEffect(() => {
-    if (tab === 'connect') {
+    if (tab === 'join') {
       setNowMs(Date.now());
     }
   }, [tab]);
 
-  // Clear stale chat error when switching active Playground listing.
+  // Clear stale chat error when switching active Playground Operator.
   useEffect(() => {
     setChatError(null);
-  }, [activeSelectedListingId]);
+  }, [activeSelectedOperatorId]);
 
   const handleTabKeyDown = useCallback(
     (event: KeyboardEvent<HTMLButtonElement>) => {
-      let nextTab: ExchangeTab | null = null;
+      let nextTab: JoinTab | null = null;
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-        nextTab = tab === 'market' ? 'connect' : 'market';
+        nextTab = tab === 'join' ? 'operators' : 'join';
       } else if (event.key === 'Home') {
-        nextTab = 'market';
+        nextTab = 'join';
       } else if (event.key === 'End') {
-        nextTab = 'connect';
+        nextTab = 'operators';
       }
       if (!nextTab) return;
       event.preventDefault();
       setTab(nextTab);
-      const targetRef = nextTab === 'market' ? marketTabRef : connectTabRef;
+      const targetRef = nextTab === 'join' ? joinTabRef : operatorsTabRef;
       targetRef.current?.focus();
     },
     [tab],
@@ -736,16 +744,16 @@ export function ExchangeView() {
     }, COPY_FEEDBACK_MS);
   }, []);
 
-  const canSubmitConnect =
+  const canSubmitJoin =
     !minting &&
     name.trim().length > 0 &&
     model.trim().length > 0 &&
     (!passcodeRequired || passcode.trim().length > 0);
 
-  const handleCreateListing = useCallback(
+  const handleCreateJoin = useCallback(
     async (event: FormEvent) => {
       event.preventDefault();
-      if (!canSubmitConnect) return;
+      if (!canSubmitJoin) return;
       setMintError(null);
       setMinting(true);
 
@@ -774,31 +782,31 @@ export function ExchangeView() {
           throw new Error(await readErrorMessage(res));
         }
         if (!isJsonResponse(res)) {
-          throw new Error(EXCHANGE_UNAVAILABLE_MESSAGE);
+          throw new Error(JOIN_UNAVAILABLE_MESSAGE);
         }
         const payload: unknown = await res.json();
         if (!isLinkKeyCommandPayload(payload)) {
-          throw new Error('Exchange API returned an unexpected link-key payload.');
+          throw new Error('Gateway join API returned an unexpected link-key payload.');
         }
-        setActiveConnect(payload);
+        setActiveJoin(payload);
         setNowMs(Date.now());
-        setListings((prev) => [payload.listing, ...prev.filter((item) => item.id !== payload.listing.id)]);
+        setOperators((prev) => [payload.listing, ...prev.filter((item) => item.id !== payload.listing.id)]);
       } catch (err) {
         if (isAbortError(err)) return;
-        setMintError(err instanceof Error ? err.message : 'Failed to generate connect command');
+        setMintError(err instanceof Error ? err.message : 'Failed to generate join command');
       } finally {
         if (!controller.signal.aborted) {
           setMinting(false);
         }
       }
     },
-    [canSubmitConnect, capPreset, engine, model, modelsDir, name, passcode],
+    [canSubmitJoin, capPreset, engine, model, modelsDir, name, passcode],
   );
 
   const handleRegenerateKey = useCallback(async () => {
-    if (!activeConnect || minting) return;
-    if (passcodeRequired && !activeConnect.owner_token && !passcode.trim()) {
-      setMintError('Provider passcode is required to regenerate a link-key.');
+    if (!activeJoin || minting) return;
+    if (passcodeRequired && !activeJoin.owner_token && !passcode.trim()) {
+      setMintError('Join passcode is required to regenerate a link-key.');
       return;
     }
     setMintError(null);
@@ -813,11 +821,11 @@ export function ExchangeView() {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       };
-      if (activeConnect.owner_token) {
-        headers['X-Exchange-Owner-Token'] = activeConnect.owner_token;
+      if (activeJoin.owner_token) {
+        headers['X-Exchange-Owner-Token'] = activeJoin.owner_token;
       }
       const res = await fetch(
-        `/api/exchange/listings/${encodeURIComponent(activeConnect.listing.id)}/link-key`,
+        `/api/exchange/listings/${encodeURIComponent(activeJoin.listing.id)}/link-key`,
         {
           method: 'POST',
           signal: controller.signal,
@@ -831,13 +839,13 @@ export function ExchangeView() {
         throw new Error(await readErrorMessage(res));
       }
       if (!isJsonResponse(res)) {
-        throw new Error(EXCHANGE_UNAVAILABLE_MESSAGE);
+        throw new Error(JOIN_UNAVAILABLE_MESSAGE);
       }
       const payload: unknown = await res.json();
       if (!isLinkKeyCommandPayload(payload)) {
-        throw new Error('Exchange API returned an unexpected link-key payload.');
+        throw new Error('Gateway join API returned an unexpected link-key payload.');
       }
-      setActiveConnect((prev) => ({
+      setActiveJoin((prev) => ({
         ...payload,
         owner_token: payload.owner_token ?? prev?.owner_token,
       }));
@@ -850,27 +858,27 @@ export function ExchangeView() {
         setMinting(false);
       }
     }
-  }, [activeConnect, minting, passcode, passcodeRequired]);
+  }, [activeJoin, minting, passcode, passcodeRequired]);
 
   const handleSendPrompt = useCallback(
     async (event: FormEvent) => {
       event.preventDefault();
-      if (!selectedListing || !isChatEligible(selectedListing) || !prompt.trim() || sending) return;
+      if (!selectedOperator || !isChatEligible(selectedOperator) || !prompt.trim() || sending) return;
       const userText = prompt.trim();
       setPrompt('');
       setChatError(null);
       setSending(true);
 
-      const listingId = selectedListing.id;
-      const prevTurns = turnsByListing[listingId] ?? [];
+      const entryId = selectedOperator.id;
+      const prevTurns = turnsByOperator[entryId] ?? [];
       const userTurn: PlaygroundTurn = {
         id: nextTurnId('u'),
         role: 'user',
         content: userText,
       };
-      setTurnsByListing((prev) => ({
+      setTurnsByOperator((prev) => ({
         ...prev,
-        [listingId]: [...(prev[listingId] ?? []), userTurn],
+        [entryId]: [...(prev[entryId] ?? []), userTurn],
       }));
 
       chatControllerRef.current?.abort();
@@ -893,7 +901,7 @@ export function ExchangeView() {
           cache: 'no-store',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({
-            listing_id: listingId,
+            listing_id: entryId,
             messages: wireMessages,
             temperature: 0.2,
             max_tokens: 256,
@@ -903,11 +911,11 @@ export function ExchangeView() {
           throw new Error(await readErrorMessage(res));
         }
         if (!isJsonResponse(res)) {
-          throw new Error(EXCHANGE_UNAVAILABLE_MESSAGE);
+          throw new Error(JOIN_UNAVAILABLE_MESSAGE);
         }
         const data: unknown = await res.json();
         if (!isChatPayload(data)) {
-          throw new Error('Exchange API returned an unexpected inference payload.');
+          throw new Error('Gateway join API returned an unexpected inference payload.');
         }
         const assistantTurn: PlaygroundTurn = {
           id: nextTurnId('a'),
@@ -918,15 +926,15 @@ export function ExchangeView() {
           totalTokens: data.usage.total_tokens,
           receipt: data.receipt,
         };
-        setTurnsByListing((prev) => ({
+        setTurnsByOperator((prev) => ({
           ...prev,
-          [listingId]: [...(prev[listingId] ?? []), assistantTurn],
+          [entryId]: [...(prev[entryId] ?? []), assistantTurn],
         }));
       } catch (err) {
         if (isAbortError(err)) return;
-        setTurnsByListing((prev) => ({
+        setTurnsByOperator((prev) => ({
           ...prev,
-          [listingId]: (prev[listingId] ?? []).filter((t) => t.id !== userTurn.id),
+          [entryId]: (prev[entryId] ?? []).filter((t) => t.id !== userTurn.id),
         }));
         setPrompt((current) => (current.length === 0 ? userText : current));
         setChatError(err instanceof Error ? err.message : 'Inference request failed');
@@ -936,17 +944,17 @@ export function ExchangeView() {
         }
       }
     },
-    [nextTurnId, prompt, selectedListing, sending, turnsByListing],
+    [nextTurnId, prompt, selectedOperator, sending, turnsByOperator],
   );
 
-  const handleRetryListings = useCallback(() => {
+  const handleRetryOperators = useCallback(() => {
     setLoadError(null);
     setLoading(true);
     setPollingPaused(false);
     setRetryNonce((n) => n + 1);
   }, []);
 
-  const currentTurns = selectedListing ? turnsByListing[selectedListing.id] ?? [] : [];
+  const currentTurns = selectedOperator ? turnsByOperator[selectedOperator.id] ?? [] : [];
   const syncedTime = formatSyncedTime(syncedAt);
   const copyButtonLabel = (key: string, defaultLabel: string): string => {
     if (copyStatus?.key !== key) return defaultLabel;
@@ -954,47 +962,48 @@ export function ExchangeView() {
   };
 
   return (
-    <section className="exchange-view" aria-label="ztd Exchange">
+    <section className="join-view" aria-label="Join ztd Gateway">
       <PageHero
-        kicker="ztd Exchange"
-        title="Governed Inference Market & Operator Connect"
+        kicker="Join Gateway"
+        title="Join This ztd Gateway"
       >
         <p>
-          Connect any machine over outbound post-quantum mTLS to <code>{gatewayEndpoint}</code> with one standard{' '}
-          <code>--link-key</code> command, or run live governed inference verified by ML-DSA-65 L5 receipts.
+          Connect your machine to <code>{gatewayEndpoint}</code> as an outbound post-quantum mTLS Operator with one{' '}
+          <code>--link-key</code> command—no inbound ports required—or test connected Operators with live ML-DSA-65 L5
+          signed receipts.
         </p>
-        <div className="exchange-hero-bar">
-          <div className="exchange-tabs" role="tablist" aria-label="Exchange sections">
+        <div className="join-hero-bar">
+          <div className="join-tabs" role="tablist" aria-label="Join Gateway sections">
             <button
-              ref={marketTabRef}
-              id="exchange-tab-market"
+              ref={joinTabRef}
+              id="join-tab-connect"
               type="button"
               role="tab"
-              aria-selected={tab === 'market'}
-              aria-controls="exchange-panel-market"
-              tabIndex={tab === 'market' ? 0 : -1}
-              className={`exchange-tab-btn${tab === 'market' ? ' is-active' : ''}`}
-              onClick={() => setTab('market')}
+              aria-selected={tab === 'join'}
+              aria-controls="join-panel-connect"
+              tabIndex={tab === 'join' ? 0 : -1}
+              className={`join-tab-btn${tab === 'join' ? ' is-active' : ''}`}
+              onClick={() => setTab('join')}
               onKeyDown={handleTabKeyDown}
             >
-              Market &amp; Playground ({onlineListings.length} online)
+              Join Gateway
             </button>
             <button
-              ref={connectTabRef}
-              id="exchange-tab-connect"
+              ref={operatorsTabRef}
+              id="join-tab-operators"
               type="button"
               role="tab"
-              aria-selected={tab === 'connect'}
-              aria-controls="exchange-panel-connect"
-              tabIndex={tab === 'connect' ? 0 : -1}
-              className={`exchange-tab-btn${tab === 'connect' ? ' is-active' : ''}`}
-              onClick={() => setTab('connect')}
+              aria-selected={tab === 'operators'}
+              aria-controls="join-panel-operators"
+              tabIndex={tab === 'operators' ? 0 : -1}
+              className={`join-tab-btn${tab === 'operators' ? ' is-active' : ''}`}
+              onClick={() => setTab('operators')}
               onKeyDown={handleTabKeyDown}
             >
-              Connect Operator
+              Operators &amp; Playground ({onlineOperators.length} online)
             </button>
           </div>
-          <div className="exchange-meta-pill">
+          <div className="join-meta-pill">
             <span>Gateway: <code>{gatewayEndpoint}</code></span>
             {syncedTime ? (
               <span>
@@ -1006,7 +1015,7 @@ export function ExchangeView() {
       </PageHero>
 
       <div
-        className={copyStatus?.state === 'failed' ? 'exchange-copy-status is-error' : 'exchange-sr-only'}
+        className={copyStatus?.state === 'failed' ? 'join-copy-status is-error' : 'join-sr-only'}
         role="status"
         aria-live="polite"
       >
@@ -1014,51 +1023,333 @@ export function ExchangeView() {
       </div>
 
       {loadError ? (
-        <div className="exchange-alert is-critical exchange-alert-row" role="alert">
+        <div className="join-alert is-critical join-alert-row" role="alert">
           <div>
-            <strong>Exchange API unavailable:</strong> {loadError}
+            <strong>Gateway join API unavailable:</strong> {loadError}
           </div>
           {pollingPaused ? (
-            <button type="button" className="exchange-btn-ghost" onClick={handleRetryListings}>
+            <button type="button" className="join-btn-ghost" onClick={handleRetryOperators}>
               Retry
             </button>
           ) : null}
         </div>
       ) : null}
 
-      {tab === 'market' ? (
+      {tab === 'join' ? (
         <div
-          id="exchange-panel-market"
+          id="join-panel-connect"
           role="tabpanel"
-          aria-labelledby="exchange-tab-market"
-          className="exchange-market-grid"
+          aria-labelledby="join-tab-connect"
+          className="join-connect-stack"
+        >
+          <PanelSection title="Step 1 · Configure Operator & Mint One-Time Link Key">
+            <p className="join-muted">
+              Every Operator joins this Gateway strictly outbound over post-quantum TLS 1.3 mTLS using a standard
+              single-use <code>--link-key</code> pinned to the Gateway Root CA, and requires explicit Gateway owner
+              approval.
+            </p>
+            <form className="join-connect-form" onSubmit={handleCreateJoin} aria-busy={minting}>
+              <div className="join-form-grid">
+                <label className="join-field">
+                  <span>Operator name</span>
+                  <input
+                    type="text"
+                    className="join-input"
+                    required
+                    maxLength={80}
+                    placeholder="e.g. my-rtx4090-node"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+
+                <label className="join-field">
+                  <span>Model name</span>
+                  <input
+                    type="text"
+                    className="join-input"
+                    required
+                    placeholder="e.g. SmolLM2-135M-Instruct-Q4_K_M"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                  />
+                </label>
+
+                <label className="join-field">
+                  <span>Inference engine</span>
+                  <select
+                    className="join-input"
+                    value={engine}
+                    onChange={(e) => {
+                      if (isJoinEngine(e.target.value)) {
+                        setEngine(e.target.value);
+                      }
+                    }}
+                  >
+                    {ENGINE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <small className="join-field-note">{ENGINE_NOTES[engine]}</small>
+                </label>
+
+                <label className="join-field">
+                  <span>Capabilities</span>
+                  <select
+                    className="join-input"
+                    value={capPreset}
+                    onChange={(e) => setCapPreset(e.target.value)}
+                  >
+                    {CAPABILITY_PRESETS.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {engine !== 'ollama' ? (
+                  <label className="join-field">
+                    <span>GGUF models directory</span>
+                    <input
+                      type="text"
+                      className="join-input"
+                      value={modelsDir}
+                      onChange={(e) => setModelsDir(e.target.value)}
+                      placeholder="~/models"
+                    />
+                  </label>
+                ) : null}
+
+                {passcodeRequired ? (
+                  <label className="join-field">
+                    <span>Join passcode</span>
+                    <input
+                      type="password"
+                      className="join-input"
+                      required
+                      value={passcode}
+                      onChange={(e) => setPasscode(e.target.value)}
+                      placeholder="Enter join passcode"
+                    />
+                  </label>
+                ) : null}
+              </div>
+
+              {mintError ? (
+                <div className="join-alert is-critical" role="alert">
+                  {mintError}
+                </div>
+              ) : null}
+
+              <div className="join-form-actions">
+                <button type="submit" className="join-btn-primary" disabled={!canSubmitJoin}>
+                  {minting ? 'Minting link-key…' : 'Generate Join Command'}
+                </button>
+              </div>
+            </form>
+          </PanelSection>
+
+          {activeJoin ? (
+            <>
+              <PanelSection
+                title="Step 2 · Run This Command on Your Machine"
+                signal={
+                  <span className="join-countdown">
+                    Key TTL: <strong>{formatCountdown(activeJoin.expires_at, nowMs)}</strong>
+                  </span>
+                }
+              >
+                <p className="join-muted">
+                  Need <code>ztd</code>? Download the latest release binary from{' '}
+                  <a
+                    href="https://github.com/zerotrustdata/ztd/releases/latest"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    github.com/zerotrustdata/ztd/releases
+                  </a>
+                  . On headless servers without a desktop keyring, append <code>--accept-unrecoverable</code>.
+                </p>
+
+                {activeJoin.root_ca_fingerprint ? (
+                  <p className="join-fingerprint">
+                    Root CA SHA-256: <code>{activeJoin.root_ca_fingerprint}</code>
+                  </p>
+                ) : null}
+
+                <div className="join-cmd-block">
+                  <pre><code>{activeJoin.command}</code></pre>
+                  <div className="join-cmd-actions">
+                    <button
+                      type="button"
+                      className="join-btn-primary"
+                      onClick={() => void handleCopy('connect-cmd', activeJoin.command)}
+                    >
+                      {copyButtonLabel('connect-cmd', 'Copy Command')}
+                    </button>
+                    <button
+                      type="button"
+                      className="join-btn-ghost"
+                      disabled={minting}
+                      aria-busy={minting}
+                      onClick={() => void handleRegenerateKey()}
+                    >
+                      Regenerate Link Key
+                    </button>
+                  </div>
+                </div>
+              </PanelSection>
+
+              <PanelSection
+                title="Step 3 · Live Enrollment Status"
+                signal={
+                  <span className={`join-status-badge ${stateToneClass(activeJoin.listing.state)}`}>
+                    {stateLabel(activeJoin.listing.state)}
+                  </span>
+                }
+              >
+                <div className="join-tracker">
+                  <p className="join-muted">
+                    Enrollment ID (<code>external_binding_id</code>): <code>{activeJoin.listing.id}</code>
+                  </p>
+
+                  {activeJoin.listing.state === 'waiting' ? (
+                    <p>
+                      Listening on <code>{gatewayEndpoint}</code>… Paste and run the command above to join this
+                      Gateway.
+                    </p>
+                  ) : null}
+
+                  {activeJoin.listing.state === 'pending_approval' ? (() => {
+                    const activePending = activeJoin.listing.pending;
+                    return activePending ? (
+                      <div className="join-pending-inline">
+                        <p>
+                          <strong>Operator connected from <code>{activePending.hostname}</code>!</strong>{' '}
+                          Gateway owner must approve this enrollment before certificates are issued:
+                        </p>
+                        <div className="join-cmd-inline">
+                          <code>{activePending.approve_command}</code>
+                          <button
+                            type="button"
+                            className="join-btn-primary"
+                            onClick={() => void handleCopy('approve-active', activePending.approve_command)}
+                          >
+                            {copyButtonLabel('approve-active', 'Copy Approve Command')}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="join-pending-inline">
+                        <p>
+                          Operator enrollment request received and waiting for Gateway owner approval on{' '}
+                          <code>{gatewayEndpoint}</code>.
+                        </p>
+                      </div>
+                    );
+                  })() : null}
+
+                  {activeJoin.listing.state === 'online' ? (() => {
+                    const activeOp = activeJoin.listing.operator;
+                    const eligible = isChatEligible(activeJoin.listing);
+                    return (
+                      <div className="join-online-box">
+                        <p>
+                          <strong>Online &amp; Verified!</strong>{' '}
+                          {activeOp ? (
+                            <>
+                              Operator <code>{activeOp.operator_id}</code> on <code>{activeOp.hostname}</code> has
+                              joined <code>{gatewayEndpoint}</code>.
+                            </>
+                          ) : (
+                            <>Operator has joined and is active on <code>{gatewayEndpoint}</code>.</>
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          className="join-btn-primary"
+                          onClick={() => {
+                            if (eligible) {
+                              setSelectedOperatorId(activeJoin.listing.id);
+                            }
+                            setTab('operators');
+                          }}
+                        >
+                          {eligible ? 'Open in Playground →' : 'View Connected Operators →'}
+                        </button>
+                      </div>
+                    );
+                  })() : null}
+
+                  {activeJoin.listing.state === 'stale' ? (
+                    <div className="join-state-box is-warn">
+                      <p>
+                        <strong>Heartbeat Stale.</strong> The Operator&apos;s last heartbeat on{' '}
+                        <code>{gatewayEndpoint}</code> has aged out. Check the host process and network connectivity,
+                        or regenerate a link-key if re-enrollment is required.
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {activeJoin.listing.state === 'offline' ? (
+                    <div className="join-state-box is-critical">
+                      <p>
+                        <strong>Operator Offline.</strong> The Operator disconnected from{' '}
+                        <code>{gatewayEndpoint}</code>. Restart the Operator on your host or regenerate a link-key to
+                        re-enroll.
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {activeJoin.listing.state === 'stopped' ? (
+                    <div className="join-state-box is-critical">
+                      <p>
+                        <strong>Operator Stopped.</strong> This Operator session shut down cleanly. Restart{' '}
+                        <code>ztd operator start</code> on your host or regenerate a link-key to reconnect.
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </PanelSection>
+            </>
+          ) : null}
+        </div>
+      ) : (
+        <div
+          id="join-panel-operators"
+          role="tabpanel"
+          aria-labelledby="join-tab-operators"
+          className="join-operators-grid"
         >
           <PanelSection
-            title="Live Governed Operators"
+            title="Connected Operators"
             signal={
               <button
                 type="button"
-                className="exchange-btn-ghost"
-                onClick={() => setTab('connect')}
+                className="join-btn-ghost"
+                onClick={() => setTab('join')}
               >
-                + Connect machine
+                + Join Gateway
               </button>
             }
           >
-            <div aria-busy={loading && listings.length === 0}>
-              {loading && listings.length === 0 ? (
-                <p className="exchange-muted">Loading live Gateway inventory…</p>
-              ) : listings.length === 0 ? (
-                <div className="exchange-empty">
-                  <p>No Operators listed yet.</p>
-                  <button type="button" className="exchange-btn-primary" onClick={() => setTab('connect')}>
+            <div aria-busy={loading && operators.length === 0}>
+              {loading && operators.length === 0 ? (
+                <p className="join-muted">Loading connected Operators…</p>
+              ) : operators.length === 0 ? (
+                <div className="join-empty">
+                  <p>No Operators connected yet.</p>
+                  <button type="button" className="join-btn-primary" onClick={() => setTab('join')}>
                     Connect the first Operator
                   </button>
                 </div>
               ) : (
-                <ul className="exchange-listing-list">
-                  {listings.map((item) => {
-                    const isSelected = selectedListing?.id === item.id;
+                <ul className="join-operator-list">
+                  {operators.map((item) => {
+                    const isSelected = selectedOperator?.id === item.id;
                     const canChat = isChatEligible(item);
                     const itemPending = item.pending;
                     const selectLabel =
@@ -1072,26 +1363,26 @@ export function ExchangeView() {
                     return (
                       <li
                         key={item.id}
-                        className={`exchange-listing-card${isSelected && canChat ? ' is-selected' : ''}`}
+                        className={`join-operator-card${isSelected && canChat ? ' is-selected' : ''}`}
                       >
-                        <div className="exchange-listing-head">
+                        <div className="join-operator-head">
                           <div>
-                            <h3 className="exchange-listing-name">{item.name}</h3>
-                            <p className="exchange-listing-model">
+                            <h3 className="join-operator-name">{item.name}</h3>
+                            <p className="join-operator-model">
                               <code>{item.model || '—'}</code>
-                              {item.engine ? <span className="exchange-chip">{item.engine}</span> : null}
+                              {item.engine ? <span className="join-chip">{item.engine}</span> : null}
                               {item.capabilities.map((c) => (
-                                <span key={c} className="exchange-chip">{c}</span>
+                                <span key={c} className="join-chip">{c}</span>
                               ))}
                             </p>
                           </div>
-                          <span className={`exchange-status-badge ${stateToneClass(item.state)}`}>
+                          <span className={`join-status-badge ${stateToneClass(item.state)}`}>
                             {stateLabel(item.state)}
                           </span>
                         </div>
 
                         {item.operator ? (
-                          <dl className="exchange-hw-grid">
+                          <dl className="join-hw-grid">
                             <div>
                               <dt>Host</dt>
                               <dd><code>{item.operator.hostname}</code></dd>
@@ -1114,16 +1405,16 @@ export function ExchangeView() {
                             </div>
                           </dl>
                         ) : itemPending ? (
-                          <div className="exchange-pending-inline">
+                          <div className="join-pending-inline">
                             <p>
                               Waiting for Gateway owner approval on <code>{itemPending.hostname}</code> (request{' '}
                               <code>{itemPending.request_id}</code>).
                             </p>
-                            <div className="exchange-cmd-inline">
+                            <div className="join-cmd-inline">
                               <code>{itemPending.approve_command}</code>
                               <button
                                 type="button"
-                                className="exchange-btn-ghost"
+                                className="join-btn-ghost"
                                 onClick={() => void handleCopy(`approve-${item.id}`, itemPending.approve_command)}
                               >
                                 {copyButtonLabel(`approve-${item.id}`, 'Copy')}
@@ -1131,19 +1422,19 @@ export function ExchangeView() {
                             </div>
                           </div>
                         ) : (
-                          <p className="exchange-muted">
-                            Waiting for an Operator to enroll using this listing&apos;s link-key.
+                          <p className="join-muted">
+                            Waiting for an Operator to enroll using this link-key.
                           </p>
                         )}
 
-                        <div className="exchange-card-actions">
+                        <div className="join-card-actions">
                           <button
                             type="button"
-                            className="exchange-btn-primary"
+                            className="join-btn-primary"
                             disabled={!canChat}
                             aria-pressed={isSelected && canChat}
                             onClick={() => {
-                              if (canChat) setSelectedListingId(item.id);
+                              if (canChat) setSelectedOperatorId(item.id);
                             }}
                           >
                             {selectLabel}
@@ -1160,45 +1451,45 @@ export function ExchangeView() {
           <PanelSection
             title="Governed Inference Playground"
             signal={
-              selectedListing && isChatEligible(selectedListing) ? (
-                <span className={`exchange-status-badge ${stateToneClass(selectedListing.state)}`}>
-                  {selectedListing.name}
+              selectedOperator && isChatEligible(selectedOperator) ? (
+                <span className={`join-status-badge ${stateToneClass(selectedOperator.state)}`}>
+                  {selectedOperator.name}
                 </span>
               ) : null
             }
           >
-            {!selectedListing || !isChatEligible(selectedListing) ? (
-              <p className="exchange-muted">
+            {!selectedOperator || !isChatEligible(selectedOperator) ? (
+              <p className="join-muted">
                 Select an <strong>Online &amp; Verified</strong> inference-capable Operator to send a governed prompt
                 and inspect its signed L5 receipt.
               </p>
             ) : (
-              <div className="exchange-playground">
-                <div className="exchange-playground-meta">
-                  <span>Model: <code>{selectedListing.model}</code></span>
+              <div className="join-playground">
+                <div className="join-playground-meta">
+                  <span>Model: <code>{selectedOperator.model}</code></span>
                   <span>Pipeline: <code>L1–L5 Governed Dispatch → L5 Signed Receipt</code></span>
                 </div>
 
-                <div className="exchange-messages" aria-live="polite" aria-busy={sending}>
+                <div className="join-messages" aria-live="polite" aria-busy={sending}>
                   {currentTurns.length === 0 ? (
-                    <p className="exchange-muted">
-                      Send a prompt to execute live governed inference on <strong>{selectedListing.name}</strong>.
+                    <p className="join-muted">
+                      Send a prompt to execute live governed inference on <strong>{selectedOperator.name}</strong>.
                     </p>
                   ) : (
                     currentTurns.map((turn) => (
-                      <div key={turn.id} className={`exchange-turn is-${turn.role}`}>
-                        <div className="exchange-turn-role">
+                      <div key={turn.id} className={`join-turn is-${turn.role}`}>
+                        <div className="join-turn-role">
                           {turn.role === 'user' ? 'Prompt' : turn.model || 'Assistant'}
                           {turn.latencyMs !== undefined ? (
-                            <span className="exchange-turn-metrics">
+                            <span className="join-turn-metrics">
                               {turn.latencyMs} ms{turn.totalTokens ? ` · ${turn.totalTokens} tok` : ''}
                             </span>
                           ) : null}
                         </div>
-                        <p className="exchange-turn-body">{turn.content}</p>
+                        <p className="join-turn-body">{turn.content}</p>
                         {turn.receipt ? (
-                          <div className="exchange-receipt">
-                            <span className={`exchange-receipt-badge ${turn.receipt.verified ? 'is-ok' : 'is-warn'}`}>
+                          <div className="join-receipt">
+                            <span className={`join-receipt-badge ${turn.receipt.verified ? 'is-ok' : 'is-warn'}`}>
                               {turn.receipt.verified ? 'Verified L5 ML-DSA-65 Receipt' : 'Unverified Receipt'}
                             </span>
                             <dl>
@@ -1223,309 +1514,28 @@ export function ExchangeView() {
                 </div>
 
                 {chatError ? (
-                  <div className="exchange-alert is-critical" role="alert">
+                  <div className="join-alert is-critical" role="alert">
                     {chatError}
                   </div>
                 ) : null}
 
-                <form className="exchange-chat-form" onSubmit={handleSendPrompt} aria-busy={sending}>
+                <form className="join-chat-form" onSubmit={handleSendPrompt} aria-busy={sending}>
                   <input
                     type="text"
-                    className="exchange-input"
+                    className="join-input"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder={`Ask ${selectedListing.model} anything…`}
+                    placeholder={`Ask ${selectedOperator.model} anything…`}
                     disabled={sending}
                     aria-label="Prompt"
                   />
-                  <button type="submit" className="exchange-btn-primary" disabled={sending || !prompt.trim()}>
+                  <button type="submit" className="join-btn-primary" disabled={sending || !prompt.trim()}>
                     {sending ? 'Running…' : 'Send'}
                   </button>
                 </form>
               </div>
             )}
           </PanelSection>
-        </div>
-      ) : (
-        <div
-          id="exchange-panel-connect"
-          role="tabpanel"
-          aria-labelledby="exchange-tab-connect"
-          className="exchange-connect-stack"
-        >
-          <PanelSection title="Step 1 · Configure Listing & Mint One-Time Link Key">
-            <p className="exchange-muted">
-              Every Operator connects strictly outbound over post-quantum TLS 1.3 mTLS using a standard single-use{' '}
-              <code>--link-key</code> pinned to the Gateway Root CA, and requires explicit Gateway owner approval.
-            </p>
-            <form className="exchange-connect-form" onSubmit={handleCreateListing} aria-busy={minting}>
-              <div className="exchange-form-grid">
-                <label className="exchange-field">
-                  <span>Listing name</span>
-                  <input
-                    type="text"
-                    className="exchange-input"
-                    required
-                    maxLength={80}
-                    placeholder="e.g. my-rtx4090-node"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-
-                <label className="exchange-field">
-                  <span>Model name</span>
-                  <input
-                    type="text"
-                    className="exchange-input"
-                    required
-                    placeholder="e.g. SmolLM2-135M-Instruct-Q4_K_M"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                  />
-                </label>
-
-                <label className="exchange-field">
-                  <span>Inference engine</span>
-                  <select
-                    className="exchange-input"
-                    value={engine}
-                    onChange={(e) => {
-                      if (isExchangeEngine(e.target.value)) {
-                        setEngine(e.target.value);
-                      }
-                    }}
-                  >
-                    {ENGINE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  <small className="exchange-field-note">{ENGINE_NOTES[engine]}</small>
-                </label>
-
-                <label className="exchange-field">
-                  <span>Capabilities</span>
-                  <select
-                    className="exchange-input"
-                    value={capPreset}
-                    onChange={(e) => setCapPreset(e.target.value)}
-                  >
-                    {CAPABILITY_PRESETS.map((p) => (
-                      <option key={p.value} value={p.value}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                {engine !== 'ollama' ? (
-                  <label className="exchange-field">
-                    <span>GGUF models directory</span>
-                    <input
-                      type="text"
-                      className="exchange-input"
-                      value={modelsDir}
-                      onChange={(e) => setModelsDir(e.target.value)}
-                      placeholder="~/models"
-                    />
-                  </label>
-                ) : null}
-
-                {passcodeRequired ? (
-                  <label className="exchange-field">
-                    <span>Provider passcode</span>
-                    <input
-                      type="password"
-                      className="exchange-input"
-                      required
-                      value={passcode}
-                      onChange={(e) => setPasscode(e.target.value)}
-                      placeholder="Enter provider passcode"
-                    />
-                  </label>
-                ) : null}
-              </div>
-
-              {mintError ? (
-                <div className="exchange-alert is-critical" role="alert">
-                  {mintError}
-                </div>
-              ) : null}
-
-              <div className="exchange-form-actions">
-                <button type="submit" className="exchange-btn-primary" disabled={!canSubmitConnect}>
-                  {minting ? 'Minting link-key…' : 'Generate Connect Command'}
-                </button>
-              </div>
-            </form>
-          </PanelSection>
-
-          {activeConnect ? (
-            <>
-              <PanelSection
-                title="Step 2 · Run This Command on Your Machine"
-                signal={
-                  <span className="exchange-countdown">
-                    Key TTL: <strong>{formatCountdown(activeConnect.expires_at, nowMs)}</strong>
-                  </span>
-                }
-              >
-                <p className="exchange-muted">
-                  Need <code>ztd</code>? Download the latest release binary from{' '}
-                  <a
-                    href="https://github.com/zerotrustdata/ztd/releases/latest"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    github.com/zerotrustdata/ztd/releases
-                  </a>
-                  . On headless servers without a desktop keyring, append <code>--accept-unrecoverable</code>.
-                </p>
-
-                {activeConnect.root_ca_fingerprint ? (
-                  <p className="exchange-fingerprint">
-                    Root CA SHA-256: <code>{activeConnect.root_ca_fingerprint}</code>
-                  </p>
-                ) : null}
-
-                <div className="exchange-cmd-block">
-                  <pre><code>{activeConnect.command}</code></pre>
-                  <div className="exchange-cmd-actions">
-                    <button
-                      type="button"
-                      className="exchange-btn-primary"
-                      onClick={() => void handleCopy('connect-cmd', activeConnect.command)}
-                    >
-                      {copyButtonLabel('connect-cmd', 'Copy Command')}
-                    </button>
-                    <button
-                      type="button"
-                      className="exchange-btn-ghost"
-                      disabled={minting}
-                      aria-busy={minting}
-                      onClick={() => void handleRegenerateKey()}
-                    >
-                      Regenerate Link Key
-                    </button>
-                  </div>
-                </div>
-              </PanelSection>
-
-              <PanelSection
-                title="Step 3 · Live Enrollment Status"
-                signal={
-                  <span className={`exchange-status-badge ${stateToneClass(activeConnect.listing.state)}`}>
-                    {stateLabel(activeConnect.listing.state)}
-                  </span>
-                }
-              >
-                <div className="exchange-tracker">
-                  <p className="exchange-muted">
-                    Listing ID (<code>external_binding_id</code>): <code>{activeConnect.listing.id}</code>
-                  </p>
-
-                  {activeConnect.listing.state === 'waiting' ? (
-                    <p>
-                      Listening on <code>{gatewayEndpoint}</code>… Paste and run the command above to connect your
-                      Operator.
-                    </p>
-                  ) : null}
-
-                  {activeConnect.listing.state === 'pending_approval' ? (() => {
-                    const activePending = activeConnect.listing.pending;
-                    return activePending ? (
-                      <div className="exchange-pending-inline">
-                        <p>
-                          <strong>Operator connected from <code>{activePending.hostname}</code>!</strong>{' '}
-                          Gateway owner must approve this enrollment before certificates are issued:
-                        </p>
-                        <div className="exchange-cmd-inline">
-                          <code>{activePending.approve_command}</code>
-                          <button
-                            type="button"
-                            className="exchange-btn-primary"
-                            onClick={() => void handleCopy('approve-active', activePending.approve_command)}
-                          >
-                            {copyButtonLabel('approve-active', 'Copy Approve Command')}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="exchange-pending-inline">
-                        <p>
-                          Operator enrollment request received and waiting for Gateway owner approval on{' '}
-                          <code>{gatewayEndpoint}</code>.
-                        </p>
-                      </div>
-                    );
-                  })() : null}
-
-                  {activeConnect.listing.state === 'online' ? (() => {
-                    const activeOp = activeConnect.listing.operator;
-                    const eligible = isChatEligible(activeConnect.listing);
-                    return (
-                      <div className="exchange-online-box">
-                        <p>
-                          <strong>Online &amp; Verified!</strong>{' '}
-                          {activeOp ? (
-                            <>
-                              Operator <code>{activeOp.operator_id}</code> on <code>{activeOp.hostname}</code> is active
-                              and connected to <code>{gatewayEndpoint}</code>.
-                            </>
-                          ) : (
-                            <>Operator is active and connected to <code>{gatewayEndpoint}</code>.</>
-                          )}
-                        </p>
-                        <button
-                          type="button"
-                          className="exchange-btn-primary"
-                          onClick={() => {
-                            if (eligible) {
-                              setSelectedListingId(activeConnect.listing.id);
-                            }
-                            setTab('market');
-                          }}
-                        >
-                          {eligible ? 'Open in Playground →' : 'View in Market →'}
-                        </button>
-                      </div>
-                    );
-                  })() : null}
-
-                  {activeConnect.listing.state === 'stale' ? (
-                    <div className="exchange-state-box is-warn">
-                      <p>
-                        <strong>Heartbeat Stale.</strong> The Operator&apos;s last heartbeat on{' '}
-                        <code>{gatewayEndpoint}</code> has aged out. Check the host process and network connectivity,
-                        or regenerate a link-key if re-enrollment is required.
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {activeConnect.listing.state === 'offline' ? (
-                    <div className="exchange-state-box is-critical">
-                      <p>
-                        <strong>Operator Offline.</strong> The Operator disconnected from{' '}
-                        <code>{gatewayEndpoint}</code>. Restart the Operator on your host or regenerate a link-key to
-                        re-enroll.
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {activeConnect.listing.state === 'stopped' ? (
-                    <div className="exchange-state-box is-critical">
-                      <p>
-                        <strong>Operator Stopped.</strong> This Operator session shut down cleanly. Restart{' '}
-                        <code>ztd operator start</code> on your host or regenerate a link-key to reconnect.
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              </PanelSection>
-            </>
-          ) : null}
         </div>
       )}
     </section>
