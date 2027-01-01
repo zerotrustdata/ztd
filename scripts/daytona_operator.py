@@ -63,6 +63,7 @@ HOSTED_PROVIDER_ENV_VARS: dict[str, tuple[str, tuple[str, ...]]] = {
     "nebius": ("NEBIUS_API_KEY", ("NEBIUS_API_KEY", "NEBIUS_TOKEN_FACTOR_API_KEY")),
     "openrouter": ("OPENROUTER_API_KEY", ("OPENROUTER_API_KEY",)),
     "baseten": ("BASETEN_API_KEY", ("BASETEN_API_KEY",)),
+    "xai": ("GROK_API_KEY", ("GROK_API_KEY", "XAI_API_KEY")),
 }
 VALID_HOSTED_PROVIDERS = tuple(HOSTED_PROVIDER_ENV_VARS.keys())
 DEFAULT_LLAMACPP_PORT = 11480

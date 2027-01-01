@@ -143,6 +143,7 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 	var header ggufHeader
 	archStrings := map[string]string{}
 	archInts := map[string]uint64{}
+	archIntArrays := map[string][]uint64{}
 	archSWAs := map[string][]bool{}
 	for range kvCount {
 		key, err := reader.string(ggufMaxKeyBytes)
@@ -166,6 +167,8 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 			archStrings[key], err = reader.string(ggufMaxStringBytes)
 		case keepKV && isGGUFKVGeometryIntKey(key) && isGGUFIntType(valueType):
 			archInts[key], err = reader.unsigned(valueType)
+		case keepKV && strings.HasSuffix(key, ".attention.head_count_kv") && valueType == ggufTypeArray:
+			archIntArrays[key], err = reader.uintArray()
 		case keepKV && strings.HasSuffix(key, ".attention.sliding_window_pattern") && valueType == ggufTypeArray:
 			archSWAs[key], err = reader.boolArray()
 		default:
@@ -178,7 +181,7 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 	if arch := header.metadata.Architecture; arch != "" {
 		header.metadata.ContextLength = archInts[arch+".context_length"]
 		header.metadata.DecisionType = archStrings[arch+".decision.type"]
-		header.metadata.KVBytesPerToken = computeGGUFKVBytesPerToken(arch, archInts, archSWAs)
+		header.metadata.KVBytesPerToken = computeGGUFKVBytesPerToken(arch, archInts, archIntArrays, archSWAs)
 	}
 
 	for range tensorCount {
@@ -432,17 +435,49 @@ func (g ggufReader) boolArray() ([]bool, error) {
 	return out, nil
 }
 
+func (g ggufReader) uintArray() ([]uint64, error) {
+	itemType, err := g.uint32()
+	if err != nil {
+		return nil, err
+	}
+	count, err := g.uint64()
+	if err != nil {
+		return nil, err
+	}
+	if count > ggufMaxArrayItems {
+		return nil, fmt.Errorf("array length %d out of bounds: %w", count, constants.ErrLlamaCppGGUFInvalid)
+	}
+	if !isGGUFIntType(itemType) {
+		if size, ok := ggufScalarSize(itemType); ok {
+			return nil, g.skip(size * count)
+		}
+		return nil, fmt.Errorf("array item type %d: %w", itemType, constants.ErrLlamaCppGGUFInvalid)
+	}
+	// Bound per-layer arrays so malformed files cannot force huge slices.
+	if count > 4096 {
+		size, _ := ggufScalarSize(itemType)
+		return nil, g.skip(size * count)
+	}
+	out := make([]uint64, count)
+	for i := range out {
+		v, err := g.unsigned(itemType)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
 // computeGGUFKVBytesPerToken computes the FP16 K+V cache size per token (under
-// swa_full=true) from standard GGUF architecture geometry keys.
-func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, swaPatterns map[string][]bool) uint64 {
+// swa_full=true) from standard GGUF architecture geometry keys, including
+// hybrid SSM/Attention architectures that encode attention.head_count_kv as a
+// per-layer integer array (0 for non-attention layers).
+func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, intArrays map[string][]uint64, swaPatterns map[string][]bool) uint64 {
 	blocks := ints[arch+".block_count"]
 	headCount := ints[arch+".attention.head_count"]
 	if blocks == 0 || headCount == 0 {
 		return 0
-	}
-	headCountKV := ints[arch+".attention.head_count_kv"]
-	if headCountKV == 0 {
-		headCountKV = headCount
 	}
 	keyLen := ints[arch+".attention.key_length"]
 	if keyLen == 0 {
@@ -469,13 +504,40 @@ func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, swaPatterns
 	pattern := swaPatterns[arch+".attention.sliding_window_pattern"]
 	keyLenSWA := ints[arch+".attention.key_length_swa"]
 	valLenSWA := ints[arch+".attention.value_length_swa"]
-	if len(pattern) >= int(uniqueLayers) && (keyLenSWA > 0 || valLenSWA > 0) {
+	hasSWA := len(pattern) >= int(uniqueLayers) && (keyLenSWA > 0 || valLenSWA > 0)
+	if hasSWA {
 		if keyLenSWA == 0 {
 			keyLenSWA = keyLen
 		}
 		if valLenSWA == 0 {
 			valLenSWA = valLen
 		}
+	}
+
+	if kvHeads := intArrays[arch+".attention.head_count_kv"]; len(kvHeads) > 0 {
+		limit := uniqueLayers
+		if uint64(len(kvHeads)) < limit {
+			limit = uint64(len(kvHeads))
+		}
+		var total uint64
+		for i := uint64(0); i < limit; i++ {
+			if kvHeads[i] == 0 {
+				continue
+			}
+			layerDim := keyLen + valLen
+			if hasSWA && pattern[i] {
+				layerDim = keyLenSWA + valLenSWA
+			}
+			total += kvHeads[i] * layerDim * fp16Bytes
+		}
+		return total
+	}
+
+	headCountKV := ints[arch+".attention.head_count_kv"]
+	if headCountKV == 0 {
+		headCountKV = headCount
+	}
+	if hasSWA {
 		var swaLayers uint64
 		for i := uint64(0); i < uniqueLayers; i++ {
 			if pattern[i] {

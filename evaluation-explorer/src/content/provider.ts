@@ -18,6 +18,7 @@ export const HOSTED_PROVIDER_CLASSES = [
   'openrouter',
   'mistral',
   'meta',
+  'xai',
 ] as const;
 export type HostedProviderClass = (typeof HOSTED_PROVIDER_CLASSES)[number];
 
@@ -38,6 +39,7 @@ const COMPACT_PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   mistral: 'Mistral',
   meta: 'Meta',
+  xai: 'xAI',
   nebius: 'Nebius',
   baseten: 'Baseten',
   openrouter: 'OpenRouter',

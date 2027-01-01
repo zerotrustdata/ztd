@@ -888,6 +888,8 @@ export const NON_FAMILY_PROVIDER_SLUGS: ReadonlySet<string> = new Set([
   "openai",
   "anthropic",
   "meta",
+  "xai",
+  "x-ai",
   "google",
   "alibaba",
   "zai-org",
@@ -948,6 +950,7 @@ const FAMILY_LABELS: Record<string, FamilyTaxonomyEntry> = {
   claude: { family: "Claude", group: "Claude", groupKey: "claude", creator: "Anthropic" },
   gpt_oss: { family: "GPT-OSS", group: "GPT", groupKey: "gpt", creator: "OpenAI" },
   gpt: { family: "GPT", group: "GPT", groupKey: "gpt", creator: "OpenAI" },
+  grok: { family: "Grok", group: "Grok", groupKey: "grok", creator: "xAI" },
   kimi: { family: "Kimi", group: "Kimi", groupKey: "kimi", creator: "Moonshot AI" },
   minimax: { family: "MiniMax", group: "MiniMax", groupKey: "minimax", creator: "MiniMax" },
   hermes: { family: "Hermes", group: "Hermes", groupKey: "hermes", creator: "Nous Research" },
@@ -1339,6 +1342,7 @@ function inferFamilyKey(lower: string): string | undefined {
   if (lower.includes("olmo")) return "olmo3";
   if (/\bspark(?:\b|[-_\d])/.test(lower)) return "spark2_5";
   if (/\bgpt\b|gpt[-_\d]|\bo[134](?:\b|-)/.test(lower)) return "gpt";
+  if (/\bgrok\b|grok[-_\d]/.test(lower)) return "grok";
   return undefined;
 }
 

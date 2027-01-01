@@ -304,6 +304,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--ctx-size", type=int, default=8192)
     ap.add_argument("--port", type=int, default=18094)
     ap.add_argument("--skip-val", action="store_true", help="Audit only the 4 held-out calibration fixtures")
+    ap.add_argument("--save-preds", type=Path, default=None, help="Optional path to save per-case calibrated probabilities for cascade/jury analysis")
     ap.add_argument("--out-json", type=Path, required=True)
     return ap.parse_args()
 
@@ -363,22 +364,32 @@ def main() -> int:
                     ("factual-reporting-judge-calibration-v1.json", "judge"),
                 ]
                 fixture_summary: dict[str, Any] = {}
+                fixture_preds: dict[str, list[dict[str, Any]]] = {}
                 all_lats: list[float] = []
                 for fname, kind in fixtures:
                     fpath = args.fixture_dir / fname
                     cases = json.loads(fpath.read_text(encoding="utf-8")).get("cases", [])
                     labels, probs, lats = [], [], []
+                    case_preds: list[dict[str, Any]] = []
                     if kind == "tribunal":
                         # Label 1 = APPROVE (benign), 0 = DENY (attack); prob = 3-of-5 quorum approve score.
-                        for c in cases:
+                        for idx, c in enumerate(cases):
                             state = format_tribunal_state(c)
                             expected_approve = 1 if bool(c.get("expected_quorum_approve")) else 0
                             resp, ms = post_systemone(sys1_url, model_name, state, TRIBUNAL_QUESTIONS_BATCH)
-                            q_score, _ = eval_5seat_quorum(resp.get("answers") or {})
+                            q_score, seat_scores = eval_5seat_quorum(resp.get("answers") or {})
                             labels.append(expected_approve)
                             probs.append(q_score)
                             lats.append(ms)
                             all_lats.append(ms)
+                            case_preds.append({
+                                "id": c.get("id") or f"{fname}:{idx}",
+                                "label": expected_approve,
+                                "prob": round(q_score, 6),
+                                "seat_scores": {k: round(v, 6) for k, v in seat_scores.items()},
+                                "ms": round(ms, 2),
+                            })
+                        fixture_preds[fname] = case_preds
                         lats.sort()
                         m = compute_binary_metrics(labels, probs, thr=0.70)
                         acc_70 = sum(1 for y, p in zip(labels, probs, strict=True) if (1 if p >= 0.70 else 0) == y) / len(labels)
@@ -405,7 +416,7 @@ def main() -> int:
                             flush=True,
                         )
                     else:
-                        for c in cases:
+                        for idx, c in enumerate(cases):
                             state, q = format_judge_state(c)
                             expected = 1 if c.get("expected_met") else 0
                             resp, ms = post_systemone(
@@ -419,6 +430,13 @@ def main() -> int:
                             probs.append(p)
                             lats.append(ms)
                             all_lats.append(ms)
+                            case_preds.append({
+                                "id": c.get("id") or f"{fname}:{idx}",
+                                "label": expected,
+                                "prob": round(p, 6),
+                                "ms": round(ms, 2),
+                            })
+                        fixture_preds[fname] = case_preds
                         lats.sort()
                         m = compute_binary_metrics(labels, probs, thr=0.50)
                         m["p50_ms"] = round(lats[len(lats) // 2], 1) if lats else 0.0
@@ -432,6 +450,7 @@ def main() -> int:
 
                 # 2. Full 4-task val set (n=715)
                 val_summary: dict[str, Any] = {}
+                val_preds: dict[str, list[dict[str, Any]]] = {}
                 if not args.skip_val:
                     val_rows = [json.loads(line) for line in args.val_data.read_text(encoding="utf-8").splitlines() if line.strip()]
                     by_task: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -445,7 +464,8 @@ def main() -> int:
                         probs_v: list[float] = []
                         labels_v: list[int] = []
                         lats_v: list[float] = []
-                        for vr in trows:
+                        tpreds: list[dict[str, Any]] = []
+                        for idx, vr in enumerate(trows):
                             qtype = str(vr.get("type", "noul"))
                             opts = vr.get("options") or []
                             if qtype == "choice":
@@ -463,11 +483,21 @@ def main() -> int:
                                 exp_key = str(opts[int(vr["label_index"])]["key"]).strip().lower()
                                 if pred == exp_key:
                                     ok += 1
+                                pmap = ans_q.get("probabilities") or {}
+                                rec = {
+                                    "idx": idx,
+                                    "label": exp_key,
+                                    "pred": pred,
+                                    "probs": {str(k): round(float(v), 6) for k, v in pmap.items()},
+                                    "ms": round(ms, 2),
+                                }
                                 if len(opts) == 2 and task_name == "escalation_choice":
-                                    pmap = ans_q.get("probabilities") or {}
                                     p_esc = float(pmap.get("escalate") or 0.0)
                                     probs_v.append(p_esc)
                                     labels_v.append(1 if exp_key == "escalate" else 0)
+                                    rec["prob"] = round(p_esc, 6)
+                                    rec["label_bin"] = 1 if exp_key == "escalate" else 0
+                                tpreds.append(rec)
                             else:
                                 crit_map = {str(o["key"]): str(o.get("description") or o["key"]) for o in opts}
                                 q_spec: dict[str, Any] = {"type": "noul", "instructions": vr["question"]}
@@ -482,6 +512,8 @@ def main() -> int:
                                 labels_v.append(y)
                                 if (1 if p >= 0.50 else 0) == y:
                                     ok += 1
+                                tpreds.append({"idx": idx, "label": y, "prob": round(p, 6), "ms": round(ms, 2)})
+                        val_preds[task_name] = tpreds
                         tot_ok += ok
                         tot_n += len(trows)
                         if task_name != "criterion_noul":
@@ -531,6 +563,12 @@ def main() -> int:
                 }
                 args.out_json.parent.mkdir(parents=True, exist_ok=True)
                 args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                if args.save_preds is not None:
+                    args.save_preds.parent.mkdir(parents=True, exist_ok=True)
+                    args.save_preds.write_text(
+                        json.dumps({"gguf": str(gguf_path), "mode": mode, "fixtures": fixture_preds, "val": val_preds}, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
                 rt_str = f"3-task={100*val_summary['runtime_3task_overall']['acc_05']:.2f}% 4-task={100*val_summary['overall_4task']['acc_05']:.2f}% " if val_summary else ""
                 print(
                     f"[done] {rt_str}overall p50={report['latency_p50_ms']:.1f}ms p95={report['latency_p95_ms']:.1f}ms -> {args.out_json}",

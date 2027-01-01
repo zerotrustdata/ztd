@@ -181,6 +181,7 @@ describe('hosted provider helpers', () => {
       'openrouter',
       'mistral',
       'meta',
+      'xai',
     ]);
     expect(LOCAL_PROVIDER_CLASSES).toEqual(['ollama', 'llamacpp', 'ztd-engine']);
     for (const hosted of HOSTED_PROVIDER_CLASSES) {

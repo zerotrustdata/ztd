@@ -53,6 +53,7 @@ var EnvVar = struct {
 	OpenRouterAPIKey      EnvVarKey
 	MistralAPIKey         EnvVarKey
 	MuseAPIKey            EnvVarKey
+	GrokAPIKey            EnvVarKey
 }{
 	OllamaEndpoint:        EnvVarKey("ZTD_OLLAMA_ENDPOINT"),
 	E2EFleetSessions:      EnvVarKey("ZTD_E2E_FLEET_SESSIONS"),
@@ -99,6 +100,7 @@ var EnvVar = struct {
 	OpenRouterAPIKey:      EnvVarKey("OPENROUTER_API_KEY"),
 	MistralAPIKey:         EnvVarKey("MISTRAL_API_KEY"),
 	MuseAPIKey:            EnvVarKey("MUSE_API_KEY"),
+	GrokAPIKey:            EnvVarKey("GROK_API_KEY"),
 }
 
 // SecretEnvVars are the registry keys in category "secret". They are ztd's own
@@ -113,6 +115,7 @@ var SecretEnvVars = []EnvVarKey{
 	EnvVar.OpenRouterAPIKey,
 	EnvVar.MistralAPIKey,
 	EnvVar.MuseAPIKey,
+	EnvVar.GrokAPIKey,
 }
 
 // UserEndpointEnvVars are the registry keys in category "user_endpoint".

@@ -276,6 +276,12 @@
       "value": "MUSE_API_KEY",
       "category": "secret",
       "description": "Meta Muse API key for the hosted meta inference provider an Inference Operator serves when this key is set at its start"
+    },
+    "GrokAPIKey": {
+      "_go_const": "EnvVar.GrokAPIKey",
+      "value": "GROK_API_KEY",
+      "category": "secret",
+      "description": "xAI Grok API key for the hosted xai inference provider an Inference Operator serves when this key is set at its start"
     }
   }
 }

@@ -129,6 +129,7 @@ const (
 	InferenceProviderOpenRouter = "openrouter"
 	InferenceProviderMistral    = "mistral"
 	InferenceProviderMeta       = "meta"
+	InferenceProviderXAI        = "xai"
 	// InferenceProviderTypeSafe names the hosted System One Jev decision
 	// provider (https://api.typesafe.ai/v1/systemone). It is NOT a chat
 	// HostedInferenceProvider; an Operator serves it only when enrolled with
@@ -147,6 +148,7 @@ var HostedInferenceProviders = []string{
 	InferenceProviderOpenRouter,
 	InferenceProviderMistral,
 	InferenceProviderMeta,
+	InferenceProviderXAI,
 }
 
 // LocalInferenceProviders lists every local provider class in canonical
@@ -190,6 +192,8 @@ func HostedInferenceProviderOrigin(class string) (string, bool) {
 		return "https://api.mistral.ai", true
 	case InferenceProviderMeta:
 		return "https://api.meta.ai", true
+	case InferenceProviderXAI:
+		return "https://api.x.ai", true
 	default:
 		return "", false
 	}
@@ -216,6 +220,8 @@ func HostedInferenceProviderAPIKeyEnv(class string) (EnvVarKey, bool) {
 		return EnvVar.MistralAPIKey, true
 	case InferenceProviderMeta:
 		return EnvVar.MuseAPIKey, true
+	case InferenceProviderXAI:
+		return EnvVar.GrokAPIKey, true
 	default:
 		return "", false
 	}

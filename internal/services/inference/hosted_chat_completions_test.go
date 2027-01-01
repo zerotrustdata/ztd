@@ -58,6 +58,8 @@ func newTestHostedChatBackend(t *testing.T, providerClass string, handler http.H
 		backend, err = NewOpenRouterBackend(origin, hostedChatTestKey, logger)
 	case constants.InferenceProviderMistral:
 		backend, err = NewMistralBackend(origin, hostedChatTestKey, logger)
+	case constants.InferenceProviderXAI:
+		backend, err = NewXAIBackend(origin, hostedChatTestKey, logger)
 	default:
 		t.Fatalf("unexpected provider class %q", providerClass)
 	}
@@ -79,6 +81,7 @@ func TestNewBasetenAndNebiusBackends_Validation(t *testing.T) {
 		{constants.InferenceProviderNebius, constants.EnvVar.NebiusAPIKey, NewNebiusBackend},
 		{constants.InferenceProviderOpenRouter, constants.EnvVar.OpenRouterAPIKey, NewOpenRouterBackend},
 		{constants.InferenceProviderMistral, constants.EnvVar.MistralAPIKey, NewMistralBackend},
+		{constants.InferenceProviderXAI, constants.EnvVar.GrokAPIKey, NewXAIBackend},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			origin, ok := constants.HostedInferenceProviderOrigin(tc.class)
@@ -520,5 +523,46 @@ func TestHostedChatBackend_ThinkingControlAndStatusErrors(t *testing.T) {
 		mistralBackend := newTestHostedChatBackend(t, constants.InferenceProviderMistral, http.NewServeMux())
 		err = mistralBackend.statusError(http.StatusBadRequest, []byte(`{"object":"error","message":"reasoning_effort none is not supported for this model"}`), "mistral-large-4", "attempt-2")
 		require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
+	})
+}
+
+func TestHostedChatBackend_XAIAdditiveReasoningTokenUsage(t *testing.T) {
+	t.Parallel()
+	backend := newTestHostedChatBackend(t, constants.InferenceProviderXAI, http.NewServeMux())
+
+	int64Ptr := func(v int64) *int64 { return &v }
+
+	t.Run("normalizes xAI additive reasoning_tokens when total matches exact sum", func(t *testing.T) {
+		t.Parallel()
+		usage := &hostedChatUsage{
+			PromptTokens:     int64Ptr(269),
+			CompletionTokens: int64Ptr(9),
+			TotalTokens:      int64Ptr(407),
+			CompletionTokensDetails: &struct {
+				ReasoningTokens *int64 `json:"reasoning_tokens"`
+			}{ReasoningTokens: int64Ptr(129)},
+		}
+		counts, err := backend.usageCounts(usage)
+		require.NoError(t, err)
+		assert.True(t, counts.reported)
+		assert.Equal(t, int32(269), counts.prompt)
+		assert.Equal(t, int32(138), counts.completion)
+		assert.Equal(t, int32(407), counts.total)
+		require.NotNil(t, counts.thinking)
+		assert.Equal(t, int32(129), *counts.thinking)
+	})
+
+	t.Run("rejects mismatched totals fail-closed", func(t *testing.T) {
+		t.Parallel()
+		usage := &hostedChatUsage{
+			PromptTokens:     int64Ptr(269),
+			CompletionTokens: int64Ptr(9),
+			TotalTokens:      int64Ptr(999),
+			CompletionTokensDetails: &struct {
+				ReasoningTokens *int64 `json:"reasoning_tokens"`
+			}{ReasoningTokens: int64Ptr(129)},
+		}
+		_, err := backend.usageCounts(usage)
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
 	})
 }
