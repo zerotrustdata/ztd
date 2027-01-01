@@ -305,6 +305,10 @@ type DispatchInferenceRequest struct {
 
 	// RetryCount is the zero-based retry ordinal for this provider attempt.
 	RetryCount uint32
+
+	// Escalation binds optional mid-flight chat escalation provenance into
+	// the governed InferenceRequested envelope and Operator audit trail.
+	Escalation *operatorv1.InferenceEscalationContext
 }
 
 // hasCampaignAuthority reports whether the request carries campaign binding.
@@ -366,6 +370,9 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 	if err := validateHostedRequest(req); err != nil {
 		return nil, fmt.Errorf("inference dispatch: %w", err)
 	}
+	if err := models.ValidateInferenceEscalation(req.Role.ToProto(), req.Escalation); err != nil {
+		return nil, fmt.Errorf("inference dispatch: %w", err)
+	}
 
 	// Resolve the Inference Operator's session from the requestor's
 	// enrolled operators. The Inference Operator advertises the inference
@@ -408,6 +415,7 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 		ModelRegistryDigest:  req.ModelRegistryDigest,
 		Stream:               req.Stream,
 		RetryCount:           req.RetryCount,
+		Escalation:           req.Escalation,
 	}
 	if err := inference.ValidateDecisionInference(infReq); err != nil {
 		return nil, fmt.Errorf("inference dispatch: %w", err)

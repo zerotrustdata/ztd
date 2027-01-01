@@ -29,7 +29,7 @@ function validate(record: unknown): void {
 
 describe('contract schema version', () => {
   it('exposes the frozen schema version', () => {
-    expect(VIEW_SCHEMA_VERSION).toBe('1.19.0');
+    expect(VIEW_SCHEMA_VERSION).toBe('1.20.0');
   });
 });
 
@@ -161,6 +161,82 @@ describe('guards reject unknown fields and bad enums', () => {
     }
     expect(() => validate({ ...base, governance_posture: 'unknown' })).toThrowError(ValidationError);
     expect(() => validate({ ...base, schema_version: '1.18.0' })).toThrowError(ValidationError);
+  });
+
+  it('accepts formation escalations on 1.20.0 evaluation_summary and rejects invalid counts or schemas below 1.20.0', () => {
+    const base = {
+      schema_version: '1.20.0',
+      kind: 'evaluation_summary',
+      dataset_id: 'ds-esc-test',
+      observed_at: '2026-12-31T00:00:00Z',
+      quality_state: 'exploratory_verified',
+      run_id: 'run-esc-test',
+      suite_id: 'default-suite',
+      arm: 'system',
+      evaluation_unit: 'system',
+      governance_posture: 'consensus',
+      model_role_mapping: { primary: 'sage-v1', assistant: 'dash-270m', lite: 'arbiter-270m' },
+      formations: [{
+        stack_id: 'byo-sage-270m-control',
+        stack_digest: 'a'.repeat(64),
+        model_role_mapping: { primary: 'sage-v1', assistant: 'dash-270m', lite: 'arbiter-270m' },
+        assignment_total: 10,
+        terminal_outcomes: {
+          completed: 9,
+          model_failed: 1,
+          grader_failed: 0,
+          invalid_evidence: 0,
+          stopped: 0,
+          provider_failed: 0,
+          execution_failed: 0,
+          escalated: 0,
+        },
+        pass_rate: { estimate: 0.9, lower: 0.9, upper: 0.9, denominator: 10 },
+        escalations: {
+          escalated_count: 2,
+          eligible_count: 10,
+          escalation_rate: 0.2,
+          escalation_pass_count: 2,
+          assistant_only_count: 4,
+          direct_primary_count: 4,
+          by_reason: { system_one_controller: 1, governance_rejection: 1 },
+        },
+        latency_p50_ms: { value: 900 },
+        output_tokens: { value: 120 },
+        output_throughput_p50: { value: 60 },
+      }],
+      release: 'v1.20.0',
+      release_basis: 'recorded',
+      lifecycle_state: 'completed',
+      assignment_total: 10,
+      assignment_completed: 9,
+      assignment_failed: 1,
+      terminal_outcomes: {
+        completed: 9,
+        model_failed: 1,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      verifier_state: 'not_applicable',
+      headline_metrics: {
+        pass_rate: { value: 0.9, unit: 'ratio', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        latency_p50_ms: { value: 900, unit: 'milliseconds', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        output_throughput_p50_tokens_per_second: { value: 60, unit: 'tokens_per_second', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+      },
+    };
+    expect(() => validate(base)).not.toThrow();
+    expect(() => validate({ ...base, schema_version: '1.19.0' })).toThrowError(ValidationError);
+    expect(() => validate({
+      ...base,
+      formations: [{
+        ...base.formations[0]!,
+        escalations: { ...base.formations[0]!.escalations, by_reason: { invalid_reason: 1 } },
+      }],
+    })).toThrowError(ValidationError);
   });
 });
 

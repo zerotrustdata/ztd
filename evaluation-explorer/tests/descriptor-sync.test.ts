@@ -14,6 +14,7 @@ import {
   DATASET_KINDS,
   ENVIRONMENT_SOURCES,
   ESCALATION_DISPOSITIONS,
+  ESCALATION_REASONS,
   EVALUATION_UNITS,
   FEED_RECORD_TYPES,
   FRESHNESS_STATES,
@@ -69,6 +70,7 @@ type EnumName =
   | 'EvaluationUnit'
   | 'EnvironmentSource'
   | 'EscalationDisposition'
+  | 'EscalationReason'
   | 'ToolScoreDimension'
   | 'SecurityPrivacyEvent'
   | 'TerminalStatus'
@@ -118,6 +120,7 @@ const tsEnums: Record<EnumName, readonly string[]> = {
   EvaluationUnit: EVALUATION_UNITS,
   EnvironmentSource: ENVIRONMENT_SOURCES,
   EscalationDisposition: ESCALATION_DISPOSITIONS,
+  EscalationReason: ESCALATION_REASONS,
   ToolScoreDimension: TOOL_SCORE_DIMENSIONS,
   SecurityPrivacyEvent: SECURITY_PRIVACY_EVENTS,
   TerminalStatus: TERMINAL_STATUSES,

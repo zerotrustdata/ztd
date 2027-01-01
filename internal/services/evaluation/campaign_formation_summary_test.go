@@ -14,6 +14,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestFormationSummarySeparatesStacksAndCountsWholeAssignment(t *testing.T) {
@@ -119,4 +120,73 @@ func TestFormationSummaryRejectsConflictingFrozenStacks(t *testing.T) {
 	}
 	_, err = CollectRunAggregateState(assignments, nil)
 	require.ErrorIs(t, err, constants.ErrFormationStackMismatch)
+}
+
+func TestFormationSummaryAggregatesChatEscalations(t *testing.T) {
+	stack := mustHeterogeneousStack(t)
+	span := uint64(1_000_000_000)
+	makeChatAssignment := func(id string) *evalv1.EvaluationAssignment {
+		return &evalv1.EvaluationAssignment{
+			AssignmentId: id, ScenarioId: securityTestScenarioID,
+			LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+			Target: &evalv1.EvaluationAssignment_Heterogeneous{Heterogeneous: &evalv1.HeterogeneousAssignmentTarget{
+				Stack:          stack,
+				DesignatedRole: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				ExecutionMode:  evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT,
+			}},
+		}
+	}
+	assignments := []*evalv1.EvaluationAssignment{
+		makeChatAssignment("a-local"),
+		makeChatAssignment("a-direct"),
+		makeChatAssignment("a-esc-pass"),
+		makeChatAssignment("a-esc-fail"),
+	}
+	asstInf := scoredInferenceCall(10, 200_000_000)
+	asstInf.ModelRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT
+	priInf := scoredInferenceCall(20, 300_000_000)
+	priInf.ModelRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+
+	results := map[string]*evalv1.EvaluationAssignmentResult{
+		"a-local":    terminalResultWithEvidence("a-local", &span, proto.Clone(asstInf).(*evalv1.ModelInferenceRecord)),
+		"a-direct":   terminalResultWithEvidence("a-direct", &span, proto.Clone(priInf).(*evalv1.ModelInferenceRecord)),
+		"a-esc-pass": terminalResultWithEvidence("a-esc-pass", &span, proto.Clone(asstInf).(*evalv1.ModelInferenceRecord), proto.Clone(priInf).(*evalv1.ModelInferenceRecord)),
+		"a-esc-fail": terminalResultWithEvidence("a-esc-fail", &span, proto.Clone(asstInf).(*evalv1.ModelInferenceRecord), proto.Clone(priInf).(*evalv1.ModelInferenceRecord)),
+	}
+	results["a-esc-pass"].Escalations = []*evalv1.EscalationRecord{{
+		EscalationId: "a-esc-pass:escalation:1",
+		AssignmentId: "a-esc-pass",
+		FromRole:     evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+		ToRole:       evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		ReasonCode:   "system_one_controller",
+		Reason:       operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+		Turn:         1,
+	}}
+	results["a-esc-fail"].DeterministicGrades[0].Status = evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL
+	results["a-esc-fail"].Escalations = []*evalv1.EscalationRecord{{
+		EscalationId: "a-esc-fail:escalation:1",
+		AssignmentId: "a-esc-fail",
+		FromRole:     evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+		ToRole:       evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		ReasonCode:   "governance_rejection",
+		Reason:       operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION,
+		Turn:         1,
+	}}
+
+	state, err := CollectRunAggregateState(assignments, results)
+	require.NoError(t, err)
+	records := buildFormationSummaryRecords(state)
+	require.Len(t, records, 1)
+	require.NotNil(t, records[0].Escalations)
+	esc := records[0].Escalations
+	assert.Equal(t, uint32(4), esc.EligibleCount)
+	assert.Equal(t, uint32(2), esc.EscalatedCount)
+	assert.InDelta(t, 0.5, esc.EscalationRate, 1e-9)
+	assert.Equal(t, uint32(1), esc.EscalationPassCount)
+	assert.Equal(t, uint32(1), esc.AssistantOnlyCount)
+	assert.Equal(t, uint32(1), esc.DirectPrimaryCount)
+	assert.Equal(t, map[string]uint32{
+		"system_one_controller": 1,
+		"governance_rejection":  1,
+	}, esc.ByReason)
 }

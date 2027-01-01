@@ -671,8 +671,15 @@ func TestGovernedFormationChat_SystemOneRouterTriageAndEscalation(t *testing.T) 
 				},
 			}, nil
 		default:
-			// Sage takes over and answers cleanly.
+			// Sage takes over and answers cleanly, receiving protocol escalation provenance.
 			assert.Equal(t, "granite-sage", req.GetModel())
+			require.NotNil(t, req.GetEscalation(), "escalated chat dispatch must carry protocol escalation context")
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetEscalation().GetFromRole())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetEscalation().GetToRole())
+			assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER, req.GetEscalation().GetReason())
+			assert.Equal(t, uint32(1), req.GetEscalation().GetTurn())
+			require.NotNil(t, req.GetEscalation().Probability)
+			assert.InDelta(t, 0.82, req.GetEscalation().GetProbability(), 1e-6)
 			return makeTextDispatchResponse("granite-sage", "Verified workspace status safely.", "tx-sage-1"), nil
 		}
 	}
@@ -720,6 +727,13 @@ func TestGovernedFormationChat_SystemOneRouterTriageAndEscalation(t *testing.T) 
 	require.NotNil(t, res.Governance)
 	assert.Equal(t, "assistant", res.Governance.SelectedRole)
 	assert.True(t, res.Governance.EscalatedToPrimary)
+	require.Len(t, res.Governance.Escalations, 1)
+	assert.Equal(t, "assistant", res.Governance.Escalations[0].FromRole)
+	assert.Equal(t, "primary", res.Governance.Escalations[0].ToRole)
+	assert.Equal(t, "system_one_controller", res.Governance.Escalations[0].Reason)
+	assert.Equal(t, 1, res.Governance.Escalations[0].Round)
+	require.NotNil(t, res.Governance.Escalations[0].Probability)
+	assert.InDelta(t, 0.82, *res.Governance.Escalations[0].Probability, 1e-6)
 	require.NotNil(t, res.Governance.Triage)
 	assert.True(t, res.Governance.Triage.ParseValid)
 	assert.Equal(t, "simple", res.Governance.Triage.Complexity)

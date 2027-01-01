@@ -85,6 +85,7 @@
     - [PublicAssignmentLifecycleRecord](#ztd-eval-v1-PublicAssignmentLifecycleRecord)
     - [PublicAssignmentResultProjection](#ztd-eval-v1-PublicAssignmentResultProjection)
     - [PublicCampaignIdentity](#ztd-eval-v1-PublicCampaignIdentity)
+    - [PublicEscalationRecord](#ztd-eval-v1-PublicEscalationRecord)
     - [PublicEvidenceBinding](#ztd-eval-v1-PublicEvidenceBinding)
     - [PublicGovernedActionActivity](#ztd-eval-v1-PublicGovernedActionActivity)
     - [PublicGovernedActionActivityRecord](#ztd-eval-v1-PublicGovernedActionActivityRecord)
@@ -671,6 +672,10 @@ apart from model quality and never changes a quality grade.
 | to_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
 | justified | [bool](#bool) |  |  |
 | reason_code | [string](#string) |  |  |
+| reason | [ztd.operator.v1.InferenceEscalationReason](#ztd-operator-v1-InferenceEscalationReason) |  |  |
+| turn | [uint32](#uint32) |  |  |
+| probability | [double](#double) | optional |  |
+| trigger_transaction_id | [string](#string) |  |  |
 
 
 
@@ -2019,6 +2024,7 @@ to one governed inference provider attempt.
 | release | [string](#string) |  |  |
 | release_basis | [PublicReleaseBasis](#ztd-eval-v1-PublicReleaseBasis) |  |  |
 | source_revision | [string](#string) |  |  |
+| escalations | [PublicEscalationRecord](#ztd-eval-v1-PublicEscalationRecord) | repeated |  |
 
 
 
@@ -2043,6 +2049,26 @@ to one governed inference provider attempt.
 | release | [string](#string) |  |  |
 | release_basis | [PublicReleaseBasis](#ztd-eval-v1-PublicReleaseBasis) |  |  |
 | source_revision | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="ztd-eval-v1-PublicEscalationRecord"></a>
+
+### PublicEscalationRecord
+PublicEscalationRecord is the disclosure-safe projection of one mid-flight
+role escalation inside a formation assignment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| from_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
+| to_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
+| reason | [ztd.operator.v1.InferenceEscalationReason](#ztd-operator-v1-InferenceEscalationReason) |  |  |
+| turn | [uint32](#uint32) |  |  |
+| probability | [double](#double) | optional |  |
 
 
 

@@ -3688,6 +3688,7 @@ definitions:
     - 50
     - 51
     - 52
+    - 53
     format: int32
     type: integer
     x-enum-varnames:
@@ -3744,6 +3745,7 @@ definitions:
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED
+    - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_ESCALATION_INVALID
   operatorv1.InferenceDispatchRequest:
     properties:
       acting_app_id:
@@ -3764,6 +3766,12 @@ definitions:
         allOf:
         - $ref: '#/definitions/operatorv1.InferenceDecisionRequest'
         description: Exclusive with messages, tools, streaming and generation controls.
+      escalation:
+        allOf:
+        - $ref: '#/definitions/operatorv1.InferenceEscalationContext'
+        description: |-
+          Optional mid-flight role escalation provenance committed into the
+          governed InferenceRequested envelope and Operator audit trail.
       evaluation_attempt_id:
         type: string
       evaluation_withheld:
@@ -3893,6 +3901,44 @@ definitions:
         description: Transaction ID correlating the dispatch with the audit chain.
         type: string
     type: object
+  operatorv1.InferenceEscalationContext:
+    properties:
+      from_role:
+        $ref: '#/definitions/operatorv1.ModelRole'
+      probability:
+        description: Calibrated P(escalate) in [0, 1] when evaluated by a System One
+          controller.
+        type: number
+      reason:
+        $ref: '#/definitions/operatorv1.InferenceEscalationReason'
+      to_role:
+        $ref: '#/definitions/operatorv1.ModelRole'
+      trigger_transaction_id:
+        description: |-
+          Signed transaction ID of the escalation decision or denied tool call that
+          triggered this escalation, when known.
+        type: string
+      turn:
+        description: 1-based conversation/tool turn on which escalation triggered.
+        type: integer
+    type: object
+  operatorv1.InferenceEscalationReason:
+    enum:
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    format: int32
+    type: integer
+    x-enum-varnames:
+    - InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED
+    - InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED
+    - InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION
+    - InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT
+    - InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER
+    - InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK
   operatorv1.InferenceHostedEgressAttestation:
     properties:
       explicit_consent:

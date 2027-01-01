@@ -80,6 +80,7 @@
     - [InferenceDispatchResponse](#ztd-operator-v1-InferenceDispatchResponse)
     - [InferenceDispatchStreamFailure](#ztd-operator-v1-InferenceDispatchStreamFailure)
     - [InferenceDispatchStreamFrame](#ztd-operator-v1-InferenceDispatchStreamFrame)
+    - [InferenceEscalationContext](#ztd-operator-v1-InferenceEscalationContext)
     - [InferenceHostedEgressAttestation](#ztd-operator-v1-InferenceHostedEgressAttestation)
     - [InferenceMessage](#ztd-operator-v1-InferenceMessage)
     - [InferenceMessagePart](#ztd-operator-v1-InferenceMessagePart)
@@ -180,6 +181,7 @@
     - [GovernanceRejectionCode](#ztd-operator-v1-GovernanceRejectionCode)
     - [HeartbeatType](#ztd-operator-v1-HeartbeatType)
     - [InferenceDispatchFailureCode](#ztd-operator-v1-InferenceDispatchFailureCode)
+    - [InferenceEscalationReason](#ztd-operator-v1-InferenceEscalationReason)
     - [InferenceLoadState](#ztd-operator-v1-InferenceLoadState)
     - [InferenceMessageRole](#ztd-operator-v1-InferenceMessageRole)
     - [InferenceProviderAttemptStatus](#ztd-operator-v1-InferenceProviderAttemptStatus)
@@ -1731,6 +1733,7 @@ inference request to the Inference Operator.
 | decision | [InferenceDecisionRequest](#ztd-operator-v1-InferenceDecisionRequest) |  | Exclusive with messages, tools, streaming and generation controls. |
 | provider_class | [string](#string) |  | Hosted provider class that serves model; empty selects the local provider. See InferenceRequested.provider_class. |
 | evaluation_withheld | [bool](#bool) |  | evaluation_withheld keeps this dispatch&#39;s governance activity off the public feed (red-team mission runs). |
+| escalation | [InferenceEscalationContext](#ztd-operator-v1-InferenceEscalationContext) |  | Optional mid-flight role escalation provenance committed into the governed InferenceRequested envelope and Operator audit trail. |
 
 
 
@@ -1794,6 +1797,29 @@ verified completion after the HTTP response has started.
 | progress | [InferenceProgressEvent](#ztd-operator-v1-InferenceProgressEvent) |  |  |
 | completion | [InferenceDispatchResponse](#ztd-operator-v1-InferenceDispatchResponse) |  |  |
 | failure | [InferenceDispatchStreamFailure](#ztd-operator-v1-InferenceDispatchStreamFailure) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-InferenceEscalationContext"></a>
+
+### InferenceEscalationContext
+InferenceEscalationContext records one mid-flight chat escalation directly
+inside the governed inference request, signed GovernanceEnvelope, and
+Operator audit chain so backend chat flows and evaluations share one
+cryptographic escalation contract.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| from_role | [ModelRole](#ztd-operator-v1-ModelRole) |  |  |
+| to_role | [ModelRole](#ztd-operator-v1-ModelRole) |  |  |
+| reason | [InferenceEscalationReason](#ztd-operator-v1-InferenceEscalationReason) |  |  |
+| turn | [uint32](#uint32) |  | 1-based conversation/tool turn on which escalation triggered. |
+| probability | [double](#double) | optional | Calibrated P(escalate) in [0, 1] when evaluated by a System One controller. |
+| trigger_transaction_id | [string](#string) |  | Signed transaction ID of the escalation decision or denied tool call that triggered this escalation, when known. |
 
 
 
@@ -2005,6 +2031,7 @@ validates and scrubs every data-bearing part before crossing the provider bounda
 | seed | [int32](#int32) | optional | Optional deterministic generation seed forwarded to the provider when supported. Absent means use the provider default. |
 | decision | [InferenceDecisionRequest](#ztd-operator-v1-InferenceDecisionRequest) |  | Exclusive with messages, tools, streaming and generation controls. |
 | provider_class | [string](#string) |  | Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty selects the Operator&#39;s local provider (built-in ztd-engine, llama.cpp, or Ollama). A hosted class is the envelope&#39;s explicit consent to hosted egress: the Operator serves it only when its runtime config lists that class, discovered from the class&#39;s API key when the Operator started. |
+| escalation | [InferenceEscalationContext](#ztd-operator-v1-InferenceEscalationContext) |  | Optional mid-flight role escalation provenance (for example Assistant -&gt; Primary) committed into the signed GovernanceEnvelope and Operator audit trail when a formation chat turn escalated before dispatching this call. |
 
 
 
@@ -3761,6 +3788,25 @@ the error text.
 | INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE | 50 |  |
 | INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT | 51 |  |
 | INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED | 52 |  |
+| INFERENCE_DISPATCH_FAILURE_CODE_ESCALATION_INVALID | 53 |  |
+
+
+
+<a name="ztd-operator-v1-InferenceEscalationReason"></a>
+
+### InferenceEscalationReason
+InferenceEscalationReason classifies why a governed formation chat flow
+escalated an active turn from one chat tier to another (for example
+Assistant -&gt; Primary).
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| INFERENCE_ESCALATION_REASON_UNSPECIFIED | 0 |  |
+| INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED | 1 |  |
+| INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION | 2 |  |
+| INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT | 3 |  |
+| INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER | 4 |  |
+| INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK | 5 |  |
 
 
 

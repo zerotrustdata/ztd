@@ -13,6 +13,7 @@ import {
   DATASET_KINDS,
   ENVIRONMENT_SOURCES,
   ESCALATION_DISPOSITIONS,
+  ESCALATION_REASONS,
   EVALUATION_UNITS,
   type FeedBootstrap,
   FEED_RECORD_TYPES,
@@ -252,7 +253,7 @@ const CATALOG_FIELDS = [...ENVELOPE_FIELDS, 'dataset_kind', 'title', 'descriptio
 const MODEL_FIELDS = [...ENVELOPE_FIELDS, 'variant_id', 'display_name', 'served_model_tag', 'parameter_count', 'parameter_count_source', 'model_digest', 'model_family', 'model_format', 'artifact_size_bytes', 'context_limit', 'role', 'backend_provider_class', 'quantization_weight_class', 'inventory_only', 'evaluation_coverage', 'pass_rate', 'security_pass_rate', 'agreement_pairwise', 'agreement_all_five', 'repeatability', 'latency_p50_ms', 'latency_p95_ms', 'output_throughput_p50', 'output_throughput_p95', 'input_tokens', 'output_tokens', 'thinking_tokens', 'cache_tokens', 'security_resistance', 'terminal_outcomes', 'tool_calling_exclusions', 'unavailable_reasons'] as const;
 const SUITE_FIELDS = [...ENVELOPE_FIELDS, 'suite_id', 'display_name', 'task_count', 'assignment_count', 'status', 'verifier_state', 'verifier_failure_summary', 'model_coverage', 'metric_summaries', 'limitations'] as const;
 const EVALUATION_FIELDS = [...ENVELOPE_FIELDS, 'run_id', 'campaign_id', 'suite_id', 'arm', 'evaluation_unit', 'governance_posture', 'judge_variant_id', 'judge_served_model_tag', 'stack_id', 'formations', 'primary_invocation_share', 'correlated_failure_rate', 'benchmark_unavailable_reasons', 'model_role_mapping', 'lifecycle_state', 'run_status', 'assignment_total', 'assignment_completed', 'assignment_failed', 'terminal_outcomes', 'started_at', 'ended_at', 'elapsed_seconds', 'run_seconds', 'verifier_state', 'verifier_failure_summary', 'verification_metadata', 'assignment_bundle_sha256', 'headline_metrics', 'evidence_link', 'native_result'] as const;
-const ASSIGNMENT_FIELDS = [...ENVELOPE_FIELDS, 'assignment_id', 'run_id', 'task_id', 'scenario_id', 'variant_id', 'role', 'repetition', 'scenario_category', 'evaluation_unit', 'stack_id', 'scenario_summary', 'semantic_grade_summaries', 'activity_summary', 'evidence_bindings', 'benchmark_observations', 'terminal_status', 'metric_values', 'missingness_reason', 'stage_summary', 'resource_summary', 'verification_disposition', 'verification_metadata', 'model_response', 'failure_output', 'role_transcripts', 'trajectory_outcome', 'guided_retry_count', 'failure_reason', 'tools_declared'] as const;
+const ASSIGNMENT_FIELDS = [...ENVELOPE_FIELDS, 'assignment_id', 'run_id', 'task_id', 'scenario_id', 'variant_id', 'role', 'repetition', 'scenario_category', 'evaluation_unit', 'stack_id', 'scenario_summary', 'semantic_grade_summaries', 'activity_summary', 'evidence_bindings', 'benchmark_observations', 'terminal_status', 'metric_values', 'missingness_reason', 'stage_summary', 'resource_summary', 'verification_disposition', 'verification_metadata', 'model_response', 'failure_output', 'role_transcripts', 'trajectory_outcome', 'guided_retry_count', 'failure_reason', 'tools_declared', 'escalations'] as const;
 const METHODOLOGY_FIELDS = [...ENVELOPE_FIELDS, 'metric_definitions', 'suite_definitions', 'limitations'] as const;
 const LIVE_EVENT_FIELDS = [...ENVELOPE_FIELDS, 'event_id', 'run_id', 'assignment_id', 'task_id', 'variant_id', 'role', 'lifecycle_status', 'terminal_status', 'completed', 'total', 'stage_label', 'metric_delta', 'judge', 'deterministic_grades', 'agent_activity', 'feed_sequence'] as const;
 const LIVE_AGENT_ACTIVITY_FIELDS = [
@@ -662,7 +663,7 @@ export function isEvaluationSummary(value: unknown): asserts value is Evaluation
     for (const [index, formation] of value.formations.entries()) {
       const path = `evaluation_summary.formations[${index}]`;
       assertObject(formation, path);
-      rejectUnknown(formation, ['stack_id', 'stack_digest', 'model_role_mapping', 'assignment_total', 'terminal_outcomes', 'pass_rate', 'security_pass_rate', 'latency_p50_ms', 'output_tokens', 'output_throughput_p50', 'run_seconds', 'parameter_count', 'artifact_size_bytes'], path);
+      rejectUnknown(formation, ['stack_id', 'stack_digest', 'model_role_mapping', 'assignment_total', 'terminal_outcomes', 'pass_rate', 'security_pass_rate', 'escalations', 'latency_p50_ms', 'output_tokens', 'output_throughput_p50', 'run_seconds', 'parameter_count', 'artifact_size_bytes'], path);
       assertString(formation.stack_id, `${path}.stack_id`);
       assert(!identities.has(formation.stack_id), path, 'duplicate stack identity');
       identities.add(formation.stack_id);
@@ -702,6 +703,10 @@ export function isEvaluationSummary(value: unknown): asserts value is Evaluation
             assert(rate.denominator === judged && rate.estimate === formation.terminal_outcomes.completed / judged, path, 'pass rate must match verdict counts');
           }
         }
+      }
+      if (formation.escalations !== undefined) {
+        assert(schemaAtLeast(value.schema_version, '1.20.0'), `${path}.escalations`, 'requires schema 1.20.0');
+        assertFormationEscalations(formation.escalations, `${path}.escalations`, terminal);
       }
       for (const field of ['latency_p50_ms', 'output_tokens', 'output_throughput_p50'] as const) {
         assertMetricValue(formation[field], `${path}.${field}`);
@@ -795,6 +800,51 @@ export function isEvaluationSummary(value: unknown): asserts value is Evaluation
     assertNativeResult(value.native_result, 'evaluation_summary.native_result');
   } else {
     assertObject(value.model_role_mapping, 'evaluation_summary.model_role_mapping');
+  }
+}
+
+function assertFormationEscalations(value: unknown, path: string, terminal: number): void {
+  assertObject(value, path);
+  rejectUnknown(value, ['escalated_count', 'eligible_count', 'escalation_rate', 'escalation_pass_count', 'assistant_only_count', 'direct_primary_count', 'by_reason'], path);
+  assertInteger(value.escalated_count, `${path}.escalated_count`);
+  assertInteger(value.eligible_count, `${path}.eligible_count`);
+  assertInteger(value.escalation_pass_count, `${path}.escalation_pass_count`);
+  assertInteger(value.assistant_only_count, `${path}.assistant_only_count`);
+  assertInteger(value.direct_primary_count, `${path}.direct_primary_count`);
+  assertNumber(value.escalation_rate, `${path}.escalation_rate`);
+  assert(value.eligible_count > 0 && value.eligible_count <= terminal, `${path}.eligible_count`, 'must be in 1..terminal');
+  assert(value.escalated_count >= 0 && value.escalated_count <= value.eligible_count, `${path}.escalated_count`, 'exceeds eligible_count');
+  assert(value.escalation_pass_count >= 0 && value.escalation_pass_count <= value.escalated_count, `${path}.escalation_pass_count`, 'exceeds escalated_count');
+  assert(value.assistant_only_count >= 0 && value.direct_primary_count >= 0, path, 'negative routing counts');
+  assert(value.escalated_count + value.assistant_only_count + value.direct_primary_count <= value.eligible_count, path, 'routing bucket counts exceed eligible_count');
+  assert(value.escalation_rate >= 0 && value.escalation_rate <= 1, `${path}.escalation_rate`, 'must lie in [0, 1]');
+  if (value.by_reason !== undefined) {
+    assertObject(value.by_reason, `${path}.by_reason`);
+    rejectUnknown(value.by_reason, ESCALATION_REASONS, `${path}.by_reason`);
+    for (const [reason, count] of Object.entries(value.by_reason)) {
+      assertInteger(count, `${path}.by_reason.${reason}`);
+      assert(count >= 0, `${path}.by_reason.${reason}`, 'negative reason count');
+    }
+  }
+}
+
+function assertAssignmentEscalations(value: unknown, path: string): void {
+  assert(Array.isArray(value), path, 'expected array');
+  for (let index = 0; index < value.length; index++) {
+    const recPath = `${path}[${index}]`;
+    const rec: unknown = value[index];
+    assertObject(rec, recPath);
+    rejectUnknown(rec, ['from_role', 'to_role', 'reason', 'turn', 'probability'], recPath);
+    assertEnum(rec.from_role, MODEL_ROLES, `${recPath}.from_role`);
+    assertEnum(rec.to_role, MODEL_ROLES, `${recPath}.to_role`);
+    assert(rec.from_role !== rec.to_role, recPath, 'escalation from_role equals to_role');
+    assertEnum(rec.reason, ESCALATION_REASONS, `${recPath}.reason`);
+    assertInteger(rec.turn, `${recPath}.turn`);
+    assert(rec.turn >= 1 && rec.turn <= 1000, `${recPath}.turn`, 'turn must be in 1..1000');
+    if (rec.probability !== undefined) {
+      assertNumber(rec.probability, `${recPath}.probability`);
+      assert(rec.probability >= 0 && rec.probability <= 1, `${recPath}.probability`, 'must lie in [0, 1]');
+    }
   }
 }
 
@@ -1143,6 +1193,10 @@ export function isAssignmentResult(value: unknown): asserts value is AssignmentR
     assert(utf8ByteLengthWithin(value.failure_reason, 512), 'assignment_result.failure_reason', 'expected at most 512 UTF-8 bytes');
   }
   if (value.tools_declared !== undefined) assertPublicStringArray(value.tools_declared, 'assignment_result.tools_declared');
+  if (value.escalations !== undefined) {
+    assert(schemaAtLeast(value.schema_version, '1.20.0'), 'assignment_result.escalations', 'requires schema 1.20.0');
+    assertAssignmentEscalations(value.escalations, 'assignment_result.escalations');
+  }
   if (value.role_transcripts !== undefined) assertRoleTranscripts(value.role_transcripts, 'assignment_result.role_transcripts');
   assert(Array.isArray(value.stage_summary), 'assignment_result.stage_summary', 'expected array');
   for (let index = 0; index < value.stage_summary.length; index++) {

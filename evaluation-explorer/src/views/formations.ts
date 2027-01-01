@@ -4,7 +4,9 @@
 import {
   TERMINAL_STATUSES,
   type ConfidenceInterval,
+  type EscalationReason,
   type EvaluationSummary,
+  type FormationEscalationSummary,
   type FormationSummary,
   type GovernancePosture,
   type MetricValue,
@@ -209,6 +211,38 @@ export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
     };
     const stableSpecification = (field: 'parameter_count' | 'artifact_size_bytes') =>
       sources.every(({ summary }) => summary[field] === first.summary[field]) ? first.summary[field] : undefined;
+    const pooledEscalations = (): FormationEscalationSummary | undefined => {
+      const items = sources.map(({ summary }) => summary.escalations);
+      if (items.some((item) => !item)) return undefined;
+      let escalated = 0;
+      let eligible = 0;
+      let escalationPass = 0;
+      let assistantOnly = 0;
+      let directPrimary = 0;
+      const byReason: Partial<Record<EscalationReason, number>> = {};
+      for (const item of items) {
+        escalated += item!.escalated_count;
+        eligible += item!.eligible_count;
+        escalationPass += item!.escalation_pass_count;
+        assistantOnly += item!.assistant_only_count;
+        directPrimary += item!.direct_primary_count;
+        if (item!.by_reason) {
+          for (const [reason, count] of Object.entries(item!.by_reason) as Array<[EscalationReason, number]>) {
+            if (count > 0) byReason[reason] = (byReason[reason] ?? 0) + count;
+          }
+        }
+      }
+      if (eligible === 0) return undefined;
+      return {
+        escalated_count: escalated,
+        eligible_count: eligible,
+        escalation_rate: escalated / eligible,
+        escalation_pass_count: escalationPass,
+        assistant_only_count: assistantOnly,
+        direct_primary_count: directPrimary,
+        ...(Object.keys(byReason).length > 0 ? { by_reason: byReason } : {}),
+      };
+    };
     return {
       key,
       suite_id: first.run.suite_id,
@@ -225,6 +259,7 @@ export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
         ])) as Record<TerminalStatus, number>,
         pass_rate: pooledRate('pass_rate'),
         security_pass_rate: pooledRate('security_pass_rate'),
+        escalations: pooledEscalations(),
         latency_p50_ms: metric('latency_p50_ms'),
         output_tokens: metric('output_tokens'),
         output_throughput_p50: metric('output_throughput_p50'),

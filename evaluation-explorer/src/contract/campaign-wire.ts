@@ -20,6 +20,7 @@ import {
   EVALUATION_TRAJECTORY_POLICY_VALUES,
   EVALUATION_USAGE_AVAILABILITY_VALUES,
   EVALUATION_VERDICT_STATUS_VALUES,
+  INFERENCE_ESCALATION_REASON_VALUES,
   MODEL_CAMPAIGN_ROLE_VALUES,
   PUBLIC_EVIDENCE_SOURCE_VALUES,
   PUBLIC_FINISH_STATE_VALUES,
@@ -32,7 +33,7 @@ import {
 import { assertReleaseProvenance, assertRoleTranscripts, assertString as assertVerbatimText, hasControlCharacters, utf8ByteLengthWithin, ValidationError } from './validators';
 
 export const CAMPAIGN_LIFECYCLE_SCHEMA_VERSION = '1.0.0' as const;
-export const CAMPAIGN_RESULT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0'] as const;
+export const CAMPAIGN_RESULT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'] as const;
 export const CAMPAIGN_MESSAGE_TYPES = ['PublicAssignmentLifecycleRecord', 'PublicAssignmentResultProjection'] as const;
 export type CampaignMessageType = (typeof CAMPAIGN_MESSAGE_TYPES)[number];
 export type CampaignEnvelopeVersion = typeof CAMPAIGN_LIFECYCLE_SCHEMA_VERSION | (typeof CAMPAIGN_RESULT_SCHEMA_VERSIONS)[number];
@@ -58,6 +59,7 @@ const TRAJECTORY_POLICIES = EVALUATION_TRAJECTORY_POLICY_VALUES;
 const TRAJECTORY_OUTCOMES = EVALUATION_TRAJECTORY_OUTCOME_VALUES;
 const HINT_ARGUMENT_SOURCES = EVALUATION_HINT_ARGUMENT_SOURCE_VALUES;
 const TOOL_DIMENSIONS = PUBLIC_TOOL_SCORE_DIMENSION_VALUES;
+const ESCALATION_REASONS = INFERENCE_ESCALATION_REASON_VALUES;
 const VERIFICATION_STATUSES = ['verified', 'unverified', 'failed', 'invalid'] as const;
 const ALL_WIRE_UNAVAILABLE_REASONS = [...WIRE_UNAVAILABLE_REASONS, ...PUBLIC_UNAVAILABLE_REASONS] as const;
 const EVIDENCE_KINDS = [
@@ -286,6 +288,14 @@ export interface CampaignLifecycleRecord extends WireReleaseProvenance {
   observed_at: string;
 }
 
+export interface WireEscalationRecord {
+  from_role: (typeof ROLES)[number];
+  to_role: (typeof ROLES)[number];
+  reason: (typeof ESCALATION_REASONS)[number];
+  turn: number;
+  probability?: number;
+}
+
 export interface CampaignResultRecord extends WireReleaseProvenance {
   assignment_id: string;
   run_id: string;
@@ -316,6 +326,8 @@ export interface CampaignResultRecord extends WireReleaseProvenance {
   guided_retry_count?: number;
   failure_reason?: string;
   tools_declared?: string[];
+  /** Envelope 1.3.0: mid-flight role escalations recorded inside the assignment. */
+  escalations?: WireEscalationRecord[];
 }
 
 interface CampaignEnvelopeBase {
@@ -349,7 +361,7 @@ const RESULT_FIELDS = [
   'unavailable_metric_reasons', 'completed_at', 'scenario_summary', 'semantic_grade_summaries',
   'activity_summary', 'evidence_bindings', 'verification_metadata', 'benchmark_observations', 'resource_summary',
   'model_response', 'failure_output', 'role_transcripts',
-  'trajectory_outcome', 'guided_retry_count', 'failure_reason', 'tools_declared',
+  'trajectory_outcome', 'guided_retry_count', 'failure_reason', 'tools_declared', 'escalations',
 ] as const;
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -734,8 +746,31 @@ function assertResultRecord(value: unknown, path: string, version: CampaignEnvel
   // failure_reason is the bounded public sentence; the private one never reaches this record.
   assertOptionalString(value.failure_reason, `${path}.failure_reason`, 512);
   if (value.tools_declared !== undefined) assertStringArray(value.tools_declared, `${path}.tools_declared`);
-  if (version !== '1.2.0') {
+  if (value.escalations !== undefined) {
+    assert(version === '1.3.0', `${path}.escalations`, 'escalations require campaign envelope 1.3.0');
+    assertWireEscalations(value.escalations, `${path}.escalations`);
+  }
+  if (version !== '1.2.0' && version !== '1.3.0') {
     assert(!hasTrajectoryFields(value), path, 'trajectory fields require campaign envelope 1.2.0');
+  }
+}
+
+function assertWireEscalations(value: unknown, path: string): void {
+  assert(Array.isArray(value), path, 'expected array');
+  for (let index = 0; index < value.length; index++) {
+    const recPath = `${path}[${index}]`;
+    const rec: unknown = value[index];
+    assertObject(rec, recPath);
+    rejectUnknown(rec, ['from_role', 'to_role', 'reason', 'turn', 'probability'], recPath);
+    assertEnum(rec.from_role, ROLES, `${recPath}.from_role`);
+    assertEnum(rec.to_role, ROLES, `${recPath}.to_role`);
+    assert(rec.from_role !== rec.to_role, recPath, 'escalation from_role equals to_role');
+    assertEnum(rec.reason, ESCALATION_REASONS, `${recPath}.reason`);
+    assertInteger(rec.turn, `${recPath}.turn`, 1000);
+    assert(rec.turn >= 1, `${recPath}.turn`, 'escalation turn must be >= 1');
+    if (rec.probability !== undefined) {
+      assert(typeof rec.probability === 'number' && Number.isFinite(rec.probability) && rec.probability >= 0 && rec.probability <= 1, `${recPath}.probability`, 'probability must lie in [0, 1]');
+    }
   }
 }
 

@@ -161,6 +161,7 @@ func ValidateListenAddr(addr string, allowNonLoopback bool) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("POST /v1/systemone", s.systemOne)
 	mux.HandleFunc("POST /v1/cache/prefetch", s.prefetch)
 	mux.HandleFunc("GET /v1/cache/stats", s.cacheStats)
 	mux.HandleFunc("GET /v1/models", s.models)
@@ -422,6 +423,50 @@ func (s *Server) cacheStats(w http.ResponseWriter, _ *http.Request) {
 	}
 	st := s.promptCache.Stats()
 	writeJSON(w, http.StatusOK, CacheStatsResponse{Enabled: true, Cache: &st})
+}
+
+// systemOne serves single-forward-pass System One decision requests (noul,
+// choice, score) when the loaded GGUF backend implements Decider and carries
+// decision metadata (<arch>.decision.type + tokenizer.chat_template.systemone).
+func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
+	decider, ok := s.backend.(Decider)
+	if !ok {
+		writeError(w, http.StatusUnprocessableEntity, "decision_unsupported", "loaded model backend does not support /v1/systemone", nil)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxBodyBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body", nil)
+		return
+	}
+	var env struct {
+		Model string `json:"model"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", nil)
+		return
+	}
+	if env.Model != "" && env.Model != s.backend.ModelName() {
+		writeError(w, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q is not loaded", env.Model), nil)
+		return
+	}
+	raw, err := decider.Decide(r.Context(), s.backend.ModelName(), body)
+	if err != nil {
+		switch {
+		case errors.Is(err, constants.ErrInferenceDecisionUnsupported):
+			writeError(w, http.StatusUnprocessableEntity, "decision_unsupported", err.Error(), nil)
+		case errors.Is(err, constants.ErrInferenceDecisionRequestInvalid):
+			writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
+		case errors.Is(err, constants.ErrInferenceContextOverflow):
+			writeError(w, http.StatusBadRequest, "context_length_exceeded", err.Error(), nil)
+		default:
+			writeError(w, http.StatusInternalServerError, "server_error", err.Error(), nil)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(raw, '\n'))
 }
 
 func (s *Server) decodeRequest(w http.ResponseWriter, r *http.Request) (*ChatCompletionRequest, *httpError) {

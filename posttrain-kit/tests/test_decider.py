@@ -17,7 +17,9 @@ from src.decider import (
     compute_auroc,
     compute_decision_loss,
     compute_ece,
+    compute_selection_score,
     fit_binary_temperature,
+    load_decider_config,
     make_systemone_jinja_env,
     render_systemone_prompt,
     truncate_middle_ids,
@@ -151,6 +153,38 @@ class DeciderUnitTests(unittest.TestCase):
             for r in val_bal:
                 self.assertEqual([o["key"] for o in r["options"]], ["stay", "escalate"])
                 self.assertEqual(r["label_index"], 1 if r["escalate"] else 0)
+
+    def test_selection_score_and_full_ft_config(self) -> None:
+        val_4task = {
+            "accuracy": 0.90,
+            "by_task": {
+                "criterion_noul": {"auroc": 0.80},
+                "tribunal_noul": {"auroc": 0.98},
+                "escalation_choice": {"auroc": 0.95},
+                "triage_choice": {"accuracy": 0.99},
+            },
+        }
+        s4 = compute_selection_score(val_4task)
+        self.assertAlmostEqual(s4, 0.45 * 0.80 + 0.30 * 0.98 + 0.20 * 0.95 + 0.05 * 0.99, places=6)
+        s3 = compute_selection_score(val_4task, exclude_tasks=("criterion_noul",))
+        self.assertAlmostEqual(s3, 0.50 * 0.98 + 0.35 * 0.95 + 0.15 * 0.99, places=6)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cfg.yaml"
+            cfg_path.write_text(
+                "model: functiongemma-270m\n"
+                "systemone_template: configs/templates/gemma3-systemone.jinja\n"
+                "train_data: data/decider/ztd-arbiter-v3-train.jsonl\n"
+                "val_data: data/decider/ztd-arbiter-v3-val.jsonl\n"
+                "output_dir: runs/test\n"
+                "lora_r: 0\n"
+                "exclude_tasks: [criterion_noul]\n",
+                encoding="utf-8",
+            )
+            cfg = load_decider_config(cfg_path)
+            self.assertIsNone(cfg.model_path)
+            self.assertEqual(cfg.lora_r, 0)
+            self.assertEqual(cfg.exclude_tasks, ("criterion_noul",))
 
 
 if __name__ == "__main__":

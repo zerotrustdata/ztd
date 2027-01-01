@@ -309,6 +309,7 @@ type AgentFormationRouting struct {
 	EscalationReason      string   `json:"escalation_reason,omitempty"`
 	EscalationProbability *float64 `json:"escalation_probability,omitempty"`
 	EscalatedAtTurn       int      `json:"escalated_at_turn,omitempty"`
+	EscalationTriggerTxID string   `json:"escalation_trigger_tx_id,omitempty"`
 }
 
 // AgentTrace is the canonical persisted evidence for one homogeneous

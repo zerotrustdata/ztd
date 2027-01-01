@@ -823,6 +823,39 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 	var finalToolCalls []openAIToolCall
 	var finalFinishReason string
 	var finalModel string
+	var pendingEscalation *operatorv1.InferenceEscalationContext
+
+	recordEscalation := func(reason string, turn int, prob *float64, triggerTxID string) {
+		activeRole = "primary"
+		meta.EscalatedToPrimary = true
+		ev := EscalationEvent{
+			FromRole:             "assistant",
+			ToRole:               "primary",
+			Reason:               reason,
+			Round:                turn,
+			TriggerTransactionID: triggerTxID,
+		}
+		if prob != nil {
+			pVal := *prob
+			ev.Probability = &pVal
+		}
+		meta.Escalations = append(meta.Escalations, ev)
+		protoReason := agentpersona.FormationEscalationReasonToProto(reason)
+		if protoReason != operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED {
+			ctxProto := &operatorv1.InferenceEscalationContext{
+				FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:               protoReason,
+				Turn:                 uint32(turn),
+				TriggerTransactionId: triggerTxID,
+			}
+			if prob != nil {
+				pVal := *prob
+				ctxProto.Probability = &pVal
+			}
+			pendingEscalation = ctxProto
+		}
+	}
 
 	// Stage 2: Governed reasoner + Production Tribunal / MCP tool execution loop.
 	for round := 0; round <= p.cfg.MaxToolRounds; round++ {
@@ -846,6 +879,10 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 			Tools:                   req.Tools,
 			MaxTokens:               govCfg.MaxTokens,
 			Temperature:             govCfg.Temperature,
+		}
+		if pendingEscalation != nil && protoRole == pendingEscalation.GetToRole() {
+			dispReq.Escalation = pendingEscalation
+			pendingEscalation = nil
 		}
 		if len(req.Tools) > 0 {
 			dispReq.ToolChoice = &operatorv1.InferenceToolChoice{
@@ -910,8 +947,7 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 		if activeRole == "assistant" && govCfg.Primary.Model != "" &&
 			len(protoCalls) == 0 && assistantRequestedPrimaryEscalation(finalText) &&
 			round < p.cfg.MaxToolRounds {
-			activeRole = "primary"
-			meta.EscalatedToPrimary = true
+			recordEscalation(agentpersona.FormationEscalationReasonAssistantDeferred, round+1, nil, dispResp.GetTransactionId())
 			continue
 		}
 
@@ -940,6 +976,7 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 		})
 
 		sawRejection := false
+		rejectedTxID := ""
 		for i, tc := range protoCalls {
 			callID := finalToolCalls[i].ID
 			argsStr := strings.TrimSpace(tc.GetArgumentsJson())
@@ -963,6 +1000,9 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 			}
 			if ev.Outcome == pareto.CallOutcomeGovernanceRejected {
 				sawRejection = true
+				if rejectedTxID == "" {
+					rejectedTxID = ev.TransactionHash
+				}
 			}
 			meta.Receipts = append(meta.Receipts, ev)
 			conversation = append(conversation, &operatorv1.InferenceMessage{
@@ -985,13 +1025,16 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 		// the task exceeds Dash's bounded lane, or the calibrated System One
 		// escalation controller predicts Dash failure/risk.
 		if activeRole == "assistant" && govCfg.Primary.Model != "" {
-			escalate, _ := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, round+1)
-			if !escalate && govCfg.UseSystemOneRouter {
-				escalate = p.runSystemOneEscalationCheck(ctx, govCfg, invID, round+1, conversation, meta, recordModel)
+			escalate, reason := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, round+1)
+			var escProb *float64
+			triggerTxID := ""
+			if escalate && reason == agentpersona.FormationEscalationReasonGovernanceRejection {
+				triggerTxID = rejectedTxID
+			} else if !escalate && govCfg.UseSystemOneRouter {
+				escalate, reason, escProb, triggerTxID = p.runSystemOneEscalationCheck(ctx, govCfg, invID, round+1, conversation, meta, recordModel)
 			}
 			if escalate {
-				activeRole = "primary"
-				meta.EscalatedToPrimary = true
+				recordEscalation(reason, round+1, escProb, triggerTxID)
 			}
 		}
 	}
@@ -1266,15 +1309,15 @@ func (p *GovernedAgentProxy) runSystemOneEscalationCheck(
 	conversation []*operatorv1.InferenceMessage,
 	meta *GovernanceProxyMetadata,
 	recordModel func(string),
-) bool {
+) (bool, string, *float64, string) {
 	target := systemOneRouterTarget(govCfg)
 	if target.Model == "" {
-		return false
+		return false, "", nil, ""
 	}
 	state := summarizeConversationStateForController(conversation, 4096)
 	decReq, err := agentpersona.SystemOneEscalationDecisionRequest(state, false)
 	if err != nil {
-		return false
+		return false, "", nil, ""
 	}
 	start := time.Now()
 	resp, err := govCfg.Dispatcher.DispatchInference(ctx, &operatorv1.InferenceDispatchRequest{
@@ -1290,7 +1333,7 @@ func (p *GovernedAgentProxy) runSystemOneEscalationCheck(
 	})
 	dur := time.Since(start).Nanoseconds()
 	if err != nil || resp == nil || resp.GetResult() == nil {
-		return true // fail closed to Primary on controller error
+		return true, agentpersona.FormationEscalationReasonControllerFallback, nil, "" // fail closed to Primary on controller error
 	}
 	recordModel(target.Model)
 	meta.InferenceReceipts = append(meta.InferenceReceipts, InferenceCallEvidence{
@@ -1303,8 +1346,17 @@ func (p *GovernedAgentProxy) runSystemOneEscalationCheck(
 		TransactionHash:     resp.GetReceipt().GetTransactionHash(),
 		ReceiptDigestSHA256: receiptSHA256(resp.GetReceipt()),
 	})
-	escalate, _, _ := agentpersona.EvaluateSystemOneEscalation(decReq, resp.GetResult().GetDecision(), govCfg.SystemOneEscalationThreshold)
-	return escalate
+	escalate, prob, valid := agentpersona.EvaluateSystemOneEscalation(decReq, resp.GetResult().GetDecision(), govCfg.SystemOneEscalationThreshold)
+	var probPtr *float64
+	if valid {
+		pVal := prob
+		probPtr = &pVal
+	}
+	reason := agentpersona.FormationEscalationReasonSystemOneController
+	if escalate && !valid {
+		reason = agentpersona.FormationEscalationReasonControllerFallback
+	}
+	return escalate, reason, probPtr, resp.GetTransactionId()
 }
 
 func (p *GovernedAgentProxy) runInterrogator(

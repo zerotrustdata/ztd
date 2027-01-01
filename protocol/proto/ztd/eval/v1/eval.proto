@@ -1229,6 +1229,10 @@ message EscalationRecord {
   ModelCampaignRole to_role = 4;
   bool justified = 5;
   string reason_code = 6;
+  ztd.operator.v1.InferenceEscalationReason reason = 7;
+  uint32 turn = 8;
+  optional double probability = 9;
+  string trigger_transaction_id = 10;
 }
 
 message HandoffRecord {
@@ -1648,6 +1652,16 @@ message PublicVerificationMetadata {
   string population_digest = 6;
 }
 
+// PublicEscalationRecord is the disclosure-safe projection of one mid-flight
+// role escalation inside a formation assignment.
+message PublicEscalationRecord {
+  ModelCampaignRole from_role = 1;
+  ModelCampaignRole to_role = 2;
+  ztd.operator.v1.InferenceEscalationReason reason = 3;
+  uint32 turn = 4;
+  optional double probability = 5;
+}
+
 message PublicAssignmentResultProjection {
   string assignment_id = 1;
   string run_id = 2;
@@ -1675,6 +1689,7 @@ message PublicAssignmentResultProjection {
   string release = 24;
   PublicReleaseBasis release_basis = 25;
   string source_revision = 26;
+  repeated PublicEscalationRecord escalations = 27;
 }
 
 // One scalar in a live event's metric_delta. value is presence-tracked so a

@@ -260,6 +260,9 @@ func newDispatchInferenceRequest(req *operatorv1.InferenceDispatchRequest, appID
 	if role == models.InferenceModelRoleUnspecified {
 		return dispatch.DispatchInferenceRequest{}, constants.ErrInferenceRoleInvalid
 	}
+	if err := models.ValidateInferenceEscalation(req.GetRole(), req.GetEscalation()); err != nil {
+		return dispatch.DispatchInferenceRequest{}, err
+	}
 	// acting_app_id derives from the authenticated app identity. A body
 	// value that contradicts it is an identity binding violation; an absent
 	// value is populated from the mTLS identity.
@@ -306,6 +309,7 @@ func newDispatchInferenceRequest(req *operatorv1.InferenceDispatchRequest, appID
 		CliSessionID:            req.GetCliSessionId(),
 		Stream:                  req.GetStream(),
 		RetryCount:              req.GetRetryCount(),
+		Escalation:              req.GetEscalation(),
 	}, nil
 }
 
@@ -394,6 +398,7 @@ func classifyInferenceDispatchError(err error) (int, error) {
 		{constants.ErrInferenceRoleInvalid, http.StatusBadRequest},
 		{constants.ErrInferenceMessagesRequired, http.StatusBadRequest},
 		{constants.ErrInferenceDecisionRequestInvalid, http.StatusBadRequest},
+		{constants.ErrInferenceEscalationInvalid, http.StatusBadRequest},
 		{constants.ErrInferenceRequestTooLarge, http.StatusRequestEntityTooLarge},
 		{constants.ErrInferenceDecisionResponseInvalid, http.StatusBadGateway},
 		{constants.ErrInferenceDecisionUnsupported, http.StatusUnprocessableEntity},

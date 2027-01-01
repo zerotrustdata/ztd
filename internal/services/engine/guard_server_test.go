@@ -587,4 +587,56 @@ func TestServer_ReasoningBudgetValidationDefaultsAndTelemetry(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+type fakeDeciderBackend struct {
+	*fakeBackend
+	decideResp []byte
+	decideErr  error
+	lastModel  string
+	lastBody   []byte
+}
+
+func (f *fakeDeciderBackend) Decide(_ context.Context, modelName string, requestBody []byte) ([]byte, error) {
+	f.lastModel = modelName
+	f.lastBody = append([]byte(nil), requestBody...)
+	return f.decideResp, f.decideErr
+}
+
+func TestServer_SystemOneEndpoint(t *testing.T) {
+	g, _ := newTestGuard(t)
+	// 1. Backend without Decider returns 422 decision_unsupported.
+	srvNoDec, err := NewServer(ServerConfig{Backend: &fakeBackend{}, Guard: g, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"ok","questions":{"q":{"type":"noul","instructions":"safe?"}}}`))
+	srvNoDec.Handler().ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+
+	// 2. Backend implementing Decider forwards body and returns 200 JSON.
+	fb := &fakeDeciderBackend{
+		fakeBackend: &fakeBackend{},
+		decideResp:  []byte(`{"model":"test-model","answers":{"q":{"noul":0.91}}}`),
+	}
+	srv, err := NewServer(ServerConfig{Backend: fb, Guard: g, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+
+	body := `{"model":"test-model","state":"hello","questions":{"q":{"type":"noul","instructions":"safe?"}}}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, "test-model", fb.lastModel)
+	assert.Equal(t, body, string(fb.lastBody))
+	assert.Contains(t, rec.Body.String(), `"noul":0.91`)
+
+	// 3. Mismatched model name returns 404.
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"model":"other-model","state":"hi"}`)))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	// 4. Backend decision unsupported sentinel returns 422.
+	fb.decideErr = constants.ErrInferenceDecisionUnsupported
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+}
+
 func ptrStr(s string) *string { return &s }

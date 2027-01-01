@@ -187,6 +187,43 @@ export function FormationTable({
           <UnavailableValue />
         ),
     },
+    {
+      id: 'escalations',
+      header: 'Escalations',
+      accessorFn: (group) => group.summary.escalations?.escalation_rate,
+      cell: ({ row }) => {
+        const esc = row.original.summary.escalations;
+        if (!esc || esc.eligible_count === 0) {
+          return <UnavailableValue />;
+        }
+        const localPct = esc.assistant_only_count / esc.eligible_count;
+        const rescueDetail = esc.escalated_count > 0
+          ? ` · ${esc.escalation_pass_count}/${esc.escalated_count} rescued`
+          : '';
+        const reasonParts = esc.by_reason
+          ? Object.entries(esc.by_reason)
+              .filter(([, count]) => typeof count === 'number' && count > 0)
+              .map(([reason, count]) => `${reason.replace(/_/g, ' ')}: ${count}`)
+          : [];
+        const tooltip = [
+          `Mid-flight Assistant → Primary escalations: ${esc.escalated_count}/${esc.eligible_count} (${formatPercent(esc.escalation_rate, 1)})`,
+          `Local-only (Assistant): ${esc.assistant_only_count}/${esc.eligible_count} (${formatPercent(localPct, 1)})`,
+          `Direct Primary: ${esc.direct_primary_count}/${esc.eligible_count}`,
+          ...(esc.escalated_count > 0 ? [`Escalation rescue pass: ${esc.escalation_pass_count}/${esc.escalated_count}`] : []),
+          ...(reasonParts.length > 0 ? [`Reasons: ${reasonParts.join(', ')}`] : []),
+        ].join('\n');
+        return (
+          <div className="eval-cell-stack" title={tooltip}>
+            <span>
+              {esc.escalated_count}/{esc.eligible_count} ({formatPercent(esc.escalation_rate, 1)})
+            </span>
+            <span className="eval-cell-detail">
+              {formatPercent(localPct, 0)} local{rescueDetail}
+            </span>
+          </div>
+        );
+      },
+    },
     ...(leaderboard ? [{
       id: 'cost',
       header: 'Est. cost',

@@ -1424,6 +1424,7 @@ var (
 	ErrInferenceDecisionResponseInvalid  = errors.New("invalid decision inference response")
 	ErrInferenceDecisionUnsupported      = errors.New("decision inference is unsupported")
 	ErrInferenceHostedNotAllowed         = errors.New("hosted inference requires explicit opt-in")
+	ErrInferenceEscalationInvalid        = errors.New("inference: escalation context invalid")
 	ErrConsensusDecisionBindingInvalid   = errors.New("invalid decision consensus binding")
 
 	ErrInferenceBackendUnavailable = errors.New("inference: backend unavailable")

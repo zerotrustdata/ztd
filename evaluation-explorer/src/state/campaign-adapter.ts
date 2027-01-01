@@ -8,8 +8,10 @@
 import {
   PUBLIC_UNAVAILABLE_REASONS,
   VIEW_SCHEMA_VERSION,
+  type AssignmentEscalationRecord,
   type AssignmentResult,
   type BenchmarkObservations,
+  type EscalationReason,
   type EvaluationUnit,
   type LifecycleStatus,
   type LiveEvent,
@@ -60,6 +62,7 @@ import type {
   EvaluationTrajectoryPolicy,
   EvaluationUsageAvailability,
   EvaluationVerdictStatus,
+  InferenceEscalationReason,
   ModelCampaignRole,
   PublicEvidenceSource,
   PublicFinishState,
@@ -77,6 +80,7 @@ import {
   type WireActivitySummary,
   type WireBenchmarkGradeSummary,
   type WireBenchmarkObservations,
+  type WireEscalationRecord,
   type WireEvidenceBinding,
   type WireGovernedActionActivityRecord,
   type WireMetric,
@@ -455,6 +459,7 @@ function adaptResultProjection(
     ...(record.guided_retry_count !== undefined ? { guided_retry_count: record.guided_retry_count } : {}),
     ...(record.failure_reason !== undefined ? { failure_reason: record.failure_reason } : {}),
     ...(record.tools_declared !== undefined ? { tools_declared: record.tools_declared } : {}),
+    ...(record.escalations && record.escalations.length > 0 ? { escalations: mapWireEscalations(record.escalations) } : {}),
   };
 
   const records: Array<SnapshotRecord | LiveEvent> = [assignment];
@@ -784,6 +789,23 @@ const EVIDENCE_SOURCE_TO_VIEW: Record<PublicEvidenceSource, PublicGovernedAction
   PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED: 'application_reported',
   PUBLIC_EVIDENCE_SOURCE_BOUND_PUBLIC_PROOF: 'bound_public_proof',
 };
+const ESCALATION_REASON_TO_VIEW: Record<InferenceEscalationReason, EscalationReason> = {
+  INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED: 'assistant_deferred',
+  INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION: 'governance_rejection',
+  INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT: 'assistant_round_limit',
+  INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER: 'system_one_controller',
+  INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK: 'controller_fallback',
+};
+
+function mapWireEscalations(records: WireEscalationRecord[]): AssignmentEscalationRecord[] {
+  return records.map((rec) => ({
+    from_role: MODEL_ROLE_TO_VIEW[rec.from_role],
+    to_role: MODEL_ROLE_TO_VIEW[rec.to_role],
+    reason: ESCALATION_REASON_TO_VIEW[rec.reason],
+    turn: rec.turn,
+    ...(rec.probability !== undefined ? { probability: rec.probability } : {}),
+  }));
+}
 
 function mapGradingMethod(value: EvaluationGradingMethod): 'deterministic' | 'semantic_judge' { return GRADING_METHOD_TO_VIEW[value]; }
 function mapNativeResultStatus(value: EvaluationVerdictStatus): NativeResultStatus { return VERDICT_STATUS_TO_VIEW[value]; }

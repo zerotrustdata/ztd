@@ -28,6 +28,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 const (
@@ -65,6 +66,7 @@ var wireEnums = []protoreflect.EnumDescriptor{
 	evalv1.AgentActivityStep(0).Descriptor(),
 	evalv1.AgentPolicyLayer(0).Descriptor(),
 	evalv1.AgentActivityOutcome(0).Descriptor(),
+	operatorv1.InferenceEscalationReason(0).Descriptor(),
 }
 
 // module is one generated file and the function that renders it.

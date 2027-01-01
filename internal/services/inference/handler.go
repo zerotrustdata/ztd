@@ -191,6 +191,9 @@ func (h *InferenceExecutionHandler) ExecuteInference(ctx context.Context, cmdMsg
 	if infReq.Role == models.InferenceModelRoleUnspecified {
 		return nil, fmt.Errorf("inference handler: %w", constants.ErrInferenceRoleInvalid)
 	}
+	if err := models.ValidateInferenceEscalation(req.GetRole(), req.GetEscalation()); err != nil {
+		return nil, fmt.Errorf("inference handler: %w", err)
+	}
 	approved, err := h.authorizeInferenceModel(infReq)
 	if err != nil {
 		return nil, fmt.Errorf("inference handler: authorize model: %w", err)
@@ -203,12 +206,21 @@ func (h *InferenceExecutionHandler) ExecuteInference(ctx context.Context, cmdMsg
 		genReq.KeepAlive = h.cfg.Inference.KeepAlive
 	}
 
-	h.logger.Info("Dispatching governed inference request",
+	logAttrs := []any{
 		"role", infReq.Role,
 		"provider_class", genReq.ProviderClass,
 		"model", genReq.Model,
 		"message_count", len(genReq.Messages),
-		"tool_count", len(genReq.Tools))
+		"tool_count", len(genReq.Tools),
+	}
+	if esc := infReq.Escalation; esc != nil {
+		logAttrs = append(logAttrs,
+			"escalated_from_role", esc.GetFromRole().String(),
+			"escalation_reason", esc.GetReason().String(),
+			"escalation_turn", esc.GetTurn(),
+		)
+	}
+	h.logger.Info("Dispatching governed inference request", logAttrs...)
 
 	started := time.Now()
 	var resp *models.GenerateResponse

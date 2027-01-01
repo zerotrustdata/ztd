@@ -9087,7 +9087,8 @@
                 49,
                 50,
                 51,
-                52
+                52,
+                53
             ],
             "x-enum-varnames": [
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_UNSPECIFIED",
@@ -9142,7 +9143,8 @@
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED",
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE",
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT",
-                "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED"
+                "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED",
+                "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_ESCALATION_INVALID"
             ]
         },
         "operatorv1.InferenceDispatchRequest": {
@@ -9173,6 +9175,14 @@
                     "allOf": [
                         {
                             "$ref": "#/definitions/operatorv1.InferenceDecisionRequest"
+                        }
+                    ]
+                },
+                "escalation": {
+                    "description": "Optional mid-flight role escalation provenance committed into the\ngoverned InferenceRequested envelope and Operator audit trail.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/operatorv1.InferenceEscalationContext"
                         }
                     ]
                 },
@@ -9331,6 +9341,52 @@
                     "type": "string"
                 }
             }
+        },
+        "operatorv1.InferenceEscalationContext": {
+            "type": "object",
+            "properties": {
+                "from_role": {
+                    "$ref": "#/definitions/operatorv1.ModelRole"
+                },
+                "probability": {
+                    "description": "Calibrated P(escalate) in [0, 1] when evaluated by a System One controller.",
+                    "type": "number"
+                },
+                "reason": {
+                    "$ref": "#/definitions/operatorv1.InferenceEscalationReason"
+                },
+                "to_role": {
+                    "$ref": "#/definitions/operatorv1.ModelRole"
+                },
+                "trigger_transaction_id": {
+                    "description": "Signed transaction ID of the escalation decision or denied tool call that\ntriggered this escalation, when known.",
+                    "type": "string"
+                },
+                "turn": {
+                    "description": "1-based conversation/tool turn on which escalation triggered.",
+                    "type": "integer"
+                }
+            }
+        },
+        "operatorv1.InferenceEscalationReason": {
+            "type": "integer",
+            "format": "int32",
+            "enum": [
+                0,
+                1,
+                2,
+                3,
+                4,
+                5
+            ],
+            "x-enum-varnames": [
+                "InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED",
+                "InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED",
+                "InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION",
+                "InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT",
+                "InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER",
+                "InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK"
+            ]
         },
         "operatorv1.InferenceHostedEgressAttestation": {
             "type": "object",

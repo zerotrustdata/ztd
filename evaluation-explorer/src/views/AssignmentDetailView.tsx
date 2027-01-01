@@ -146,13 +146,23 @@ function trajectoryOutcomeLabel(outcome: string): string {
   return outcome.replace(/_/g, ' ').toUpperCase();
 }
 
-/** Trajectory outcome badge, guided retries, and the tools declared to the model. */
+/** Trajectory outcome badge, guided retries, mid-flight escalations, and the tools declared to the model. */
 function FailureTrajectoryMeta({ assignment }: { assignment: AssignmentResult }) {
-  const { trajectory_outcome: outcome, guided_retry_count: retries, tools_declared: declared } = assignment;
-  if (!outcome && !retries && declared === undefined) return null;
+  const { trajectory_outcome: outcome, guided_retry_count: retries, tools_declared: declared, escalations } = assignment;
+  if (!outcome && !retries && declared === undefined && (!escalations || escalations.length === 0)) return null;
   return (
     <div className="failure-trajectory-meta">
       {outcome ? <span className="task-flag failure-trajectory-badge">{trajectoryOutcomeLabel(outcome)}</span> : null}
+      {escalations && escalations.length > 0 ? escalations.map((esc, idx) => (
+        <span
+          key={`${esc.from_role}-${esc.to_role}-${esc.turn}-${idx}`}
+          className="task-flag"
+          title={`Mid-flight role escalation on turn ${esc.turn}: ${esc.from_role} → ${esc.to_role} (${esc.reason.replace(/_/g, ' ')})`}
+        >
+          ESCALATED {esc.from_role} → {esc.to_role} · {esc.reason.replace(/_/g, ' ')} (T{esc.turn}
+          {esc.probability !== undefined ? ` · p=${esc.probability.toFixed(2)}` : ''})
+        </span>
+      )) : null}
       {retries ? <span className="failure-trajectory-retries">Guided retries: {retries}</span> : null}
       {declared !== undefined ? (
         <p className="failure-tools-declared">

@@ -1926,6 +1926,40 @@ message InferenceRequested {
   // egress: the Operator serves it only when its runtime config lists that
   // class, discovered from the class's API key when the Operator started.
   string provider_class = 31;
+
+  // Optional mid-flight role escalation provenance (for example Assistant ->
+  // Primary) committed into the signed GovernanceEnvelope and Operator audit
+  // trail when a formation chat turn escalated before dispatching this call.
+  InferenceEscalationContext escalation = 32;
+}
+
+// InferenceEscalationReason classifies why a governed formation chat flow
+// escalated an active turn from one chat tier to another (for example
+// Assistant -> Primary).
+enum InferenceEscalationReason {
+  INFERENCE_ESCALATION_REASON_UNSPECIFIED = 0;
+  INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED = 1;
+  INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION = 2;
+  INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT = 3;
+  INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER = 4;
+  INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK = 5;
+}
+
+// InferenceEscalationContext records one mid-flight chat escalation directly
+// inside the governed inference request, signed GovernanceEnvelope, and
+// Operator audit chain so backend chat flows and evaluations share one
+// cryptographic escalation contract.
+message InferenceEscalationContext {
+  ModelRole from_role = 1;
+  ModelRole to_role = 2;
+  InferenceEscalationReason reason = 3;
+  // 1-based conversation/tool turn on which escalation triggered.
+  uint32 turn = 4;
+  // Calibrated P(escalate) in [0, 1] when evaluated by a System One controller.
+  optional double probability = 5;
+  // Signed transaction ID of the escalation decision or denied tool call that
+  // triggered this escalation, when known.
+  string trigger_transaction_id = 6;
 }
 
 enum InferenceTimingSource {
@@ -2167,6 +2201,10 @@ message InferenceDispatchRequest {
   // evaluation_withheld keeps this dispatch's governance activity off the
   // public feed (red-team mission runs).
   bool evaluation_withheld = 39;
+
+  // Optional mid-flight role escalation provenance committed into the
+  // governed InferenceRequested envelope and Operator audit trail.
+  InferenceEscalationContext escalation = 40;
 }
 
 // InferenceDispatchFailureCode is the typed classification of a failed
@@ -2228,6 +2266,7 @@ enum InferenceDispatchFailureCode {
   INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE = 50;
   INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT = 51;
   INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED = 52;
+  INFERENCE_DISPATCH_FAILURE_CODE_ESCALATION_INVALID = 53;
 }
 
 // InferenceDispatchFailure is the protocol-owned error body for a non-2xx

@@ -228,6 +228,9 @@ type agentRun struct {
 	// FORMATION_EXECUTION_MODE_CHAT episode (Assistant Dash -> Primary Sage).
 	// Unspecified outside chat mode, where designated is always dispatched.
 	activeRole evalv1.ModelCampaignRole
+	// pendingEscalation carries the protocol escalation provenance from an
+	// Assistant -> Primary escalation onto the next Primary InferenceDispatchRequest.
+	pendingEscalation *operatorv1.InferenceEscalationContext
 	variants   map[evalv1.ModelCampaignRole]*evalv1.ModelVariant
 	variant    *evalv1.ModelVariant
 	registry   []*operatorv1.InferenceModelVariant
@@ -896,7 +899,7 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 		if chatBundle && r.activeRole == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT &&
 			len(toolCalls) == 0 && agentpersona.AssistantRequestedPrimaryEscalation(text) &&
 			turn < turnLimit {
-			r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonAssistantDeferred, turn)
+			r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonAssistantDeferred, turn, call.TransactionID)
 			continue
 		}
 
@@ -1088,17 +1091,24 @@ func (r *agentRun) maybeEscalateDashAfterToolTurn(ctx context.Context, turn, ass
 	}
 	assistantToolRounds++
 	sawRejection := false
+	rejectedTxID := ""
 	for _, tc := range r.trace.ToolCalls {
 		if tc.LoopTurn != turn {
 			continue
 		}
 		if tc.PolicyDecision == agentPolicyDecisionDeny || tc.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
 			sawRejection = true
-			break
+			if rejectedTxID == "" {
+				rejectedTxID = tc.TransactionID
+			}
 		}
 	}
 	if escalate, reason := agentpersona.ShouldEscalateAssistantToPrimary(sawRejection, assistantToolRounds); escalate {
-		r.escalateFormationToPrimary(reason, turn)
+		triggerTxID := ""
+		if reason == agentpersona.FormationEscalationReasonGovernanceRejection {
+			triggerTxID = rejectedTxID
+		}
+		r.escalateFormationToPrimary(reason, turn, triggerTxID)
 		return assistantToolRounds
 	}
 	if r.req.Binding.UseSystemOneRouter {
@@ -1761,7 +1771,7 @@ func (r *agentRun) runSystemOneEscalationCheck(ctx context.Context, turn int, me
 			r.trace.ProviderFailure = ""
 			r.trace.ProviderFailureClass = ""
 			r.trace.TerminalClassification = ""
-			r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonSystemOneController, turn)
+			r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonControllerFallback, turn, "")
 		}
 		return
 	}
@@ -1771,17 +1781,38 @@ func (r *agentRun) runSystemOneEscalationCheck(ctx context.Context, turn int, me
 		r.trace.FormationRouting.EscalationProbability = &p
 	}
 	if escalate {
-		r.escalateFormationToPrimary(agentpersona.FormationEscalationReasonSystemOneController, turn)
+		reason := agentpersona.FormationEscalationReasonSystemOneController
+		if !valid {
+			reason = agentpersona.FormationEscalationReasonControllerFallback
+		}
+		r.escalateFormationToPrimary(reason, turn, call.TransactionID)
 	}
 }
 
-func (r *agentRun) escalateFormationToPrimary(reason string, turn int) {
+func (r *agentRun) escalateFormationToPrimary(reason string, turn int, triggerTxID string) {
 	r.activeRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+	var probPtr *float64
 	if r.trace != nil && r.trace.FormationRouting != nil {
 		r.trace.FormationRouting.EscalatedToPrimary = true
 		r.trace.FormationRouting.EscalationReason = reason
 		r.trace.FormationRouting.EscalatedAtTurn = turn
+		r.trace.FormationRouting.EscalationTriggerTxID = triggerTxID
 		r.trace.FormationRouting.FinalRole = "primary"
+		if r.trace.FormationRouting.EscalationProbability != nil {
+			p := *r.trace.FormationRouting.EscalationProbability
+			probPtr = &p
+		}
+	}
+	protoReason := agentpersona.FormationEscalationReasonToProto(reason)
+	if protoReason != operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED && turn > 0 {
+		r.pendingEscalation = &operatorv1.InferenceEscalationContext{
+			FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+			ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			Reason:               protoReason,
+			Turn:                 uint32(turn),
+			Probability:          probPtr,
+			TriggerTransactionId: triggerTxID,
+		}
 	}
 }
 
@@ -2042,6 +2073,10 @@ func (r *agentRun) dispatchInferenceWithDecision(ctx context.Context, call Agent
 	dispatch, err := r.inferenceDispatchRequest(probe)
 	if err != nil {
 		return nil, call, false, err
+	}
+	if call.IsTurn() && r.pendingEscalation != nil && dispatch.GetRole() == r.pendingEscalation.GetToRole() {
+		dispatch.Escalation = proto.Clone(r.pendingEscalation).(*operatorv1.InferenceEscalationContext)
+		r.pendingEscalation = nil
 	}
 	r.emitModelTurnStarted(ctx, call)
 	response, err := r.executor.inference.DispatchInference(ctx, dispatch)
@@ -2794,6 +2829,7 @@ func ImportAssignmentResultFromAgentTrace(req AssignmentExecutionRequest, trace 
 		Lane:                     req.Assignment.GetLane(),
 		ModelInferences:          modelInferences,
 		ToolCalls:                []*evalv1.ToolCallRecord{},
+		Escalations:              escalationRecordsFromAgentTrace(assignmentID, trace),
 		GovernedActions:          []*evalv1.GovernedActionBinding{},
 		PolicyDecisions:          []*evalv1.PolicyDecisionRecord{},
 		ToolCallsCaptured:        true,
@@ -3078,4 +3114,33 @@ func campaignRoleFromInferenceString(role string) evalv1.ModelCampaignRole {
 	default:
 		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED
 	}
+}
+
+func escalationRecordsFromAgentTrace(assignmentID string, trace *AgentTrace) []*evalv1.EscalationRecord {
+	if trace == nil || trace.FormationRouting == nil || !trace.FormationRouting.EscalatedToPrimary {
+		return nil
+	}
+	fr := trace.FormationRouting
+	reasonCode := strings.TrimSpace(fr.EscalationReason)
+	reason := agentpersona.FormationEscalationReasonToProto(reasonCode)
+	if reasonCode == "" && reason != operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED {
+		reasonCode = agentpersona.FormationEscalationReasonCode(reason)
+	}
+	rec := &evalv1.EscalationRecord{
+		EscalationId:         assignmentID + ":escalation:1",
+		AssignmentId:         assignmentID,
+		FromRole:             evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+		ToRole:               evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		ReasonCode:           reasonCode,
+		Reason:               reason,
+		TriggerTransactionId: fr.EscalationTriggerTxID,
+	}
+	if fr.EscalatedAtTurn > 0 {
+		rec.Turn = uint32(fr.EscalatedAtTurn)
+	}
+	if fr.EscalationProbability != nil {
+		p := *fr.EscalationProbability
+		rec.Probability = &p
+	}
+	return []*evalv1.EscalationRecord{rec}
 }

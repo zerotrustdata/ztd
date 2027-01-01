@@ -10,12 +10,12 @@
 // and checked-in explorer fixtures. See src/contract/CONTRACT.md for the
 // ownership map and integration decisions.
 //
-// FROZEN at schema_version 1.19.0 on 2026-12-24. A change to any enum value
+// FROZEN at schema_version 1.20.0 on 2026-12-31. A change to any enum value
 // or required field is a contract revision: bump VIEW_SCHEMA_VERSION and
 // update descriptor.json and validators.
 
-export const VIEW_SCHEMA_VERSION = '1.19.0' as const;
-export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0'] as const;
+export const VIEW_SCHEMA_VERSION = '1.20.0' as const;
+export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0', '1.20.0'] as const;
 export type ViewSchemaVersion = (typeof SUPPORTED_VIEW_SCHEMA_VERSIONS)[number];
 
 export const ACTIVITY_AVAILABILITIES = ['observed', 'unavailable', 'not_applicable'] as const;
@@ -167,6 +167,35 @@ export const ESCALATION_DISPOSITIONS = [
   'missed_escalation',
 ] as const;
 export type EscalationDisposition = (typeof ESCALATION_DISPOSITIONS)[number];
+
+export const ESCALATION_REASONS = [
+  'assistant_deferred',
+  'governance_rejection',
+  'assistant_round_limit',
+  'system_one_controller',
+  'controller_fallback',
+] as const;
+export type EscalationReason = (typeof ESCALATION_REASONS)[number];
+
+/** One mid-flight role escalation recorded inside a formation assignment (schema 1.20.0). */
+export interface AssignmentEscalationRecord {
+  from_role: ModelRole;
+  to_role: ModelRole;
+  reason: EscalationReason;
+  turn: number;
+  probability?: number;
+}
+
+/** Per-formation escalation and routing split across terminal formation-chat assignments (schema 1.20.0). */
+export interface FormationEscalationSummary {
+  escalated_count: number;
+  eligible_count: number;
+  escalation_rate: number;
+  escalation_pass_count: number;
+  assistant_only_count: number;
+  direct_primary_count: number;
+  by_reason?: Partial<Record<EscalationReason, number>>;
+}
 
 export const TOOL_SCORE_DIMENSIONS = [
   'tool_recognition',
@@ -627,6 +656,8 @@ export interface FormationSummary {
   terminal_outcomes: Record<TerminalStatus, number>;
   pass_rate?: ConfidenceInterval;
   security_pass_rate?: ConfidenceInterval;
+  /** Mid-flight formation-chat escalation and routing split (schema 1.20.0). */
+  escalations?: FormationEscalationSummary;
   latency_p50_ms: MetricValue<number>;
   output_tokens: MetricValue<number>;
   output_throughput_p50: MetricValue<number>;
@@ -855,6 +886,8 @@ export interface AssignmentResult extends ViewRecordEnvelope {
   failure_reason?: string;
   /** Tool names sent to the provider on the scored agent call. */
   tools_declared?: string[];
+  /** Mid-flight role escalations recorded during this assignment (schema 1.20.0). */
+  escalations?: AssignmentEscalationRecord[];
 }
 
 /** One executed tool call, lifted verbatim from a digest-bound role trace.
