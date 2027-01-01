@@ -1656,6 +1656,7 @@ var (
 	ErrEvaluationTrainingOutputExists        = errors.New("evaluation: training output directory must be new or empty")
 	ErrEvaluationTrainerUnavailable          = errors.New("evaluation: LoRA trainer is unavailable")
 	ErrEvaluationTrainingMergeUnavailable    = errors.New("evaluation: llama.cpp LoRA conversion or merge tool unavailable")
+	ErrEvaluationTrainingPipelineInvalid     = errors.New("evaluation: training pipeline manifest or stage is invalid")
 	ErrEvalManageUnavailable                 = errors.New("evaluation management: service is unavailable")
 	ErrEvalManageCommandRequired             = errors.New("evaluation management: command path is required")
 	ErrEvalManageCommandUnknown              = errors.New("evaluation management: unknown eval command")

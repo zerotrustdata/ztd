@@ -61,7 +61,7 @@ func TestSelectHardwareProfile_AutoSelectionMatrix(t *testing.T) {
 			},
 			mode:              LocalStackModeSovereign,
 			wantProfile:       HardwareProfileLocal16G,
-			wantArtifacts:     []string{"ztd-arbiter-e2b-v3-Q4_K_M", "ztd-dash-k2-4b-v1-Q4_K_M", "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M"},
+			wantArtifacts:     []string{"ztd-arbiter-e2b-v3-Q4_K_M", "ztd-dash-k2-4b-v1-Q4_K_M", "gemma4-e4b-zero-trust-sage-v1-Q4_K_M"},
 			wantDedicatedTrib: true,
 			wantWarnings:      true,
 		},
@@ -74,7 +74,7 @@ func TestSelectHardwareProfile_AutoSelectionMatrix(t *testing.T) {
 			},
 			mode:              LocalStackModeSovereign,
 			wantProfile:       HardwareProfileLocalPro,
-			wantArtifacts:     []string{"ztd-arbiter-e2b-v3-Q4_K_M", "ztd-dash-k2-4b-v1-Q4_K_M", "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M"},
+			wantArtifacts:     []string{"ztd-arbiter-e2b-v3-Q4_K_M", "ztd-dash-k2-4b-v1-Q4_K_M", "gemma4-e4b-zero-trust-sage-v1-Q4_K_M"},
 			wantDedicatedTrib: true,
 		},
 		{
@@ -109,7 +109,7 @@ func TestSelectHardwareProfile_AutoSelectionMatrix(t *testing.T) {
 			},
 			mode:              LocalStackModeSovereign,
 			wantProfile:       HardwareProfileLocalPro,
-			wantArtifacts:     []string{"ztd-arbiter-e2b-v3-Q4_K_M", "ztd-dash-k2-4b-v1-Q4_K_M", "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M"},
+			wantArtifacts:     []string{"ztd-arbiter-e2b-v3-Q4_K_M", "ztd-dash-k2-4b-v1-Q4_K_M", "gemma4-e4b-zero-trust-sage-v1-Q4_K_M"},
 			wantDedicatedTrib: true,
 		},
 		{

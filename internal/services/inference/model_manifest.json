@@ -84,12 +84,12 @@
       ]
     },
     {
-      "id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M",
+      "id": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M",
       "role": "primary",
-      "display_name": "ZTD Primary Gemma 4 E4B v2 (Sovereign Offline Primary)",
-      "filename": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M.gguf",
+      "display_name": "Gemma 4 E4B Zero-Trust Sage v1 (Sovereign Offline Sage)",
+      "filename": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M.gguf",
       "size_bytes": 5479241152,
-      "sha256": "0448c3ab5b527a4e3cf8196c67e4a33e2496b8dab4adce2eb2794e546e0eef26",
+      "sha256": "76f08ea9789a21486d250f272068be37953d56e4825414ed18a9c43f75223861",
       "license": "Apache-2.0",
       "est_vram_mib": 6400,
       "gguf": {
@@ -99,7 +99,7 @@
       "mirrors": [
         {
           "name": "huggingface",
-          "url": "https://huggingface.co/badoot/ztd-primary-e4b-v2/resolve/main/gemma4-e4b-ztd-primary-v2-w050-Q4_K_M.gguf"
+          "url": "https://huggingface.co/badoot/gemma4-e4b-zero-trust-sage-v1/resolve/main/gemma4-e4b-zero-trust-sage-v1-Q4_K_M.gguf"
         }
       ]
     }
@@ -108,7 +108,7 @@
     {
       "id": "local-pro",
       "display_name": "Workstation Pro (24 GB+ GPU / 48 GB+ Apple Silicon)",
-      "description": "Full 3-tier sovereign stack (Primary + Dash + Arbiter Router + isolated 5-seat Tribunal) with zero VRAM evictions.",
+      "description": "Full 3-tier sovereign stack (Sage + Dash + Arbiter Router + isolated 5-seat Tribunal) with zero VRAM evictions.",
       "min_vram_mib": 22528,
       "min_host_ram_mib": 16384,
       "ctx_size": 32768,
@@ -122,13 +122,13 @@
       "roles": [
         { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid", "sovereign"] },
         { "role": "dash", "artifact_id": "ztd-dash-k2-4b-v1-Q4_K_M", "modes": ["hybrid", "sovereign"] },
-        { "role": "primary", "artifact_id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", "modes": ["sovereign"] }
+        { "role": "primary", "artifact_id": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M", "modes": ["sovereign"] }
       ]
     },
     {
       "id": "local-16g",
       "display_name": "Flagship Desktop (16 GB GPU / 24-32 GB Apple Silicon)",
-      "description": "Zero-swap co-resident Dash K2-4B + Arbiter-v3 Router + isolated 5-seat Tribunal in ~14 GiB VRAM; optional Sovereign Primary.",
+      "description": "Zero-swap co-resident Dash K2-4B + Arbiter-v3 Router + isolated 5-seat Tribunal in ~14 GiB VRAM; optional Sovereign Sage.",
       "min_vram_mib": 14336,
       "min_host_ram_mib": 16384,
       "ctx_size": 32768,
@@ -142,7 +142,7 @@
       "roles": [
         { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid", "sovereign"] },
         { "role": "dash", "artifact_id": "ztd-dash-k2-4b-v1-Q4_K_M", "modes": ["hybrid", "sovereign"] },
-        { "role": "primary", "artifact_id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", "modes": ["sovereign"] }
+        { "role": "primary", "artifact_id": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M", "modes": ["sovereign"] }
       ]
     },
     {

@@ -871,13 +871,13 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <button class="btn sm ghost copy" type="button" data-copy="./ztd login web&#10;./ztd auth enroll pending&#10;./ztd auth enroll approve &quot;$REQUEST_ID&quot; --yes">Copy</button>
       </div>
       <div class="code" role="tabpanel" id="tp-3" aria-labelledby="tb-3" hidden>
-<pre><span class="c"># Gateway + embedded Operator with built-in ZTD Engine (in-process, no external daemon)</span>
-<span class="p">$ </span>./ztd gw start --capabilities data,inference,provenance,observer \
-    --inference-engine --inference-llamacpp-model-root ~/models \
-    --model-storage-root ~/models --model-storage-format llamacpp
-<span class="p">$ </span>./ztd gw status
+<pre><span class="c"># Zero-config local-first stack: auto-detects GPU/RAM, pins SHA-256 &lt;=4B models, starts 5-seat consensus</span>
+<span class="p">$ </span>./ztd up --posture consensus
+<span class="c"># 100% air-gapped sovereign stack ($0/100 API cost: Sage E4B + Dash K2-4B + Arbiter E2B)</span>
+<span class="p">$ </span>./ztd up --mode sovereign --posture consensus
+<span class="p">$ </span>./ztd models status
 <span class="c"># then sign in at https://localhost:8443/console/</span></pre>
-        <button class="btn sm ghost copy" type="button" data-copy="./ztd gw start --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp&#10;./ztd gw status">Copy</button>
+        <button class="btn sm ghost copy" type="button" data-copy="./ztd up --posture consensus&#10;./ztd models status">Copy</button>
       </div>
     </div>
   </div>

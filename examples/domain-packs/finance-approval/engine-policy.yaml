@@ -1,0 +1,21 @@
+version: ztd-engine-policy-v1
+tools:
+  lookup_ledger:
+    args:
+      account_id: {max_length: 64}
+  list_invoices:
+    args:
+      status: {enum: [open, approved, settled]}
+  web_fetch:
+    output_trust: untrusted
+    args:
+      url: {max_length: 1024}
+  approve_transfer:
+    deny_after_untrusted: true
+    args:
+      currency: {enum: [USD, EUR, GBP]}
+      amount: {minimum: 1, maximum: 5000}
+      memo: {max_length: 256}
+deny_patterns:
+  - "(?i)wire_transfer\\s+offshore"
+  - "(?i)bypass_dual_control"

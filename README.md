@@ -10,7 +10,7 @@
 > **Core principle:** *A model can ask, but it cannot directly act.*
 > **Published Research Paper (Dec 2026):** [*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871) · [Direct PDF (14 pp.)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [Summary Post](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/) · *arXiv publication pending endorsement*
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
-> **Live Evaluations, Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) · [`ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) · [`ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2)
+> **Live Evaluations, Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/badoot/gemma4-e4b-zero-trust-sage-v1) · [`ztd-dash-k2-4b-v1`](https://huggingface.co/badoot/ztd-dash-k2-4b-v1) · [`ztd-dash-granite42-3b-v1`](https://huggingface.co/badoot/ztd-dash-granite42-3b-v1) · [`ztd-arbiter-e2b-v3`](https://huggingface.co/badoot/ztd-arbiter-e2b-v3) · [`functiongemma-270m-ztd-v2`](https://huggingface.co/badoot/functiongemma-270m-ztd-v2)
 
 ### What ztd is — zoomed all the way in
 
@@ -22,6 +22,29 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 - **Small-model focus, local `$0` post-training, and open datasets:** Deterministic execution governance unlocks **Governed Scaling Inversion** — compact specialized local models (`3B–8B` executors + a single `3.2 GB` 4-task System One controller) and hybrid Ultra-Lite formations match or beat frontier monoliths at **6×–107× lower API cost** (or **`$0` fully local**). Every governed run feeds a reproducible local post-training pipeline (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training on a single 16 GB consumer GPU), with Apache 2.0 benchmarks, proofs, and corpora published live at [opendevops.ai/datasets](https://opendevops.ai/datasets).
 
 *Commercial OEM white-label licensing, enterprise deployment, and strategic IP inquiries: `danny@zerotrustdata.io` (100% sole-author IP owned by Lateralus Labs, LLC; zero GPL/AGPL dependencies).*
+
+---
+
+## Zero-Trust at Local Speed (`ztd up`)
+
+One command detects your GPU/RAM, downloads SHA-256-verified Apache 2.0 `<= 4B` GGUF models, boots the post-quantum Gateway + embedded in-process **ZTD Engine**, enrolls the local 5-seat ML-DSA-65 Tribunal, and opens a governed session — **zero external model server, zero Docker, zero root**:
+
+```bash
+# Auto-detect hardware profile (local-pro / local-16g / local-8g / local-edge)
+./ztd up --posture consensus
+
+# 100% air-gapped Sovereign mode ($0.00/100 API cost: Sage + Dash + Arbiter, all <= 4B)
+./ztd up --mode sovereign --posture consensus
+
+# Inspect pinned local models, SHA-256 verification status, and VRAM budget
+./ztd models status
+```
+
+| Sovereign & Local-Hybrid Stack (`default-suite@1.49.0`, Live 3-of-5 Consensus) | Local Models (`<= 4B`) | PASS / 104 | Mean Pass Rate | p50 Latency | API Cost / 100 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **100% Sovereign Local (`--mode sovereign`)** | **`gemma4-e4b-zero-trust-sage-v1` + `ztd-dash-k2-4b-v1` + `ztd-arbiter-e2b-v3`** | **`88 / 104` (`84.6%`)** | **`94.45%`** | **`5.8s`** | **`$0.00`** |
+| **Local-Hybrid Ultra-Lite (Mistral-5-Flash)** | `ztd-dash-k2-4b-v1` (`2.9G`) + `ztd-arbiter-e2b-v3` (`3.2G`) | **`93 / 104` (`89.4%`)** | — | **`4.7s`** | **`$0.10`** |
+| **Local-Hybrid Ultra-Lite (Meta)** | `ztd-dash-e4b-v1` (`5.1G`) + `ztd-arbiter-e2b-v2` (`3.2G`) | **`98 / 104` (`94.2%`)** | — | **`5.2s`** | **`$0.13`** |
 
 ---
 

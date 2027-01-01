@@ -28,9 +28,9 @@ func jobsCheckCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "check <file.jsonl> [<file.jsonl>...]",
 		Short: "Refuse a training file that breaks a ztd contract before any GPU time is spent",
-		Long: `Check every row of one or more JSONL training files, conversation rows
-(messages, tools) or preference rows (prompt, chosen, rejected, tools), against
-the contracts ztd serves and grades by:
+		Long: `Check every row of one or more JSONL training files — SFT conversation rows
+(messages, tools), preference rows (prompt, chosen, rejected, tools), or online
+GRPO prompt rows (prompt, tools) — against the contracts ztd serves and grades by:
 
   structure        the curated-conversation rules ztd eval query exports under
   unknown_tool     every declared or called tool is a ztd agent tool
@@ -108,8 +108,13 @@ func writeTrainingRowReport(cmd *cobra.Command, report *evaluation.TrainingRowCh
 	if !report.Passed() {
 		verdict = "FAIL"
 	}
-	_, _ = fmt.Fprintf(out, "%s %s: %d rows (%d preference, %d triage), %d with problems\n",
-		verdict, report.Path, report.Rows, report.PreferenceRows, report.TriageRows, report.RowsWithProblems)
+	if report.GRPORows > 0 {
+		_, _ = fmt.Fprintf(out, "%s %s: %d rows (%d preference, %d grpo, %d triage), %d with problems\n",
+			verdict, report.Path, report.Rows, report.PreferenceRows, report.GRPORows, report.TriageRows, report.RowsWithProblems)
+	} else {
+		_, _ = fmt.Fprintf(out, "%s %s: %d rows (%d preference, %d triage), %d with problems\n",
+			verdict, report.Path, report.Rows, report.PreferenceRows, report.TriageRows, report.RowsWithProblems)
+	}
 	_, _ = fmt.Fprintf(out, "  reasoning over %d trained turns: p50 %d, p90 %d, max %d chars; %d holdout scenarios checked\n",
 		report.ThinkingTurns, report.ThinkingCharsP50, report.ThinkingCharsP90, report.ThinkingCharsMax, report.HoldoutScenarios)
 	if report.Passed() {

@@ -41,7 +41,7 @@ func TestDefaultModelManifest_ValidatesEmbeddedPinsAndProfiles(t *testing.T) {
 	artifacts16gSov, err := manifest.ArtifactsForProfile(HardwareProfileLocal16G, LocalStackModeSovereign)
 	require.NoError(t, err)
 	require.Len(t, artifacts16gSov, 3)
-	assert.Equal(t, "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", artifacts16gSov[2].ID)
+	assert.Equal(t, "gemma4-e4b-zero-trust-sage-v1-Q4_K_M", artifacts16gSov[2].ID)
 
 	artifacts8g, err := manifest.ArtifactsForProfile(HardwareProfileLocal8G, LocalStackModeHybrid)
 	require.NoError(t, err)

@@ -34,6 +34,9 @@ var outerOnlyQueryFlags = map[string]bool{
 	"thinking-hygiene":          true,
 	"allow-thinking-divergence": true,
 	"require-both-think":        true,
+	"surprises":                 true,
+	"surprise-kind":             true,
+	"domain-pack":               true,
 }
 
 // outerBranchTriggerFlags lists flags that turn the outer command's own

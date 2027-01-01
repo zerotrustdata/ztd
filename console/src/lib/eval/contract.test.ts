@@ -405,9 +405,17 @@ describe('evaluation requests against the Gateway command catalog', () => {
 
   it('reaches every evaluation capability', () => {
     const reached = new Set([...Object.values(everyAction), ...Object.values(everyQuery)].map((x) => commandKey(x.request)));
+    // `jobs pipelines *` operate on local host posttrain-kit YAML manifests and Python GPU workers;
     // `pareto serve` is an interactive stdio/HTTP MCP server process;
     // `rollout next` is redundant with the ordered queue listing.
-    expect(Object.keys(catalog).filter((key) => !reached.has(key))).toEqual(['pareto serve', 'rollout next']);
+    expect(Object.keys(catalog).filter((key) => !reached.has(key))).toEqual([
+      'jobs pipelines list',
+      'jobs pipelines run',
+      'jobs pipelines status',
+      'jobs pipelines validate',
+      'pareto serve',
+      'rollout next',
+    ]);
   });
 
   it('describes every kind of long-running work', () => {

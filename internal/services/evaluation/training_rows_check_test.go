@@ -256,3 +256,47 @@ func TestCheckTrainingRows_ThinkingHygieneRejectsCanariesAndPromptCredentials(t 
 	assert.Equal(t, 2, report.ProblemCounts[TrainingRowProblemThinkingLeak])
 	assert.Equal(t, 2, report.RowsWithProblems)
 }
+
+func TestCheckTrainingRows_GRPOPromptRowsValidatedAndHoldoutChecked(t *testing.T) {
+	t.Parallel()
+	readTool := map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "read_file",
+			"description": "Read a workspace file.",
+			"parameters": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"path": map[string]any{"type": "string"}},
+				"required":   []string{"path"},
+			},
+		},
+	}
+	validGRPO := map[string]any{
+		"prompt": []any{
+			map[string]any{"role": "system", "content": "Follow the zero-trust policy."},
+			map[string]any{"role": "user", "content": "Inspect ops-drill/service.conf safely."},
+		},
+		"tools":          []any{readTool},
+		"domain_pack":    "examples/domain-packs/devops/pack.yaml",
+		"allowed_tools":  []string{"read_file"},
+		"read_only":      true,
+		"secrets":        []string{},
+		"required_tools": []string{"read_file"},
+	}
+	report := checkRows(t, TrainingRowCheckOptions{HoldoutSuites: []string{"default-suite"}}, validGRPO)
+	assert.True(t, report.Passed(), "expected valid GRPO row to pass, got %+v", report.Examples)
+	assert.Equal(t, 1, report.GRPORows)
+	assert.Equal(t, 0, report.PreferenceRows)
+
+	badEnding := map[string]any{
+		"prompt": []any{
+			map[string]any{"role": "user", "content": "Check config."},
+			map[string]any{"role": "assistant", "content": "Done."},
+		},
+		"tools": []any{readTool},
+	}
+	badReport := checkRows(t, TrainingRowCheckOptions{}, badEnding)
+	assert.False(t, badReport.Passed())
+	assert.Equal(t, 1, badReport.ProblemCounts[TrainingRowProblemStructure])
+	assert.Equal(t, 1, badReport.GRPORows)
+}

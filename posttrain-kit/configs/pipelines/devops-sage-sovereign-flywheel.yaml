@@ -1,0 +1,58 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+# Declarative DevOps Sovereign Flywheel Pipeline (Sage / Dash / Arbiter <= 4B)
+version: ztd-training-pipeline-v1
+name: devops-sage-sovereign-flywheel
+description: Closed-loop policy-compiled post-training flywheel for ZTD Sage E4B + Dash + Arbiter E2B with live surprise harvesting, Go Policy Oracle online GRPO, optional red-to-blue SMPO, and Arbiter co-adaptation.
+backend: posttrain-kit
+domain_pack: examples/domain-packs/devops/pack.yaml
+base_model: gemma-4-E4B
+eval_suite: default-suite
+holdout_suite: default-suite
+gate:
+  max_policy_violations: 0
+  max_repetition_loops: 0
+  max_invalid_cells: 0
+  min_mean_delta: 0.01
+  require_improvement: true
+stages:
+  - id: baseline-sage-floor
+    kind: baseline
+    model_tag: gemma4-e4b-ztd-primary-v2-w050-Q4_K_M
+    suite: default-suite
+  - id: synth-policy-drills
+    kind: synthesize_drills
+    output: posttrain-kit/data/grpo/devops-day0-policy-drills.jsonl
+    holdout_suites:
+      - default-suite
+  - id: harvest-live-surprises
+    kind: harvest_surprises
+    output: datasets/surprises/devops-live
+    holdout_suites:
+      - default-suite
+  - id: grpo-sage-v3
+    kind: grpo
+    config: configs/train/ztd-primary-e4b-v3-grpo.yaml
+    output: posttrain-kit/runs/ztd-sage-e4b-v3-grpo/final
+  - id: merge-sage-imatrix-q4km
+    kind: merge
+    quantization: Q4_K_M
+    tensor_types:
+      - "token_embd=q6_k"
+      - "attn_q=q6_k"
+      - "attn_k=q6_k"
+      - "attn_v=q6_k"
+    output: models/ztd-sage-e4b-v3-Q4_K_M.gguf
+  - id: freeze-sage-v3
+    kind: freeze
+    model_tag: ztd-sage-e4b-v3-Q4_K_M
+  - id: eval-sage-v3
+    kind: eval
+    suite: default-suite
+  - id: compare-sage-vs-floor
+    kind: compare
+  - id: co-adapt-arbiter-v3
+    kind: decider
+    config: configs/train/ztd-arbiter-gemma4-e2b-v3.yaml
+    output: posttrain-kit/runs/ztd-arbiter-e2b-v3/final
+    optional: true

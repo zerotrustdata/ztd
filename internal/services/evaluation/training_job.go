@@ -38,10 +38,29 @@ type TrainingMatrixCell struct {
 	Rank   int `json:"rank"`
 }
 
+// Training backend selectors for ztd eval jobs.
+const (
+	TrainingBackendLegacy       = "legacy"
+	TrainingBackendPosttrainKit = "posttrain-kit"
+)
+
+// ValidateTrainingBackend rejects unknown training job backends.
+func ValidateTrainingBackend(backend string) error {
+	switch strings.TrimSpace(backend) {
+	case "", TrainingBackendLegacy, TrainingBackendPosttrainKit:
+		return nil
+	default:
+		return fmt.Errorf("evaluation: unsupported training backend %q (want %q or %q): %w",
+			backend, TrainingBackendLegacy, TrainingBackendPosttrainKit, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
 // TrainingJobDefinition is the persisted specification of a sequential LoRA
 // training and evaluation job.
 type TrainingJobDefinition struct {
 	Name                         string               `json:"name"`
+	Backend                      string               `json:"backend,omitempty"`
+	DomainPack                   string               `json:"domain_pack,omitempty"`
 	BaseModel                    string               `json:"base_model"`
 	TrialPrefix                  string               `json:"trial_prefix"`
 	DataDirs                     []string             `json:"data_dirs"`

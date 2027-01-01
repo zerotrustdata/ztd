@@ -813,6 +813,7 @@ const (
 	EvaluationRunsDirname                         = "runs"
 	EvaluationRolloutsDirname                     = "rollouts"
 	EvaluationTrainingJobsDirname                 = "training-jobs"
+	EvaluationTrainingPipelinesDirname            = "training-pipelines"
 	EvaluationParetoDirname                       = "pareto"
 	EvaluationParetoBundleFilename                = "bundle.json"
 	EvaluationParetoDigestFilename                = "bundle.sha256"
@@ -829,6 +830,7 @@ const (
 	EvaluationRunsPath                            = EvaluationDataPath + "/" + EvaluationRunsDirname
 	EvaluationRolloutsPath                        = EvaluationDataPath + "/" + EvaluationRolloutsDirname
 	EvaluationTrainingJobsPath                    = EvaluationDataPath + "/" + EvaluationTrainingJobsDirname
+	EvaluationTrainingPipelinesPath               = EvaluationDataPath + "/" + EvaluationTrainingPipelinesDirname
 	EvaluationParetoPath                          = EvaluationDataPath + "/" + EvaluationParetoDirname
 	EvaluationArchivePath                         = EvaluationDataPath + "/" + EvaluationArchiveDirname
 	EvaluationArchiveCampaignsPath                = EvaluationArchivePath + "/" + EvaluationCampaignsDirname
@@ -862,6 +864,8 @@ const (
 	EvaluationAssignmentAgentTraceSuffix          = "-agent-trace" + FileExtJSON
 	EvaluationQueryConversationsJSONLFilename     = "conversations.jsonl"
 	EvaluationQuerySMPOJSONLFilename              = "smpo.jsonl"
+	EvaluationQuerySurprisesJSONLFilename         = "surprises.jsonl"
+	EvaluationQueryGRPODrillsJSONLFilename        = "grpo_drills.jsonl"
 	EvaluationQueryManifestJSONLFilename          = "manifest.jsonl"
 	EvaluationQueryManifestCSVFilename            = "manifest.csv"
 	EvaluationQuerySummaryJSONFilename            = "summary.json"
