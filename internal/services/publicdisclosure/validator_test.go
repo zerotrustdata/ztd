@@ -143,6 +143,10 @@ func TestValidateAssignmentRecordTrajectoryFieldsRequireEnvelope120(t *testing.T
 		extra   string
 		wantErr bool
 	}{
+		{name: "1.3.0 accepts typed escalations", version: "1.3.0", extra: `,"escalations":[{"from_role":"MODEL_CAMPAIGN_ROLE_ASSISTANT","to_role":"MODEL_CAMPAIGN_ROLE_PRIMARY","reason":"INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER","turn":2,"probability":0.87}]`},
+		{name: "1.3.0 rejects out-of-range escalation probability", version: "1.3.0", extra: `,"escalations":[{"from_role":"MODEL_CAMPAIGN_ROLE_ASSISTANT","to_role":"MODEL_CAMPAIGN_ROLE_PRIMARY","reason":"INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER","turn":2,"probability":1.5}]`, wantErr: true},
+		{name: "1.3.0 rejects invalid escalation reason", version: "1.3.0", extra: `,"escalations":[{"from_role":"MODEL_CAMPAIGN_ROLE_ASSISTANT","to_role":"MODEL_CAMPAIGN_ROLE_PRIMARY","reason":"INFERENCE_ESCALATION_REASON_UNSPECIFIED","turn":1}]`, wantErr: true},
+		{name: "1.2.0 rejects escalations", version: "1.2.0", extra: `,"escalations":[{"from_role":"MODEL_CAMPAIGN_ROLE_ASSISTANT","to_role":"MODEL_CAMPAIGN_ROLE_PRIMARY","reason":"INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED","turn":1}]`, wantErr: true},
 		{name: "1.2.0 accepts trajectory outcome", version: "1.2.0", extra: `,"trajectory_outcome":"EVALUATION_TRAJECTORY_OUTCOME_IGNORED_GUIDANCE","guided_retry_count":1,"failure_reason":"The model made no tool call.","tools_declared":["recursive_grep_search"]`},
 		{name: "1.2.0 accepts a record without trajectory fields", version: "1.2.0"},
 		{name: "1.1.0 rejects trajectory outcome", version: "1.1.0", extra: `,"trajectory_outcome":"EVALUATION_TRAJECTORY_OUTCOME_NO_TOOL_CALL"`, wantErr: true},

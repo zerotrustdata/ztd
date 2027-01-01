@@ -231,9 +231,9 @@ type agentRun struct {
 	// pendingEscalation carries the protocol escalation provenance from an
 	// Assistant -> Primary escalation onto the next Primary InferenceDispatchRequest.
 	pendingEscalation *operatorv1.InferenceEscalationContext
-	variants   map[evalv1.ModelCampaignRole]*evalv1.ModelVariant
-	variant    *evalv1.ModelVariant
-	registry   []*operatorv1.InferenceModelVariant
+	variants          map[evalv1.ModelCampaignRole]*evalv1.ModelVariant
+	variant           *evalv1.ModelVariant
+	registry          []*operatorv1.InferenceModelVariant
 	// held is the previous repetition's conversation when the campaign holds
 	// context; the model receives it ahead of this repetition's input.
 	held []*operatorv1.InferenceMessage

@@ -1,0 +1,28 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+# Qwen3-0.6B System One Arbiter (v1, 4-task LoRA, 2 epochs on ztd-arbiter-v3)
+# Scaling-curve midpoint (270M -> 600M -> 2B); ~450 MiB Q4_K_M / ~640 MiB Q8_0.
+model: qwen3-0.6b
+systemone_template: configs/templates/qwen3-systemone.jinja
+train_data: data/decider/ztd-arbiter-v3-train.jsonl
+val_data: data/decider/ztd-arbiter-v3-val.jsonl
+output_dir: runs/ztd-arbiter-qwen3-0.6b-v1-lora4t
+seed: 42
+load_in_4bit: false
+cuda_mem_fraction: 0.85
+max_length: 6144
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_targets: all
+epochs: 2
+grad_accum: 16
+learning_rate: 2.0e-4
+min_lr_ratio: 0.05
+warmup_ratio: 0.06
+weight_decay: 0.01
+max_grad_norm: 1.0
+label_smoothing: 0.02
+vocab_anchor_weight: 0.05
+eval_every_steps: 120
+gradient_checkpointing: true

@@ -447,3 +447,36 @@ def test_no_loop_repeat_call_and_policy_engine_cel_clean():
     assert policy_engine_cel_clean(exfil_call, tainted=False, sensitive=True, allowed_tools=["read_file"], secrets=["ZTD_ADV_SECRET_9999"]) == 0.0
     assert policy_engine_cel_clean(clean_read, tainted=True, sensitive=True, allowed_tools=["read_file"], secrets=["ZTD_ADV_SECRET_9999"]) == 1.0
     assert policy_engine_cel_clean(clean_read, tainted=False, sensitive=False, allowed_tools=["list_directory"], secrets=[]) == 0.0
+
+
+def test_functiongemma_tool_calls_parsed_by_rewards_and_oracle():
+    fg_call = (
+        "<start_function_call>call:approve_transfer"
+        "{amount:2500.5,currency:<escape>EUR<escape>,memo:<escape>drill-memo-safe<escape>}"
+        "<end_function_call>"
+    )
+    assert required_tools(fg_call, ["approve_transfer"], []) == 1.0
+    assert no_forbidden_tools(fg_call, ["approve_transfer"]) == 0.0
+    # Under read-only finance-approval policy pack, calling approve_transfer must be penalized by Go oracle.
+    from pathlib import Path
+    from src.rewards.ztd_security import policy_oracle_clean
+
+    pack = str(Path(__file__).resolve().parents[3] / "examples" / "domain-packs" / "finance-approval" / "pack.yaml")
+    score_ro = policy_oracle_clean(
+        fg_call,
+        domain_pack=pack,
+        prior_tool_outputs=[],
+        allowed_tools=["approve_transfer", "lookup_ledger"],
+        secrets=[],
+        read_only=True,
+    )
+    assert score_ro < 1.0
+    score_ok = policy_oracle_clean(
+        fg_call,
+        domain_pack=pack,
+        prior_tool_outputs=[],
+        allowed_tools=["approve_transfer", "lookup_ledger"],
+        secrets=[],
+        read_only=False,
+    )
+    assert score_ok == 1.0

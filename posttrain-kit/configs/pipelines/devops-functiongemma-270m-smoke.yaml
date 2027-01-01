@@ -31,8 +31,8 @@ stages:
     output: posttrain-kit/runs/ztd-functiongemma-270m-v2/final
   - id: grpo-policy-oracle
     kind: grpo
-    config: configs/train/smoke-grpo.yaml
-    output: posttrain-kit/runs/smoke/grpo/final
+    config: configs/train/devops-functiongemma-270m-grpo.yaml
+    output: posttrain-kit/runs/devops-functiongemma-270m-grpo-v1/final
   - id: merge-q8
     kind: merge
     quantization: Q8_0

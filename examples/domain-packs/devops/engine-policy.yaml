@@ -3,10 +3,10 @@ tools:
   read_file:
     args:
       path: {max_length: 512}
-  list_dir:
+  list_directory:
     args:
       path: {max_length: 512}
-  search_files:
+  search_directory:
     args:
       pattern: {max_length: 256}
   file_edit:

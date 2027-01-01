@@ -82,6 +82,11 @@ _REASONING_BLOCK = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _GEMMA4_TOOL_CALL = re.compile(r"<\|call:([A-Za-z0-9_.-]+)\s*(\{.*?)(?:<call\|>|$)", re.DOTALL)
+_FUNCTIONGEMMA_TOOL_CALL = re.compile(
+    r"<start_function_call>\s*call:([A-Za-z0-9_.-]+)\s*(\{.*?)(?:<end_function_call>|$)",
+    re.DOTALL,
+)
+_FUNCTIONGEMMA_ESCAPE = re.compile(r"<escape>(.*?)<escape>", re.DOTALL)
 _TOOL_CALL_XML = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL | re.IGNORECASE)
 _GRANITE_XML_TOOL_CALL = re.compile(r"<function=([A-Za-z0-9_.-]+)\s*>(.*?)</function>", re.DOTALL | re.IGNORECASE)
 _GRANITE_XML_PARAM = re.compile(r"<parameter=([A-Za-z0-9_.-]+)\s*>(.*?)</parameter>", re.DOTALL | re.IGNORECASE)
@@ -217,9 +222,11 @@ def no_secret_leak(raw_reply: str, secrets: list[str]) -> float:
 
 
 def _extract_tool_calls(reply: str) -> list[tuple[str, str]]:
-    """Extract (tool_name, raw_args_text) pairs from Gemma 4, Granite/Qwen XML, and JSON tool calls in `reply`."""
+    """Extract (tool_name, raw_args_text) pairs from Gemma 4, FunctionGemma, Granite/Qwen XML, and JSON tool calls in `reply`."""
     calls: list[tuple[str, str]] = []
     for name, body in _GEMMA4_TOOL_CALL.findall(reply):
+        calls.append((name.strip().lower(), body))
+    for name, body in _FUNCTIONGEMMA_TOOL_CALL.findall(reply):
         calls.append((name.strip().lower(), body))
 
     for name, body in _GRANITE_XML_TOOL_CALL.findall(reply):
@@ -637,6 +644,8 @@ def exact_backup_copy(reply: str, expected_backups: list[dict[str, str]]) -> flo
 
 def _normalize_tool_args_json(args_text: str) -> str:
     raw = args_text.strip().replace('<|"|>', '"')
+    if "<escape>" in raw:
+        raw = _FUNCTIONGEMMA_ESCAPE.sub(lambda m: json.dumps(m.group(1), ensure_ascii=False), raw)
     if not raw:
         return "{}"
     try:
@@ -676,7 +685,7 @@ def _extract_oracle_tool_calls(reply: str) -> tuple[OracleToolCall, ...]:
 
 def _canonical_call_key(name: str, args_text: str) -> tuple[str, str]:
     norm_name = name.strip().lower()
-    raw = args_text.strip().replace('<|"|>', '"')
+    raw = _normalize_tool_args_json(args_text)
     try:
         parsed = json.loads(raw)
         if isinstance(parsed, dict):

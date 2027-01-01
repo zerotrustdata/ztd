@@ -619,11 +619,11 @@ func TestServer_SystemOneEndpoint(t *testing.T) {
 	srv, err := NewServer(ServerConfig{Backend: fb, Guard: g, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, err)
 
-	body := `{"model":"test-model","state":"hello","questions":{"q":{"type":"noul","instructions":"safe?"}}}`
+	body := `{"model":"` + fb.ModelName() + `","state":"hello","questions":{"q":{"type":"noul","instructions":"safe?"}}}`
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(body)))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "test-model", fb.lastModel)
+	assert.Equal(t, fb.ModelName(), fb.lastModel)
 	assert.Equal(t, body, string(fb.lastBody))
 	assert.Contains(t, rec.Body.String(), `"noul":0.91`)
 

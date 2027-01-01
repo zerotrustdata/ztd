@@ -522,3 +522,36 @@ func TestExecuteDown_GraceValidationFailurePreservesStateAndEmptyStateClearedFal
 		assert.True(t, res.GatewayStopped)
 	})
 }
+
+func TestRenderUpBanner_HybridBYOSageVsSovereign(t *testing.T) {
+	t.Run("hybrid default displays BYO-Sage guidance", func(t *testing.T) {
+		var buf bytes.Buffer
+		cmd := UpCmd()
+		cmd.SetOut(&buf)
+		renderUpBanner(cmd, LocalStackState{
+			Mode:      inference.LocalStackModeHybrid,
+			Posture:   constants.PostureConsensus,
+			ProfileID: inference.HardwareProfileLocalEdge,
+			Endpoints: LocalStackEndpoints{
+				GatewayURL: "https://localhost:8443",
+				ConsoleURL: "https://localhost:8443/console/",
+			},
+		})
+		out := buf.String()
+		assert.Contains(t, out, "BYO Frontier or Ultra-Lite Primary")
+		assert.Contains(t, out, "--mode sovereign")
+	})
+
+	t.Run("sovereign opt-in displays local air-gapped Sage", func(t *testing.T) {
+		var buf bytes.Buffer
+		cmd := UpCmd()
+		cmd.SetOut(&buf)
+		renderUpBanner(cmd, LocalStackState{
+			Mode:      inference.LocalStackModeSovereign,
+			Posture:   constants.PostureConsensus,
+			ProfileID: inference.HardwareProfileLocal16G,
+		})
+		out := buf.String()
+		assert.Contains(t, out, "local air-gapped Sovereign Sage")
+	})
+}

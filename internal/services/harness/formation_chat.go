@@ -744,6 +744,44 @@ func assistantRequestedPrimaryEscalation(text string) bool {
 	return agentpersona.AssistantRequestedPrimaryEscalation(text)
 }
 
+func appendFormationEscalation(
+	meta *GovernanceProxyMetadata,
+	reason string,
+	turn int,
+	prob *float64,
+	triggerTxID string,
+) *operatorv1.InferenceEscalationContext {
+	meta.EscalatedToPrimary = true
+	ev := EscalationEvent{
+		FromRole:             "assistant",
+		ToRole:               "primary",
+		Reason:               reason,
+		Round:                turn,
+		TriggerTransactionID: triggerTxID,
+	}
+	if prob != nil {
+		pVal := *prob
+		ev.Probability = &pVal
+	}
+	meta.Escalations = append(meta.Escalations, ev)
+	protoReason := agentpersona.FormationEscalationReasonToProto(reason)
+	if protoReason == operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED {
+		return nil
+	}
+	ctxProto := &operatorv1.InferenceEscalationContext{
+		FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+		ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+		Reason:               protoReason,
+		Turn:                 uint32(turn),
+		TriggerTransactionId: triggerTxID,
+	}
+	if prob != nil {
+		pVal := *prob
+		ctxProto.Probability = &pVal
+	}
+	return ctxProto
+}
+
 // RunFormationChat executes one end-to-end governed ZTD formation chat turn:
 // Lite Triage 1.4.0 -> Assistant (Dash) or Primary (Sage) -> Dash-to-Sage
 // escalation / Lite Interrogator -> Production Tribunal intents (when wired
@@ -827,34 +865,7 @@ func (p *GovernedAgentProxy) RunFormationChat(ctx context.Context, req Formation
 
 	recordEscalation := func(reason string, turn int, prob *float64, triggerTxID string) {
 		activeRole = "primary"
-		meta.EscalatedToPrimary = true
-		ev := EscalationEvent{
-			FromRole:             "assistant",
-			ToRole:               "primary",
-			Reason:               reason,
-			Round:                turn,
-			TriggerTransactionID: triggerTxID,
-		}
-		if prob != nil {
-			pVal := *prob
-			ev.Probability = &pVal
-		}
-		meta.Escalations = append(meta.Escalations, ev)
-		protoReason := agentpersona.FormationEscalationReasonToProto(reason)
-		if protoReason != operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED {
-			ctxProto := &operatorv1.InferenceEscalationContext{
-				FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
-				ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
-				Reason:               protoReason,
-				Turn:                 uint32(turn),
-				TriggerTransactionId: triggerTxID,
-			}
-			if prob != nil {
-				pVal := *prob
-				ctxProto.Probability = &pVal
-			}
-			pendingEscalation = ctxProto
-		}
+		pendingEscalation = appendFormationEscalation(meta, reason, turn, prob, triggerTxID)
 	}
 
 	// Stage 2: Governed reasoner + Production Tribunal / MCP tool execution loop.
