@@ -155,6 +155,43 @@ describe('model-cost', () => {
     });
   });
 
+  it('prices xAI Grok 4.20, 4.3, and 4.5-4.7 models across dotted, hyphenated, and underscored identifiers', () => {
+    expect(hostingSegmentOf('xai')).toBe('remote-hosted');
+    expect(providerSegmentKey('xai')).toBe('xai');
+    expect(providerSegmentLabel('xai')).toBe('xAI');
+
+    const grok420Rate = { inputUsdPerMTok: 1.25, outputUsdPerMTok: 2.50 };
+    for (const [provider, tag, variantId] of [
+      ['xai', 'grok-4-20', 'grok-4-20'],
+      ['xai', 'grok-4.20', 'grok-4-20'],
+      ['xai', 'grok-4_20', undefined],
+      ['xai', 'grok-4.3', 'grok-4-3'],
+      ['xai', 'grok-4-3', undefined],
+      ['openrouter', 'x-ai/grok-4-20-beta', 'x-ai-grok-4-20-beta'],
+    ] as const) {
+      expect(lookupHostedTokenPricing(provider, tag, variantId), `${provider}/${tag}`).toEqual(grok420Rate);
+    }
+
+    const grok45Rate = { inputUsdPerMTok: 2.00, outputUsdPerMTok: 6.00 };
+    for (const tag of ['grok-4.5', 'grok-4.6', 'grok-4.7', 'grok-4-5', 'grok-4-6', 'grok-4-7', 'grok-4_6']) {
+      expect(lookupHostedTokenPricing('xai', tag), tag).toEqual(grok45Rate);
+    }
+
+    const est = estimateModelCost({
+      backendProviderClass: 'xai',
+      servedModelTag: 'grok-4-20',
+      variantId: 'grok-4-20',
+      inputTokens: 2000,
+      outputTokens: 400,
+      latencyMs: 1500,
+    });
+    expect(est?.kind).toBe('remote-hosted');
+    if (est?.kind === 'remote-hosted') {
+      // (2000 * 1.25 + 400 * 2.50) / 1000 = 3.50 USD / 1k tasks
+      expect(est.usdPer1kTasks).toBeCloseTo(3.5, 6);
+    }
+  });
+
   it('returns undefined for completely unknown hosted models instead of fabricating prices', () => {
     expect(lookupHostedTokenPricing('openai', 'unrecognized-custom-model-xyz')).toBeUndefined();
     expect(

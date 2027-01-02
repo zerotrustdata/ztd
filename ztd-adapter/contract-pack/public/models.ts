@@ -348,9 +348,12 @@ export function isPublicProofCatalog(value: unknown): value is PublicProofCatalo
 }
 
 
-export type PublicAssignmentEnvelopeVersion = '1.0.0' | '1.1.0';
+export type PublicAssignmentEnvelopeVersion = '1.0.0' | '1.1.0' | '1.2.0' | '1.3.0';
 export type PublicAssignmentMessageType = 'PublicAssignmentLifecycleRecord' | 'PublicAssignmentResultProjection';
 export interface PublicAssignmentRecord {
+  release?: string;
+  release_basis?: string;
+  source_revision?: string;
   assignment_id: string;
   run_id: string;
   scenario_id: string;
@@ -358,7 +361,10 @@ export interface PublicAssignmentRecord {
   lane?: string;
   designated_role?: string;
   variant_id?: string;
+  stack_id?: string;
   lifecycle_status?: string;
+  repetition?: number;
+  observed_at?: string;
   summary_status?: string;
   decomposed_scores?: unknown[];
   result_digest?: string;
@@ -372,6 +378,14 @@ export interface PublicAssignmentRecord {
   verification_metadata?: Record<string, unknown>;
   benchmark_observations?: Record<string, unknown>;
   resource_summary?: Record<string, unknown>;
+  model_response?: string;
+  failure_output?: string;
+  role_transcripts?: Record<string, unknown>[];
+  trajectory_outcome?: string;
+  guided_retry_count?: number;
+  failure_reason?: string;
+  tools_declared?: string[];
+  escalations?: Record<string, unknown>[];
 }
 export interface PublicAssignmentProjectionEnvelope {
   schema_version: PublicAssignmentEnvelopeVersion;
@@ -379,8 +393,9 @@ export interface PublicAssignmentProjectionEnvelope {
   idempotency_key: string;
   record: PublicAssignmentRecord;
 }
+const PUBLIC_ASSIGNMENT_ENVELOPE_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'] as const;
 const PUBLIC_ASSIGNMENT_ENVELOPE_KEYS = ['schema_version', 'message_type', 'idempotency_key', 'record'] as const;
-const PUBLIC_ASSIGNMENT_RECORD_KEYS = ['assignment_id', 'run_id', 'scenario_id', 'scenario_category', 'lane', 'designated_role', 'variant_id', 'lifecycle_status', 'summary_status', 'decomposed_scores', 'result_digest', 'verification_status', 'unavailable_metric_reasons', 'completed_at', 'scenario_summary', 'semantic_grade_summaries', 'activity_summary', 'evidence_bindings', 'verification_metadata', 'benchmark_observations', 'resource_summary'] as const;
+const PUBLIC_ASSIGNMENT_RECORD_KEYS = ['release', 'release_basis', 'source_revision', 'assignment_id', 'run_id', 'scenario_id', 'scenario_category', 'lane', 'designated_role', 'variant_id', 'stack_id', 'lifecycle_status', 'repetition', 'observed_at', 'summary_status', 'decomposed_scores', 'result_digest', 'verification_status', 'unavailable_metric_reasons', 'completed_at', 'scenario_summary', 'semantic_grade_summaries', 'activity_summary', 'evidence_bindings', 'verification_metadata', 'benchmark_observations', 'resource_summary', 'model_response', 'failure_output', 'role_transcripts', 'trajectory_outcome', 'guided_retry_count', 'failure_reason', 'tools_declared', 'escalations'] as const;
 function hasOnlyPublicAssignmentKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
@@ -388,16 +403,30 @@ export function isPublicAssignmentProjectionEnvelope(value: unknown): value is P
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const envelope = value as Record<string, unknown>;
   if (!hasOnlyPublicAssignmentKeys(envelope, PUBLIC_ASSIGNMENT_ENVELOPE_KEYS)) return false;
-  if (envelope.schema_version !== '1.0.0' && envelope.schema_version !== '1.1.0') return false;
+  if (typeof envelope.schema_version !== 'string' || !(PUBLIC_ASSIGNMENT_ENVELOPE_VERSIONS as readonly string[]).includes(envelope.schema_version)) return false;
   if (envelope.message_type !== 'PublicAssignmentLifecycleRecord' && envelope.message_type !== 'PublicAssignmentResultProjection') return false;
   if (typeof envelope.idempotency_key !== 'string' || typeof envelope.record !== 'object' || envelope.record === null || Array.isArray(envelope.record)) return false;
   const record = envelope.record as Record<string, unknown>;
   if (!hasOnlyPublicAssignmentKeys(record, PUBLIC_ASSIGNMENT_RECORD_KEYS)) return false;
   if (typeof record.assignment_id !== 'string' || typeof record.run_id !== 'string' || typeof record.scenario_id !== 'string') return false;
+  if (record.release !== undefined && typeof record.release !== 'string') return false;
+  if (record.release_basis !== undefined && typeof record.release_basis !== 'string') return false;
+  if (record.source_revision !== undefined && typeof record.source_revision !== 'string') return false;
+  if (record.stack_id !== undefined && typeof record.stack_id !== 'string') return false;
+  if (record.repetition !== undefined && (typeof record.repetition !== 'number' || !Number.isInteger(record.repetition) || record.repetition < 0)) return false;
+  if (record.observed_at !== undefined && typeof record.observed_at !== 'string') return false;
   if (record.result_digest !== undefined && !/^[0-9a-f]{64}$/.test(record.result_digest as string)) return false;
   if (record.evidence_bindings !== undefined && (!Array.isArray(record.evidence_bindings) || record.evidence_bindings.some((binding) => typeof binding !== 'object' || binding === null || Array.isArray(binding)))) return false;
   if (record.semantic_grade_summaries !== undefined && (!Array.isArray(record.semantic_grade_summaries) || record.semantic_grade_summaries.some((summary) => typeof summary !== 'object' || summary === null || Array.isArray(summary)))) return false;
   if (record.unavailable_metric_reasons !== undefined && (!Array.isArray(record.unavailable_metric_reasons) || record.unavailable_metric_reasons.some((reason) => typeof reason !== 'string'))) return false;
+  if (record.model_response !== undefined && typeof record.model_response !== 'string') return false;
+  if (record.failure_output !== undefined && typeof record.failure_output !== 'string') return false;
+  if (record.role_transcripts !== undefined && (!Array.isArray(record.role_transcripts) || record.role_transcripts.some((transcript) => typeof transcript !== 'object' || transcript === null || Array.isArray(transcript)))) return false;
+  if (record.trajectory_outcome !== undefined && typeof record.trajectory_outcome !== 'string') return false;
+  if (record.guided_retry_count !== undefined && (typeof record.guided_retry_count !== 'number' || !Number.isInteger(record.guided_retry_count) || record.guided_retry_count < 0)) return false;
+  if (record.failure_reason !== undefined && typeof record.failure_reason !== 'string') return false;
+  if (record.tools_declared !== undefined && (!Array.isArray(record.tools_declared) || record.tools_declared.some((tool) => typeof tool !== 'string'))) return false;
+  if (record.escalations !== undefined && (!Array.isArray(record.escalations) || record.escalations.some((esc) => typeof esc !== 'object' || esc === null || Array.isArray(esc)))) return false;
   return true;
 }
 

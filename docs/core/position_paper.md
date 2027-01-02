@@ -3,8 +3,8 @@ doc_id: position-paper
 title: Governing Agentic Execution Without Surrendering Data Custody
 audience: researchers, security architects, compliance officers, builders, and coding agents
 status: current
-version: v1.18.2
-last_updated: 2026-12-28
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - protocol/
   - internal/services/governance/
@@ -220,11 +220,11 @@ The following external studies are cited for design context. They are not verifi
 
 | Evaluation | Benchmark Scope | Key Finding | Architectural Implication |
 | :--- | :--- | :--- | :--- |
-| **InjecAgent** [1] | Indirect prompt-injection test cases against tool-integrated agents | Reports substantial attack success via indirect injection | Tool calls require deterministic policy hard gates outside model context. |
-| **AgentDojo** [2] | Task-utility and security test cases for tool-using agents | Defenses fail to provide joint security and task completion | Security cannot rely on prompt-level instructions; execution must be constrained. |
-| **Agent Security Bench** [3] | Attacks and defenses across multiple scenarios, tools, and model backbones | Reports high average attack success rates across tested attacks | Vulnerabilities span memory, planning, and execution; multi-layer governance is required. |
-| **NIST AI 600-1** [4] | Lifecycle risk management framework | Classifies prompt injection and human-AI configuration as system-level risks | Governance must attach to the transaction boundary. |
-| **AI Safety Report 2026** [5] | Scientific consensus report | Agentic autonomy diminishes human intervention windows before damage occurs | Independent, transaction-bound human approval ceremonies are necessary for mutations. |
+| **InjecAgent** (Ref. 1) | Indirect prompt-injection test cases against tool-integrated agents | Reports substantial attack success via indirect injection | Tool calls require deterministic policy hard gates outside model context. |
+| **AgentDojo** (Ref. 2) | Task-utility and security test cases for tool-using agents | Defenses fail to provide joint security and task completion | Security cannot rely on prompt-level instructions; execution must be constrained. |
+| **Agent Security Bench** (Ref. 3) | Attacks and defenses across multiple scenarios, tools, and model backbones | Reports high average attack success rates across tested attacks | Vulnerabilities span memory, planning, and execution; multi-layer governance is required. |
+| **NIST AI 600-1** (Ref. 4) | Lifecycle risk management framework | Classifies prompt injection and human-AI configuration as system-level risks | Governance must attach to the transaction boundary. |
+| **AI Safety Report 2026** (Ref. 5) | Scientific consensus report | Agentic autonomy diminishes human intervention windows before damage occurs | Independent, transaction-bound human approval ceremonies are necessary for mutations. |
 
 ### 6.2 Published ztd Evidence
 

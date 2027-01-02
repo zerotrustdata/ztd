@@ -803,7 +803,7 @@ export function decodeCampaignProjectionEnvelope(value: unknown): CampaignProjec
     assertLifecycleRecord(value.record, `${path}.record`);
     return value as unknown as CampaignProjectionEnvelope;
   }
-  assert((CAMPAIGN_RESULT_SCHEMA_VERSIONS as readonly string[]).includes(value.schema_version), `${path}.schema_version`, 'result records require envelope 1.0.0 or 1.1.0');
+  assert((CAMPAIGN_RESULT_SCHEMA_VERSIONS as readonly string[]).includes(value.schema_version), `${path}.schema_version`, 'result records require envelope 1.0.0, 1.1.0, 1.2.0, or 1.3.0');
   assertResultRecord(value.record, `${path}.record`, value.schema_version as CampaignEnvelopeVersion);
   materializeScoreDefaults(value.record);
   return value as unknown as CampaignProjectionEnvelope;

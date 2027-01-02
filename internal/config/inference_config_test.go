@@ -147,3 +147,76 @@ func TestHostedProviderAPIKey(t *testing.T) {
 		require.ErrorIs(t, err, constants.ErrInferenceHostedProviderInvalid, class)
 	}
 }
+
+func TestLoadGateway_PolicyGuardFailClosed(t *testing.T) {
+	cases := []struct {
+		name        string
+		enabled     bool
+		profile     string
+		bundlePath  string
+		wantErr     error
+		wantProfile string
+		wantBundle  string
+	}{
+		{
+			name:    "disabled with empty profile and bundle succeeds",
+			enabled: false,
+		},
+		{
+			name:    "disabled with profile fails closed",
+			enabled: false,
+			profile: "devops",
+			wantErr: constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:       "disabled with bundle path fails closed",
+			enabled:    false,
+			bundlePath: "/etc/ztd/bundle.json",
+			wantErr:    constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:       "enabled with both profile and bundle path fails closed",
+			enabled:    true,
+			profile:    "devops",
+			bundlePath: "/etc/ztd/bundle.json",
+			wantErr:    constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:    "enabled with default strict succeeds",
+			enabled: true,
+		},
+		{
+			name:        "enabled with trimmed profile succeeds",
+			enabled:     true,
+			profile:     "  devops  ",
+			wantProfile: "devops",
+		},
+		{
+			name:       "enabled with trimmed bundle path succeeds",
+			enabled:    true,
+			bundlePath: "  /etc/ztd/bundle.json  ",
+			wantBundle: "/etc/ztd/bundle.json",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := LoadGateway(GatewayOptions{
+				Posture:               constants.PostureDoctrine,
+				AllowTestPortZero:     true,
+				PolicyGuardEnabled:    tc.enabled,
+				PolicyGuardProfile:    tc.profile,
+				PolicyGuardBundlePath: tc.bundlePath,
+			})
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, cfg)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.enabled, cfg.Gateway.PolicyGuardEnabled)
+			assert.Equal(t, tc.wantProfile, cfg.Gateway.PolicyGuardProfile)
+			assert.Equal(t, tc.wantBundle, cfg.Gateway.PolicyGuardBundlePath)
+		})
+	}
+}

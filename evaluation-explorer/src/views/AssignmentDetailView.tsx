@@ -148,10 +148,32 @@ function trajectoryOutcomeLabel(outcome: string): string {
   return outcome.replace(/_/g, ' ').toUpperCase();
 }
 
+function hasTrajectoryMeta(assignment: AssignmentResult): boolean {
+  const { trajectory_outcome: outcome, guided_retry_count: retries, tools_declared: declared, escalations } = assignment;
+  return Boolean(outcome || retries || declared !== undefined || (escalations && escalations.length > 0));
+}
+
+function failingDiagnosisChips(assignment: AssignmentResult) {
+  return assignmentGradeChips(assignment).filter(
+    (chip) => chip.status === 'fail' || chip.status === 'invalid_evidence',
+  );
+}
+
+function hasFailureDiagnosis(assignment: AssignmentResult, failingChips = failingDiagnosisChips(assignment)): boolean {
+  if (assignment.terminal_status === 'completed') return false;
+  return Boolean(
+    assignment.failure_reason ||
+      assignment.failure_output ||
+      failingChips.length > 0 ||
+      assignment.missingness_reason ||
+      hasTrajectoryMeta(assignment),
+  );
+}
+
 /** Trajectory outcome badge, guided retries, mid-flight escalations, and the tools declared to the model. */
 function FailureTrajectoryMeta({ assignment }: { assignment: AssignmentResult }) {
+  if (!hasTrajectoryMeta(assignment)) return null;
   const { trajectory_outcome: outcome, guided_retry_count: retries, tools_declared: declared, escalations } = assignment;
-  if (!outcome && !retries && declared === undefined && (!escalations || escalations.length === 0)) return null;
   return (
     <div className="failure-trajectory-meta">
       {outcome ? <span className="task-flag failure-trajectory-badge">{trajectoryOutcomeLabel(outcome)}</span> : null}
@@ -179,11 +201,8 @@ function FailureTrajectoryMeta({ assignment }: { assignment: AssignmentResult })
 /** Why a non-completed assignment ended where it did. Rendered once, directly
  *  under the verdict, so the reason is read before the trail. */
 function FailureDiagnosis({ assignment }: { assignment: AssignmentResult }) {
-  if (assignment.terminal_status === 'completed') return null;
-  const failingChips = assignmentGradeChips(assignment).filter(
-    (chip) => chip.status === 'fail' || chip.status === 'invalid_evidence',
-  );
-  if (!assignment.failure_reason && !assignment.failure_output && failingChips.length === 0 && !assignment.missingness_reason) {
+  const failingChips = failingDiagnosisChips(assignment);
+  if (!hasFailureDiagnosis(assignment, failingChips)) {
     return null;
   }
   const tone = assignmentVerdictTone(assignment.terminal_status, assignment.verification_disposition);

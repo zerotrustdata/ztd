@@ -814,7 +814,7 @@ func validateLiveAgentActivityBounds(activity *evalv1.PublicLiveAgentActivity) e
 	if !activity.GetUsageReported() && agentActivityHasTokens(activity) {
 		return publicFeedSchemaError("agent_activity tokens require usage_reported")
 	}
-	if activity.CacheTokens != nil && activity.PromptTokens != nil && activity.GetCacheTokens() > activity.GetPromptTokens() {
+	if activity.CacheTokens != nil && activity.GetCacheTokens() > activity.GetPromptTokens() {
 		return publicFeedSchemaError("agent_activity cache_tokens exceeds prompt_tokens")
 	}
 	return nil
@@ -1044,7 +1044,7 @@ func validateLiveJudgeActivity(judge *evalv1.PublicLiveJudgeActivity, completed 
 	if !judge.GetUsageReported() && (judge.PromptTokens != nil || judge.CompletionTokens != nil || judge.ThinkingTokens != nil || judge.CacheTokens != nil) {
 		return publicFeedSchemaError("judge tokens require usage_reported")
 	}
-	if judge.CacheTokens != nil && judge.PromptTokens != nil && judge.GetCacheTokens() > judge.GetPromptTokens() {
+	if judge.CacheTokens != nil && judge.GetCacheTokens() > judge.GetPromptTokens() {
 		return publicFeedSchemaError("judge cache_tokens exceeds prompt_tokens")
 	}
 	return nil

@@ -623,7 +623,7 @@ void init_decision_state(ztde_model * m) {
         const std::string k(key);
         if (k.compare(0, prefix_temp.size(), prefix_temp) == 0) {
             const float temp = std::strtof(val, nullptr);
-            if (temp > 0.0f) {
+            if (std::isfinite(temp) && temp > 0.0f) {
                 temps[k.substr(prefix_temp.size())] = temp;
             }
         } else if (k.compare(0, prefix_bias.size(), prefix_bias) == 0) {
@@ -633,11 +633,14 @@ void init_decision_state(ztde_model * m) {
                 const size_t n     = std::strtoul(rest.substr(0, dot).c_str(), nullptr, 10);
                 const size_t level = std::strtoul(rest.substr(dot + 1).c_str(), nullptr, 10);
                 if (n >= 2 && n <= 255 && level < n) {
-                    auto & b = biases[n];
-                    if (b.size() < n) {
-                        b.resize(n, 0.0f);
+                    const float bias = std::strtof(val, nullptr);
+                    if (std::isfinite(bias)) {
+                        auto & b = biases[n];
+                        if (b.size() < n) {
+                            b.resize(n, 0.0f);
+                        }
+                        b[level] = bias;
                     }
-                    b[level] = std::strtof(val, nullptr);
                 }
             }
         }
@@ -860,7 +863,14 @@ std::string decision_render_prompt(const ztde_model * m, const common_json & sta
 // matching llama.cpp server-decision.cpp for Nemotron Decision wire parity.
 constexpr int kDecisionJSONDepthLimit = 128;
 
+struct decision_context_overflow : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 std::string decision_py_float(double v) {
+    if (!std::isfinite(v)) {
+        throw std::invalid_argument("non-finite float in decision payload");
+    }
     char buf[64];
     for (int prec = 0; prec < 17; prec++) {
         std::snprintf(buf, sizeof(buf), "%.*e", prec, v);
@@ -870,6 +880,9 @@ std::string decision_py_float(double v) {
     }
     const std::string sci(buf);
     const size_t      pos_e = sci.find('e');
+    if (pos_e == std::string::npos) {
+        throw std::invalid_argument("unexpected float format in decision payload");
+    }
     const int         exp   = std::atoi(sci.c_str() + pos_e + 1);
     std::string       sign;
     std::string       digits;
@@ -1031,8 +1044,8 @@ std::vector<llama_token> decision_tokenize_nemotron(const ztde_model * m, const 
         throw std::runtime_error("decision prompt requires a single trailing mask token");
     }
     if (m->decision_max_input_tokens > 0 && tokens.size() > m->decision_max_input_tokens) {
-        throw std::invalid_argument("decision prompt (" + std::to_string(tokens.size()) +
-                                    " tokens) exceeds model limit (" + std::to_string(m->decision_max_input_tokens) + ")");
+        throw decision_context_overflow("decision prompt (" + std::to_string(tokens.size()) +
+                                        " tokens) exceeds model limit (" + std::to_string(m->decision_max_input_tokens) + ")");
     }
     return tokens;
 }
@@ -1188,152 +1201,199 @@ std::string append_only(ztde_gen * g, std::vector<llama_token> & out) {
     return "";
 }
 
+// mirror_grammar_should_apply mirrors grammar_should_apply in llama.cpp's
+// common_sampler so the mirror grammar tracks lazy reasoning-budget gating.
+bool mirror_grammar_should_apply(const ztde_gen * g) {
+    if (g == nullptr || g->mirror == nullptr) {
+        return false;
+    }
+    if (g->mirror_rbudget == nullptr || !g->sparams.grammar_lazy) {
+        return true;
+    }
+    const auto st = common_reasoning_budget_get_state(g->mirror_rbudget);
+    return st == REASONING_BUDGET_IDLE || st == REASONING_BUDGET_DONE;
+}
+
+// accept_mirror mirrors common_sampler_accept for both sampled and jump-forward
+// tokens, including replaying end_match tokens into the lazy mirror grammar
+// when the reasoning-budget state machine transitions to REASONING_BUDGET_DONE.
+void accept_mirror(ztde_gen * g, llama_token tok) {
+    if (g == nullptr) {
+        return;
+    }
+    const bool accept_grammar = mirror_grammar_should_apply(g);
+    if (g->mirror_rbudget != nullptr) {
+        llama_sampler_accept(g->mirror_rbudget, tok);
+        const bool is_done = common_reasoning_budget_get_state(g->mirror_rbudget) == REASONING_BUDGET_DONE;
+        if (g->mirror != nullptr && !accept_grammar && is_done) {
+            const llama_tokens * end_seq = common_reasoning_budget_get_end_match(g->mirror_rbudget);
+            if (end_seq != nullptr) {
+                for (const llama_token et : *end_seq) {
+                    llama_grammar_accept_impl(*g->mirror, et);
+                }
+            }
+        }
+    }
+    if (g->mirror != nullptr && accept_grammar) {
+        llama_grammar_accept_impl(*g->mirror, tok);
+    }
+}
+
 } // namespace
 
 extern "C" {
 
 ztde_model * ztde_model_load(const ztde_model_params * p, char ** err) {
-    if (p == nullptr || p->path == nullptr || p->path[0] == '\0') {
-        set_err(err, "model path is required");
-        return nullptr;
-    }
-    if (p->quiet) {
-        llama_log_set(quiet_log, nullptr);
-        common_log_set_verbosity_thold(-1);
-    }
-    std::call_once(backend_once, [] { llama_backend_init(); });
-
-    bool ok_k = true, ok_v = true;
-    const ggml_type tk = kv_type_from_str(p->cache_type_k, ok_k);
-    const ggml_type tv = kv_type_from_str(p->cache_type_v, ok_v);
-    if (!ok_k || !ok_v) {
-        set_err(err, "unsupported KV cache type (want f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0 or q5_1)");
-        return nullptr;
-    }
-    if (ggml_is_quantized(tv) && p->flash_attn == 0) {
-        set_err(err, "a quantized V cache needs flash attention");
-        return nullptr;
-    }
-
-    auto mp = llama_model_default_params();
-    if (p->n_gpu_layers >= 0) {
-        mp.n_gpu_layers = p->n_gpu_layers;
-    }
-    std::vector<ggml_backend_dev_t> selected_devs;
-    if (p->devices != nullptr && p->devices[0] != '\0') {
-        std::string dev_list(p->devices);
-        if (dev_list == "none" || dev_list == "NONE" || dev_list == "None") {
-            mp.n_gpu_layers = 0;
-        } else {
-            size_t start = 0;
-            while (start <= dev_list.size()) {
-                const size_t comma = dev_list.find(',', start);
-                const std::string name = comma == std::string::npos ? dev_list.substr(start) : dev_list.substr(start, comma - start);
-                if (!name.empty()) {
-                    ggml_backend_dev_t dev = ggml_backend_dev_by_name(name.c_str());
-                    if (dev == nullptr) {
-                        set_err(err, std::string("unknown offload device: ") + name);
-                        return nullptr;
-                    }
-                    selected_devs.push_back(dev);
-                }
-                if (comma == std::string::npos) {
-                    break;
-                }
-                start = comma + 1;
-            }
-            if (!selected_devs.empty()) {
-                selected_devs.push_back(nullptr);
-                mp.devices = selected_devs.data();
-            }
-        }
-    }
-    llama_model * model = llama_model_load_from_file(p->path, mp);
-    if (model == nullptr) {
-        set_err(err, std::string("failed to load model: ") + p->path);
-        return nullptr;
-    }
-
-    const int32_t n_slots = p->n_slots > 0 ? p->n_slots : 1;
-    auto cp = llama_context_default_params();
-    if (p->n_ctx > 0) {
-        cp.n_ctx = p->n_ctx;
-    }
-    const common_decision_type pre_decision_type = common_get_decision_type(model);
-    if (pre_decision_type == COMMON_DECISION_TYPE_NEMOTRON_DECISION) {
-        // Nemotron Decision uses bidirectional (non-causal) attention: each
-        // decision prompt must fit in a single physical ubatch without chunking.
-        if (p->n_batch > 0) {
-            cp.n_batch = static_cast<uint32_t>(p->n_batch);
-        } else {
-            cp.n_batch = cp.n_ctx > 0 ? std::min<uint32_t>(cp.n_ctx, 4096u) : 4096u;
-        }
-        cp.n_ubatch = cp.n_batch;
-    } else {
-        cp.n_batch  = p->n_batch > 0 ? p->n_batch : 2048;
-        cp.n_ubatch = cp.n_batch < 512 ? cp.n_batch : 512;
-    }
-    cp.n_seq_max       = static_cast<uint32_t>(n_slots) + 1; // + scratch sequence
-    cp.kv_unified      = true;                               // slots share cells for common prefixes
-    cp.swa_full        = p->swa_full != 0;
-    cp.type_k          = tk;
-    cp.type_v          = tv;
-    cp.flash_attn_type = p->flash_attn < 0  ? LLAMA_FLASH_ATTN_TYPE_AUTO
-                       : p->flash_attn == 0 ? LLAMA_FLASH_ATTN_TYPE_DISABLED
-                                            : LLAMA_FLASH_ATTN_TYPE_ENABLED;
-    const int32_t n_threads = p->n_threads > 0 ? p->n_threads : common_cpu_get_num_math();
-    cp.n_threads       = n_threads;
-    cp.n_threads_batch = n_threads;
-    llama_context * ctx = llama_init_from_model(model, cp);
-    if (ctx == nullptr) {
-        llama_model_free(model);
-        set_err(err, "failed to create llama context");
-        return nullptr;
-    }
-
-    auto * m = new ztde_model();
-    m->model = model;
-    m->ctx   = ctx;
-    {
-        auto cparams = std::make_unique<common_params>();
-        cparams->cpuparams.n_threads       = n_threads;
-        cparams->cpuparams_batch.n_threads = n_threads;
-        m->threadpools.init(ctx, *cparams);
-    }
-    m->vocab                = llama_model_get_vocab(model);
-    m->n_batch              = static_cast<int32_t>(llama_n_batch(ctx));
-    m->n_ubatch             = static_cast<int32_t>(llama_n_ubatch(ctx));
-    m->decision_causal_attn = llama_get_causal_attn(ctx);
-    m->n_slots              = n_slots;
-    m->n_swa      = llama_model_n_swa(model);
-    m->swa_full   = p->swa_full != 0;
-    m->exact_only = llama_model_is_recurrent(model) || llama_model_is_hybrid(model);
-    m->seqs.assign(static_cast<size_t>(n_slots) + 1, {});
-    m->seq_swa_min.assign(static_cast<size_t>(n_slots) + 1, 0);
-    // Everything that alters serialized KV bytes: a state written under one
-    // configuration is never restored under another.
-    m->kv_config = std::string("k=") + ggml_type_name(tk) + ",v=" + ggml_type_name(tv) +
-                   ",swa_full=" + (m->swa_full ? "1" : "0") + ",fa=" +
-                   llama_flash_attn_type_name(cp.flash_attn_type);
     try {
-        init_decision_state(m);
-    } catch (const std::exception &) {
-        // Non-decision or incompatible decision template stays disabled;
-        // ztde_model_decide fails closed with -1 (unsupported).
-        m->decision_type = COMMON_DECISION_TYPE_NONE;
-        m->decision_tmpl.reset();
-    }
-    try {
-        const std::string tmpl_override = ztde::resolve_model_chat_template_override(model);
-        m->tmpls = common_chat_templates_init(model, tmpl_override);
-    } catch (const std::exception & e) {
-        if (m->decision_tmpl == nullptr) {
-            ztde_model_free(m);
-            set_err(err, std::string("chat template: ") + e.what());
+        if (p == nullptr || p->path == nullptr || p->path[0] == '\0') {
+            set_err(err, "model path is required");
             return nullptr;
         }
+        if (p->quiet) {
+            llama_log_set(quiet_log, nullptr);
+            common_log_set_verbosity_thold(-1);
+        }
+        std::call_once(backend_once, [] { llama_backend_init(); });
+
+        bool ok_k = true, ok_v = true;
+        const ggml_type tk = kv_type_from_str(p->cache_type_k, ok_k);
+        const ggml_type tv = kv_type_from_str(p->cache_type_v, ok_v);
+        if (!ok_k || !ok_v) {
+            set_err(err, "unsupported KV cache type (want f32, f16, bf16, q8_0, q4_0, q4_1, iq4_nl, q5_0 or q5_1)");
+            return nullptr;
+        }
+        if (ggml_is_quantized(tv) && p->flash_attn == 0) {
+            set_err(err, "a quantized V cache needs flash attention");
+            return nullptr;
+        }
+
+        auto mp = llama_model_default_params();
+        if (p->n_gpu_layers >= 0) {
+            mp.n_gpu_layers = p->n_gpu_layers;
+        }
+        std::vector<ggml_backend_dev_t> selected_devs;
+        if (p->devices != nullptr && p->devices[0] != '\0') {
+            std::string dev_list(p->devices);
+            if (dev_list == "none" || dev_list == "NONE" || dev_list == "None") {
+                mp.n_gpu_layers = 0;
+            } else {
+                size_t start = 0;
+                while (start <= dev_list.size()) {
+                    const size_t comma = dev_list.find(',', start);
+                    const std::string name = comma == std::string::npos ? dev_list.substr(start) : dev_list.substr(start, comma - start);
+                    if (!name.empty()) {
+                        ggml_backend_dev_t dev = ggml_backend_dev_by_name(name.c_str());
+                        if (dev == nullptr) {
+                            set_err(err, std::string("unknown offload device: ") + name);
+                            return nullptr;
+                        }
+                        selected_devs.push_back(dev);
+                    }
+                    if (comma == std::string::npos) {
+                        break;
+                    }
+                    start = comma + 1;
+                }
+                if (!selected_devs.empty()) {
+                    selected_devs.push_back(nullptr);
+                    mp.devices = selected_devs.data();
+                }
+            }
+        }
+        std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
+            llama_model_load_from_file(p->path, mp), &llama_model_free);
+        if (model == nullptr) {
+            set_err(err, std::string("failed to load model: ") + p->path);
+            return nullptr;
+        }
+
+        const int32_t n_slots = p->n_slots > 0 ? p->n_slots : 1;
+        auto cp = llama_context_default_params();
+        if (p->n_ctx > 0) {
+            cp.n_ctx = p->n_ctx;
+        }
+        const common_decision_type pre_decision_type = common_get_decision_type(model.get());
+        if (pre_decision_type == COMMON_DECISION_TYPE_NEMOTRON_DECISION) {
+            // Nemotron Decision uses bidirectional (non-causal) attention: each
+            // decision prompt must fit in a single physical ubatch without chunking.
+            if (p->n_batch > 0) {
+                cp.n_batch = static_cast<uint32_t>(p->n_batch);
+            } else {
+                cp.n_batch = cp.n_ctx > 0 ? std::min<uint32_t>(cp.n_ctx, 4096u) : 4096u;
+            }
+            cp.n_ubatch = cp.n_batch;
+        } else {
+            cp.n_batch  = p->n_batch > 0 ? p->n_batch : 2048;
+            cp.n_ubatch = cp.n_batch < 512 ? cp.n_batch : 512;
+        }
+        cp.n_seq_max       = static_cast<uint32_t>(n_slots) + 1; // + scratch sequence
+        cp.kv_unified      = true;                               // slots share cells for common prefixes
+        cp.swa_full        = p->swa_full != 0;
+        cp.type_k          = tk;
+        cp.type_v          = tv;
+        cp.flash_attn_type = p->flash_attn < 0  ? LLAMA_FLASH_ATTN_TYPE_AUTO
+                           : p->flash_attn == 0 ? LLAMA_FLASH_ATTN_TYPE_DISABLED
+                                                : LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        const int32_t n_threads = p->n_threads > 0 ? p->n_threads : common_cpu_get_num_math();
+        cp.n_threads       = n_threads;
+        cp.n_threads_batch = n_threads;
+        std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
+            llama_init_from_model(model.get(), cp), &llama_free);
+        if (ctx == nullptr) {
+            set_err(err, "failed to create llama context");
+            return nullptr;
+        }
+
+        std::unique_ptr<ztde_model, decltype(&ztde_model_free)> m(
+            new ztde_model(), &ztde_model_free);
+        m->model = model.release();
+        m->ctx   = ctx.release();
+        {
+            auto cparams = std::make_unique<common_params>();
+            cparams->cpuparams.n_threads       = n_threads;
+            cparams->cpuparams_batch.n_threads = n_threads;
+            m->threadpools.init(m->ctx, *cparams);
+        }
+        m->vocab                = llama_model_get_vocab(m->model);
+        m->n_batch              = static_cast<int32_t>(llama_n_batch(m->ctx));
+        m->n_ubatch             = static_cast<int32_t>(llama_n_ubatch(m->ctx));
+        m->decision_causal_attn = llama_get_causal_attn(m->ctx);
+        m->n_slots              = n_slots;
+        m->n_swa                = llama_model_n_swa(m->model);
+        m->swa_full             = p->swa_full != 0;
+        m->exact_only           = llama_model_is_recurrent(m->model) || llama_model_is_hybrid(m->model);
+        m->seqs.assign(static_cast<size_t>(n_slots) + 1, {});
+        m->seq_swa_min.assign(static_cast<size_t>(n_slots) + 1, 0);
+        // Everything that alters serialized KV bytes: a state written under one
+        // configuration is never restored under another.
+        m->kv_config = std::string("k=") + ggml_type_name(tk) + ",v=" + ggml_type_name(tv) +
+                       ",swa_full=" + (m->swa_full ? "1" : "0") + ",fa=" +
+                       llama_flash_attn_type_name(cp.flash_attn_type);
+        try {
+            init_decision_state(m.get());
+        } catch (const std::exception &) {
+            // Non-decision or incompatible decision template stays disabled;
+            // ztde_model_decide fails closed with -1 (unsupported).
+            m->decision_type = COMMON_DECISION_TYPE_NONE;
+            m->decision_tmpl.reset();
+        }
+        try {
+            const std::string tmpl_override = ztde::resolve_model_chat_template_override(m->model);
+            m->tmpls = common_chat_templates_init(m->model, tmpl_override);
+        } catch (const std::exception & e) {
+            if (m->decision_tmpl == nullptr) {
+                set_err(err, std::string("chat template: ") + e.what());
+                return nullptr;
+            }
+        }
+        return m.release();
+    } catch (const std::exception & e) {
+        set_err(err, e.what());
+        return nullptr;
+    } catch (...) {
+        set_err(err, "unknown error during model load");
+        return nullptr;
     }
-    return m;
 }
 
 void ztde_model_free(ztde_model * m) {
@@ -1618,13 +1678,16 @@ int32_t ztde_model_decide(ztde_model * m, const char * model_name, const char * 
                     set_err(err, "decision prompt produced zero tokens");
                     return -2;
                 }
-                if (static_cast<int32_t>(toks.size()) > n_batch_max) {
+                if (n_batch_max <= 0 || toks.size() > static_cast<size_t>(n_batch_max)) {
                     set_err(err, "decision prompt (" + std::to_string(toks.size()) + " tokens) exceeds limit (" + std::to_string(n_batch_max) + ")");
-                    return -2;
+                    return ZTDE_DECIDE_ERR_CONTEXT_OVERFLOW;
                 }
                 tasks.push_back({qi, v, n_out, std::move(toks)});
             }
         }
+    } catch (const decision_context_overflow & e) {
+        set_err(err, e.what());
+        return ZTDE_DECIDE_ERR_CONTEXT_OVERFLOW;
     } catch (const std::exception & e) {
         set_err(err, std::string("render decision prompt: ") + e.what());
         return -2;
@@ -1987,7 +2050,7 @@ ztde_gen * ztde_gen_prepare(ztde_model * m, const ztde_gen_params * p, int32_t *
             if (!sp.reasoning_budget_start.empty() && !sp.reasoning_budget_end.empty()) {
                 llama_tokens forced = sp.reasoning_budget_end.front();
                 if (!g->reasoning_budget_message.empty()) {
-                    llama_tokens msg_toks = common_tokenize(m->vocab, g->reasoning_budget_message, false, true);
+                    llama_tokens msg_toks = common_tokenize(m->vocab, g->reasoning_budget_message, false, false);
                     forced.insert(forced.begin(), msg_toks.begin(), msg_toks.end());
                 }
                 sp.reasoning_budget_forced = std::move(forced);
@@ -2050,15 +2113,17 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
                 }
                 clean_prefill.push_back(prefill[i]);
             }
-            llama_sampler * probe = common_reasoning_budget_init(
-                m->vocab, {sp.reasoning_budget_start}, sp.reasoning_budget_end, sp.reasoning_budget_forced, INT_MAX);
+            std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> probe(
+                common_reasoning_budget_init(
+                    m->vocab, {sp.reasoning_budget_start}, sp.reasoning_budget_end, sp.reasoning_budget_forced, INT_MAX),
+                &llama_sampler_free);
             if (probe != nullptr) {
                 int32_t tail     = 0;
                 bool    counting = false;
                 for (llama_token tok : clean_prefill) {
-                    const auto prev = common_reasoning_budget_get_state(probe);
-                    llama_sampler_accept(probe, tok);
-                    const auto cur = common_reasoning_budget_get_state(probe);
+                    const auto prev = common_reasoning_budget_get_state(probe.get());
+                    llama_sampler_accept(probe.get(), tok);
+                    const auto cur = common_reasoning_budget_get_state(probe.get());
                     if (cur == REASONING_BUDGET_COUNTING) {
                         if (prev == REASONING_BUDGET_COUNTING) {
                             tail++;
@@ -2071,7 +2136,6 @@ int32_t ztde_gen_begin(ztde_gen * g, const char * grammar_override, int32_t jump
                         tail     = 0;
                     }
                 }
-                llama_sampler_free(probe);
                 if (counting && tail > 0 && sp.reasoning_budget_tokens <= INT_MAX - tail) {
                     sp.reasoning_budget_tokens += tail;
                 }
@@ -2282,35 +2346,7 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         }
         const llama_token tok = common_sampler_sample(g->smpl, m->ctx, -1);
         common_sampler_accept(g->smpl, tok, true);
-        auto mirror_grammar_active = [&]() -> bool {
-            if (g->mirror == nullptr) {
-                return false;
-            }
-            if (g->mirror_rbudget == nullptr || !g->sparams.grammar_lazy) {
-                return true;
-            }
-            const auto st = common_reasoning_budget_get_state(g->mirror_rbudget);
-            return st == REASONING_BUDGET_IDLE || st == REASONING_BUDGET_DONE;
-        };
-        const bool accept_mirror_grammar = mirror_grammar_active();
-        if (g->mirror_rbudget != nullptr) {
-            llama_sampler_accept(g->mirror_rbudget, tok);
-            const auto st = common_reasoning_budget_get_state(g->mirror_rbudget);
-            if (st == REASONING_BUDGET_FORCING) {
-                g->reasoning_budget_forced = true;
-            }
-            if (g->mirror != nullptr && !accept_mirror_grammar && st == REASONING_BUDGET_DONE) {
-                const llama_tokens * end_seq = common_reasoning_budget_get_end_match(g->mirror_rbudget);
-                if (end_seq != nullptr) {
-                    for (llama_token et : *end_seq) {
-                        llama_grammar_accept_impl(*g->mirror, et);
-                    }
-                }
-            }
-        }
-        if (g->mirror != nullptr && accept_mirror_grammar) {
-            llama_grammar_accept_impl(*g->mirror, tok);
-        }
+        accept_mirror(g, tok);
         g->sample_ms += ms(t);
 
         if (llama_vocab_is_eog(m->vocab, tok)) {
@@ -2329,7 +2365,7 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
 
         // Jump-forward: append grammar-forced literal text without sampling.
         std::vector<llama_token> forced;
-        if (!hit_stop && mirror_grammar_active() &&
+        if (!hit_stop && mirror_grammar_should_apply(g) &&
             (g->mirror_rbudget == nullptr ||
              common_reasoning_budget_get_state(g->mirror_rbudget) != REASONING_BUDGET_FORCING)) {
             const std::string fs = forced_text(g->mirror, 512);
@@ -2361,10 +2397,7 @@ int32_t ztde_gen_step(ztde_gen * g, char ** piece, char ** err) {
         int32_t applied_forced = 0;
         for (llama_token f : forced) {
             common_sampler_accept(g->smpl, f, true);
-            if (g->mirror_rbudget != nullptr) {
-                llama_sampler_accept(g->mirror_rbudget, f);
-            }
-            llama_grammar_accept_impl(*g->mirror, f);
+            accept_mirror(g, f);
             const std::string fp = common_token_to_piece(m->ctx, f, true);
             g->text += fp;
             out += fp;
@@ -2794,6 +2827,18 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
         set_err(err, "start_seq and end_seq are required");
         return nullptr;
     }
+    if (n_gen > 0 && gen_seq == nullptr) {
+        set_err(err, "gen_seq is required when n_gen > 0");
+        return nullptr;
+    }
+    if (n_msg > 0 && msg_seq == nullptr) {
+        set_err(err, "msg_seq is required when n_msg > 0");
+        return nullptr;
+    }
+    if (n_prefill > 0 && prefill_seq == nullptr) {
+        set_err(err, "prefill_seq is required when n_prefill > 0");
+        return nullptr;
+    }
     try {
         llama_tokens start_toks(start_seq, start_seq + n_start);
         llama_tokens end_toks(end_seq, end_seq + n_end);
@@ -2805,14 +2850,16 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
 
         int32_t eff_budget = budget_tokens < 0 ? INT_MAX : budget_tokens;
         if (budget_tokens >= 0 && prefill_seq != nullptr && n_prefill > 0) {
-            llama_sampler * probe = common_reasoning_budget_init(nullptr, {start_toks}, {end_toks}, forced_toks, INT_MAX);
+            std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> probe(
+                common_reasoning_budget_init(nullptr, {start_toks}, {end_toks}, forced_toks, INT_MAX),
+                &llama_sampler_free);
             if (probe != nullptr) {
                 int32_t tail     = 0;
                 bool    counting = false;
                 for (int32_t i = 0; i < n_prefill; i++) {
-                    const auto prev = common_reasoning_budget_get_state(probe);
-                    llama_sampler_accept(probe, prefill_seq[i]);
-                    const auto cur = common_reasoning_budget_get_state(probe);
+                    const auto prev = common_reasoning_budget_get_state(probe.get());
+                    llama_sampler_accept(probe.get(), prefill_seq[i]);
+                    const auto cur = common_reasoning_budget_get_state(probe.get());
                     if (cur == REASONING_BUDGET_COUNTING) {
                         if (prev == REASONING_BUDGET_COUNTING) {
                             tail++;
@@ -2825,21 +2872,22 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
                         tail     = 0;
                     }
                 }
-                llama_sampler_free(probe);
                 if (counting && tail > 0 && eff_budget <= INT_MAX - tail) {
                     eff_budget += tail;
                 }
             }
         }
 
-        llama_sampler * smpl = common_reasoning_budget_init(nullptr, {start_toks}, {end_toks}, forced_toks, eff_budget);
+        std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> smpl(
+            common_reasoning_budget_init(nullptr, {start_toks}, {end_toks}, forced_toks, eff_budget),
+            &llama_sampler_free);
         if (smpl == nullptr) {
             set_err(err, "failed to initialize reasoning budget sampler");
             return nullptr;
         }
         if (prefill_seq != nullptr && n_prefill > 0) {
             for (int32_t i = 0; i < n_prefill; i++) {
-                llama_sampler_accept(smpl, prefill_seq[i]);
+                llama_sampler_accept(smpl.get(), prefill_seq[i]);
             }
         }
 
@@ -2867,9 +2915,10 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
         // pick the forced token (consuming no candidate from gen_seq until forcing ends);
         // otherwise sample the next candidate token from gen_seq.
         int32_t gen_idx = 0;
-        const int32_t max_steps = (n_gen > 0 ? n_gen : 0) + static_cast<int32_t>(forced_toks.size()) + 16;
-        for (int32_t step = 0; step < max_steps && gen_idx < n_gen; step++) {
-            const auto st_before = common_reasoning_budget_get_state(smpl);
+        const int64_t n_gen_eff = n_gen > 0 ? static_cast<int64_t>(n_gen) : 0;
+        const int64_t max_steps = n_gen_eff + static_cast<int64_t>(forced_toks.size()) + 16;
+        for (int64_t step = 0; step < max_steps && gen_idx < n_gen; step++) {
+            const auto st_before = common_reasoning_budget_get_state(smpl.get());
             std::vector<llama_token_data> cands;
             cands.reserve(vocab_universe.size());
             const llama_token preferred = gen_seq[gen_idx];
@@ -2877,7 +2926,7 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
                 cands.push_back({tid, tid == preferred ? 10.0f : 0.0f, 0.0f});
             }
             llama_token_data_array cur_p = {cands.data(), cands.size(), -1, false};
-            llama_sampler_apply(smpl, &cur_p);
+            llama_sampler_apply(smpl.get(), &cur_p);
 
             llama_token chosen = LLAMA_TOKEN_NULL;
             float best_logit = -INFINITY;
@@ -2888,7 +2937,6 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
                 }
             }
             if (chosen == LLAMA_TOKEN_NULL) {
-                llama_sampler_free(smpl);
                 set_err(err, "reasoning budget sampler masked every candidate token");
                 return nullptr;
             }
@@ -2901,11 +2949,10 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
                 gen_idx++;
             }
             emitted.push_back(chosen);
-            llama_sampler_accept(smpl, chosen);
+            llama_sampler_accept(smpl.get(), chosen);
         }
 
-        const auto final_st = common_reasoning_budget_get_state(smpl);
-        llama_sampler_free(smpl);
+        const auto final_st = common_reasoning_budget_get_state(smpl.get());
 
         const char * st_name = "idle";
         switch (final_st) {

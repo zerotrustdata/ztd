@@ -3,8 +3,8 @@ doc_id: devs
 title: Developer Guidelines
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - go.mod
   - Makefile
@@ -241,7 +241,7 @@ Selection, timeouts, race settings, fixtures, and CI scope live in [Testing Guid
 | ID | Rule |
 | :--- | :--- |
 | INV-MCP-01 | A native MCP tool MUST implement `mcp.NativeTool` and MUST execute only for a verified `MCP_CALL` envelope, on the executing runtime's own native tool host, which `OperatorPubSubService` builds with `mcp.NewOperatorNativeToolHandler` (`internal/services/pubsub/pubsub_commands.go`) using the Gateway's embedded Operator ID in gateway mode and the Operator's own ID otherwise. Tool names referenced outside the tool's own file MUST come from the `constants.MCPTool*` names. |
-| INV-MCP-02 | The native registry is not an outbound Operator tool server (`INV-BOUND-04`): an outbound Operator exposes no MCP listener and runs registry tools only after its own L4/L5, never through `mcp.GatewayService`. Operators without `data` run only the event-receipt reads (`INV-OP-CAP-01` in `docs/architecture/operator.md`). |
+| INV-MCP-02 | The native registry MUST NOT act as an outbound Operator tool server (`INV-BOUND-04`): an outbound Operator MUST expose no MCP listener and MUST execute registry tools only after its own L4/L5, never through `mcp.GatewayService`. Operators without `data` MUST execute only event-receipt reads (`INV-OP-CAP-01` in `docs/architecture/operator.md`). |
 | INV-MCP-03 | `RegisterNativeTools` in `internal/services/mcp/native_tool_registry.go` is the inventory. Documentation MUST NOT duplicate the tool list. |
 | INV-MCP-04 | Registration MUST be explicit in `RegisterNativeTools`. MUST NOT register a native tool from `init`. Registry construction MUST return errors. |
 
@@ -253,7 +253,7 @@ The network and Kubernetes tools encode their typed JSON text results through `m
 | :--- | :--- |
 | INV-CONTRIB-01 | Documentation changes MUST follow `docs/devs/docs.md`. Front matter `last_updated` and `version` MUST change only after completing the full audit workflow. `version` MUST match `VERSION`. |
 | INV-CONTRIB-02 | A contribution MUST be one coherent change and MUST include tests for a fix or feature. |
-| INV-CONTRIB-03 | Contribution guidelines and issue processes reside in `.github/CONTRIBUTING.md`. Distribution terms are governed by the Apache License, Version 2.0 in `LICENSE`. |
+| INV-CONTRIB-03 | Contributions and issue reports MUST follow `.github/CONTRIBUTING.md`. Distribution terms are governed by the Apache License, Version 2.0 in `LICENSE`. |
 
 ## Owned surfaces
 
@@ -329,7 +329,7 @@ make lint
 
 1. Open canonical database and obtain typed stores.
 2. After stores exist, and before `InitializePKI` or `InitializePKIWithNames`, construct in-process substrate with `embedded.New`, invoke `RegisterPending`, and commit its runtime configuration (`UpdateOperatorRuntimeConfig`) before PKI, remote enrollment services, or network listeners exist.
-3. Load L1 doctrine through `gatewayServiceBuilder.loadDoctrine` (`NewL1DoctrineFromDir`, attaching `governance.NewDataFlowPolicyGuardForProfile` when `--policy-guard` is enabled), then configure posture-required L2 consensus store.
+3. Load L1 doctrine through `gatewayServiceBuilder.loadDoctrine` (`NewL1DoctrineFromDir`, attaching `governance.NewDataFlowPolicyGuardForConfig` with the configured `--policy-guard-profile` or file-backed `--policy-bundle` when `--policy-guard` is enabled), then configure posture-required L2 consensus store.
 4. Construct gateway-mode `OperatorPubSubService` with governance and platform-enrollment dependencies. The builder assigns `GatewayModeDeps` directly (`INV-DEP-03`). When inference is enabled, the builder constructs the inference provider with `inference.NewProvider` (passing `b.fileSvc` so `EngineBackend` persists its signed prompt cache under `.ztd/engine-prompt-cache` through `RuntimeFileService`) and passes it to `pubsub.NewCapabilityHandlers`, which never builds a provider itself. The builder keeps the provider and `GatewayModeService.Stop` closes it. With `--inference-llamacpp-managed`, the builder also constructs the `inference.LlamaCppServer` here and passes it to `inference.NewProvider`; construction spawns nothing. `GatewayModeService.Start` starts the server before calling `publicSpectator.StartAsync` (which binds the spectator and Explorer listeners immediately while verifying `PublicMirrorStore` asynchronously in the background, returning HTTP 503 with `Retry-After: 5` until verified) and starting the Gateway HTTPS listener; `closeResources` closes the provider and then the server.
 5. Construct `mcp.GatewayService` with the command service as `EnvProc`, `auth` as `SessionValidator`, and the Local-First Events Store and L2 deliberator in its `Dependencies`.
 6. Call `OperatorPubSubService.BindMCPGateway` once before either service starts (`INV-DEP-04`).

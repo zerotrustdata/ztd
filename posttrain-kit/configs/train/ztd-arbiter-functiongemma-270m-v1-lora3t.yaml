@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
 # Phase 3.1a (v1.20.0): FunctionGemma-270M System One Arbiter — Arm 4 (High-Rank LoRA r=64, 3-Task Runtime-Only)
 # Drops offline criterion_noul so 100% of 270M capacity serves live control-plane heads
 # while keeping tied 262k embeddings frozen via high-rank LoRA (r=64, alpha=128).

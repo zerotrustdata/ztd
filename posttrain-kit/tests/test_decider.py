@@ -10,7 +10,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import jinja2
 import torch
 
 from src.decider import (

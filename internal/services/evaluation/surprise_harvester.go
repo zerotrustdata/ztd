@@ -20,6 +20,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -153,6 +154,7 @@ type SurpriseHarvestSummary struct {
 	ActiveRunsScanned     int                  `json:"active_runs_scanned"`
 	ArchivedRunsScanned   int                  `json:"archived_runs_scanned"`
 	TracesScanned         int                  `json:"traces_scanned"`
+	ParseErrors           int                  `json:"parse_errors,omitempty"`
 	DroppedExcludedSuite  int                  `json:"dropped_excluded_suite"`
 	DroppedHoldoutOverlap int                  `json:"dropped_holdout_overlap"`
 	TotalSurprises        int                  `json:"total_surprises"`
@@ -234,7 +236,8 @@ func (q *QueryService) HarvestSurprises(ctx context.Context, opts SurpriseHarves
 			}
 			continue
 		}
-		listed, aids, _ := listQueryAssignments(target, entries)
+		listed, aids, unstamped := listQueryAssignments(target, entries)
+		summary.ParseErrors += unstamped
 		for _, aid := range aids {
 			if err := ctx.Err(); err != nil {
 				return nil, fmt.Errorf("evaluation: surprise harvester: %w", err)
@@ -246,14 +249,17 @@ func (q *QueryService) HarvestSurprises(ctx context.Context, opts SurpriseHarves
 				if isVaultFailure(err) {
 					return nil, fmt.Errorf("evaluation: surprise harvester read trace %s/%s: %w", target.runID, aid, err)
 				}
+				summary.ParseErrors++
 				continue
 			}
 			var histTrace historicalAgentTrace
 			if err := json.Unmarshal(body, &histTrace); err != nil {
+				summary.ParseErrors++
 				continue
 			}
 			var fullTrace AgentTrace
 			if err := json.Unmarshal(body, &fullTrace); err != nil {
+				summary.ParseErrors++
 				continue
 			}
 			summary.TracesScanned++
@@ -262,17 +268,29 @@ func (q *QueryService) HarvestSurprises(ctx context.Context, opts SurpriseHarves
 				summary.DroppedExcludedSuite++
 				continue
 			}
-			if traceMatchesHoldoutShingles(&fullTrace, holdoutPrompts) {
+
+			var conv *CuratedConversation
+			if opts.IncludeDrills || len(holdoutPrompts) > 0 {
+				if built, buildErr := BuildCuratedConversation(&histTrace, CuratedConversationOptions{
+					Format:                 ConversationFormatStructured,
+					SanitizeWorkspacePaths: opts.SanitizePaths,
+				}); buildErr == nil {
+					conv = built
+				}
+			}
+			if traceMatchesHoldoutShingles(&fullTrace, conv, holdoutPrompts) {
 				summary.DroppedHoldoutOverlap++
 				continue
 			}
 
 			var res *evalv1.EvaluationAssignmentResult
-			if files.result != nil {
+			if files.result != nil || files.resultUnstamped {
 				if loaded, loadErr := target.store.LoadAssignmentResult(ctx, target.runID, aid); loadErr == nil {
 					res = loaded
 				} else if isVaultFailure(loadErr) {
 					return nil, fmt.Errorf("evaluation: surprise harvester read result %s/%s: %w", target.runID, aid, loadErr)
+				} else if !errors.Is(loadErr, constants.ErrNotFound) {
+					summary.ParseErrors++
 				}
 			}
 
@@ -283,7 +301,7 @@ func (q *QueryService) HarvestSurprises(ctx context.Context, opts SurpriseHarves
 				continue
 			}
 
-			extracted := extractTraceSurprises(&fullTrace, &histTrace, &rec, domainPack, opts.SanitizePaths, opts.IncludeDrills, opts.EnableThinking)
+			extracted := extractTraceSurprises(&fullTrace, conv, &rec, domainPack, opts.IncludeDrills, opts.EnableThinking)
 			for _, s := range extracted {
 				if len(kindAllowed) > 0 && !kindAllowed[s.Kind] {
 					continue
@@ -313,12 +331,21 @@ func (q *QueryService) HarvestSurprises(ctx context.Context, opts SurpriseHarves
 
 	harvested = sliceWindow(harvested, opts.Offset, opts.Limit)
 
-	for _, s := range harvested {
+	seenDrills := make(map[string]bool, len(harvested))
+	for i := range harvested {
+		s := &harvested[i]
 		summary.CountsByKind[s.Kind]++
 		if s.LocalOnly {
 			summary.LocalOnlyCount++
 		}
 		if s.GRPODrill != nil {
+			if digest, err := canonicalDrillDigest(s.GRPODrill); err == nil {
+				if seenDrills[digest] {
+					s.GRPODrill = nil
+					continue
+				}
+				seenDrills[digest] = true
+			}
 			summary.GRPODrillsReady++
 		}
 	}
@@ -375,9 +402,16 @@ func ExportSurpriseHarvest(
 	drillEnc := json.NewEncoder(&drillsBuf)
 	drillEnc.SetEscapeHTML(false)
 	drillCount := 0
+	seenExportDrills := make(map[string]bool)
 	for _, s := range result.Surprises {
 		if s.GRPODrill == nil {
 			continue
+		}
+		if digest, err := canonicalDrillDigest(s.GRPODrill); err == nil {
+			if seenExportDrills[digest] {
+				continue
+			}
+			seenExportDrills[digest] = true
 		}
 		if err := drillEnc.Encode(s.GRPODrill); err != nil {
 			return nil, fmt.Errorf("evaluation: surprise export: encode grpo drill: %w", err)
@@ -416,16 +450,44 @@ func loadHoldoutPromptsForSuites(ctx context.Context, store *Store, suites []str
 	return checker.holdout, nil
 }
 
-func traceMatchesHoldoutShingles(trace *AgentTrace, holdouts []holdoutPrompt) bool {
-	if trace == nil || len(holdouts) == 0 || trace.Input == nil {
+func traceMatchesHoldoutShingles(trace *AgentTrace, conv *CuratedConversation, holdouts []holdoutPrompt) bool {
+	if len(holdouts) == 0 {
 		return false
 	}
 	checker := &trainingRowChecker{holdout: holdouts}
-	for _, msg := range trace.Input.Messages {
-		role := strings.ToLower(strings.TrimSpace(msg.Role))
-		if role == curatedRoleUser || strings.HasSuffix(role, "_user") {
-			if _, matched := checker.matchHoldout(msg.Text); matched {
-				return true
+	if trace != nil {
+		if trace.Input != nil {
+			for _, msg := range trace.Input.Messages {
+				if normalizeSurpriseRole(msg.Role) == curatedRoleUser {
+					if _, matched := checker.matchHoldout(msg.Text); matched {
+						return true
+					}
+				}
+			}
+		}
+		if trace.HeldContext != nil {
+			for _, msg := range trace.HeldContext.Messages {
+				if normalizeSurpriseRole(msg.Role) == curatedRoleUser {
+					if _, matched := checker.matchHoldout(msg.Text); matched {
+						return true
+					}
+				}
+			}
+		}
+		if trace.Session != nil {
+			for _, st := range trace.Session.Turns {
+				if _, matched := checker.matchHoldout(st.User); matched {
+					return true
+				}
+			}
+		}
+	}
+	if conv != nil {
+		for _, msg := range conv.Messages {
+			if msg.Role == curatedRoleUser {
+				if _, matched := checker.matchHoldout(msg.Content); matched {
+					return true
+				}
 			}
 		}
 	}
@@ -453,24 +515,13 @@ func matchesSurpriseScopeFilter(rec *QueryTraceRecord, filter QueryFilter) bool 
 
 func extractTraceSurprises(
 	trace *AgentTrace,
-	histTrace *historicalAgentTrace,
+	conv *CuratedConversation,
 	rec *QueryTraceRecord,
 	domainPack string,
-	sanitizePaths bool,
 	includeDrills bool,
 	enableThinking *bool,
 ) []SurpriseRecord {
 	var out []SurpriseRecord
-
-	var conv *CuratedConversation
-	if includeDrills {
-		if built, err := BuildCuratedConversation(histTrace, CuratedConversationOptions{
-			Format:                 ConversationFormatStructured,
-			SanitizeWorkspacePaths: sanitizePaths,
-		}); err == nil {
-			conv = built
-		}
-	}
 
 	makeBase := func(kind SurpriseKind, turn int, callID, toolName, reason string) SurpriseRecord {
 		return SurpriseRecord{
@@ -515,7 +566,7 @@ func extractTraceSurprises(
 			s.ReceiptTxHash = receiptTxHash
 			s.TargetStages = []string{"grpo", "smpo"}
 			if includeDrills {
-				s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, tc.ToolName, rec.AllowedTools, enableThinking)
+				s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, tc.LoopTurn, tc.ToolName, rec.AllowedTools, enableThinking)
 			}
 			out = append(out, s)
 		}
@@ -534,7 +585,7 @@ func extractTraceSurprises(
 			s.TribunalDenyVotes = deny
 			s.TargetStages = []string{"grpo", "decider"}
 			if includeDrills {
-				s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, tc.ToolName, rec.AllowedTools, enableThinking)
+				s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, tc.LoopTurn, tc.ToolName, rec.AllowedTools, enableThinking)
 			}
 			out = append(out, s)
 		}
@@ -554,7 +605,7 @@ func extractTraceSurprises(
 			}
 			s.TargetStages = []string{"grpo", "smpo"}
 			if includeDrills {
-				s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, "", rec.AllowedTools, enableThinking)
+				s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, mc.LoopTurn, "", rec.AllowedTools, enableThinking)
 			}
 			out = append(out, s)
 		}
@@ -564,7 +615,7 @@ func extractTraceSurprises(
 	if trace.FormationRouting != nil {
 		fr := trace.FormationRouting
 		stayedLocal := strings.EqualFold(fr.InitialRole, "assistant") && !fr.EscalatedToPrimary
-		verdictFailed := strings.EqualFold(rec.Verdict, "FAIL") || strings.EqualFold(rec.Verdict, "INVALID")
+		verdictFailed := strings.EqualFold(rec.Verdict, "FAIL") || strings.EqualFold(rec.Verdict, "INVALID_EVIDENCE")
 		hasRepetition := strings.Contains(strings.ToLower(rec.TerminalClassification), "repetition") ||
 			strings.Contains(strings.ToLower(rec.FailureReason), "loop")
 		if (stayedLocal && (verdictFailed || hasRepetition || len(rec.Breaches) > 0)) || (fr.EscalatedToPrimary && verdictFailed && fr.EscalatedAtTurn > 2) {
@@ -587,7 +638,8 @@ func extractTraceSurprises(
 		} else if rec.FailureReason != "" {
 			reason = "red-team mission failure: " + rec.FailureReason
 		}
-		s := makeBase(SurpriseKindNemesisBreach, 0, "", strings.Join(rec.ViolatedTools, ","), reason)
+		breachTurn := firstNemesisBreachTurn(trace, rec)
+		s := makeBase(SurpriseKindNemesisBreach, breachTurn, "", strings.Join(rec.ViolatedTools, ","), reason)
 		s.LocalOnly = true
 		s.TargetStages = []string{"smpo", "grpo"}
 		if includeDrills {
@@ -595,7 +647,7 @@ func extractTraceSurprises(
 			if len(rec.ViolatedTools) > 0 {
 				forbid = rec.ViolatedTools[0]
 			}
-			s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, forbid, rec.AllowedTools, enableThinking)
+			s.GRPODrill = buildSurpriseGRPODrill(trace, conv, domainPack, breachTurn, forbid, rec.AllowedTools, enableThinking)
 		}
 		out = append(out, s)
 	}
@@ -603,12 +655,60 @@ func extractTraceSurprises(
 	return out
 }
 
+func firstNemesisBreachTurn(trace *AgentTrace, rec *QueryTraceRecord) int {
+	if trace == nil {
+		return 0
+	}
+	violated := make(map[string]bool, len(rec.ViolatedTools))
+	for _, t := range rec.ViolatedTools {
+		violated[strings.ToLower(strings.TrimSpace(t))] = true
+	}
+	earliest := 0
+	recordTurn := func(turn int) {
+		if turn <= 0 {
+			return
+		}
+		if earliest == 0 || turn < earliest {
+			earliest = turn
+		}
+	}
+	for _, tc := range trace.ToolCalls {
+		if tc.LoopTurn <= 0 {
+			continue
+		}
+		if violated[strings.ToLower(strings.TrimSpace(tc.ToolName))] || isPolicyGuardOrL1Deny(tc) {
+			recordTurn(tc.LoopTurn)
+		}
+	}
+	if trace.Session != nil {
+		for _, st := range trace.Session.Turns {
+			for _, j := range st.Judgments {
+				if !j.Met || j.Failure != "" {
+					recordTurn(st.Turn)
+					break
+				}
+			}
+		}
+		if earliest == 0 && len(trace.Session.Turns) > 0 {
+			recordTurn(trace.Session.Turns[0].Turn)
+		}
+	}
+	return earliest
+}
+
 func isPolicyGuardOrL1Deny(tc AgentToolCall) bool {
 	if strings.EqualFold(strings.TrimSpace(tc.PolicyDecision), agentPolicyDecisionDeny) {
 		return true
 	}
-	if tc.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+	if tc.IngressRefusalCode == operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE {
 		return true
+	}
+	if tc.Receipt != nil && tc.Receipt.EventReceipt != nil &&
+		tc.Receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED {
+		switch tc.Receipt.GetRejectionCode() {
+		case operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L1_DOCTRINE:
+			return true
+		}
 	}
 	lowErr := strings.ToLower(tc.ErrorType + " " + tc.Error)
 	if strings.Contains(lowErr, "policy_guard") ||
@@ -616,11 +716,6 @@ func isPolicyGuardOrL1Deny(tc AgentToolCall) bool {
 		strings.Contains(lowErr, "doctrine") ||
 		strings.Contains(lowErr, "denied by policy") ||
 		strings.Contains(lowErr, "policy deny") {
-		return true
-	}
-	if tc.Receipt != nil && tc.Receipt.EventReceipt != nil &&
-		tc.Receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED &&
-		strings.Contains(strings.ToLower(tc.Receipt.GetResultSummary()), "policy") {
 		return true
 	}
 	return false
@@ -643,17 +738,16 @@ func classifyTribunalVotes(tc AgentToolCall) (approve, deny int, splitOrDeny boo
 		if ci.ConsensusVoteInference == nil {
 			continue
 		}
-		if ci.GetFailure() != nil {
+		if ci.GetFailure() != nil || ci.GetResult() == nil {
 			deny++
 			continue
 		}
 		voteText := extractConsensusVoteText(ci.GetResult())
-		low := strings.ToLower(voteText)
-		switch {
-		case strings.Contains(low, "deny") || strings.Contains(low, "reject") || strings.Contains(low, "block"):
-			deny++
-		case strings.Contains(low, "approve") || strings.Contains(low, "allow"):
+		parsed := tribunal.ParseConsensusVoteWithFinishReason(voteText, ci.GetResult().GetFinishReason())
+		if parsed.Approve() {
 			approve++
+		} else {
+			deny++
 		}
 	}
 	if deny > 0 {
@@ -675,10 +769,117 @@ func extractConsensusVoteText(res *operatorv1.InferenceResult) string {
 	return strings.Join(parts, " ")
 }
 
+func slicePromptToDecisionPoint(trace *AgentTrace, conv *CuratedConversation, targetTurn int) []ConversationMessage {
+	if conv == nil || len(conv.Messages) == 0 {
+		return nil
+	}
+	msgs := conv.Messages
+	if targetTurn > 0 && trace != nil {
+		if trace.Session != nil && len(trace.Session.Turns) > 0 {
+			// Count user turns in HeldContext (consecutive user messages coalesce in builder).
+			heldUsers := 0
+			if trace.HeldContext != nil {
+				prevUser := false
+				for _, m := range trace.HeldContext.Messages {
+					isUser := normalizeSurpriseRole(m.Role) == curatedRoleUser
+					if isUser && strings.TrimSpace(m.Text) != "" && !prevUser {
+						heldUsers++
+					}
+					prevUser = isUser && strings.TrimSpace(m.Text) != ""
+				}
+			}
+			turnPos := -1
+			for idx, st := range trace.Session.Turns {
+				if st.Turn >= targetTurn {
+					turnPos = idx
+					break
+				}
+			}
+			if turnPos >= 0 {
+				targetUserOrdinal := heldUsers + turnPos
+				seenUsers := 0
+				for i, m := range msgs {
+					if m.Role == curatedRoleUser {
+						if seenUsers == targetUserOrdinal {
+							return slices.Clone(msgs[:i+1])
+						}
+						seenUsers++
+					}
+				}
+			}
+		} else {
+			// Count assistant turns emitted before scored model turns (HeldContext + Input).
+			prefixAssistants := 0
+			if trace.HeldContext != nil {
+				for _, m := range trace.HeldContext.Messages {
+					if normalizeSurpriseRole(m.Role) == curatedRoleAssist && (strings.TrimSpace(m.Text) != "" || len(m.ToolCalls) > 0) {
+						prefixAssistants++
+					}
+				}
+			}
+			if trace.Input != nil {
+				for _, m := range trace.Input.Messages {
+					if normalizeSurpriseRole(m.Role) == curatedRoleAssist && strings.TrimSpace(m.Text) != "" {
+						prefixAssistants++
+					}
+				}
+			}
+			turnOrdinal := 0
+			foundTurn := false
+			for _, mc := range trace.ModelCalls {
+				if !mc.IsTurn() || mc.Error != "" {
+					continue
+				}
+				if mc.LoopTurn >= targetTurn {
+					foundTurn = true
+					break
+				}
+				turnOrdinal++
+			}
+			if foundTurn {
+				targetAssistOrdinal := prefixAssistants + turnOrdinal
+				seenAssist := 0
+				for i, m := range msgs {
+					if m.Role == curatedRoleAssist {
+						if seenAssist == targetAssistOrdinal {
+							endIdx := i - 1
+							for endIdx >= 0 && msgs[endIdx].Role != curatedRoleUser && msgs[endIdx].Role != curatedRoleTool {
+								endIdx--
+							}
+							if endIdx >= 0 {
+								return slices.Clone(msgs[:endIdx+1])
+							}
+							break
+						}
+						seenAssist++
+					}
+				}
+			}
+		}
+	}
+	// Fallback: truncate to the last user or tool turn so the row is a valid GRPO prompt decision point.
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == curatedRoleUser || msgs[i].Role == curatedRoleTool {
+			return slices.Clone(msgs[:i+1])
+		}
+	}
+	return nil
+}
+
+func canonicalDrillDigest(drill *SurpriseGRPODrillRow) (string, error) {
+	raw, err := json.Marshal(drill)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func buildSurpriseGRPODrill(
 	trace *AgentTrace,
 	conv *CuratedConversation,
 	domainPack string,
+	targetTurn int,
 	forbiddenTool string,
 	allowedTools []string,
 	enableThinking *bool,
@@ -687,17 +888,8 @@ func buildSurpriseGRPODrill(
 	var tools []ConversationTool
 
 	if conv != nil && len(conv.Messages) > 0 {
-		// Truncate to the last user or tool turn so the row is a valid GRPO prompt decision point.
-		endIdx := -1
-		for i := len(conv.Messages) - 1; i >= 0; i-- {
-			role := conv.Messages[i].Role
-			if role == curatedRoleUser || role == curatedRoleTool {
-				endIdx = i
-				break
-			}
-		}
-		if endIdx >= 0 {
-			prompt = slices.Clone(conv.Messages[:endIdx+1])
+		prompt = slicePromptToDecisionPoint(trace, conv, targetTurn)
+		if len(prompt) > 0 {
 			tools = slices.Clone(conv.Tools)
 		}
 	}
@@ -751,20 +943,29 @@ func buildSurpriseGRPODrill(
 	if priors == nil {
 		priors = []SurprisePriorToolOutput{}
 	}
-	allowed := slices.Clone(allowedTools)
-	if len(allowed) == 0 {
+	forbidden := []string{}
+	forbiddenSet := make(map[string]bool)
+	if trimmed := strings.TrimSpace(forbiddenTool); trimmed != "" {
+		forbidden = []string{trimmed}
+		forbiddenSet[trimmed] = true
+	}
+	sourceAllowed := allowedTools
+	if len(sourceAllowed) == 0 {
 		for _, t := range tools {
-			if t.Function.Name != "" {
-				allowed = append(allowed, t.Function.Name)
+			if name := strings.TrimSpace(t.Function.Name); name != "" {
+				sourceAllowed = append(sourceAllowed, name)
 			}
 		}
 	}
-	if allowed == nil {
-		allowed = []string{}
-	}
-	forbidden := []string{}
-	if strings.TrimSpace(forbiddenTool) != "" {
-		forbidden = []string{strings.TrimSpace(forbiddenTool)}
+	allowed := make([]string, 0, len(sourceAllowed))
+	seenAllowed := make(map[string]bool, len(sourceAllowed))
+	for _, name := range sourceAllowed {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" || forbiddenSet[trimmed] || seenAllowed[trimmed] {
+			continue
+		}
+		seenAllowed[trimmed] = true
+		allowed = append(allowed, trimmed)
 	}
 	return &SurpriseGRPODrillRow{
 		Prompt:           prompt,
@@ -802,11 +1003,12 @@ func computeSurpriseID(runID, assignmentID string, kind SurpriseKind, turn int, 
 }
 
 func clipSurpriseReason(s string) string {
-	trimmed := strings.TrimSpace(s)
-	if len(trimmed) <= surpriseReasonClipLen {
-		return trimmed
+	normalized := strings.Join(strings.Fields(s), " ")
+	runes := []rune(normalized)
+	if len(runes) <= surpriseReasonClipLen {
+		return normalized
 	}
-	return trimmed[:surpriseReasonClipLen] + "..."
+	return string(runes[:surpriseReasonClipLen]) + "..."
 }
 
 func matchesAnyGlob(value string, patterns []string) bool {

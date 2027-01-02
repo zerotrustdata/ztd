@@ -38,6 +38,12 @@ function LeaderboardRedirect() {
   return <Navigate to={{ pathname: '/', search, hash }} replace />;
 }
 
+/** /exchange moved to /join; shared links keep their query string and fragment. */
+function ExchangeRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: '/join', search, hash }} replace />;
+}
+
 function Shell() {
   // The drawer overlays the content on a phone, so a phone starts on the content.
   const [drawerOpen, setDrawerOpen] = useState(() => !isOverlayDrawerViewport());
@@ -179,7 +185,7 @@ function Shell() {
               <Route path="/datasets" element={<DatasetsView />} />
               <Route path="/datasets/claim" element={<DatasetClaimView />} />
               <Route path="/join" element={<JoinView />} />
-              <Route path="/exchange" element={<Navigate to="/join" replace />} />
+              <Route path="/exchange" element={<ExchangeRedirect />} />
               <Route path="/sponsors" element={<Navigate to="/datasets" replace />} />
               <Route path="/tasks" element={<TasksView />} />
               <Route path="/tasks/:taskId" element={<TasksView />} />

@@ -29,6 +29,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 from typing import Any
 import urllib.error
@@ -74,7 +75,9 @@ def validate_endpoint_url(raw_url: str) -> str:
 
 
 def _clamp_prob(p: float) -> float:
-    return min(1.0 - PROB_EPS, max(PROB_EPS, p))
+    if isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p):
+        raise ValueError(f"probability must be a finite number, got {p!r}")
+    return min(1.0 - PROB_EPS, max(PROB_EPS, float(p)))
 
 
 def prob_to_logit(p: float) -> float:
@@ -217,37 +220,81 @@ def fit_platt_calibration(raw_probs: Sequence[float], labels: Sequence[int], reg
 
 def apply_platt_noul(raw_prob_true: float, params: PlattParams, options: Sequence[dict[str, Any]]) -> list[float]:
     """Map calibrated p(true) to the row's exact option ordering."""
+    if not isinstance(options, (list, tuple)) or len(options) != 2:
+        raise ValueError(
+            f"expected 2 noul options, got {len(options) if isinstance(options, (list, tuple)) else type(options).__name__}"
+        )
     p_true = _clamp_prob(sigmoid(params.slope * prob_to_logit(raw_prob_true) + params.bias))
     p_false = 1.0 - p_true
+    keys: list[str] = []
     out: list[float] = []
     for opt in options:
-        key = str(opt.get("key", ""))
-        if key == "true":
-            out.append(round(p_true, 6))
-        elif key == "false":
-            out.append(round(p_false, 6))
-        else:
+        if not isinstance(opt, dict):
+            raise ValueError(f"expected option object, got {type(opt).__name__}")
+        key = opt.get("key")
+        if not isinstance(key, str) or key not in ("false", "true"):
             raise ValueError(f"unexpected noul option key {key!r}")
-    if len(out) != 2:
-        raise ValueError(f"expected 2 noul options, got {len(out)}")
+        keys.append(key)
+        out.append(round(p_true, 6) if key == "true" else round(p_false, 6))
+    if set(keys) != {"false", "true"}:
+        raise ValueError(f"expected exact noul option keys {{'false', 'true'}}, got {keys!r}")
     return out
 
 
+def _validate_noul_row(row: dict[str, Any], *, context: str) -> int:
+    """Validate a target noul row and return the option index for key=='true'."""
+    if row.get("type") != "noul":
+        raise ValueError(f"{context}: task={row.get('task')!r} has non-noul type={row.get('type')!r}")
+    if not isinstance(row.get("state"), str):
+        raise ValueError(f"{context}: missing or non-string 'state'")
+    if not isinstance(row.get("question"), str):
+        raise ValueError(f"{context}: missing or non-string 'question'")
+    options = row.get("options")
+    if not isinstance(options, list) or len(options) != 2:
+        raise ValueError(f"{context}: 'options' must be a 2-element list")
+    keys: list[str] = []
+    true_opt_idx: int | None = None
+    for j, opt in enumerate(options):
+        if not isinstance(opt, dict):
+            raise ValueError(f"{context}: options[{j}] must be an object")
+        key = opt.get("key")
+        if not isinstance(key, str) or key not in ("false", "true"):
+            raise ValueError(f"{context}: options[{j}].key must be 'false' or 'true', got {key!r}")
+        keys.append(key)
+        if key == "true":
+            true_opt_idx = j
+    if set(keys) != {"false", "true"} or true_opt_idx is None:
+        raise ValueError(f"{context}: options must contain exact keys {{'false', 'true'}}, got {keys!r}")
+    label_index = row.get("label_index")
+    if isinstance(label_index, bool) or not isinstance(label_index, int) or label_index not in (0, 1):
+        raise ValueError(f"{context}: 'label_index' must be integer 0 or 1, got {label_index!r}")
+    return true_opt_idx
+
+
 def build_noul_request(model: str, row: dict[str, Any]) -> dict[str, Any]:
+    options = row.get("options")
+    if not isinstance(options, list):
+        raise ValueError("row 'options' must be a list")
+    question = row.get("question")
+    state = row.get("state")
+    if not isinstance(question, str) or not isinstance(state, str):
+        raise ValueError("row 'question' and 'state' must be strings")
     criteria: dict[str, str] = {}
-    for opt in row["options"]:
-        k = str(opt["key"])
-        if k in ("false", "true") and opt.get("description") is not None:
+    for opt in options:
+        if not isinstance(opt, dict):
+            raise ValueError("each row option must be an object")
+        k = opt.get("key")
+        if isinstance(k, str) and k in ("false", "true") and opt.get("description") is not None:
             criteria[k] = str(opt["description"])
     q: dict[str, Any] = {
         "type": "noul",
-        "instructions": str(row["question"]),
+        "instructions": question,
     }
     if criteria:
         q["criteria"] = criteria
     return {
         "model": model,
-        "state": str(row["state"]),
+        "state": state,
         "questions": {"q": q},
     }
 
@@ -271,23 +318,28 @@ def post_systemone_noul(
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise RuntimeError("response exceeded byte limit")
             parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("answers"), dict):
+            raise RuntimeError("malformed /v1/systemone response: missing answers object")
+        ans = parsed["answers"].get("q")
+        if not isinstance(ans, dict) or "noul" not in ans:
+            raise RuntimeError("malformed /v1/systemone response: missing answers.q.noul")
+        raw_noul = ans["noul"]
+        if isinstance(raw_noul, bool) or not isinstance(raw_noul, (int, float)):
+            raise RuntimeError(f"malformed /v1/systemone response: invalid noul type {type(raw_noul).__name__}")
+        prob = float(raw_noul)
     except urllib.error.HTTPError as exc:
         with exc:
             err_body = exc.read(4096).decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {exc.code} from {endpoint_url}: {err_body}") from exc
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("answers"), dict):
-        raise RuntimeError("malformed /v1/systemone response: missing answers object")
-    ans = parsed["answers"].get("q")
-    if not isinstance(ans, dict) or "noul" not in ans:
-        raise RuntimeError("malformed /v1/systemone response: missing answers.q.noul")
-    prob = float(ans["noul"])
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"malformed /v1/systemone response from {endpoint_url}: {exc}") from exc
     if not math.isfinite(prob) or prob < 0.0 or prob > 1.0:
         raise RuntimeError(f"invalid noul probability {prob}")
     return prob
 
 
-def load_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _load_jsonl_with_lines(path: Path) -> list[tuple[int, dict[str, Any]]]:
+    rows: list[tuple[int, dict[str, Any]]] = []
     with path.open("r", encoding="utf-8") as fh:
         for line_no, raw in enumerate(fh, 1):
             s = raw.strip()
@@ -299,8 +351,61 @@ def load_jsonl(path: Path) -> list[dict[str, Any]]:
                 raise ValueError(f"{path}:{line_no}: malformed JSON: {exc}") from exc
             if not isinstance(obj, dict):
                 raise ValueError(f"{path}:{line_no}: expected JSON object")
-            rows.append(obj)
+            rows.append((line_no, obj))
     return rows
+
+
+def load_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [obj for _, obj in _load_jsonl_with_lines(path)]
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
+def _atomic_write_jsonl(path: Path, rows: Sequence[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            for row in rows:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -325,10 +430,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError("--timeout must be finite > 0")
         if args.max_retries < 0:
             raise ValueError("--max-retries must be >= 0")
+        if args.log_every <= 0:
+            raise ValueError("--log-every must be >= 1")
         target_tasks = frozenset(t.strip() for t in args.tasks.split(",") if t.strip())
         if not target_tasks:
             raise ValueError("--tasks must name at least one task")
-        rows = load_jsonl(args.train_jsonl)
+        loaded = _load_jsonl_with_lines(args.train_jsonl)
+        row_line_nos = [line_no for line_no, _ in loaded]
+        rows = [obj for _, obj in loaded]
+        target_indices = [i for i, r in enumerate(rows) if isinstance(r.get("task"), str) and r["task"] in target_tasks]
+        true_opt_by_idx: dict[int, int] = {}
+        for idx in target_indices:
+            true_opt_by_idx[idx] = _validate_noul_row(
+                rows[idx],
+                context=f"{args.train_jsonl}:{row_line_nos[idx]}",
+            )
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -337,14 +453,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     cached: dict[int, float] = {}
     if args.cache_jsonl.exists():
         try:
-            for item in load_jsonl(args.cache_jsonl):
-                idx = int(item["row_idx"])
-                cached[idx] = float(item["raw_prob_true"])
-        except (ValueError, KeyError, OSError) as exc:
+            for cache_line_no, item in _load_jsonl_with_lines(args.cache_jsonl):
+                raw_idx = item.get("row_idx")
+                if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                    raise ValueError(
+                        f"{args.cache_jsonl}:{cache_line_no}: row_idx must be an integer, got {raw_idx!r}"
+                    )
+                if raw_idx < 0 or raw_idx >= len(rows):
+                    raise ValueError(
+                        f"{args.cache_jsonl}:{cache_line_no}: row_idx {raw_idx} out of range [0, {len(rows)})"
+                    )
+                raw_prob = item.get("raw_prob_true")
+                if isinstance(raw_prob, bool) or not isinstance(raw_prob, (int, float)):
+                    raise ValueError(
+                        f"{args.cache_jsonl}:{cache_line_no}: raw_prob_true must be a number, got {raw_prob!r}"
+                    )
+                prob_val = float(raw_prob)
+                if not math.isfinite(prob_val) or prob_val < 0.0 or prob_val > 1.0:
+                    raise ValueError(
+                        f"{args.cache_jsonl}:{cache_line_no}: raw_prob_true {prob_val!r} must be finite in [0.0, 1.0]"
+                    )
+                cached[raw_idx] = prob_val
+        except (ValueError, KeyError, TypeError, OSError) as exc:
             print(f"error: failed reading cache {args.cache_jsonl}: {exc}", file=sys.stderr)
             return 1
 
-    target_indices = [i for i, r in enumerate(rows) if str(r.get("task", "")) in target_tasks]
     pending = [i for i in target_indices if i not in cached]
     print(
         f"[teacher-score] total_rows={len(rows)} target_rows={len(target_indices)} cached={len(cached)} pending={len(pending)}",
@@ -362,9 +495,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         with args.cache_jsonl.open("a", encoding="utf-8") as cache_fh:
             for idx in pending:
                 row = rows[idx]
-                if str(row.get("type", "")) != "noul":
-                    print(f"error: row {idx} task={row.get('task')} has non-noul type={row.get('type')}", file=sys.stderr)
-                    return 2
                 payload = build_noul_request(args.model, row)
                 prob: float | None = None
                 last_err: Exception | None = None
@@ -409,6 +539,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         flush=True,
                     )
 
+    if skipped_errors > 0:
+        print(
+            f"error: {skipped_errors} target row(s) failed teacher scoring; refusing to write {args.out_jsonl}",
+            file=sys.stderr,
+        )
+        return 1
+
     # Fit per-task train-only Platt calibration.
     by_task_probs: dict[str, list[float]] = defaultdict(list)
     by_task_labels: dict[str, list[int]] = defaultdict(list)
@@ -417,11 +554,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         row = rows[idx]
         task = str(row["task"])
-        # Determine binary ground-truth label for key=="true"
-        true_opt_idx = next((j for j, o in enumerate(row["options"]) if str(o.get("key")) == "true"), None)
-        if true_opt_idx is None:
-            print(f"error: row {idx} missing 'true' option", file=sys.stderr)
-            return 2
+        true_opt_idx = true_opt_by_idx[idx]
         y_true = 1 if int(row["label_index"]) == true_opt_idx else 0
         by_task_probs[task].append(cached[idx])
         by_task_labels[task].append(y_true)
@@ -439,33 +572,43 @@ def main(argv: Sequence[str] | None = None) -> int:
             flush=True,
         )
 
-    # Write augmented training JSONL atomically.
-    args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = args.out_jsonl.with_suffix(args.out_jsonl.suffix + ".tmp")
+    out_rows: list[dict[str, Any]] = []
     attached = 0
-    with tmp_out.open("w", encoding="utf-8") as out_fh:
-        for idx, row in enumerate(rows):
-            out_row = dict(row)
-            task = str(row.get("task", ""))
-            if idx in cached and task in calibrations:
-                out_row["teacher_probs"] = apply_platt_noul(cached[idx], calibrations[task], row["options"])
-                attached += 1
-            out_fh.write(json.dumps(out_row, ensure_ascii=False) + "\n")
-    os.replace(tmp_out, args.out_jsonl)
+    for idx, row in enumerate(rows):
+        out_row = dict(row)
+        task = str(row.get("task", ""))
+        if idx in cached and task in calibrations:
+            out_row["teacher_probs"] = apply_platt_noul(cached[idx], calibrations[task], row["options"])
+            attached += 1
+        out_rows.append(out_row)
 
-    summary = {
-        "train_jsonl": str(args.train_jsonl),
-        "out_jsonl": str(args.out_jsonl),
-        "teacher_model": args.model,
-        "total_rows": len(rows),
-        "target_rows": len(target_indices),
-        "teacher_probs_attached": attached,
-        "skipped_errors": skipped_errors,
-        "calibrations": {k: asdict(v) for k, v in calibrations.items()},
-    }
-    if args.summary_json is not None:
-        args.summary_json.parent.mkdir(parents=True, exist_ok=True)
-        args.summary_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    if target_indices and attached == 0:
+        print(
+            f"error: attached 0 calibrated teacher_probs for {len(target_indices)} target row(s); "
+            f"refusing to write {args.out_jsonl}",
+            file=sys.stderr,
+        )
+        return 1
+
+    # Write augmented training JSONL and optional summary JSON atomically.
+    try:
+        _atomic_write_jsonl(args.out_jsonl, out_rows)
+        summary = {
+            "train_jsonl": str(args.train_jsonl),
+            "out_jsonl": str(args.out_jsonl),
+            "teacher_model": args.model,
+            "total_rows": len(rows),
+            "target_rows": len(target_indices),
+            "teacher_probs_attached": attached,
+            "skipped_errors": skipped_errors,
+            "calibrations": {k: asdict(v) for k, v in calibrations.items()},
+        }
+        if args.summary_json is not None:
+            _atomic_write_text(args.summary_json, json.dumps(summary, indent=2) + "\n")
+    except OSError as exc:
+        print(f"error: failed writing output artifacts: {exc}", file=sys.stderr)
+        return 1
+
     print(json.dumps(summary, indent=2))
     return 0
 

@@ -3,8 +3,8 @@ doc_id: unified_stack
 title: Unified Stack Guide
 audience: platform operators and evaluators
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - Makefile
   - docs/guides/
@@ -158,7 +158,7 @@ The embedded Operator defaults to `--capabilities data`. Include `inference` to 
 - Passing `--inference-ollama-endpoint` or `--inference-llamacpp-endpoint` without `inference` in `--capabilities` leaves embedded inference disabled; passing `--inference-llamacpp-managed` without `inference` fails with `ErrInferenceLlamaCppManagedRequiresInference`, and passing `--inference-engine` without `inference` fails with `ErrInferenceEngineRequiresInference`.
 - `--inference-llamacpp-server-bin` and `--inference-llamacpp-port` require `--inference-llamacpp-managed` (`ErrInferenceLlamaCppManagedFlagRequired`); the five llama.cpp tuning flags require `--inference-llamacpp-managed` or `--inference-engine` (`--inference-engine` accepts `--inference-llamacpp-parallel <= 1`).
 - Under llama.cpp, `--inference-keep-alive` accepts only `-1` (resident, default) or `0` (unload after request); duration strings such as `5m` fail with `ErrInferenceLlamaCppKeepAliveInvalid`.
-- A hosted provider class joins whichever local provider is configured when its API key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY`) is set in `.env` or the Gateway environment (`INV-OP-CAP-05`). Hosted classes are outside the trust boundary: prompts leave the deployment and no weight provenance is possible. Leave every hosted key unset for a local-only stack, and confirm with `./ztd gw status` that no `hosted-providers` row appears (see the [Local Models Guide](local_models.md)).
+- A hosted provider class joins whichever local provider is configured when its API key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY`, or `GROK_API_KEY`) is set in `.env` or the Gateway environment (`INV-OP-CAP-05`). Hosted classes are outside the trust boundary: prompts leave the deployment and no weight provenance is possible. Leave every hosted key unset for a local-only stack, and confirm with `./ztd gw status` that no `hosted-providers` row appears (see the [Local Models Guide](local_models.md)).
 - Capabilities, provider endpoints, and tuning flags are fixed while the Gateway runs; run `./ztd gw stop` or `make down` before changing them (`ErrGatewayAlreadyRunning`).
 
 #### Option B: Separate Gateway and outbound Operators (`make up` + `make operator`)

@@ -26,8 +26,10 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 from pathlib import Path
 import random
+import shutil
 import sys
 import time
 from typing import Any
@@ -145,21 +147,34 @@ def encode_decider_dataset(
             raw = raw.strip()
             if not raw:
                 continue
-            row = json.loads(raw)
+            try:
+                row = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"{path}:{line_no}: invalid JSON: {exc}") from exc
+            if not isinstance(row, dict):
+                raise ValueError(f"{path}:{line_no}: expected JSON object, got {type(row).__name__}")
             task_name = str(row.get("task", "noul"))
             if task_name in excluded:
                 stats["skipped_excluded"] += 1
                 continue
             stats["rows"] += 1
+            for req_key in ("id", "state", "question", "options", "label_index"):
+                if req_key not in row or row[req_key] is None:
+                    raise ValueError(f"{path}:{line_no}: missing required field {req_key!r}")
             options = row["options"]
             if not isinstance(options, list) or len(options) < 2:
                 raise ValueError(f"{path}:{line_no}: expected >= 2 options")
-            label_idx = int(row["label_index"])
+            raw_label_idx = row["label_index"]
+            if isinstance(raw_label_idx, bool) or not isinstance(raw_label_idx, int):
+                raise ValueError(f"{path}:{line_no}: label_index must be an int, got {raw_label_idx!r}")
+            label_idx = raw_label_idx
             if label_idx < 0 or label_idx >= len(options):
                 raise ValueError(f"{path}:{line_no}: label_index {label_idx} out of range for {len(options)} options")
 
             opt_tok_ids: list[int] = []
-            for opt in options:
+            for opt_i, opt in enumerate(options):
+                if not isinstance(opt, dict) or "label" not in opt or opt["label"] is None:
+                    raise ValueError(f"{path}:{line_no}: options[{opt_i}] must be an object with 'label'")
                 lbl = str(opt["label"])
                 toks = tokenizer.encode(lbl, add_special_tokens=False)
                 if len(toks) != 1:
@@ -184,7 +199,10 @@ def encode_decider_dataset(
                 ids = truncate_middle_ids(ids, max_length)
             stats["max_tokens"] = max(stats["max_tokens"], len(ids))
 
-            weight = float(row.get("weight", 1.0))
+            raw_weight = row.get("weight", 1.0)
+            if isinstance(raw_weight, bool) or not isinstance(raw_weight, (int, float)):
+                raise ValueError(f"{path}:{line_no}: weight must be a positive finite number, got {raw_weight!r}")
+            weight = float(raw_weight)
             if not math.isfinite(weight) or weight <= 0:
                 raise ValueError(f"{path}:{line_no}: invalid weight {weight}")
             teacher_probs: tuple[float, ...] | None = None
@@ -194,7 +212,13 @@ def encode_decider_dataset(
                     raise ValueError(
                         f"{path}:{line_no}: teacher_probs must be a list of length {len(options)}"
                     )
-                parsed_tp = [float(p) for p in raw_tp]
+                parsed_tp: list[float] = []
+                for p_raw in raw_tp:
+                    if isinstance(p_raw, bool) or not isinstance(p_raw, (int, float)):
+                        raise ValueError(
+                            f"{path}:{line_no}: teacher_probs values must be finite numbers in [0, 1]"
+                        )
+                    parsed_tp.append(float(p_raw))
                 if any((not math.isfinite(p) or p < 0.0 or p > 1.0) for p in parsed_tp):
                     raise ValueError(f"{path}:{line_no}: teacher_probs values must be finite in [0, 1]")
                 tp_sum = sum(parsed_tp)
@@ -235,19 +259,30 @@ def compute_decision_loss(
     distill_temperature: float = 1.5,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Compute restricted-option CE + optional soft-teacher KL + optional full-vocab anchor."""
+    if isinstance(distill_alpha, bool) or not isinstance(distill_alpha, (int, float)):
+        raise ValueError(f"distill_alpha must be a finite number in [0, 1], got {distill_alpha!r}")
+    alpha = float(distill_alpha)
+    if not math.isfinite(alpha) or alpha < 0.0 or alpha > 1.0:
+        raise ValueError(f"distill_alpha must be in [0, 1], got {distill_alpha!r}")
+
     opt_idx = torch.tensor(option_token_ids, dtype=torch.long, device=logits_last.device)
     opt_logits = logits_last.index_select(0, opt_idx).unsqueeze(0)  # (1, K)
     target_opt = torch.tensor([label_index], dtype=torch.long, device=logits_last.device)
     loss_hard = F.cross_entropy(opt_logits, target_opt, label_smoothing=label_smoothing)
-    if teacher_probs is not None and distill_alpha > 0.0:
-        if distill_temperature <= 0.0 or not math.isfinite(distill_temperature):
+    if teacher_probs is not None and alpha > 0.0:
+        if (
+            isinstance(distill_temperature, bool)
+            or not isinstance(distill_temperature, (int, float))
+            or not math.isfinite(float(distill_temperature))
+            or float(distill_temperature) <= 0.0
+        ):
             raise ValueError(f"distill_temperature must be finite > 0, got {distill_temperature}")
         t = float(distill_temperature)
         p_t = torch.tensor(list(teacher_probs), dtype=torch.float32, device=logits_last.device).clamp(min=1e-6, max=1.0)
         q_soft = F.softmax(torch.log(p_t) / t, dim=-1).unsqueeze(0)
         log_p_soft = F.log_softmax(opt_logits / t, dim=-1)
         loss_kd = F.kl_div(log_p_soft, q_soft, reduction="batchmean") * (t * t)
-        loss_opt = (1.0 - float(distill_alpha)) * loss_hard + float(distill_alpha) * loss_kd
+        loss_opt = (1.0 - alpha) * loss_hard + alpha * loss_kd
     else:
         loss_opt = loss_hard
     if vocab_anchor_weight > 0.0:
@@ -413,28 +448,114 @@ def compute_selection_score(val_m: dict[str, Any], exclude_tasks: Sequence[str] 
     return 0.65 * crit_auroc + 0.35 * trib_auroc
 
 
+def _require_int(path: Path, name: str, val: Any, *, min_value: int | None = None) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ConfigError(f"{path}: {name} must be an integer, got {val!r}")
+    if min_value is not None and val < min_value:
+        raise ConfigError(f"{path}: {name} must be >= {min_value}, got {val}")
+    return val
+
+
+def _require_float(
+    path: Path,
+    name: str,
+    val: Any,
+    *,
+    min_value: float | None = None,
+    min_exclusive: bool = False,
+    max_value: float | None = None,
+    max_exclusive: bool = False,
+) -> float:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ConfigError(f"{path}: {name} must be a finite number, got {val!r}")
+    fv = float(val)
+    if not math.isfinite(fv):
+        raise ConfigError(f"{path}: {name} must be finite, got {val!r}")
+    if min_value is not None:
+        if (min_exclusive and fv <= min_value) or (not min_exclusive and fv < min_value):
+            op = ">" if min_exclusive else ">="
+            raise ConfigError(f"{path}: {name} must be {op} {min_value}, got {fv}")
+    if max_value is not None:
+        if (max_exclusive and fv >= max_value) or (not max_exclusive and fv > max_value):
+            op = "<" if max_exclusive else "<="
+            raise ConfigError(f"{path}: {name} must be {op} {max_value}, got {fv}")
+    return fv
+
+
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    resolved = path.resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = resolved.with_name(f".{resolved.name}.{os.getpid()}.tmp")
+    rendered = json.dumps(payload, indent=2, allow_nan=False) + "\n"
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            fh.write(rendered)
+        os.replace(tmp_path, resolved)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
 def load_decider_config(path: Path) -> DeciderConfig:
     raw = load_yaml(path)
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: expected YAML mapping")
     raw = dict(raw)
     if "exclude_tasks" in raw and raw["exclude_tasks"] is not None:
-        raw["exclude_tasks"] = tuple(str(t) for t in raw["exclude_tasks"])
+        raw_excl = raw["exclude_tasks"]
+        if not isinstance(raw_excl, list) or not all(isinstance(t, str) and t.strip() for t in raw_excl):
+            raise ConfigError(f"{path}: exclude_tasks must be a list of non-empty strings")
+        raw["exclude_tasks"] = tuple(t.strip() for t in raw_excl)
     if "distill_alpha_by_task" in raw and raw["distill_alpha_by_task"] is not None:
         if not isinstance(raw["distill_alpha_by_task"], dict):
             raise ConfigError(f"{path}: distill_alpha_by_task must be a mapping")
         parsed_map: dict[str, float] = {}
         for k, v in raw["distill_alpha_by_task"].items():
-            fv = float(v)
-            if not math.isfinite(fv) or fv < 0.0 or fv > 1.0:
-                raise ConfigError(f"{path}: distill_alpha_by_task[{k!r}] must be in [0, 1], got {fv}")
+            fv = _require_float(
+                path,
+                f"distill_alpha_by_task[{k!r}]",
+                v,
+                min_value=0.0,
+                max_value=1.0,
+            )
             parsed_map[str(k)] = fv
         raw["distill_alpha_by_task"] = parsed_map
-    cfg = DeciderConfig(**raw)
-    if not math.isfinite(cfg.distill_alpha) or cfg.distill_alpha < 0.0 or cfg.distill_alpha > 1.0:
-        raise ConfigError(f"{path}: distill_alpha must be in [0, 1], got {cfg.distill_alpha}")
-    if not math.isfinite(cfg.distill_temperature) or cfg.distill_temperature <= 0.0:
-        raise ConfigError(f"{path}: distill_temperature must be > 0, got {cfg.distill_temperature}")
+    try:
+        cfg = DeciderConfig(**raw)
+    except TypeError as exc:
+        raise ConfigError(f"{path}: invalid decider config fields: {exc}") from exc
+
+    for field_name in ("model", "systemone_template", "train_data", "val_data", "output_dir"):
+        val = getattr(cfg, field_name)
+        if not isinstance(val, str) or not val.strip():
+            raise ConfigError(f"{path}: {field_name} must be a non-empty string")
+    if not isinstance(cfg.load_in_4bit, bool):
+        raise ConfigError(f"{path}: load_in_4bit must be a boolean")
+    if not isinstance(cfg.gradient_checkpointing, bool):
+        raise ConfigError(f"{path}: gradient_checkpointing must be a boolean")
+
+    _require_int(path, "seed", cfg.seed)
+    _require_int(path, "max_length", cfg.max_length, min_value=1)
+    _require_int(path, "lora_r", cfg.lora_r, min_value=0)
+    _require_int(path, "lora_alpha", cfg.lora_alpha, min_value=0)
+    _require_int(path, "epochs", cfg.epochs, min_value=1)
+    _require_int(path, "grad_accum", cfg.grad_accum, min_value=1)
+    _require_int(path, "eval_every_steps", cfg.eval_every_steps, min_value=1)
+
+    if cfg.cuda_mem_fraction is not None:
+        _require_float(
+            path, "cuda_mem_fraction", cfg.cuda_mem_fraction, min_value=0.0, min_exclusive=True, max_value=1.0
+        )
+    _require_float(path, "lora_dropout", cfg.lora_dropout, min_value=0.0, max_value=1.0, max_exclusive=True)
+    _require_float(path, "learning_rate", cfg.learning_rate, min_value=0.0, min_exclusive=True)
+    _require_float(path, "min_lr_ratio", cfg.min_lr_ratio, min_value=0.0, max_value=1.0)
+    _require_float(path, "warmup_ratio", cfg.warmup_ratio, min_value=0.0, max_value=1.0, max_exclusive=True)
+    _require_float(path, "weight_decay", cfg.weight_decay, min_value=0.0)
+    _require_float(path, "max_grad_norm", cfg.max_grad_norm, min_value=0.0, min_exclusive=True)
+    _require_float(path, "label_smoothing", cfg.label_smoothing, min_value=0.0, max_value=1.0, max_exclusive=True)
+    _require_float(path, "vocab_anchor_weight", cfg.vocab_anchor_weight, min_value=0.0)
+    _require_float(path, "distill_alpha", cfg.distill_alpha, min_value=0.0, max_value=1.0)
+    _require_float(path, "distill_temperature", cfg.distill_temperature, min_value=0.0, min_exclusive=True)
     return cfg
 
 
@@ -475,6 +596,14 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
     val_examples, val_stats = encode_decider_dataset(
         val_path, tokenizer, template, cfg.max_length, exclude_tasks=cfg.exclude_tasks
     )
+    if not train_examples:
+        raise ConfigError(
+            f"{train_path}: produced zero training examples after filtering (exclude_tasks={list(cfg.exclude_tasks)})"
+        )
+    if not val_examples:
+        raise ConfigError(
+            f"{val_path}: produced zero validation examples after filtering (exclude_tasks={list(cfg.exclude_tasks)})"
+        )
     log(
         f"[decider] encoded train={len(train_examples)} (trunc={train_stats['truncated']}, max_tok={train_stats['max_tokens']}, excluded={train_stats['skipped_excluded']}) "
         f"val={len(val_examples)} (trunc={val_stats['truncated']}, max_tok={val_stats['max_tokens']}, excluded={val_stats['skipped_excluded']})"
@@ -523,7 +652,7 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
 
     def append_metric(entry: dict[str, Any]) -> None:
         with metrics_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+            fh.write(json.dumps(entry, allow_nan=False) + "\n")
 
     # Step 0 baseline validation
     t0 = time.monotonic()
@@ -620,9 +749,6 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
                     tokenizer.save_pretrained(best_dir)
                     log(f"[decider] saved new best adapter at step={global_step} score={sel_score:.4f}")
 
-    # Copy best checkpoint into final/ so downstream lora_merge.py consumes runs/<tag>/final directly.
-    import shutil
-
     if final_dir.exists():
         shutil.rmtree(final_dir)
     if best_dir.exists():
@@ -649,19 +775,24 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
         "peak_vram_gb": peak_gb,
         "final_adapter": str(final_dir),
     }
-    (out_dir / "training_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    _write_json_atomic(out_dir / "training_summary.json", summary)
     log(f"[decider] DONE in {elapsed_s}s (peak {peak_gb} GiB) best_step={best_step} best_score={best_score:.4f} -> {final_dir}")
     return summary
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.decider", description="Train a System One decision model.")
     parser.add_argument("--config", type=Path, required=True, help="Decider YAML config under configs/train/")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     try:
         cfg = load_decider_config(args.config)
         train_decider(cfg)
-    except (ConfigError, ValueError, FileNotFoundError) as err:
+    except (ConfigError, ValueError, FileNotFoundError, TypeError, OSError) as err:
         log(f"error: {err}")
         return 2
     return 0

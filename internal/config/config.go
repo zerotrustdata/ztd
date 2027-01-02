@@ -631,6 +631,15 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 		return nil, err
 	}
 
+	policyGuardProfile := strings.TrimSpace(opts.PolicyGuardProfile)
+	policyGuardBundlePath := strings.TrimSpace(opts.PolicyGuardBundlePath)
+	if !opts.PolicyGuardEnabled && (policyGuardProfile != "" || policyGuardBundlePath != "") {
+		return nil, fmt.Errorf("load gateway config: policy guard profile or bundle requires policy guard enabled: %w", constants.ErrPolicyBundleInvalid)
+	}
+	if policyGuardProfile != "" && policyGuardBundlePath != "" {
+		return nil, fmt.Errorf("load gateway config: policy guard profile %q and bundle path %q are mutually exclusive: %w", policyGuardProfile, policyGuardBundlePath, constants.ErrPolicyBundleInvalid)
+	}
+
 	return &Config{
 		OperatorCapabilities: capabilities,
 		// The embedded Operator executes in its own runtime directory, never in
@@ -689,8 +698,8 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 			AllowedOrigins:        opts.AllowedOrigins,
 			DoctrineDir:           opts.DoctrineDir,
 			PolicyGuardEnabled:    opts.PolicyGuardEnabled,
-			PolicyGuardProfile:    opts.PolicyGuardProfile,
-			PolicyGuardBundlePath: opts.PolicyGuardBundlePath,
+			PolicyGuardProfile:    policyGuardProfile,
+			PolicyGuardBundlePath: policyGuardBundlePath,
 
 			// Distributed lock retry defaults
 			LockMaxRetries: 30,                    // 30 retry attempts

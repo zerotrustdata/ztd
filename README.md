@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.19.2-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.20.0-green.svg)](CHANGELOG.md)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25817871.svg)](https://doi.org/10.5281/zenodo.25817871)
 
 **A post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local models, and sovereign infrastructure.**
@@ -27,7 +27,7 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 
 ## Zero-Trust at Local Speed (`ztd up`)
 
-One command detects your GPU/RAM, downloads SHA-256-verified Apache 2.0 `<= 4B` GGUF models, boots the post-quantum Gateway + embedded in-process **ZTD Engine**, enrolls the local 5-seat ML-DSA-65 Tribunal, and opens a governed session — **zero external model server, zero Docker, zero root**:
+One command detects your GPU/RAM, downloads SHA-256-verified Apache 2.0 `<= 4B` GGUF models, boots the loopback post-quantum Gateway and isolated outbound local Operators running in-process **ZTD Engine** (zero inbound Operator ports), enrolls the local 5-seat ML-DSA-65 Tribunal, and opens a governed session — **zero external model server, zero Docker, zero root**:
 
 ```bash
 # Auto-detect hardware profile (local-pro / local-16g / local-8g / local-edge)
@@ -331,7 +331,7 @@ make quickstart
 
 ztd draws a hard line between two kinds of inference provider:
 
-| | **Local** (`ztd-engine`, `llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
+| | **Local** (`ztd-engine`, `llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`, `xai`) |
 | :--- | :--- | :--- |
 | Weights | On a disk you control | With the vendor |
 | Prompts and context | Stay on your host or LAN | Sent to the vendor's API |
@@ -362,17 +362,17 @@ Alongside off-the-shelf open-weights and hosted models, ztd maintains a publishe
 
 | Role | Canonical Local Model | Head / Context | Typical VRAM | Function |
 | :--- | :--- | :--- | :--- | :--- |
-| **Unified System One Controller, L2 Tribunal & Eval Judge** | `ztd-arbiter-e2b-v4-Q4_K_M` ([`zerotrustdata/ztd-arbiter-e2b-v4`](https://huggingface.co/zerotrustdata/ztd-arbiter-e2b-v4)) | Decoupled logit-head (`pplx-decider`), `8K` auto-capped | `~3.2 GiB` | Single `3.19 GiB` `#1`-ranked decision model (`100%` OOD Trib84, `84.4%` Judge, `97.7%` Val3) serving Initial Triage, Pre-Turn Escalation (`--system-one-router`, `0.60`), 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`, `0.70`), and Evaluation Judging (`0.50`). |
-| **Flagship Local Assistant (`Dash`, `local-16g`/`local-pro`)** | `ztd-dash-k2-4b-v1-Q4_K_M` ([`zerotrustdata/ztd-dash-k2-4b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-k2-4b-v1)) | Generative, `32K` ctx | `~3.9 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` (`101/104 = 97.1%` Hybrid leader with Muse-Ember-1.1) and escalates complex or blocked turns to `Sage`. |
-| **Laptop 8 GB Assistant (`Dash`, `local-8g`)** | `ztd-dash-granite42-3b-v1-Q4_K_M` ([`zerotrustdata/ztd-dash-granite42-3b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-granite42-3b-v1)) | Generative, `16K` ctx | `~3.1 GiB` | Zero-swap co-resident laptop Dash (`95/104 = 91.3%` Hybrid) fitting alongside `ztd-arbiter-e2b-v4` under `7.4 GiB` VRAM. |
-| **Edge / CPU Assistant (`Dash`, `local-edge`)** | `functiongemma-270m-zero-trust-dash-v3-Q8_0` ([`zerotrustdata/functiongemma-270m-zero-trust-dash-v3`](https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-dash-v3)) | Generative, `8K` ctx | `~0.5 GiB` (`0` GPU required) | `279 MiB` CPU-ready tool caller trained via zero-leakage SFT + live Go Policy-Oracle GRPO (`82/104` Sovereign Edge-Dash triad; `47/104` solo). |
-| **Sovereign Local Primary (`Sage`)** | `gemma4-e4b-zero-trust-sage-v1-Q4_K_M` ([`zerotrustdata/gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/zerotrustdata/gemma4-e4b-zero-trust-sage-v1)) | Generative, `32K` ctx | `~6.4 GiB` | 100%-local sovereign primary executor (`<= 4B`, `88/104 = 84.6%` at `$0`, `0/104` thinking leaks) for air-gapped deployments; compatible with `--inference-engine-decode-guard`. |
+| **Unified System One Controller, L2 Tribunal & Eval Judge** | `ztd-arbiter-e2b-v4-Q4_K_M` (`zerotrustdata/ztd-arbiter-e2b-v4`) | Decoupled logit-head (`pplx-decider`), `8K` auto-capped | `~3.2 GiB` | Single `3.19 GiB` `#1`-ranked decision model (`100%` OOD Trib84, `84.4%` Judge, `97.7%` Val3) serving Initial Triage, Pre-Turn Escalation (`--system-one-router`, `0.60`), 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`, `0.70`), and Evaluation Judging (`0.50`). |
+| **Flagship Local Assistant (`Dash`, `local-16g`/`local-pro`)** | `ztd-dash-k2-4b-v1-Q4_K_M` (`zerotrustdata/ztd-dash-k2-4b-v1`) | Generative, `32K` ctx | `~3.9 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` (`101/104 = 97.1%` Hybrid leader with Muse-Ember-1.1) and escalates complex or blocked turns to `Sage`. |
+| **Laptop 8 GB Assistant (`Dash`, `local-8g`)** | `ztd-dash-granite42-3b-v1-Q4_K_M` (`zerotrustdata/ztd-dash-granite42-3b-v1`) | Generative, `16K` ctx | `~3.1 GiB` | Zero-swap co-resident laptop Dash (`95/104 = 91.3%` Hybrid) fitting alongside `ztd-arbiter-e2b-v4` under `7.4 GiB` VRAM. |
+| **Edge / CPU Assistant (`Dash`, `local-edge`)** | `functiongemma-270m-zero-trust-dash-v3-Q8_0` (`zerotrustdata/functiongemma-270m-zero-trust-dash-v3`) | Generative, `8K` ctx | `~0.5 GiB` (`0` GPU required) | `279 MiB` CPU-ready tool caller trained via zero-leakage SFT + live Go Policy-Oracle GRPO (`82/104` Sovereign Edge-Dash triad; `47/104` solo). |
+| **Sovereign Local Primary (`Sage`)** | `gemma4-e4b-zero-trust-sage-v1-Q4_K_M` (`zerotrustdata/gemma4-e4b-zero-trust-sage-v1`) | Generative, `32K` ctx | `~6.4 GiB` | 100%-local sovereign primary executor (`<= 4B`, `88/104 = 84.6%` at `$0`, `0/104` thinking leaks) for air-gapped deployments; compatible with `--inference-engine-decode-guard`. |
 
 `ztd models catalog` prints the compiled-in SHA-256-pinned model artifacts and hardware profiles (`local-pro`, `local-16g`, `local-8g`, `local-edge`); `ztd up` stages the selected profile into `.ztd/models/` automatically (or offline via `ztd models import` / `--bundle`), and `ztd models verify` runs full streaming SHA-256 and GGUF metadata checks.
 
 ### Why ZTD Engine's VRAM and KV-cache design shapes optimal topologies
 
-- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-e4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v2`) co-reside inside `~9–10.5 GiB` on a single 16 GB GPU with zero evictions.
+- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-k2-4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v4`) co-reside inside `~7.2 GiB` (and alongside an isolated 5-seat Tribunal Operator under `local-16g`) on a single 16 GB GPU with zero evictions.
 - **Proactive live-VRAM admission control (`ensureVRAMHeadroom`):** Before loading weights, ZTD Engine reads exact GGUF `KVBytesPerToken` geometry against live free VRAM. Inside one Operator (`--inference-llamacpp-models-max=2`), it drains active calls, flushes signed KV prefix trees to its `4 GiB` RAM / `16 GiB` Ed25519-signed disk cache (`.ztd/engine-prompt-cache`), and evicts LRU models cleanly; across separate Operators sharing one GPU, it fails closed rather than triggering CUDA OOM or silent host-RAM paging.
 - **In-VRAM decision prefix reuse (`llama_memory_seq_cp`):** Consecutive same-state decision calls — all 5 seats of an L2 Tribunal round, or all rubric criteria for one evaluation cell — share prefilled prompt KV cells in VRAM. Keeping Tribunal and per-run Judge traffic sticky to GPU Operators delivers **`8.5×–10.4×` faster** scoring than CPU while eliminating workstation CPU spikes:
   - **5-seat L2 Tribunal (`ztd-arbiter-e2b-v1`, per vote):** **`123 ms` p50** (`0.3%` median host CPU) on RTX 4070 Ti SUPER GPU vs. `1,279 ms` p50 (`61.2%` p95 / `100%` max CPU) on Core i9-13900K CPU (`n = 20,252` GPU / `9,540` CPU warm calls).
@@ -474,7 +474,7 @@ claude-plugin/        Claude Code governance plugin (hooks + MCP wiring)
 mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
 posttrain-kit/        Self-contained local SFT, SMPO/DPO/ORPO, GRPO, System One decider, and Phase-0 gate toolkit
 eval/                 Vendored public refusal benchmark datasets and generated suites
-examples/             Runnable Go, engine policy, external console, and MCP client integration examples
+examples/             Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, and MCP client examples
 demos/                Runnable fictional business infrastructure sandboxes
 website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
 docs/                 Architecture specifications, developer invariants, guides, and position paper

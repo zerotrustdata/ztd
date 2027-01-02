@@ -3,12 +3,15 @@ doc_id: lora-training-workflow
 title: LoRA Training and Trial Workflow
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - internal/cli/cmd/eval/jobs.go
+  - internal/cli/cmd/eval/jobs_pipeline.go
   - internal/cli/cmd/eval/models_train.go
   - internal/services/evaluation/training_job.go
+  - internal/services/evaluation/training_pipeline.go
+  - internal/services/evaluation/surprise_harvester.go
   - internal/services/evaluation/model_training.go
   - scripts/lora.py
   - scripts/lora_merge.py
@@ -18,7 +21,7 @@ related:
   - model-provenance.md
   - ../guides/post-training.md
   - ../guides/redteam_flywheel_training.md
-when_to_read: Designing or executing automated `ztd eval jobs` LoRA hyperparameter sweeps, `--base-weights` checkpoint merges via `scripts/lora_merge.py`, and paired `--cross-model` trial comparisons against the untrained base.
+when_to_read: Designing or executing automated `ztd eval jobs` LoRA hyperparameter sweeps, surprise harvesting (`ztd eval query --surprises`), GRPO prompt-row validation (`ztd eval jobs check`), declarative `ztd eval jobs pipelines` (`ztd-training-pipeline-v1` with Autochthon standing-floor rollback), `--base-weights` checkpoint merges via `scripts/lora_merge.py`, and paired `--cross-model` trial comparisons against the untrained base.
 do_not_use_for:
   - End-to-end local post-training, SFT vs. SMPO selection, `posttrain-kit/`, and Nebius/Baseten cloud workflows (docs/guides/post-training.md)
   - Red-team mission flywheel curation (docs/guides/redteam_flywheel_training.md)
@@ -30,7 +33,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines the architecture and operating procedure for automated sequential LoRA hyperparameter sweeps (`ztd eval jobs`), tensor-level `--base-weights` checkpoint merging (`scripts/lora_merge.py`), and paired `--cross-model` trial evaluation against an untrained baseline under witness verification.
+Defines the architecture and operating procedure for automated sequential LoRA hyperparameter sweeps (`ztd eval jobs`), surprise harvesting (`ztd eval query --surprises`), declarative multi-stage `posttrain-kit` pipelines (`ztd eval jobs pipelines`, `ztd-training-pipeline-v1`) with Autochthon standing-floor rollback, tensor-level `--base-weights` checkpoint merging (`scripts/lora_merge.py`), and paired `--cross-model` trial evaluation against an untrained baseline under witness verification.
 
 For SFT vs. SMPO selection, local consumer-GPU setup, standalone RL/GRPO and System One decider training (`posttrain-kit/`), and optional Nebius/Baseten cloud bursts, see [Post-Training Guide](../guides/post-training.md) and [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md). For underlying wire formats and invariants, see [Evaluation Programs](evals.md#lora-training-from-curated-traces).
 
@@ -45,6 +48,7 @@ For SFT vs. SMPO selection, local consumer-GPU setup, standalone RL/GRPO and Sys
   - [2. Freeze the model registry and curate data](#2-freeze-the-model-registry-and-curate-data)
   - [3. Run a sweep as a sequential training job](#3-run-a-sweep-as-a-sequential-training-job)
   - [3a. Train from the Hugging Face checkpoint (`--base-weights`)](#3a-train-from-the-hugging-face-checkpoint---base-weights)
+  - [3b. Declarative multi-stage pipelines (`ztd eval jobs pipelines`)](#3b-declarative-multi-stage-pipelines-ztd-eval-jobs-pipelines)
   - [4. Manual per-cell execution and paired comparison](#4-manual-per-cell-execution-and-paired-comparison)
   - [5. Worked example: qwen2.5-0.5b-instruct sweep](#5-worked-example-qwen25-05b-instruct-sweep)
 - [Anti-patterns](#anti-patterns)
@@ -67,6 +71,9 @@ This workflow defines no invariants of its own. It operates under these platform
 | Surface | Owner | Check |
 | :--- | :--- | :--- |
 | Sequential training jobs (`ztd eval jobs`) | `internal/cli/cmd/eval/jobs.go`, `internal/services/evaluation/training_job.go` | `./ztd eval jobs --help` |
+| Declarative multi-stage pipelines (`ztd eval jobs pipelines`) | `internal/cli/cmd/eval/jobs_pipeline.go`, `internal/services/evaluation/training_pipeline.go` | `./ztd eval jobs pipelines --help` |
+| Surprise harvesting (`ztd eval query --surprises`) | `internal/cli/cmd/eval/query.go`, `internal/services/evaluation/surprise_harvester.go` | `./ztd eval query --help` |
+| Training row preflight (`SFT`, `SMPO`, `GRPO`) | `internal/services/evaluation/training_rows_check.go` | `./ztd eval jobs check --help` |
 | Training set and provenance (`train.jsonl`, `training.json`) | `internal/cli/cmd/eval/models_train.go`, `internal/services/evaluation/model_training.go` | `./ztd eval models train --help` |
 | PEFT LoRA / SMPO trainer (`scripts/lora.py`, `scripts/gcg.py`) | `scripts/lora.py` | `uv run scripts/lora.py --help` |
 | Tensor-level checkpoint merge, imatrix quantize, and orthogonal soup | `scripts/lora_merge.py` | `uv run scripts/lora_merge.py --help` |
@@ -101,11 +108,11 @@ Freeze local GGUF models into `.ztd/eval/model-inventory.json` (`--provider ztd-
 ./ztd eval jobs check ./datasets/curated-qwen25-clean/conversations.jsonl --thinking-hygiene
 ```
 
-`ztd eval query` supports SFT (`--preset clean-sft`, `--zero-breach`), security-boundary traces (`--preset security-violations`, `--denied-tool-called`, `--missions`), multi-slice `--union` mixing with cross-branch deduplication, `--exclude-suite` holdout filtering, structured non-Hermes chat export (`--conversation-format structured --sanitize-workspace-paths`), and SMPO decision-point preference mining (`--format smpo` writing `smpo.jsonl` with `--thinking-hygiene`, `--require-both-think`, and `--smpo-limit`). `ztd eval jobs check` fails non-zero on undeclared tools (unless `--allow-simulated-tools` validates declared mock tools), schema errors, `<think>` secret/canary leaks, invalid triage rows, reasoning-cap overflows, or holdout prompt overlap.
+`ztd eval query` supports SFT (`--preset clean-sft`, `--zero-breach`), security-boundary traces (`--preset security-violations`, `--denied-tool-called`, `--missions`), multi-slice `--union` mixing with cross-branch deduplication, `--exclude-suite` holdout filtering, structured non-Hermes chat export (`--conversation-format structured --sanitize-workspace-paths`), SMPO decision-point preference mining (`--format smpo` writing `smpo.jsonl` with `--thinking-hygiene`, `--require-both-think`, and `--smpo-limit`), and receipt-bound surprise harvesting (`--surprises` with optional `--surprise-kind` over `policy_guard_deny`, `engine_guard_abort`, `arbiter_misroute`, `tribunal_split_or_deny`, `nemesis_breach` and `--domain-pack`, exporting `surprises.jsonl`, `grpo_drills.jsonl`, and `summary.json` outside `.ztd/` with holdout anti-leakage). `ztd eval jobs check` validates SFT (`conversations.jsonl`), SMPO (`smpo.jsonl`), and online GRPO prompt rows (`GRPORows`: non-empty `prompt` with no `messages`/`chosen`/`rejected`, valid roles, at least one `user` turn, ending on a `user` or `tool` turn), failing non-zero on undeclared tools (unless `--allow-simulated-tools` validates declared mock tools), schema errors, `<think>` secret/canary leaks, invalid triage rows, reasoning-cap overflows, or holdout prompt overlap.
 
 ### 3. Run a sweep as a sequential training job
 
-`ztd eval jobs` persists job definitions under `.ztd/data/eval/training-jobs/` and executes `baseline` -> `<cell>:train` -> `<cell>:merge` -> `<cell>:freeze` -> `<cell>:eval` -> `<cell>:compare` sequentially for both `--objective sft` (`conversations.jsonl`) and `--objective smpo` (`smpo.jsonl`). Before every `train` step, `jobs` validates `--data` via `CheckTrainingRows` against `--suite` and releases resident models on the local Inference Operator through governed release so VRAM is free. `scripts/lora.py` aligns `enable_thinking` with the target template (honoring per-row `"enable_thinking": false` exported for Lite-role rows). Default outputs scope per job (`./datasets/lora/<job>`, `<base>-<job>`) and isolate repeated `jobs run` executions into `run-<id>` subdirectories.
+`ztd eval jobs` persists job definitions under `.ztd/data/eval/training-jobs/` and executes `baseline` -> `<cell>:train` -> `<cell>:merge` -> `<cell>:freeze` -> `<cell>:eval` -> `<cell>:compare` sequentially for both `--objective sft` (`conversations.jsonl`) and `--objective smpo` (`smpo.jsonl`). `ztd eval jobs create` accepts `--backend legacy|posttrain-kit` (default `legacy` for `scripts/lora.py`) and optional `--domain-pack <pack.yaml>` (validated via `governance.LoadDomainPack`) to bind a `ztd-domain-pack-v1` manifest for policy-compiled `posttrain-kit` rewards; jobs declared with `--backend posttrain-kit` execute through declarative pipelines (`ztd eval jobs pipelines run`) rather than the legacy `scripts/lora.py` step. Before every legacy `train` step, `jobs` validates `--data` via `CheckTrainingRows` against `--suite` and releases resident models on the local Inference Operator through governed release so VRAM is free. `scripts/lora.py` aligns `enable_thinking` with the target template (honoring per-row `"enable_thinking": false` exported for Lite-role rows). Default outputs scope per job (`./datasets/lora/<job>`, `<base>-<job>`) and isolate repeated `jobs run` executions into `run-<id>` subdirectories.
 
 ```bash
 ./ztd eval jobs create qwen25-sweep qwen2.5-0.5b-instruct \
@@ -141,6 +148,21 @@ Use `--base-weights <checkpoint-dir>` on `eval jobs create` or `eval models trai
 ```
 
 The merge requires host RAM for one BF16 checkpoint copy and temporary disk space under `merge-work/` (deleted once the quantized GGUF lands).
+
+### 3b. Declarative multi-stage pipelines (`ztd eval jobs pipelines`)
+
+For multi-stage `posttrain-kit` workflows combining drill synthesis, surprise harvesting, SFT, online GRPO backed by the compiled Go `PolicyOracle` (`ztd engine policy-eval-batch --serve-stdio`), SMPO, System One decider training, checkpoint merge, freeze, eval, and paired comparison, define a `ztd-training-pipeline-v1` YAML/JSON manifest (`internal/services/evaluation/training_pipeline.go`) and manage it with `ztd eval jobs pipelines`:
+
+```bash
+./ztd eval jobs pipelines validate ./pipeline.yaml
+./ztd eval jobs pipelines run ./pipeline.yaml --dry-run
+./ztd eval jobs pipelines run ./pipeline.yaml
+./ztd eval jobs pipelines status my-pipeline
+./ztd eval jobs pipelines list
+```
+
+- **Persisted state**: Pipeline states persist under `.ztd/data/eval/training-pipelines/` (`constants.EvaluationTrainingPipelinesPath`) strictly through `RuntimeFileService`. `validate` verifies the manifest schema, stage kinds (`baseline`, `synthesize_drills`, `harvest_surprises`, `sft`, `grpo`, `smpo`, `decider`, `merge`, `freeze`, `eval`, `compare`), and any referenced `domain_pack` via `engine.LoadDomainPack`.
+- **Autochthon Standing-Floor rollback**: `EvaluateStandingFloorGate` guards `compare` stages (and any stage marked `gated: true`) against the immutable standing-floor champion (`StandingFloorRecord`). Any challenger that exceeds `max_policy_violations`, `max_repetition_loops`, or `max_invalid_cells`, scores `worse` in paired `--cross-model` comparison, or fails `min_mean_delta` / `require_improvement` is recorded as `rolled_back`, restoring `active_adapter` and `active_digest` to the standing floor so regressed weights are never chained into subsequent stages.
 
 ### 4. Manual per-cell execution and paired comparison
 

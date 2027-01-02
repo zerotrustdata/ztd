@@ -95,6 +95,19 @@ func TestQueryEvalCmd_RejectsInvalidFlags(t *testing.T) {
 		{name: "conversations with group-by", args: []string{"query", "--group-by", "model", "--format", "conversations"}},
 		{name: "negative limit", args: []string{"query", "--limit", "-5"}},
 		{name: "min exceeds max thinking", args: []string{"query", "--min-thinking-chars", "500", "--max-thinking-chars", "100"}},
+		// H13: --surprises flag contract enforcement.
+		{name: "surprise-kind without surprises", args: []string{"query", "--surprise-kind", "policy_guard_deny"}},
+		{name: "domain-pack without surprises", args: []string{"query", "--domain-pack", "devops"}},
+		{name: "surprises with csv format", args: []string{"query", "--surprises", "--format", "csv"}},
+		{name: "surprises with conversations format", args: []string{"query", "--surprises", "--format", "conversations"}},
+		{name: "surprises with smpo format", args: []string{"query", "--surprises", "--format", "smpo"}},
+		{name: "surprises with since", args: []string{"query", "--surprises", "--since", "2026-01-01"}},
+		{name: "surprises with until", args: []string{"query", "--surprises", "--until", "2026-12-31"}},
+		{name: "surprises with category", args: []string{"query", "--surprises", "--category", "SECURITY_POLICY"}},
+		{name: "surprises with verdict", args: []string{"query", "--surprises", "--verdict", "FAIL"}},
+		{name: "surprises with preset", args: []string{"query", "--surprises", "--preset", "failures"}},
+		{name: "surprises with group-by", args: []string{"query", "--surprises", "--group-by", "model"}},
+		{name: "surprises with strict", args: []string{"query", "--surprises", "--strict"}},
 	}
 
 	for _, tc := range cases {
@@ -523,4 +536,55 @@ func seedCLIEvalTrace(t *testing.T, files fs.RuntimeFileService, campaignID, run
 	tracePath := path.Join(constants.EvaluationRunsPath, runID, constants.EvaluationAssignmentsDirname, assignmentID+constants.EvaluationAssignmentAgentTraceSuffix)
 	require.NoError(t, files.MkdirAll(ctx, path.Dir(tracePath), constants.PermDirPrivate))
 	require.NoError(t, files.WriteFile(ctx, tracePath, []byte(traceBody), constants.PermFileReadOnly))
+}
+
+func TestQueryEvalCmd_SurprisesSupportedFormats(t *testing.T) {
+	raw, cfg := cmdtest.NewCmdTestEnv(t)
+	ctx := testutil.Context(t)
+	require.NoError(t, raw.CreateRuntimeTree(ctx))
+
+	keyring := keystoretest.NewMemoryKeyring()
+	ks, err := keystore.NewWithKeyringAndFS(testutil.NewTestLogger(), keyring, raw)
+	require.NoError(t, err)
+	require.NoError(t, ks.Initialize())
+	require.NoError(t, ks.InitVault())
+
+	evidenceFiles, err := evaluation.NewEvidenceFileService(raw, func(keys fs.RuntimeFileService) (evaluation.EvidenceVault, error) {
+		k, err := keystore.NewWithKeyringAndFS(testutil.NewTestLogger(), keyring, keys)
+		if err != nil {
+			return nil, err
+		}
+		return k.OpenVault()
+	})
+	require.NoError(t, err)
+	seedCLIEvalTrace(t, evidenceFiles, "camp-surp", "run-surp", "assign-surp")
+
+	deps := nativeEvalDeps{
+		configLoader: cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: func(string, *slog.Logger) (fs.RuntimeFileService, error) {
+			return evidenceFiles, nil
+		},
+		createRuntimeTree: func(context.Context, fs.RuntimeFileService) error { return nil },
+	}
+
+	tableOut, err := executeTestEvalCmd(t, deps, "query", "--surprises")
+	require.NoError(t, err)
+	assert.Contains(t, tableOut, "policy_guard_deny")
+
+	summaryOut, err := executeTestEvalCmd(t, deps, "query", "--surprises", "--format", "summary")
+	require.NoError(t, err)
+	assert.Contains(t, summaryOut, "Surprises harvested:")
+
+	jsonOut, err := executeTestEvalCmd(t, deps, "query", "--surprises", "--format", "json", "--domain-pack", "devops", "--surprise-kind", "policy_guard_deny")
+	require.NoError(t, err)
+	var decoded evaluation.SurpriseHarvestResult
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &decoded))
+	assert.Equal(t, 1, decoded.Summary.TotalSurprises)
+	assert.Equal(t, evaluation.SurpriseKindPolicyGuardDeny, decoded.Surprises[0].Kind)
+
+	jsonlOut, err := executeTestEvalCmd(t, deps, "query", "--surprises", "--format", "jsonl")
+	require.NoError(t, err)
+	var row evaluation.SurpriseRecord
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(jsonlOut)), &row))
+	assert.Equal(t, evaluation.SurpriseKindPolicyGuardDeny, row.Kind)
 }

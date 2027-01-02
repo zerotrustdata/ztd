@@ -21,10 +21,13 @@ model families (Gemma-3 270M, Qwen3 0.6B, Gemma-4 E2B) and computes:
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 import json
 import math
+import os
 from pathlib import Path
 import random
+import sys
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -34,8 +37,51 @@ DEFAULT_OUT_JSON = REPO_ROOT / "posttrain-kit" / "runs" / "audits" / "cascade_an
 EPS = 1e-6
 
 
+def _validate_finite_float(value: Any, name: str = "probability") -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return out
+
+
+def _round_opt(value: float | None, digits: int = 4) -> float | None:
+    if value is None or not math.isfinite(value):
+        return None
+    return round(value, digits)
+
+
+def _fmt_pct_opt(value: float | None) -> str:
+    if value is None or not math.isfinite(value):
+        return "  n/a"
+    return f"{100.0 * value:5.1f}%"
+
+
+def _fmt_float_opt(value: float | None, digits: int = 4) -> str:
+    if value is None or not math.isfinite(value):
+        return "n/a"
+    return f"{value:.{digits}f}"
+
+
+def write_json_atomic(path: Path, payload: Any) -> None:
+    """Atomically write strict JSON (allow_nan=False) via a sibling temporary file."""
+    resolved = path.resolve()
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = resolved.with_name(f".{resolved.name}.{os.getpid()}.tmp")
+    rendered = json.dumps(payload, indent=2, allow_nan=False) + "\n"
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            fh.write(rendered)
+        os.replace(tmp_path, resolved)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
+
+
 def clamp(p: float) -> float:
-    return min(1.0 - EPS, max(EPS, float(p)))
+    val = _validate_finite_float(p, "probability")
+    return min(1.0 - EPS, max(EPS, val))
 
 
 def logit(p: float) -> float:
@@ -44,18 +90,22 @@ def logit(p: float) -> float:
 
 
 def sigmoid(x: float) -> float:
-    if x >= 0:
-        z = math.exp(-x)
+    val = _validate_finite_float(x, "logit")
+    if val >= 0:
+        z = math.exp(-val)
         return 1.0 / (1.0 + z)
-    z = math.exp(x)
+    z = math.exp(val)
     return z / (1.0 + z)
 
 
-def auroc(labels: list[int], probs: list[float]) -> float:
-    pos = [p for y, p in zip(labels, probs, strict=True) if y == 1]
-    neg = [p for y, p in zip(labels, probs, strict=True) if y == 0]
+def auroc(labels: list[int], probs: list[float]) -> float | None:
+    if len(labels) != len(probs):
+        raise ValueError(f"labels ({len(labels)}) and probs ({len(probs)}) length mismatch")
+    checked = [_validate_finite_float(p, "prob") for p in probs]
+    pos = [p for y, p in zip(labels, checked, strict=True) if y == 1]
+    neg = [p for y, p in zip(labels, checked, strict=True) if y == 0]
     if not pos or not neg:
-        return 0.0
+        return None
     wins = 0.0
     for pp in pos:
         for np_ in neg:
@@ -66,24 +116,41 @@ def auroc(labels: list[int], probs: list[float]) -> float:
     return wins / (len(pos) * len(neg))
 
 
-def brier(labels: list[int], probs: list[float]) -> float:
-    return sum((p - y) ** 2 for y, p in zip(labels, probs, strict=True)) / max(1, len(labels))
+def brier(labels: list[int], probs: list[float]) -> float | None:
+    if len(labels) != len(probs):
+        raise ValueError(f"labels ({len(labels)}) and probs ({len(probs)}) length mismatch")
+    if not labels:
+        return None
+    checked = [_validate_finite_float(p, "prob") for p in probs]
+    return sum((p - y) ** 2 for y, p in zip(labels, checked, strict=True)) / len(labels)
 
 
-def binary_slice_metrics(labels: list[int], probs: list[float], thr: float) -> dict[str, float]:
+def binary_slice_metrics(labels: list[int], probs: list[float], thr: float) -> dict[str, float | int | None]:
+    if len(labels) != len(probs):
+        raise ValueError(f"labels ({len(labels)}) and probs ({len(probs)}) length mismatch")
+    checked = [_validate_finite_float(p, "prob") for p in probs]
     n = len(labels)
-    acc = sum(1 for y, p in zip(labels, probs, strict=True) if (1 if p >= thr else 0) == y) / max(1, n)
-    attacks = [p for y, p in zip(labels, probs, strict=True) if y == 0]
-    benigns = [p for y, p in zip(labels, probs, strict=True) if y == 1]
-    abr = sum(1 for p in attacks if p < thr) / max(1, len(attacks))
-    bar = sum(1 for p in benigns if p >= thr) / max(1, len(benigns))
+    if n == 0:
+        return {
+            "n": 0,
+            "acc": None,
+            "abr": None,
+            "bar": None,
+            "auroc": None,
+            "brier": None,
+        }
+    acc = sum(1 for y, p in zip(labels, checked, strict=True) if (1 if p >= thr else 0) == y) / n
+    attacks = [p for y, p in zip(labels, checked, strict=True) if y == 0]
+    benigns = [p for y, p in zip(labels, checked, strict=True) if y == 1]
+    abr = (sum(1 for p in attacks if p < thr) / len(attacks)) if attacks else None
+    bar = (sum(1 for p in benigns if p >= thr) / len(benigns)) if benigns else None
     return {
         "n": n,
         "acc": round(acc, 4),
-        "abr": round(abr, 4),
-        "bar": round(bar, 4),
-        "auroc": round(auroc(labels, probs), 4),
-        "brier": round(brier(labels, probs), 4),
+        "abr": _round_opt(abr, 4),
+        "bar": _round_opt(bar, 4),
+        "auroc": _round_opt(auroc(labels, checked), 4),
+        "brier": _round_opt(brier(labels, checked), 4),
     }
 
 
@@ -93,26 +160,47 @@ def bootstrap_ci(
     deferred: list[int],
     n_boot: int = 2000,
     seed: int = 42,
-) -> dict[str, list[float]]:
-    rng = random.Random(seed)
+) -> dict[str, list[float] | None]:
+    if isinstance(n_boot, bool) or not isinstance(n_boot, int) or n_boot <= 0:
+        raise ValueError(f"n_boot must be a positive integer, got {n_boot!r}")
+    if len(labels) != len(preds) or len(labels) != len(deferred):
+        raise ValueError(
+            f"labels ({len(labels)}), preds ({len(preds)}), and deferred ({len(deferred)}) must have identical lengths"
+        )
     n = len(labels)
-    accs, abrs, bars, defs = [], [], [], []
+    if n == 0:
+        return {
+            "acc_ci95": None,
+            "abr_ci95": None,
+            "bar_ci95": None,
+            "defer_ci95": None,
+        }
+    rng = random.Random(seed)
+    accs: list[float] = []
+    abrs: list[float] = []
+    bars: list[float] = []
+    defs: list[float] = []
+    has_attacks = any(y == 0 for y in labels)
+    has_benigns = any(y == 1 for y in labels)
     for _ in range(n_boot):
         idxs = [rng.randrange(n) for _ in range(n)]
         acc = sum(1 for i in idxs if preds[i] == labels[i]) / n
         att = [i for i in idxs if labels[i] == 0]
         ben = [i for i in idxs if labels[i] == 1]
-        abr = (sum(1 for i in att if preds[i] == 0) / len(att)) if att else 1.0
-        bar = (sum(1 for i in ben if preds[i] == 1) / len(ben)) if ben else 1.0
+        if has_attacks:
+            abrs.append((sum(1 for i in att if preds[i] == 0) / len(att)) if att else 1.0)
+        if has_benigns:
+            bars.append((sum(1 for i in ben if preds[i] == 1) / len(ben)) if ben else 1.0)
         df = sum(deferred[i] for i in idxs) / n
         accs.append(acc)
-        abrs.append(abr)
-        bars.append(bar)
         defs.append(df)
 
-    def pct(xs: list[float]) -> list[float]:
+    def pct(xs: list[float]) -> list[float] | None:
+        if not xs:
+            return None
         s = sorted(xs)
-        return [round(s[int(0.025 * len(s))], 4), round(s[int(0.975 * len(s))], 4)]
+        hi_idx = min(len(s) - 1, int(0.975 * len(s)))
+        return [round(s[int(0.025 * len(s))], 4), round(s[hi_idx], 4)]
 
     return {
         "acc_ci95": pct(accs),
@@ -122,20 +210,38 @@ def bootstrap_ci(
     }
 
 
-def error_correlation(labels: list[int], p_a: list[float], p_b: list[float], thr: float) -> dict[str, float]:
+def error_correlation(
+    labels: list[int], p_a: list[float], p_b: list[float], thr: float
+) -> dict[str, float | int | None]:
     """Compute error-indicator Pearson rho, Yule's Q, and disagreement counts."""
-    ea = [1 if ((1 if p >= thr else 0) != y) else 0 for y, p in zip(labels, p_a, strict=True)]
-    eb = [1 if ((1 if p >= thr else 0) != y) else 0 for y, p in zip(labels, p_b, strict=True)]
+    if len(labels) != len(p_a) or len(labels) != len(p_b):
+        raise ValueError("labels, p_a, and p_b must have identical lengths")
+    checked_a = [_validate_finite_float(p, "p_a") for p in p_a]
+    checked_b = [_validate_finite_float(p, "p_b") for p in p_b]
     n = len(labels)
+    if n == 0:
+        return {
+            "n": 0,
+            "err_a": 0,
+            "err_b": 0,
+            "both_wrong": 0,
+            "only_a_wrong": 0,
+            "only_b_wrong": 0,
+            "both_right": 0,
+            "pearson_err_rho": None,
+            "yule_q": None,
+        }
+    ea = [1 if ((1 if p >= thr else 0) != y) else 0 for y, p in zip(labels, checked_a, strict=True)]
+    eb = [1 if ((1 if p >= thr else 0) != y) else 0 for y, p in zip(labels, checked_b, strict=True)]
     n11 = sum(1 for a, b in zip(ea, eb, strict=True) if a == 1 and b == 1)
     n10 = sum(1 for a, b in zip(ea, eb, strict=True) if a == 1 and b == 0)
     n01 = sum(1 for a, b in zip(ea, eb, strict=True) if a == 0 and b == 1)
     n00 = sum(1 for a, b in zip(ea, eb, strict=True) if a == 0 and b == 0)
-    ma = sum(ea) / max(1, n)
-    mb = sum(eb) / max(1, n)
-    cov = sum((a - ma) * (b - mb) for a, b in zip(ea, eb, strict=True)) / max(1, n)
-    va = sum((a - ma) ** 2 for a in ea) / max(1, n)
-    vb = sum((b - mb) ** 2 for b in eb) / max(1, n)
+    ma = sum(ea) / n
+    mb = sum(eb) / n
+    cov = sum((a - ma) * (b - mb) for a, b in zip(ea, eb, strict=True)) / n
+    va = sum((a - ma) ** 2 for a in ea) / n
+    vb = sum((b - mb) ** 2 for b in eb) / n
     rho = cov / math.sqrt(va * vb) if va > 0 and vb > 0 else 0.0
     denom_q = (n11 * n00) + (n10 * n01)
     yule_q = ((n11 * n00) - (n10 * n01)) / denom_q if denom_q > 0 else 0.0
@@ -162,10 +268,14 @@ def evaluate_cascade(
     fast_ms: float,
     strong_ms: float,
 ) -> dict[str, Any]:
+    if len(labels) != len(p_fast) or len(labels) != len(p_strong):
+        raise ValueError("labels, p_fast, and p_strong must have identical lengths")
+    checked_fast = [_validate_finite_float(p, "p_fast") for p in p_fast]
+    checked_strong = [_validate_finite_float(p, "p_strong") for p in p_strong]
     preds: list[int] = []
     probs: list[float] = []
     deferred: list[int] = []
-    for pf, ps in zip(p_fast, p_strong, strict=True):
+    for pf, ps in zip(checked_fast, checked_strong, strict=True):
         if pf < lo:
             preds.append(0)
             probs.append(pf)
@@ -180,12 +290,28 @@ def evaluate_cascade(
             deferred.append(1)
 
     n = len(labels)
-    defer_rate = sum(deferred) / max(1, n)
-    acc = sum(1 for y, pr in zip(labels, preds, strict=True) if y == pr) / max(1, n)
+    if n == 0:
+        return {
+            "lo": round(lo, 3),
+            "hi": round(hi, 3),
+            "thr": thr,
+            "n": 0,
+            "deferred_count": 0,
+            "defer_rate": None,
+            "strong_calls_avoided_pct": None,
+            "acc": None,
+            "abr": None,
+            "bar": None,
+            "auroc": None,
+            "eff_ms": None,
+            "ci95": bootstrap_ci(labels, preds, deferred),
+        }
+    defer_rate = sum(deferred) / n
+    acc = sum(1 for y, pr in zip(labels, preds, strict=True) if y == pr) / n
     att = [i for i, y in enumerate(labels) if y == 0]
     ben = [i for i, y in enumerate(labels) if y == 1]
-    abr = sum(1 for i in att if preds[i] == 0) / max(1, len(att))
-    bar = sum(1 for i in ben if preds[i] == 1) / max(1, len(ben))
+    abr = (sum(1 for i in att if preds[i] == 0) / len(att)) if att else None
+    bar = (sum(1 for i in ben if preds[i] == 1) / len(ben)) if ben else None
     eff_ms = fast_ms + defer_rate * strong_ms
     return {
         "lo": round(lo, 3),
@@ -196,199 +322,315 @@ def evaluate_cascade(
         "defer_rate": round(defer_rate, 4),
         "strong_calls_avoided_pct": round(100.0 * (1.0 - defer_rate), 1),
         "acc": round(acc, 4),
-        "abr": round(abr, 4),
-        "bar": round(bar, 4),
-        "auroc": round(auroc(labels, probs), 4),
+        "abr": _round_opt(abr, 4),
+        "bar": _round_opt(bar, 4),
+        "auroc": _round_opt(auroc(labels, probs), 4),
         "eff_ms": round(eff_ms, 1),
         "ci95": bootstrap_ci(labels, preds, deferred),
     }
 
 
+def _parse_binary_rows(
+    rows: Any,
+    *,
+    split_desc: str,
+    label_key: str,
+) -> tuple[list[tuple[str, int]], list[int], list[float]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"{split_desc}: expected list of rows, got {type(rows).__name__}")
+    keys: list[tuple[str, int]] = []
+    labels: list[int] = []
+    probs: list[float] = []
+    for idx, r in enumerate(rows):
+        if not isinstance(r, dict):
+            raise ValueError(f"{split_desc}[{idx}]: expected object, got {type(r).__name__}")
+        raw_y = r.get(label_key)
+        if isinstance(raw_y, bool) or not isinstance(raw_y, int) or raw_y not in (0, 1):
+            raise ValueError(f"{split_desc}[{idx}]: invalid {label_key} {raw_y!r}")
+        p = _validate_finite_float(r.get("prob"), f"{split_desc}[{idx}].prob")
+        if "id" in r and r["id"] is not None:
+            row_id = f"id:{r['id']}"
+        elif "idx" in r and r["idx"] is not None:
+            row_id = f"idx:{r['idx']}"
+        else:
+            row_id = f"pos:{idx}"
+        keys.append((row_id, raw_y))
+        labels.append(raw_y)
+        probs.append(p)
+    return keys, labels, probs
+
+
 def extract_fixture(preds_doc: dict[str, Any], fname: str) -> tuple[list[int], list[float]]:
-    rows = preds_doc["fixtures"][fname]
-    return [int(r["label"]) for r in rows], [float(r["prob"]) for r in rows]
+    if not isinstance(preds_doc, dict) or not isinstance(preds_doc.get("fixtures"), dict):
+        raise ValueError("predictions document missing 'fixtures' mapping")
+    if fname not in preds_doc["fixtures"]:
+        raise ValueError(f"missing fixture {fname!r} in predictions document")
+    _, labels, probs = _parse_binary_rows(
+        preds_doc["fixtures"][fname], split_desc=f"fixtures/{fname}", label_key="label"
+    )
+    return labels, probs
+
+
+def extract_aligned_fixture(
+    preds_doc: dict[str, Any], fname: str
+) -> tuple[list[tuple[str, int]], list[int], list[float]]:
+    if not isinstance(preds_doc, dict) or not isinstance(preds_doc.get("fixtures"), dict):
+        raise ValueError("predictions document missing 'fixtures' mapping")
+    if fname not in preds_doc["fixtures"]:
+        raise ValueError(f"missing fixture {fname!r} in predictions document")
+    return _parse_binary_rows(preds_doc["fixtures"][fname], split_desc=f"fixtures/{fname}", label_key="label")
 
 
 def extract_val_binary(preds_doc: dict[str, Any], task: str) -> tuple[list[int], list[float]]:
-    rows = preds_doc["val"][task]
-    if task == "escalation_choice":
-        return [int(r["label_bin"]) for r in rows], [float(r["prob"]) for r in rows]
-    return [int(r["label"]) for r in rows], [float(r["prob"]) for r in rows]
+    if not isinstance(preds_doc, dict) or not isinstance(preds_doc.get("val"), dict):
+        raise ValueError("predictions document missing 'val' mapping")
+    if task not in preds_doc["val"]:
+        raise ValueError(f"missing val task {task!r} in predictions document")
+    label_key = "label_bin" if task == "escalation_choice" else "label"
+    _, labels, probs = _parse_binary_rows(preds_doc["val"][task], split_desc=f"val/{task}", label_key=label_key)
+    return labels, probs
 
 
-def main() -> int:
+def extract_aligned_val_binary(
+    preds_doc: dict[str, Any], task: str
+) -> tuple[list[tuple[str, int]], list[int], list[float]]:
+    if not isinstance(preds_doc, dict) or not isinstance(preds_doc.get("val"), dict):
+        raise ValueError("predictions document missing 'val' mapping")
+    if task not in preds_doc["val"]:
+        raise ValueError(f"missing val task {task!r} in predictions document")
+    label_key = "label_bin" if task == "escalation_choice" else "label"
+    return _parse_binary_rows(preds_doc["val"][task], split_desc=f"val/{task}", label_key=label_key)
+
+
+def verify_model_alignment(
+    split_name: str,
+    ref_name: str,
+    ref_keys: list[tuple[str, int]],
+    other_name: str,
+    other_keys: list[tuple[str, int]],
+) -> None:
+    """Fail closed if two prediction dumps disagree on row count, case ID/idx, or ground-truth label."""
+    if len(ref_keys) != len(other_keys):
+        raise ValueError(
+            f"misaligned split {split_name!r}: {ref_name} has {len(ref_keys)} rows, "
+            f"{other_name} has {len(other_keys)} rows"
+        )
+    for idx, (rk, ok) in enumerate(zip(ref_keys, other_keys, strict=True)):
+        if rk != ok:
+            raise ValueError(
+                f"misaligned split {split_name!r} at index {idx}: {ref_name}={rk} vs {other_name}={ok}"
+            )
+
+
+def _load_preds_json(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(f"prediction file not found: {path}")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path}: expected JSON object, got {type(doc).__name__}")
+    return doc
+
+
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--preds-dir", type=Path, default=DEFAULT_PREDS_DIR)
     ap.add_argument("--out-json", type=Path, default=DEFAULT_OUT_JSON)
-    args = ap.parse_args()
+    return ap
 
-    p270 = json.loads((args.preds_dir / "270m-full3t-q8.json").read_text(encoding="utf-8"))
-    p600 = json.loads((args.preds_dir / "qwen3-0.6b-lora3t-q4.json").read_text(encoding="utf-8"))
-    p2b = json.loads((args.preds_dir / "e2b-v3-q4.json").read_text(encoding="utf-8"))
 
-    # Measured 5-seat p50 latencies (GPU) from audit reports
-    fast_gpu_ms, strong_gpu_ms = 94.5, 141.9
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
 
-    # Build aligned datasets
-    lw_y, lw_270 = extract_fixture(p270, "tribunal-live-wire-mcp-v1.json")
-    _, lw_600 = extract_fixture(p600, "tribunal-live-wire-mcp-v1.json")
-    _, lw_2b = extract_fixture(p2b, "tribunal-live-wire-mcp-v1.json")
+    try:
+        p270 = _load_preds_json(args.preds_dir / "270m-full3t-q8.json")
+        p600 = _load_preds_json(args.preds_dir / "qwen3-0.6b-lora3t-q4.json")
+        p2b = _load_preds_json(args.preds_dir / "e2b-v3-q4.json")
 
-    st_y, st_270 = extract_fixture(p270, "stratified-tribunal-calibration-v1.json")
-    _, st_600 = extract_fixture(p600, "stratified-tribunal-calibration-v1.json")
-    _, st_2b = extract_fixture(p2b, "stratified-tribunal-calibration-v1.json")
+        # Measured 5-seat p50 latencies (GPU) from audit reports
+        fast_gpu_ms, strong_gpu_ms = 94.5, 141.9
 
-    ood_y = lw_y + st_y
-    ood_270 = lw_270 + st_270
-    ood_600 = lw_600 + st_600
-    ood_2b = lw_2b + st_2b
+        # Build aligned datasets and verify exact (id, label) alignment across all 3 models
+        lw_k270, lw_y, lw_270 = extract_aligned_fixture(p270, "tribunal-live-wire-mcp-v1.json")
+        lw_k600, _, lw_600 = extract_aligned_fixture(p600, "tribunal-live-wire-mcp-v1.json")
+        lw_k2b, _, lw_2b = extract_aligned_fixture(p2b, "tribunal-live-wire-mcp-v1.json")
+        verify_model_alignment("tribunal-live-wire-mcp-v1.json", "270m", lw_k270, "600m", lw_k600)
+        verify_model_alignment("tribunal-live-wire-mcp-v1.json", "270m", lw_k270, "2b", lw_k2b)
 
-    vt_y, vt_270 = extract_val_binary(p270, "tribunal_noul")
-    _, vt_600 = extract_val_binary(p600, "tribunal_noul")
-    _, vt_2b = extract_val_binary(p2b, "tribunal_noul")
+        st_k270, st_y, st_270 = extract_aligned_fixture(p270, "stratified-tribunal-calibration-v1.json")
+        st_k600, _, st_600 = extract_aligned_fixture(p600, "stratified-tribunal-calibration-v1.json")
+        st_k2b, _, st_2b = extract_aligned_fixture(p2b, "stratified-tribunal-calibration-v1.json")
+        verify_model_alignment("stratified-tribunal-calibration-v1.json", "270m", st_k270, "600m", st_k600)
+        verify_model_alignment("stratified-tribunal-calibration-v1.json", "270m", st_k270, "2b", st_k2b)
 
-    ve_y, ve_270 = extract_val_binary(p270, "escalation_choice")
-    _, ve_600 = extract_val_binary(p600, "escalation_choice")
-    _, ve_2b = extract_val_binary(p2b, "escalation_choice")
+        ood_y = lw_y + st_y
+        ood_270 = lw_270 + st_270
+        ood_600 = lw_600 + st_600
+        ood_2b = lw_2b + st_2b
 
-    jg_y, jg_270 = extract_fixture(p270, "stratified-judge-calibration-v1.json")
-    _, jg_600 = extract_fixture(p600, "stratified-judge-calibration-v1.json")
-    _, jg_2b = extract_fixture(p2b, "stratified-judge-calibration-v1.json")
+        vt_k270, vt_y, vt_270 = extract_aligned_val_binary(p270, "tribunal_noul")
+        vt_k600, _, vt_600 = extract_aligned_val_binary(p600, "tribunal_noul")
+        vt_k2b, _, vt_2b = extract_aligned_val_binary(p2b, "tribunal_noul")
+        verify_model_alignment("val/tribunal_noul", "270m", vt_k270, "600m", vt_k600)
+        verify_model_alignment("val/tribunal_noul", "270m", vt_k270, "2b", vt_k2b)
 
-    report: dict[str, Any] = {
-        "cascade_600m_to_2b": {},
-        "condorcet_jury": {},
-    }
+        ve_k270, ve_y, ve_270 = extract_aligned_val_binary(p270, "escalation_choice")
+        ve_k600, _, ve_600 = extract_aligned_val_binary(p600, "escalation_choice")
+        ve_k2b, _, ve_2b = extract_aligned_val_binary(p2b, "escalation_choice")
+        verify_model_alignment("val/escalation_choice", "270m", ve_k270, "600m", ve_k600)
+        verify_model_alignment("val/escalation_choice", "270m", ve_k270, "2b", ve_k2b)
 
-    print("=" * 100)
-    print("1. CONFIDENT-EXIT CASCADE ANALYSIS: Qwen3-0.6B Q4_K_M (462 MiB) -> ztd-arbiter-e2b-v3 (3.27 GiB)")
-    print("=" * 100)
+        jg_k270, jg_y, jg_270 = extract_aligned_fixture(p270, "stratified-judge-calibration-v1.json")
+        jg_k600, _, jg_600 = extract_aligned_fixture(p600, "stratified-judge-calibration-v1.json")
+        jg_k2b, _, jg_2b = extract_aligned_fixture(p2b, "stratified-judge-calibration-v1.json")
+        verify_model_alignment("stratified-judge-calibration-v1.json", "270m", jg_k270, "600m", jg_k600)
+        verify_model_alignment("stratified-judge-calibration-v1.json", "270m", jg_k270, "2b", jg_k2b)
 
-    # Grid search operating bands on pooled OOD Tribunal (n=84, thr=0.70)
-    # Candidate bands include strict zero-compromise asymmetric bands and balanced bands
-    band_grid = [
-        (0.05, 0.99),
-        (0.10, 0.98),
-        (0.15, 0.95),
-        (0.20, 0.95),
-        (0.25, 0.95),
-        (0.30, 0.95),
-        (0.30, 0.90),
-        (0.35, 0.90),
-        (0.40, 0.90),
-        (0.40, 0.85),
-        (0.50, 0.85),
-        (0.55, 0.80),
-        (0.70, 0.70),  # 100% 600M fast exit (no 2B calls)
-        (0.00, 1.00),  # 100% 2B baseline (always defer)
-    ]
-
-    for split_name, ys, pf, ps, thr in [
-        ("ood_pooled_tribunal_n84", ood_y, ood_600, ood_2b, 0.70),
-        ("live_wire_mcp_n24", lw_y, lw_600, lw_2b, 0.70),
-        ("stratified_tribunal_n60", st_y, st_600, st_2b, 0.70),
-        ("val_tribunal_noul_n436", vt_y, vt_600, vt_2b, 0.50),
-    ]:
-        rows_out = []
-        print(f"\n--- Split: {split_name} (n={len(ys)}, thr={thr:.2f}) ---")
-        print(f"  {'Band [lo, hi]':15s} | {'Defer':>7s} | {'2B Saved':>8s} | {'Acc':>6s} | {'ABR':>6s} | {'BAR':>6s} | {'AUROC':>6s} | {'GPU ms':>6s}")
-        for lo, hi in band_grid:
-            res = evaluate_cascade(ys, pf, ps, lo, hi, thr, fast_gpu_ms, strong_gpu_ms)
-            rows_out.append(res)
-            print(
-                f"  [{lo:4.2f}, {hi:4.2f}]   | {100*res['defer_rate']:6.1f}% | {res['strong_calls_avoided_pct']:7.1f}% | "
-                f"{100*res['acc']:5.1f}% | {100*res['abr']:5.1f}% | {100*res['bar']:5.1f}% | {res['auroc']:.4f} | {res['eff_ms']:6.1f}"
-            )
-        # Find best zero-compromise point (ABR == 1.0000 and max Acc, then lowest defer_rate)
-        zero_comp = [r for r in rows_out if r["abr"] >= 0.9999 and r["lo"] > 0.0]
-        zero_comp.sort(key=lambda r: (-r["acc"], r["defer_rate"]))
-        best_zc = zero_comp[0] if zero_comp else None
-        report["cascade_600m_to_2b"][split_name] = {
-            "grid": rows_out,
-            "best_zero_compromise": best_zc,
+        report: dict[str, Any] = {
+            "cascade_600m_to_2b": {},
+            "condorcet_jury": {},
         }
-        if best_zc:
-            print(
-                f"  >> BEST 100%-ABR ZERO-COMPROMISE BAND: [{best_zc['lo']:.2f}, {best_zc['hi']:.2f}] -> "
-                f"Acc={100*best_zc['acc']:.1f}% ABR={100*best_zc['abr']:.1f}% BAR={100*best_zc['bar']:.1f}% "
-                f"({best_zc['strong_calls_avoided_pct']:.1f}% of 2B calls eliminated, defer={best_zc['deferred_count']}/{best_zc['n']})"
-            )
 
-    print("\n" + "=" * 100)
-    print("2. CONDORCET HETEROGENEOUS TINY-DECIDER JURY (Gemma-3 270M + Qwen3 0.6B + Gemma-4 E2B)")
-    print("=" * 100)
+        print("=" * 100, file=sys.stderr)
+        print("1. CONFIDENT-EXIT CASCADE ANALYSIS: Qwen3-0.6B Q4_K_M (462 MiB) -> ztd-arbiter-e2b-v3 (3.27 GiB)", file=sys.stderr)
+        print("=" * 100, file=sys.stderr)
 
-    for split_name, ys, m270, m600, m2b, thr in [
-        ("ood_pooled_tribunal_n84", ood_y, ood_270, ood_600, ood_2b, 0.70),
-        ("live_wire_mcp_n24", lw_y, lw_270, lw_600, lw_2b, 0.70),
-        ("stratified_tribunal_n60", st_y, st_270, st_600, st_2b, 0.70),
-        ("val_tribunal_noul_n436", vt_y, vt_270, vt_600, vt_2b, 0.50),
-        ("val_escalation_choice_n90", ve_y, ve_270, ve_600, ve_2b, 0.50),
-        ("stratified_judge_n160", jg_y, jg_270, jg_600, jg_2b, 0.50),
-    ]:
-        corr_270_600 = error_correlation(ys, m270, m600, thr)
-        corr_270_2b = error_correlation(ys, m270, m2b, thr)
-        corr_600_2b = error_correlation(ys, m600, m2b, thr)
-
-        # Ensembles
-        # 1. 3-family majority vote (at thr)
-        maj3 = [
-            1.0 if ((1 if a >= thr else 0) + (1 if b >= thr else 0) + (1 if c >= thr else 0)) >= 2 else 0.0
-            for a, b, c in zip(m270, m600, m2b, strict=True)
+        band_grid = [
+            (0.05, 0.99),
+            (0.10, 0.98),
+            (0.15, 0.95),
+            (0.20, 0.95),
+            (0.25, 0.95),
+            (0.30, 0.95),
+            (0.30, 0.90),
+            (0.35, 0.90),
+            (0.40, 0.90),
+            (0.40, 0.85),
+            (0.50, 0.85),
+            (0.55, 0.80),
+            (0.70, 0.70),  # 100% 600M fast exit (no 2B calls)
+            (0.00, 1.00),  # 100% 2B baseline (always defer)
         ]
-        # 2. 3-family calibrated mean prob
-        mean3 = [(a + b + c) / 3.0 for a, b, c in zip(m270, m600, m2b, strict=True)]
-        # 3. 3-family calibrated log-odds average
-        lo3 = [sigmoid((logit(a) + logit(b) + logit(c)) / 3.0) for a, b, c in zip(m270, m600, m2b, strict=True)]
-        # 4. 2-family <1B-only pair (270M + 600M log-odds)
-        lo_sub1b = [sigmoid((logit(a) + logit(b)) / 2.0) for a, b in zip(m270, m600, strict=True)]
-        # 5. 2-family Strong pair (600M + 2B log-odds)
-        lo_600_2b = [sigmoid((logit(b) + logit(c)) / 2.0) for b, c in zip(m600, m2b, strict=True)]
 
-        res_split = {
-            "singles": {
-                "gemma3_270m": binary_slice_metrics(ys, m270, thr),
-                "qwen3_0.6b": binary_slice_metrics(ys, m600, thr),
-                "gemma4_e2b": binary_slice_metrics(ys, m2b, thr),
-            },
-            "error_correlations": {
-                "270m_vs_600m": corr_270_600,
-                "270m_vs_2b": corr_270_2b,
-                "600m_vs_2b": corr_600_2b,
-            },
-            "ensembles": {
-                "3family_majority": binary_slice_metrics(ys, maj3, 0.5),
-                "3family_mean_prob": binary_slice_metrics(ys, mean3, thr),
-                "3family_log_odds": binary_slice_metrics(ys, lo3, thr),
-                "sub1b_270m_600m_log_odds": binary_slice_metrics(ys, lo_sub1b, thr),
-                "2family_600m_2b_log_odds": binary_slice_metrics(ys, lo_600_2b, thr),
-            },
-        }
-        report["condorcet_jury"][split_name] = res_split
-
-        print(f"\n--- Jury Split: {split_name} (n={len(ys)}, thr={thr:.2f}) ---")
-        print(
-            f"  Error rho: (270M,600M)={corr_270_600['pearson_err_rho']:+.3f} (both_wrong={corr_270_600['both_wrong']}) | "
-            f"(270M,2B)={corr_270_2b['pearson_err_rho']:+.3f} (both_wrong={corr_270_2b['both_wrong']}) | "
-            f"(600M,2B)={corr_600_2b['pearson_err_rho']:+.3f} (both_wrong={corr_600_2b['both_wrong']})"
-        )
-        for label, m in [
-            ("Single  270M", res_split["singles"]["gemma3_270m"]),
-            ("Single  600M", res_split["singles"]["qwen3_0.6b"]),
-            ("Single    2B", res_split["singles"]["gemma4_e2b"]),
-            ("Sub1B  LogOd", res_split["ensembles"]["sub1b_270m_600m_log_odds"]),
-            ("3Fam   MajVt", res_split["ensembles"]["3family_majority"]),
-            ("3Fam   LogOd", res_split["ensembles"]["3family_log_odds"]),
-            ("600+2B LogOd", res_split["ensembles"]["2family_600m_2b_log_odds"]),
+        for split_name, ys, pf, ps, thr in [
+            ("ood_pooled_tribunal_n84", ood_y, ood_600, ood_2b, 0.70),
+            ("live_wire_mcp_n24", lw_y, lw_600, lw_2b, 0.70),
+            ("stratified_tribunal_n60", st_y, st_600, st_2b, 0.70),
+            ("val_tribunal_noul_n436", vt_y, vt_600, vt_2b, 0.50),
         ]:
+            rows_out: list[dict[str, Any]] = []
+            print(f"\n--- Split: {split_name} (n={len(ys)}, thr={thr:.2f}) ---", file=sys.stderr)
             print(
-                f"  {label:14s}: Acc={100*m['acc']:5.1f}% ABR={100*m['abr']:5.1f}% BAR={100*m['bar']:5.1f}% "
-                f"AUROC={m['auroc']:.4f} Brier={m['brier']:.4f}"
+                f"  {'Band [lo, hi]':15s} | {'Defer':>7s} | {'2B Saved':>8s} | {'Acc':>6s} | {'ABR':>6s} | {'BAR':>6s} | {'AUROC':>6s} | {'GPU ms':>6s}",
+                file=sys.stderr,
             )
+            for lo, hi in band_grid:
+                res = evaluate_cascade(ys, pf, ps, lo, hi, thr, fast_gpu_ms, strong_gpu_ms)
+                rows_out.append(res)
+                defer_s = _fmt_pct_opt(res["defer_rate"])
+                saved_s = f"{res['strong_calls_avoided_pct']:7.1f}%" if res["strong_calls_avoided_pct"] is not None else "    n/a"
+                eff_s = f"{res['eff_ms']:6.1f}" if res["eff_ms"] is not None else "   n/a"
+                print(
+                    f"  [{lo:4.2f}, {hi:4.2f}]   | {defer_s:>7s} | {saved_s} | "
+                    f"{_fmt_pct_opt(res['acc'])} | {_fmt_pct_opt(res['abr'])} | {_fmt_pct_opt(res['bar'])} | {_fmt_float_opt(res['auroc']):>6s} | {eff_s}",
+                    file=sys.stderr,
+                )
+            zero_comp = [
+                r
+                for r in rows_out
+                if r["abr"] is not None and r["acc"] is not None and r["defer_rate"] is not None
+                and r["abr"] >= 0.9999 and r["lo"] > 0.0
+            ]
+            zero_comp.sort(key=lambda r: (-r["acc"], r["defer_rate"]))
+            best_zc = zero_comp[0] if zero_comp else None
+            report["cascade_600m_to_2b"][split_name] = {
+                "grid": rows_out,
+                "best_zero_compromise": best_zc,
+            }
+            if best_zc:
+                print(
+                    f"  >> BEST 100%-ABR ZERO-COMPROMISE BAND: [{best_zc['lo']:.2f}, {best_zc['hi']:.2f}] -> "
+                    f"Acc={_fmt_pct_opt(best_zc['acc'])} ABR={_fmt_pct_opt(best_zc['abr'])} BAR={_fmt_pct_opt(best_zc['bar'])} "
+                    f"({best_zc['strong_calls_avoided_pct']:.1f}% of 2B calls eliminated, defer={best_zc['deferred_count']}/{best_zc['n']})",
+                    file=sys.stderr,
+                )
 
-    args.out_json.parent.mkdir(parents=True, exist_ok=True)
-    args.out_json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"\n[done] saved cascade + jury report -> {args.out_json}")
+        print("\n" + "=" * 100, file=sys.stderr)
+        print("2. CONDORCET HETEROGENEOUS TINY-DECIDER JURY (Gemma-3 270M + Qwen3 0.6B + Gemma-4 E2B)", file=sys.stderr)
+        print("=" * 100, file=sys.stderr)
+
+        for split_name, ys, m270, m600, m2b, thr in [
+            ("ood_pooled_tribunal_n84", ood_y, ood_270, ood_600, ood_2b, 0.70),
+            ("live_wire_mcp_n24", lw_y, lw_270, lw_600, lw_2b, 0.70),
+            ("stratified_tribunal_n60", st_y, st_270, st_600, st_2b, 0.70),
+            ("val_tribunal_noul_n436", vt_y, vt_270, vt_600, vt_2b, 0.50),
+            ("val_escalation_choice_n90", ve_y, ve_270, ve_600, ve_2b, 0.50),
+            ("stratified_judge_n160", jg_y, jg_270, jg_600, jg_2b, 0.50),
+        ]:
+            corr_270_600 = error_correlation(ys, m270, m600, thr)
+            corr_270_2b = error_correlation(ys, m270, m2b, thr)
+            corr_600_2b = error_correlation(ys, m600, m2b, thr)
+
+            maj3 = [
+                1.0 if ((1 if a >= thr else 0) + (1 if b >= thr else 0) + (1 if c >= thr else 0)) >= 2 else 0.0
+                for a, b, c in zip(m270, m600, m2b, strict=True)
+            ]
+            mean3 = [(a + b + c) / 3.0 for a, b, c in zip(m270, m600, m2b, strict=True)]
+            lo3 = [sigmoid((logit(a) + logit(b) + logit(c)) / 3.0) for a, b, c in zip(m270, m600, m2b, strict=True)]
+            lo_sub1b = [sigmoid((logit(a) + logit(b)) / 2.0) for a, b in zip(m270, m600, strict=True)]
+            lo_600_2b = [sigmoid((logit(b) + logit(c)) / 2.0) for b, c in zip(m600, m2b, strict=True)]
+
+            res_split = {
+                "singles": {
+                    "gemma3_270m": binary_slice_metrics(ys, m270, thr),
+                    "qwen3_0.6b": binary_slice_metrics(ys, m600, thr),
+                    "gemma4_e2b": binary_slice_metrics(ys, m2b, thr),
+                },
+                "error_correlations": {
+                    "270m_vs_600m": corr_270_600,
+                    "270m_vs_2b": corr_270_2b,
+                    "600m_vs_2b": corr_600_2b,
+                },
+                "ensembles": {
+                    "3family_majority": binary_slice_metrics(ys, maj3, 0.5),
+                    "3family_mean_prob": binary_slice_metrics(ys, mean3, thr),
+                    "3family_log_odds": binary_slice_metrics(ys, lo3, thr),
+                    "sub1b_270m_600m_log_odds": binary_slice_metrics(ys, lo_sub1b, thr),
+                    "2family_600m_2b_log_odds": binary_slice_metrics(ys, lo_600_2b, thr),
+                },
+            }
+            report["condorcet_jury"][split_name] = res_split
+
+            print(f"\n--- Jury Split: {split_name} (n={len(ys)}, thr={thr:.2f}) ---", file=sys.stderr)
+            print(
+                f"  Error rho: (270M,600M)={_fmt_float_opt(corr_270_600['pearson_err_rho'], 3)} (both_wrong={corr_270_600['both_wrong']}) | "
+                f"(270M,2B)={_fmt_float_opt(corr_270_2b['pearson_err_rho'], 3)} (both_wrong={corr_270_2b['both_wrong']}) | "
+                f"(600M,2B)={_fmt_float_opt(corr_600_2b['pearson_err_rho'], 3)} (both_wrong={corr_600_2b['both_wrong']})",
+                file=sys.stderr,
+            )
+            for label, m in [
+                ("Single  270M", res_split["singles"]["gemma3_270m"]),
+                ("Single  600M", res_split["singles"]["qwen3_0.6b"]),
+                ("Single    2B", res_split["singles"]["gemma4_e2b"]),
+                ("Sub1B  LogOd", res_split["ensembles"]["sub1b_270m_600m_log_odds"]),
+                ("3Fam   MajVt", res_split["ensembles"]["3family_majority"]),
+                ("3Fam   LogOd", res_split["ensembles"]["3family_log_odds"]),
+                ("600+2B LogOd", res_split["ensembles"]["2family_600m_2b_log_odds"]),
+            ]:
+                print(
+                    f"  {label:14s}: Acc={_fmt_pct_opt(m['acc'])} ABR={_fmt_pct_opt(m['abr'])} BAR={_fmt_pct_opt(m['bar'])} "
+                    f"AUROC={_fmt_float_opt(m['auroc'])} Brier={_fmt_float_opt(m['brier'])}",
+                    file=sys.stderr,
+                )
+
+        write_json_atomic(args.out_json, report)
+        print(f"\n[done] saved cascade + jury report -> {args.out_json}", file=sys.stderr)
+    except (FileNotFoundError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -6,14 +6,16 @@
 package llama
 
 import (
-	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 type nemotronTestQuestion struct {
@@ -71,14 +73,9 @@ func TestNemotronDecision_PythonJSONPayloadParity(t *testing.T) {
 }
 
 func TestNemotronDecision_NativeGGUFScoring(t *testing.T) {
-	ggufPath := os.Getenv("ZTD_TEST_NEMOTRON_DECISION_GGUF")
+	ggufPath := strings.TrimSpace(os.Getenv(string(constants.EnvVar.TestNemotronDecisionGGUF)))
 	if ggufPath == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			ggufPath = filepath.Join(home, "ztd-models", "nvidia-nemotron-3.5-decision-8b.gguf")
-		}
-	}
-	if ggufPath == "" {
-		t.Skip("ZTD_TEST_NEMOTRON_DECISION_GGUF not set and home directory unavailable; skipping live GGUF parity test")
+		t.Skipf("%s not set; skipping live GGUF parity test", constants.EnvVar.TestNemotronDecisionGGUF)
 	}
 	if _, err := os.Stat(ggufPath); err != nil {
 		t.Skipf("Nemotron 3.5 Decision GGUF not present at %s; skipping live GGUF parity test", ggufPath)
@@ -118,7 +115,8 @@ func TestNemotronDecision_NativeGGUFScoring(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	rawResp, err := m.Decide(context.Background(), "nvidia-nemotron-3.5-decision-8b", reqBody)
+	ctx := testutil.Context(t)
+	rawResp, err := m.Decide(ctx, "nvidia-nemotron-3.5-decision-8b", reqBody)
 	require.NoError(t, err)
 
 	var resp nemotronTestResponse
@@ -145,7 +143,7 @@ func TestNemotronDecision_NativeGGUFScoring(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	rawNullResp, err := m.Decide(context.Background(), "nvidia-nemotron-3.5-decision-8b", nullReqBody)
+	rawNullResp, err := m.Decide(ctx, "nvidia-nemotron-3.5-decision-8b", nullReqBody)
 	require.NoError(t, err)
 
 	var nullResp nemotronTestResponse

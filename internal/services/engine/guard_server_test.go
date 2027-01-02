@@ -6,7 +6,9 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -582,9 +584,42 @@ func TestServer_ReasoningBudgetValidationDefaultsAndTelemetry(t *testing.T) {
 	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
 	assert.Equal(t, 0, *b.lastParams.ReasoningBudgetTokens)
 
-	// 3. Invalid reasoning_budget_tokens (< -1) fails closed with HTTP 400.
+	// 3. Invalid reasoning_budget_tokens (< -1 or > math.MaxInt32) fails closed with HTTP 400.
 	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":-2}`)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	overBudgetBody := fmt.Sprintf(`{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":%d}`, int64(math.MaxInt32)+1)
+	rec = postChat(t, srv, overBudgetBody)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 4. Mutating caller's ServerConfig.ReasoningBudgetTokens pointer after
+	// NewServer does not mutate the server's defensively copied default.
+	defaultBudget = 999
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 128, *b.lastParams.ReasoningBudgetTokens)
+
+	// 5. NewServer rejects out-of-range ReasoningBudgetTokens (< -1 or > math.MaxInt32).
+	tooLow := -2
+	_, err = NewServer(ServerConfig{
+		Backend:               b,
+		Guard:                 g,
+		Logger:                slog.New(slog.DiscardHandler),
+		ReasoningBudgetTokens: &tooLow,
+	})
+	require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+
+	if math.MaxInt > math.MaxInt32 {
+		tooHigh := int(math.MaxInt32) + 1
+		_, err = NewServer(ServerConfig{
+			Backend:               b,
+			Guard:                 g,
+			Logger:                slog.New(slog.DiscardHandler),
+			ReasoningBudgetTokens: &tooHigh,
+		})
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	}
 }
 
 type fakeDeciderBackend struct {
@@ -637,6 +672,22 @@ func TestServer_SystemOneEndpoint(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)))
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+
+	// 5. Context overflow sentinel returns 400 context_length_exceeded.
+	fb.decideErr = constants.ErrInferenceContextOverflow
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"context_length_exceeded"`)
+
+	// 6. Canceled client context returns early without writing an error body.
+	fb.decideErr = context.Canceled
+	canceledCtx, cancel := context.WithCancel(testutil.Context(t))
+	cancel()
+	rec = httptest.NewRecorder()
+	reqCanceled := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)).WithContext(canceledCtx)
+	srv.Handler().ServeHTTP(rec, reqCanceled)
+	assert.Empty(t, rec.Body.String())
 }
 
 func ptrStr(s string) *string { return &s }

@@ -324,6 +324,9 @@ func validateTrainingJobDefinition(def TrainingJobDefinition) error {
 	if err := validatePathElements(pathElement{name: "training job name", value: def.Name}); err != nil {
 		return err
 	}
+	if err := ValidateTrainingBackend(def.Backend); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
 	if strings.TrimSpace(def.BaseModel) == "" {
 		return fmt.Errorf("training job %q requires a base model: %w", def.Name, constants.ErrMissingRequiredField)
 	}

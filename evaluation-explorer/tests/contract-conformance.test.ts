@@ -230,13 +230,32 @@ describe('guards reject unknown fields and bad enums', () => {
     };
     expect(() => validate(base)).not.toThrow();
     expect(() => validate({ ...base, schema_version: '1.19.0' })).toThrowError(ValidationError);
-    expect(() => validate({
+
+    const withEscalations = (patch: Record<string, unknown>) => ({
       ...base,
       formations: [{
         ...base.formations[0]!,
-        escalations: { ...base.formations[0]!.escalations, by_reason: { invalid_reason: 1 } },
+        escalations: { ...base.formations[0]!.escalations, ...patch },
       }],
-    })).toThrowError(ValidationError);
+    });
+    for (const badPatch of [
+      { by_reason: { invalid_reason: 1 } },
+      { by_reason: { system_one_controller: -1 } },
+      { eligible_count: 0 },
+      { eligible_count: 11 },
+      { escalated_count: -1 },
+      { escalated_count: 11 },
+      { escalation_pass_count: -1 },
+      { escalation_pass_count: 3 },
+      { assistant_only_count: -1 },
+      { direct_primary_count: -1 },
+      { assistant_only_count: 5, direct_primary_count: 4 }, // 2 + 5 + 4 = 11 > eligible_count (10)
+      { escalation_rate: -0.1 },
+      { escalation_rate: 1.01 },
+      { extra_field: 1 },
+    ]) {
+      expect(() => validate(withEscalations(badPatch))).toThrowError(ValidationError);
+    }
   });
 });
 

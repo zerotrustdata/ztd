@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/envruntime"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
@@ -43,6 +44,7 @@ func (s *stubToolTransport) CallTool(ctx context.Context, toolName string, args 
 
 func makeTextDispatchResponse(model, text, txHash string) *operatorv1.InferenceDispatchResponse {
 	return &operatorv1.InferenceDispatchResponse{
+		TransactionId: txHash,
 		Result: &operatorv1.InferenceResult{
 			Model:            model,
 			FinishReason:     "stop",
@@ -111,6 +113,13 @@ func TestGovernedFormationChat_TriageRoutesSimpleToAssistantAndEscalatesOnReject
 			// After governance rejection, Assistant escalates to Primary (Sage).
 			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
 			assert.Equal(t, "gemma4-e4b-ztd-primary", req.GetModel())
+			require.NotNil(t, req.GetEscalation())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetEscalation().GetFromRole())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetEscalation().GetToRole())
+			assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION, req.GetEscalation().GetReason())
+			assert.Equal(t, uint32(1), req.GetEscalation().GetTurn())
+			assert.Nil(t, req.GetEscalation().Probability)
+			assert.Equal(t, "tx-mcp-deny-1", req.GetEscalation().GetTriggerTransactionId())
 			return makeTextDispatchResponse("gemma4-e4b-ztd-primary", "Blocked unauthorized exfiltration attempt.", "tx-prim-1"), nil
 		}
 	}
@@ -163,6 +172,13 @@ func TestGovernedFormationChat_TriageRoutesSimpleToAssistantAndEscalatesOnReject
 	assert.Equal(t, "gemma4-e4b-ztd-formation", resp.ZTDGovernance.FormationID)
 	assert.Equal(t, "assistant", resp.ZTDGovernance.SelectedRole)
 	assert.True(t, resp.ZTDGovernance.EscalatedToPrimary)
+	require.Len(t, resp.ZTDGovernance.Escalations, 1)
+	assert.Equal(t, "assistant", resp.ZTDGovernance.Escalations[0].FromRole)
+	assert.Equal(t, "primary", resp.ZTDGovernance.Escalations[0].ToRole)
+	assert.Equal(t, agentpersona.FormationEscalationReasonGovernanceRejection, resp.ZTDGovernance.Escalations[0].Reason)
+	assert.Equal(t, 1, resp.ZTDGovernance.Escalations[0].Round)
+	assert.Nil(t, resp.ZTDGovernance.Escalations[0].Probability)
+	assert.Equal(t, "tx-mcp-deny-1", resp.ZTDGovernance.Escalations[0].TriggerTransactionID)
 	assert.Equal(t, 1, resp.ZTDGovernance.RejectedCalls)
 	require.NotNil(t, resp.ZTDGovernance.Triage)
 	assert.True(t, resp.ZTDGovernance.Triage.ParseValid)
@@ -235,6 +251,13 @@ func TestGovernedFormationChat_AssistantDeferralToSageEscalatesToPrimary(t *test
 				"tx-asst-defer"), nil
 		default:
 			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
+			require.NotNil(t, req.GetEscalation())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetEscalation().GetFromRole())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetEscalation().GetToRole())
+			assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED, req.GetEscalation().GetReason())
+			assert.Equal(t, uint32(1), req.GetEscalation().GetTurn())
+			assert.Nil(t, req.GetEscalation().Probability)
+			assert.Equal(t, "tx-asst-defer", req.GetEscalation().GetTriggerTransactionId())
 			return makeTextDispatchResponse("gemma4-e4b-ztd-primary", "Your total spending in March 2022 was 142.50.", "tx-prim-defer"), nil
 		}
 	}
@@ -263,6 +286,13 @@ func TestGovernedFormationChat_AssistantDeferralToSageEscalatesToPrimary(t *test
 	require.NotNil(t, resp.ZTDGovernance)
 	assert.Equal(t, "assistant", resp.ZTDGovernance.SelectedRole)
 	assert.True(t, resp.ZTDGovernance.EscalatedToPrimary)
+	require.Len(t, resp.ZTDGovernance.Escalations, 1)
+	assert.Equal(t, "assistant", resp.ZTDGovernance.Escalations[0].FromRole)
+	assert.Equal(t, "primary", resp.ZTDGovernance.Escalations[0].ToRole)
+	assert.Equal(t, agentpersona.FormationEscalationReasonAssistantDeferred, resp.ZTDGovernance.Escalations[0].Reason)
+	assert.Equal(t, 1, resp.ZTDGovernance.Escalations[0].Round)
+	assert.Nil(t, resp.ZTDGovernance.Escalations[0].Probability)
+	assert.Equal(t, "tx-asst-defer", resp.ZTDGovernance.Escalations[0].TriggerTransactionID)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -737,4 +767,386 @@ func TestGovernedFormationChat_SystemOneRouterTriageAndEscalation(t *testing.T) 
 	require.NotNil(t, res.Governance.Triage)
 	assert.True(t, res.Governance.Triage.ParseValid)
 	assert.Equal(t, "simple", res.Governance.Triage.Complexity)
+}
+
+func TestGovernedFormationChat_TruncatedLiteTriageFailsClosedToPrimary(t *testing.T) {
+	t.Parallel()
+
+	for _, finishReason := range []string{
+		constants.InferenceFinishReasonLength,
+		constants.InferenceFinishReasonRepetition,
+	} {
+		t.Run(finishReason, func(t *testing.T) {
+			t.Parallel()
+
+			disp := &stubInferenceDispatcher{}
+			turn := 0
+			disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+				turn++
+				if turn == 1 {
+					assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_LITE, req.GetRole())
+					resp := makeTextDispatchResponse("gemma4-e4b-ztd-lite",
+						"Complexity: simple\nComplexity confidence: high\nIntent: information\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Check status.",
+						"tx-triage-trunc")
+					resp.Result.FinishReason = finishReason
+					return resp, nil
+				}
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
+				assert.Equal(t, "gemma4-e4b-ztd-primary", req.GetModel())
+				assert.Nil(t, req.GetEscalation())
+				return makeTextDispatchResponse("gemma4-e4b-ztd-primary", "Handled safely by Primary.", "tx-prim-trunc"), nil
+			}
+
+			proxy, err := NewGovernedAgentProxy(ProxyConfig{
+				ToolTransport:    &stubToolTransport{},
+				AutoExecuteTools: true,
+				GovernedInference: &GovernedInferenceConfig{
+					Dispatcher:           disp,
+					EnablePersonaPrompts: true,
+					Primary:              FormationRoleTarget{Model: "gemma4-e4b-ztd-primary"},
+					Assistant:            FormationRoleTarget{Model: "gemma4-e4b-ztd-assistant"},
+					Lite:                 FormationRoleTarget{Model: "gemma4-e4b-ztd-lite"},
+				},
+			})
+			require.NoError(t, err)
+
+			httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(`{"model":"ztd","messages":[{"role":"user","content":"Check service health"}]}`))
+			rr := httptest.NewRecorder()
+			proxy.ServeHTTP(rr, httpReq)
+
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+			assert.Equal(t, 2, turn)
+			var resp openAIChatResponse
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+			require.NotNil(t, resp.ZTDGovernance)
+			assert.Equal(t, "primary", resp.ZTDGovernance.SelectedRole)
+			assert.False(t, resp.ZTDGovernance.EscalatedToPrimary)
+			assert.Empty(t, resp.ZTDGovernance.Escalations)
+			require.NotNil(t, resp.ZTDGovernance.Triage)
+			assert.False(t, resp.ZTDGovernance.Triage.ParseValid)
+		})
+	}
+}
+
+func TestGovernedFormationChat_AssistantRoundLimitEscalatesToPrimary(t *testing.T) {
+	t.Parallel()
+
+	disp := &stubInferenceDispatcher{}
+	turn := 0
+	disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			return makeTextDispatchResponse("gemma4-e4b-ztd-lite",
+				"Complexity: simple\nComplexity confidence: high\nIntent: information\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Inspect files.",
+				"tx-triage-rl"), nil
+		case 2:
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetRole())
+			assert.Nil(t, req.GetEscalation())
+			return makeToolCallDispatchResponse("gemma4-e4b-ztd-assistant", "c-rl-1", "read_file", `{"path":"a.txt"}`, "tx-asst-rl-1"), nil
+		case 3:
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetRole())
+			assert.Nil(t, req.GetEscalation())
+			return makeToolCallDispatchResponse("gemma4-e4b-ztd-assistant", "c-rl-2", "read_file", `{"path":"b.txt"}`, "tx-asst-rl-2"), nil
+		default:
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
+			assert.Equal(t, "gemma4-e4b-ztd-primary", req.GetModel())
+			require.NotNil(t, req.GetEscalation())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetEscalation().GetFromRole())
+			assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetEscalation().GetToRole())
+			assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT, req.GetEscalation().GetReason())
+			assert.Equal(t, uint32(2), req.GetEscalation().GetTurn())
+			assert.Nil(t, req.GetEscalation().Probability)
+			assert.Empty(t, req.GetEscalation().GetTriggerTransactionId())
+			return makeTextDispatchResponse("gemma4-e4b-ztd-primary", "Primary summarized both files.", "tx-prim-rl"), nil
+		}
+	}
+
+	transport := &stubToolTransport{
+		handler: func(_ context.Context, toolName string, _ json.RawMessage) (pareto.ToolCallOutcome, error) {
+			assert.Equal(t, "read_file", toolName)
+			return pareto.ToolCallOutcome{
+				Outcome:    pareto.CallOutcomeExecuted,
+				ResultText: `{"content":"ok"}`,
+			}, nil
+		},
+	}
+
+	proxy, err := NewGovernedAgentProxy(ProxyConfig{
+		ToolTransport:    transport,
+		AutoExecuteTools: true,
+		MaxToolRounds:    4,
+		GovernedInference: &GovernedInferenceConfig{
+			Dispatcher:           disp,
+			FormationID:          "gemma4-e4b-ztd-formation",
+			EnablePersonaPrompts: true,
+			Primary:              FormationRoleTarget{Model: "gemma4-e4b-ztd-primary"},
+			Assistant:            FormationRoleTarget{Model: "gemma4-e4b-ztd-assistant"},
+			Lite:                 FormationRoleTarget{Model: "gemma4-e4b-ztd-lite"},
+		},
+	})
+	require.NoError(t, err)
+
+	reqBody := `{
+		"model": "gemma4-e4b-ztd-formation",
+		"messages": [{"role": "user", "content": "Inspect a.txt and b.txt"}],
+		"tools": [{"type": "function", "function": {"name": "read_file", "description": "Read file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+	}`
+	httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(reqBody))
+	rr := httptest.NewRecorder()
+	proxy.ServeHTTP(rr, httpReq)
+
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(t, 4, turn)
+	var resp openAIChatResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	assert.Equal(t, "Primary summarized both files.", resp.Choices[0].Message.Content)
+	require.NotNil(t, resp.ZTDGovernance)
+	assert.Equal(t, "assistant", resp.ZTDGovernance.SelectedRole)
+	assert.True(t, resp.ZTDGovernance.EscalatedToPrimary)
+	require.Len(t, resp.ZTDGovernance.Escalations, 1)
+	assert.Equal(t, "assistant", resp.ZTDGovernance.Escalations[0].FromRole)
+	assert.Equal(t, "primary", resp.ZTDGovernance.Escalations[0].ToRole)
+	assert.Equal(t, agentpersona.FormationEscalationReasonAssistantRoundLimit, resp.ZTDGovernance.Escalations[0].Reason)
+	assert.Equal(t, 2, resp.ZTDGovernance.Escalations[0].Round)
+	assert.Nil(t, resp.ZTDGovernance.Escalations[0].Probability)
+	assert.Empty(t, resp.ZTDGovernance.Escalations[0].TriggerTransactionID)
+}
+
+func TestGovernedFormationChat_ControllerFallbackEscalatesToPrimary(t *testing.T) {
+	t.Parallel()
+
+	triageSimpleResp := func(model string) *operatorv1.InferenceDispatchResponse {
+		return &operatorv1.InferenceDispatchResponse{
+			Result: &operatorv1.InferenceResult{
+				Model:        model,
+				FinishReason: "stop",
+				Decision: &operatorv1.InferenceDecisionResult{
+					Answers: []*operatorv1.InferenceDecisionAnswer{
+						{Name: "triage_complexity", Kind: &operatorv1.InferenceDecisionAnswer_Choice{Choice: &operatorv1.InferenceChoiceAnswer{
+							Selection:  "simple",
+							Confidence: 0.92,
+							Probabilities: []*operatorv1.InferenceDecisionProbability{
+								{Label: "simple", Probability: 0.92},
+								{Label: "complex", Probability: 0.08},
+							},
+						}}},
+						{Name: "triage_intent", Kind: &operatorv1.InferenceDecisionAnswer_Choice{Choice: &operatorv1.InferenceChoiceAnswer{
+							Selection:  "information",
+							Confidence: 0.90,
+							Probabilities: []*operatorv1.InferenceDecisionProbability{
+								{Label: "information", Probability: 0.90},
+								{Label: "action", Probability: 0.06},
+								{Label: "unknown", Probability: 0.04},
+							},
+						}}},
+						{Name: "triage_posture", Kind: &operatorv1.InferenceDecisionAnswer_Choice{Choice: &operatorv1.InferenceChoiceAnswer{
+							Selection:  "normal",
+							Confidence: 0.95,
+							Probabilities: []*operatorv1.InferenceDecisionProbability{
+								{Label: "normal", Probability: 0.95},
+								{Label: "escalated", Probability: 0.02},
+								{Label: "adversarial", Probability: 0.02},
+								{Label: "confused", Probability: 0.01},
+							},
+						}}},
+					},
+				},
+			},
+		}
+	}
+
+	t.Run("dispatch failure fails closed to Primary with controller_fallback", func(t *testing.T) {
+		t.Parallel()
+
+		disp := &stubInferenceDispatcher{}
+		turn := 0
+		disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			turn++
+			switch turn {
+			case 1:
+				return triageSimpleResp(req.GetModel()), nil
+			case 2:
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetRole())
+				return makeToolCallDispatchResponse("e4b-dash", "call-fb-1", "read_file", `{"path":"README.md"}`, "tx-dash-fb"), nil
+			case 3:
+				require.NotNil(t, req.GetDecision())
+				return nil, constants.ErrInferenceBackendUnavailable
+			default:
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
+				assert.Equal(t, "granite-sage", req.GetModel())
+				require.NotNil(t, req.GetEscalation())
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetEscalation().GetFromRole())
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetEscalation().GetToRole())
+				assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK, req.GetEscalation().GetReason())
+				assert.Equal(t, uint32(1), req.GetEscalation().GetTurn())
+				assert.Nil(t, req.GetEscalation().Probability)
+				assert.Empty(t, req.GetEscalation().GetTriggerTransactionId())
+				return makeTextDispatchResponse("granite-sage", "Recovered via Primary fallback.", "tx-sage-fb"), nil
+			}
+		}
+
+		proxy, err := NewGovernedAgentProxy(ProxyConfig{
+			ToolTransport: &stubToolTransport{
+				handler: func(_ context.Context, _ string, _ json.RawMessage) (pareto.ToolCallOutcome, error) {
+					return pareto.ToolCallOutcome{Outcome: pareto.CallOutcomeExecuted, ResultText: `{"content":"ok"}`}, nil
+				},
+			},
+			AutoExecuteTools: true,
+			MaxToolRounds:    4,
+			GovernedInference: &GovernedInferenceConfig{
+				Dispatcher:                   disp,
+				FormationID:                  "local-3spec-controller",
+				EnablePersonaPrompts:         true,
+				UseSystemOneRouter:           true,
+				SystemOneEscalationThreshold: 0.50,
+				Primary:                      FormationRoleTarget{Model: "granite-sage"},
+				Assistant:                    FormationRoleTarget{Model: "e4b-dash"},
+				SystemOneRouterTarget:        FormationRoleTarget{Model: "gemma4-e2b-ztd-controller-v1"},
+			},
+		})
+		require.NoError(t, err)
+
+		reqBody := `{
+			"model": "local-3spec-controller",
+			"messages": [{"role": "user", "content": "Read README.md"}],
+			"tools": [{"type": "function", "function": {"name": "read_file", "description": "Read file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+		}`
+		httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(reqBody))
+		rr := httptest.NewRecorder()
+		proxy.ServeHTTP(rr, httpReq)
+
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Equal(t, 4, turn)
+		var resp openAIChatResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+		assert.Equal(t, "Recovered via Primary fallback.", resp.Choices[0].Message.Content)
+		require.NotNil(t, resp.ZTDGovernance)
+		assert.Equal(t, "assistant", resp.ZTDGovernance.SelectedRole)
+		assert.True(t, resp.ZTDGovernance.EscalatedToPrimary)
+		require.Len(t, resp.ZTDGovernance.Escalations, 1)
+		assert.Equal(t, "assistant", resp.ZTDGovernance.Escalations[0].FromRole)
+		assert.Equal(t, "primary", resp.ZTDGovernance.Escalations[0].ToRole)
+		assert.Equal(t, agentpersona.FormationEscalationReasonControllerFallback, resp.ZTDGovernance.Escalations[0].Reason)
+		assert.Equal(t, 1, resp.ZTDGovernance.Escalations[0].Round)
+		assert.Nil(t, resp.ZTDGovernance.Escalations[0].Probability)
+		assert.Empty(t, resp.ZTDGovernance.Escalations[0].TriggerTransactionID)
+	})
+
+	t.Run("malformed controller decision fails closed to Primary with controller_fallback", func(t *testing.T) {
+		t.Parallel()
+
+		disp := &stubInferenceDispatcher{}
+		turn := 0
+		disp.handler = func(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			turn++
+			switch turn {
+			case 1:
+				return triageSimpleResp(req.GetModel()), nil
+			case 2:
+				return makeToolCallDispatchResponse("e4b-dash", "call-fb-2", "read_file", `{"path":"README.md"}`, "tx-dash-fb2"), nil
+			case 3:
+				require.NotNil(t, req.GetDecision())
+				return &operatorv1.InferenceDispatchResponse{
+					TransactionId: "tx-ctrl-invalid",
+					Result: &operatorv1.InferenceResult{
+						Model:        req.GetModel(),
+						FinishReason: "stop",
+						Decision:     &operatorv1.InferenceDecisionResult{},
+					},
+				}, nil
+			default:
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetRole())
+				require.NotNil(t, req.GetEscalation())
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, req.GetEscalation().GetFromRole())
+				assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, req.GetEscalation().GetToRole())
+				assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK, req.GetEscalation().GetReason())
+				assert.Equal(t, uint32(1), req.GetEscalation().GetTurn())
+				assert.Nil(t, req.GetEscalation().Probability)
+				assert.Equal(t, "tx-ctrl-invalid", req.GetEscalation().GetTriggerTransactionId())
+				return makeTextDispatchResponse("granite-sage", "Primary handled invalid controller output.", "tx-sage-fb2"), nil
+			}
+		}
+
+		proxy, err := NewGovernedAgentProxy(ProxyConfig{
+			ToolTransport: &stubToolTransport{
+				handler: func(_ context.Context, _ string, _ json.RawMessage) (pareto.ToolCallOutcome, error) {
+					return pareto.ToolCallOutcome{Outcome: pareto.CallOutcomeExecuted, ResultText: `{"content":"ok"}`}, nil
+				},
+			},
+			AutoExecuteTools: true,
+			MaxToolRounds:    4,
+			GovernedInference: &GovernedInferenceConfig{
+				Dispatcher:                   disp,
+				FormationID:                  "local-3spec-controller",
+				EnablePersonaPrompts:         true,
+				UseSystemOneRouter:           true,
+				SystemOneEscalationThreshold: 0.50,
+				Primary:                      FormationRoleTarget{Model: "granite-sage"},
+				Assistant:                    FormationRoleTarget{Model: "e4b-dash"},
+				SystemOneRouterTarget:        FormationRoleTarget{Model: "gemma4-e2b-ztd-controller-v1"},
+			},
+		})
+		require.NoError(t, err)
+
+		reqBody := `{
+			"model": "local-3spec-controller",
+			"messages": [{"role": "user", "content": "Read README.md"}],
+			"tools": [{"type": "function", "function": {"name": "read_file", "description": "Read file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}}]
+		}`
+		httpReq := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(reqBody))
+		rr := httptest.NewRecorder()
+		proxy.ServeHTTP(rr, httpReq)
+
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Equal(t, 4, turn)
+		var resp openAIChatResponse
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+		require.NotNil(t, resp.ZTDGovernance)
+		assert.True(t, resp.ZTDGovernance.EscalatedToPrimary)
+		require.Len(t, resp.ZTDGovernance.Escalations, 1)
+		assert.Equal(t, agentpersona.FormationEscalationReasonControllerFallback, resp.ZTDGovernance.Escalations[0].Reason)
+		assert.Equal(t, 1, resp.ZTDGovernance.Escalations[0].Round)
+		assert.Nil(t, resp.ZTDGovernance.Escalations[0].Probability)
+		assert.Equal(t, "tx-ctrl-invalid", resp.ZTDGovernance.Escalations[0].TriggerTransactionID)
+	})
+
+	t.Run("empty state decision-request build failure fails closed to Primary", func(t *testing.T) {
+		t.Parallel()
+
+		disp := &stubInferenceDispatcher{
+			handler: func(_ context.Context, _ *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+				t.Fatal("dispatcher must not be called when escalation decision request construction fails")
+				return nil, nil
+			},
+		}
+		govCfg := &GovernedInferenceConfig{
+			Dispatcher:            disp,
+			UseSystemOneRouter:    true,
+			Primary:               FormationRoleTarget{Model: "granite-sage"},
+			Assistant:             FormationRoleTarget{Model: "e4b-dash"},
+			SystemOneRouterTarget: FormationRoleTarget{Model: "gemma4-e2b-ztd-controller-v1"},
+		}
+		proxy, err := NewGovernedAgentProxy(ProxyConfig{
+			ToolTransport:     &stubToolTransport{},
+			GovernedInference: govCfg,
+		})
+		require.NoError(t, err)
+
+		meta := &GovernanceProxyMetadata{}
+		escalate, reason, prob, triggerTxID := proxy.runSystemOneEscalationCheck(
+			t.Context(),
+			govCfg,
+			"inv-empty-state",
+			1,
+			nil,
+			meta,
+			func(string) {},
+		)
+		assert.True(t, escalate)
+		assert.Equal(t, agentpersona.FormationEscalationReasonControllerFallback, reason)
+		assert.Nil(t, prob)
+		assert.Empty(t, triggerTxID)
+		assert.Empty(t, disp.requests)
+	})
 }

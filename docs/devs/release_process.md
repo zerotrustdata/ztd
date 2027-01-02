@@ -3,8 +3,8 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.19.2
-last_updated: 2026-12-31
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - VERSION
   - Makefile
@@ -72,7 +72,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 | INV-REL-DUTY-01 | Coding agents MUST NOT run `git commit`, `git push`, `gh pr create`, or `make release`. |
 | INV-REL-DUTY-02 | The maintainer commits, merges to `main`, and runs `make release` from an up-to-date `main`. |
 | INV-REL-VER-01 | `VERSION` (`vX.Y.Z\n`) is the single source of truth for the platform and protocol version. |
-| INV-REL-VER-02 | `make version-sync-check` MUST pass: protocol doc headers, first-party `package.json`/`package-lock.json` versions, the `README.md` badge, the website hero chip, and `internal/services/inference/model_manifest.json` (`release`) match `VERSION`. |
+| INV-REL-VER-02 | `make version-sync-check` MUST pass: protocol doc headers, first-party `package.json`/`package-lock.json` versions, the `README.md` badge, the website hero chip, `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` Swagger `@version` match `VERSION`. |
 | INV-REL-VER-04 | Each release has `docs/release_notes/vX.Y.x/vX.Y.Z.md` and a row under `## vX.Y.x` in `CHANGELOG.md`. A new minor version creates both the section and the directory. |
 | INV-REL-VER-09 | Release notes start with `## [X.Y.Z] - YYYY-MM-DD - <Title>`, where the date is the planned tag date in UTC and the title names what the release delivers. The `CHANGELOG.md` row carries the same date. |
 | INV-REL-VER-10 | While the major version is 1, a release that breaks a CLI, wire, or evidence contract, or that requires the Gateway and Operators to upgrade together, bumps the minor version. Patch releases stay compatible within their minor series. |
@@ -104,7 +104,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 
 On a release branch:
 
-1. Write `vX.Y.Z` to `VERSION`, then run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip, and `internal/services/inference/model_manifest.json`).
+1. Write `vX.Y.Z` to `VERSION`, run `make version-sync` (protocol docs, npm manifests, README badge, website hero chip, `internal/services/inference/model_manifest.json`, and `cmd/ztd/main.go` Swagger `@version`), then run `make swagger-generate` so `internal/services/gateway/docs/swagger.{json,yaml}` advertise `X.Y.Z`.
 2. Rebuild embeds: `make explorer-embed`, then `make console-embed-check` (run `make console-embed` if it fails).
 3. Write `docs/release_notes/vX.Y.x/vX.Y.Z.md` (Overview, Added, Changed, Fixed, Compatibility), add its `CHANGELOG.md` row, and add it to the Documentation Catalog in `docs/devs/docs.md` (`INV-DOC-STYLE-05`).
 4. Validate catalogs, compiled-in local model manifest, build, and smoke-test: `make datasets-check && make models-check && make py-test && make build && ./ztd test release-smoke`.

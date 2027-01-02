@@ -854,3 +854,95 @@ describe('assignment role and judged criteria', () => {
     expect(screen.queryByText(/is not eligible/)).not.toBeInTheDocument();
   });
 });
+
+describe('assignment escalations, prefill metrics, and prose-less failure diagnosis', () => {
+  beforeEach(() => {
+    evalStore.loadFixtures([], []);
+  });
+
+  it('renders ESCALATED badges on a completed assignment with optional probability', () => {
+    renderAssignment([
+      assignmentResult({
+        schema_version: '1.20.0',
+        terminal_status: 'completed',
+        model_response: 'Final answer after escalation.',
+        escalations: [
+          { from_role: 'assistant', to_role: 'primary', reason: 'system_one_controller', turn: 2, probability: 0.87 },
+          { from_role: 'lite', to_role: 'primary', reason: 'governance_rejection', turn: 3 },
+        ],
+      }),
+    ]);
+
+    const firstBadge = screen.getByText('ESCALATED assistant → primary · system one controller (T2 · p=0.87)');
+    expect(firstBadge).toBeInTheDocument();
+    expect(firstBadge).toHaveAttribute(
+      'title',
+      'Mid-flight role escalation on turn 2: assistant → primary (system one controller)',
+    );
+    expect(screen.getByText('ESCALATED lite → primary · governance rejection (T3)')).toBeInTheDocument();
+  });
+
+  it('renders Prefill and Prefill tok/s tiles from prompt, cache, and prompt_eval_duration_nanos', () => {
+    renderAssignment([
+      assignmentResult({
+        schema_version: '1.20.0',
+        resource_summary: {
+          input_tokens: { value: 1000 },
+          cache_tokens: { value: 200 },
+          output_tokens: { value: 100 },
+        },
+        activity_summary: {
+          model_activity: {
+            availability: 'observed',
+            records: [
+              {
+                model_role: 'primary',
+                variant_id: 'model-1',
+                usage_availability: 'reported',
+                input_tokens: { value: 1000 },
+                cache_tokens: { value: 200 },
+                output_tokens: { value: 100 },
+                prompt_eval_duration_nanos: { value: 500_000_000 },
+                finish_state: 'stop',
+                load_state: 'warm',
+              },
+            ],
+          },
+          tool_decisions: { availability: 'not_applicable' },
+          tool_calls: { availability: 'not_applicable' },
+          policy_decisions: { availability: 'not_applicable' },
+          governed_actions: { availability: 'not_applicable' },
+        },
+      }),
+    ]);
+
+    expect(screen.getByTestId('stat-prefill')).toHaveTextContent('800 tok');
+    expect(screen.getByTestId('stat-prefill-tok/s')).toHaveTextContent('1.6K tok/s');
+  });
+
+  it('renders FailureDiagnosis with FailureTrajectoryMeta for failed assignments carrying only escalations or trajectory_outcome', () => {
+    renderAssignment([
+      assignmentResult({
+        schema_version: '1.20.0',
+        terminal_status: 'model_failed',
+        escalations: [{ from_role: 'assistant', to_role: 'primary', reason: 'assistant_round_limit', turn: 4 }],
+      }),
+    ]);
+    const escAlert = screen.getByRole('alert');
+    expect(within(escAlert).getByText(/Failure Diagnosis \(Model failed\)/)).toBeInTheDocument();
+    expect(within(escAlert).getByText('ESCALATED assistant → primary · assistant round limit (T4)')).toBeInTheDocument();
+  });
+
+  it('renders FailureDiagnosis with trajectory_outcome when failed without prose or failing chips', () => {
+    renderAssignment([
+      assignmentResult({
+        schema_version: '1.20.0',
+        terminal_status: 'model_failed',
+        trajectory_outcome: 'no_tool_call',
+      }),
+    ]);
+    const alert = screen.getByRole('alert');
+    expect(within(alert).getByText(/Failure Diagnosis \(Model failed\)/)).toBeInTheDocument();
+    expect(within(alert).getByText('NO TOOL CALL')).toBeInTheDocument();
+  });
+});

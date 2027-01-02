@@ -487,3 +487,119 @@ describe('campaign result envelope 1.2.0 (trajectory fields)', () => {
     expect(() => decodeCampaignProjectionEnvelope(envelope('1.2.0', { ...trajectoryRecord, ...extra }))).toThrow();
   });
 });
+
+describe('campaign result envelope 1.3.0 (escalations and prompt_eval_duration_nanos)', () => {
+  const baseRecord = fixtureCampaignResultEnvelope.record as CampaignResultRecord;
+  const validEscalations = [
+    {
+      from_role: 'MODEL_CAMPAIGN_ROLE_ASSISTANT',
+      to_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+      reason: 'INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER',
+      turn: 1,
+      probability: 0.87,
+    },
+    {
+      from_role: 'MODEL_CAMPAIGN_ROLE_LITE',
+      to_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+      reason: 'INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION',
+      turn: 2,
+    },
+  ];
+  const envelope = (schemaVersion: string, record: unknown) => ({
+    ...fixtureCampaignResultEnvelope,
+    schema_version: schemaVersion,
+    record,
+  });
+
+  it('accepts escalations and prompt_eval_duration_nanos at envelope 1.3.0', () => {
+    const decoded = decodeCampaignProjectionEnvelope(
+      envelope('1.3.0', {
+        ...baseRecord,
+        trajectory_outcome: 'EVALUATION_TRAJECTORY_OUTCOME_RECOVERED',
+        escalations: validEscalations,
+        activity_summary: {
+          ...baseRecord.activity_summary!,
+          model_activity: {
+            availability: 'PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED',
+            records: [
+              {
+                model_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+                variant_id: 'qwen3-4b',
+                usage_availability: 'EVALUATION_USAGE_AVAILABILITY_REPORTED',
+                input_tokens: '1000',
+                cache_tokens: '200',
+                output_tokens: '100',
+                prompt_eval_duration_nanos: '125000000',
+                finish_state: 'PUBLIC_FINISH_STATE_STOP',
+                load_state: 'EVALUATION_LOAD_STATE_WARM',
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const decodedRecord = decoded.record as CampaignResultRecord;
+    expect(decodedRecord.escalations).toEqual(validEscalations);
+    expect(decodedRecord.activity_summary?.model_activity.records?.[0]?.prompt_eval_duration_nanos).toBe('125000000');
+  });
+
+  it('reports all supported result envelope versions when given an unsupported version', () => {
+    expect(() => decodeCampaignProjectionEnvelope(envelope('1.4.0', baseRecord))).toThrow(
+      /result records require envelope 1\.0\.0, 1\.1\.0, 1\.2\.0, or 1\.3\.0/,
+    );
+  });
+
+  it.each(['1.0.0', '1.1.0', '1.2.0'])('rejects escalations on envelope %s', (version) => {
+    const rec = version === '1.0.0'
+      ? { ...historicalResultEnvelope.record, escalations: validEscalations }
+      : { ...baseRecord, escalations: validEscalations };
+    expect(() => decodeCampaignProjectionEnvelope(envelope(version, rec))).toThrow(
+      /escalations require campaign envelope 1\.3\.0/,
+    );
+  });
+
+  it.each([
+    ['from_role equals to_role', [{ ...validEscalations[0]!, to_role: 'MODEL_CAMPAIGN_ROLE_ASSISTANT' }]],
+    ['turn === 0', [{ ...validEscalations[0]!, turn: 0 }]],
+    ['negative turn', [{ ...validEscalations[0]!, turn: -1 }]],
+    ['turn exceeding 1000', [{ ...validEscalations[0]!, turn: 1001 }]],
+    ['non-integer turn', [{ ...validEscalations[0]!, turn: 1.5 }]],
+    ['probability below 0', [{ ...validEscalations[0]!, probability: -0.01 }]],
+    ['probability above 1', [{ ...validEscalations[0]!, probability: 1.01 }]],
+    ['NaN probability', [{ ...validEscalations[0]!, probability: Number.NaN }]],
+    ['non-numeric probability', [{ ...validEscalations[0]!, probability: '0.5' }]],
+    ['invalid reason', [{ ...validEscalations[0]!, reason: 'INFERENCE_ESCALATION_REASON_UNKNOWN' }]],
+    ['unknown escalation field', [{ ...validEscalations[0]!, secret: 'leak' }]],
+    ['non-array escalations', validEscalations[0]],
+  ])('rejects invalid escalations (%s)', (_label, escalations) => {
+    expect(() =>
+      decodeCampaignProjectionEnvelope(envelope('1.3.0', { ...baseRecord, escalations })),
+    ).toThrow(ValidationError);
+  });
+
+  it.each(['-5', '9007199254740992', 'abc'])('rejects malformed prompt_eval_duration_nanos (%s)', (badNanos) => {
+    expect(() =>
+      decodeCampaignProjectionEnvelope(
+        envelope('1.3.0', {
+          ...baseRecord,
+          activity_summary: {
+            ...baseRecord.activity_summary!,
+            model_activity: {
+              availability: 'PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED',
+              records: [
+                {
+                  model_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+                  variant_id: 'qwen3-4b',
+                  usage_availability: 'EVALUATION_USAGE_AVAILABILITY_REPORTED',
+                  prompt_eval_duration_nanos: badNanos,
+                  finish_state: 'PUBLIC_FINISH_STATE_STOP',
+                  load_state: 'EVALUATION_LOAD_STATE_WARM',
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ).toThrow(ValidationError);
+  });
+});

@@ -3,8 +3,8 @@ doc_id: model-provenance
 title: Model Provenance Architecture
 audience: engineering, campaign operators, and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - internal/services/inference/model_provenance/
   - protocol/proto/ztd/eval/v1/eval.proto
@@ -171,7 +171,7 @@ The Gateway persists attestation windows as canonical protojson files under `.zt
 
 ## Hosted Provider Provenance
 
-A hosted attempt has no model storage root, so no Provenance Operator reads its weights. Its evidence is the provider's reported identity, bound to the signed result. The hosted classes are `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, and `meta` (`constants.HostedInferenceProviders`; [Operator Architecture](operator.md), `INV-OP-CAP-05`).
+A hosted attempt has no model storage root, so no Provenance Operator reads its weights. Its evidence is the provider's reported identity, bound to the signed result. The hosted classes are `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`, and `xai` (`constants.HostedInferenceProviders`; [Operator Architecture](operator.md), `INV-OP-CAP-05`).
 
 The hosted window is a claim made by the vendor, not a measurement. No ztd component can read, hash, or pin the weights a hosted vendor runs, and the vendor can change, quantize, or reroute the model behind an unchanged identity. A matching hosted window proves that the governed exchange happened and that the vendor reported the expected identity. It never proves which weights produced the output. Treat hosted models as outside the trust boundary, and use a local provider wherever model provenance matters.
 

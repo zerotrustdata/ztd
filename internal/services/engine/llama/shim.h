@@ -85,8 +85,10 @@ void         ztde_model_cache_caps(ztde_model * m, int32_t * swa_window, int32_t
 // with shared-prefix KV reuse (for causal models) or single-ubatch bidirectional
 // scoring (for non-causal models such as Nemotron Decision) and sets *response_json
 // (freed with ztde_str_free).
-// Return codes: 0 = ok, -1 = unsupported model, -2 = invalid request / exceeds context,
-// -3 = runtime decode error.
+// Return codes: 0 = ok, -1 = unsupported model, -2 = invalid request,
+// -3 = runtime decode error, -4 = prompt exceeds context/batch limit.
+#define ZTDE_DECIDE_ERR_CONTEXT_OVERFLOW (-4)
+
 int32_t      ztde_model_supports_decision(ztde_model * m);
 int32_t      ztde_model_decide(ztde_model * m, const char * model_name, const char * request_json,
                                char ** response_json, char ** err);

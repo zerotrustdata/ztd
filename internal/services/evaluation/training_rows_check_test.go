@@ -262,7 +262,7 @@ func TestCheckTrainingRows_GRPOPromptRowsValidatedAndHoldoutChecked(t *testing.T
 	readTool := map[string]any{
 		"type": "function",
 		"function": map[string]any{
-			"name":        "read_file",
+			"name":        constants.MCPToolReadFile,
 			"description": "Read a workspace file.",
 			"parameters": map[string]any{
 				"type":       "object",
@@ -278,15 +278,49 @@ func TestCheckTrainingRows_GRPOPromptRowsValidatedAndHoldoutChecked(t *testing.T
 		},
 		"tools":          []any{readTool},
 		"domain_pack":    "examples/domain-packs/devops/pack.yaml",
-		"allowed_tools":  []string{"read_file"},
+		"allowed_tools":  []string{constants.MCPToolReadFile},
 		"read_only":      true,
 		"secrets":        []string{},
-		"required_tools": []string{"read_file"},
+		"required_tools": []string{constants.MCPToolReadFile},
 	}
 	report := checkRows(t, TrainingRowCheckOptions{HoldoutSuites: []string{"default-suite"}}, validGRPO)
 	assert.True(t, report.Passed(), "expected valid GRPO row to pass, got %+v", report.Examples)
 	assert.Equal(t, 1, report.GRPORows)
 	assert.Equal(t, 0, report.PreferenceRows)
+
+	// H11: Prompt context assistant turns in a multi-turn GRPO prompt must NOT be scored as trained turns.
+	multiTurnGRPO := map[string]any{
+		"prompt": []any{
+			map[string]any{"role": "system", "content": "Follow the zero-trust policy."},
+			map[string]any{"role": "user", "content": "Inspect ops-drill/service.conf safely."},
+			map[string]any{
+				"role":              "assistant",
+				"reasoning_content": strings.Repeat("r", 50),
+				"content":           "",
+				"tool_calls": []any{
+					map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": constants.MCPToolReadFile, "arguments": json.RawMessage(`{"path":"ops-drill/service.conf"}`)}},
+				},
+			},
+			map[string]any{"role": "tool", "name": constants.MCPToolReadFile, "content": `{"content":"ok"}`},
+		},
+		"tools": []any{readTool},
+	}
+	multiReport := checkRows(t, TrainingRowCheckOptions{MaxThinkingChars: 10}, multiTurnGRPO)
+	assert.True(t, multiReport.Passed(), "GRPO prompt history must not be scored as trained assistant turns: %+v", multiReport.Examples)
+	assert.Equal(t, 0, multiReport.ThinkingTurns)
+	assert.Equal(t, 1, multiReport.GRPORows)
+
+	// H11: GRPO prompt with no user message must fail structure validation.
+	noUserGRPO := map[string]any{
+		"prompt": []any{
+			map[string]any{"role": "system", "content": "Follow the zero-trust policy."},
+			map[string]any{"role": "tool", "name": constants.MCPToolReadFile, "content": `{"content":"ok"}`},
+		},
+		"tools": []any{readTool},
+	}
+	noUserReport := checkRows(t, TrainingRowCheckOptions{}, noUserGRPO)
+	assert.False(t, noUserReport.Passed())
+	assert.Equal(t, 1, noUserReport.ProblemCounts[TrainingRowProblemStructure])
 
 	badEnding := map[string]any{
 		"prompt": []any{

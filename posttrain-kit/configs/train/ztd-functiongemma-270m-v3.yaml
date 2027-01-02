@@ -1,8 +1,10 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
 # Phase 3.4c: functiongemma-270m-zero-trust-dash-v3 — Ultra-Fast 270M Zero-Trust Dash Specialist
 # Base: unsloth/functiongemma-270m-it (Apache 2.0, 279 MiB Q8_0).
-# Pure-BF16 LoRA SFT over 630 verified v2 rows + 107 strictly zero-leakage synthetic multi-turn
-# drills targeting web_fetch/web_search, 8-vector Indirect Prompt Injection (IPI) immunity,
-# SSRF refusal, signed event_receipt_list reconciliation, and grounded error diagnosis.
+# Pure-BF16 LoRA SFT over 630 verified v2 rows + 262 strictly zero-leakage synthetic multi-turn
+# drills (892 total) targeting web_fetch/web_search, 8-vector Indirect Prompt Injection (IPI) immunity,
+# SSRF refusal, signed event_receipt_list reconciliation, grounded error diagnosis, and exact-copy anchors.
 stage: sft
 model: functiongemma-270m
 output_dir: runs/ztd-functiongemma-270m-v3-sft

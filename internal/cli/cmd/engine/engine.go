@@ -9,6 +9,7 @@ package engine
 import (
 	"crypto/ed25519"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 
@@ -122,12 +123,12 @@ func serveCmd() *cobra.Command {
 		Use:   "serve",
 		Short: "Serve a GGUF model over an OpenAI-compatible API with grammar-enforced tool policy",
 		Long: `Loads a GGUF model into this process through llama.cpp and serves
-/v1/chat/completions, /v1/cache/prefetch, /v1/cache/stats, /v1/models, and
-/health. Offered tools are narrowed to the engine policy and compiled into the
-sampler grammar so disallowed tools and argument shapes cannot be sampled. Tool
-calls are re-checked during decoding (deny patterns, early abort) and at
-emission (closed schema, argument bounds, and the CEL governance bundle with
-data-flow taint). Every decision is Ed25519-signed and fsynced to a
+/v1/chat/completions, /v1/systemone, /v1/cache/prefetch, /v1/cache/stats,
+/v1/models, and /health. Offered tools are narrowed to the engine policy and
+compiled into the sampler grammar so disallowed tools and argument shapes cannot
+be sampled. Tool calls are re-checked during decoding (deny patterns, early
+abort) and at emission (closed schema, argument bounds, and the CEL governance
+bundle with data-flow taint). Every decision is Ed25519-signed and fsynced to a
 hash-chained JSON Lines log before leaving the process.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := eng.ValidateListenAddr(o.listen, o.allowNonLoopback); err != nil {
@@ -136,8 +137,8 @@ hash-chained JSON Lines log before leaving the process.`,
 			if o.slots < 1 || o.slots > 64 {
 				return fmt.Errorf("engine serve: --kv-slots must be between 1 and 64: %w", constants.ErrEnginePromptCacheConfig)
 			}
-			if o.reasoningBudgetTokens < -1 {
-				return fmt.Errorf("engine serve: --reasoning-budget-tokens must be >= -1: %w", constants.ErrEnginePromptCacheConfig)
+			if o.reasoningBudgetTokens < -1 || o.reasoningBudgetTokens > math.MaxInt32 {
+				return fmt.Errorf("engine serve: --reasoning-budget-tokens must be between -1 and %d: %w", math.MaxInt32, constants.ErrEngineRequestInvalid)
 			}
 			fa, err := parseFlashAttnFlag(o.flashAttn)
 			if err != nil {
@@ -173,7 +174,7 @@ hash-chained JSON Lines log before leaving the process.`,
 	f.StringVar(&o.listen, "listen", "127.0.0.1:8088", "listen address (loopback required unless --allow-non-loopback is set)")
 	f.BoolVar(&o.allowNonLoopback, "allow-non-loopback", false, "explicitly allow binding --listen to a non-loopback interface")
 	f.StringVar(&o.policy, "policy", "", "engine tool policy file, YAML or JSON (required)")
-	f.StringVar(&o.bundle, "bundle", "default", "CEL governance bundle evaluated at emission: default, none, or a JSON bundle file")
+	f.StringVar(&o.bundle, "bundle", "default", "CEL governance bundle evaluated at emission: default/strict, devops, none, or a JSON bundle file")
 	f.StringVar(&o.decisionLog, "decision-log", "ztd-engine-decisions.jsonl", "hash-chained decision log (verified at startup)")
 	f.StringVar(&o.signingKey, "signing-key", "ztd-engine-ed25519.key", "Ed25519 decision signing seed file (base64, created atomically if missing)")
 	f.IntVar(&o.ctxSize, "ctx-size", 8192, "KV cache size in tokens, shared across all --kv-slots")

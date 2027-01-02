@@ -43,7 +43,7 @@ describe.each([
 
   it.each([
     'fg', 'fg-muted', 'fg-dim', 'accent', 'accent-dim', 'tone-ok', 'tone-info', 'tone-warn', 'tone-critical', 'tone-neutral',
-    'series-local', 'series-openai', 'series-gemini', 'series-anthropic', 'series-mistral', 'series-meta', 'series-nebius', 'series-baseten', 'series-openrouter', 'series-multi',
+    'series-local', 'series-openai', 'series-gemini', 'series-anthropic', 'series-mistral', 'series-meta', 'series-xai', 'series-nebius', 'series-baseten', 'series-openrouter', 'series-multi',
   ])(
     '%s holds 4.5:1 on every surface',
     (tone) => {
@@ -119,5 +119,12 @@ describe('explorer design system', () => {
   it('moves nothing on hover', () => {
     const rules = sheets.flatMap((name) => [...read(name).matchAll(/([^{}]*:hover[^{}]*)\{([^{}]*)\}/g)]);
     expect(rules.filter((rule) => /transform/.test(rule[2]!)).map((rule) => rule[1]!.trim())).toEqual([]);
+  });
+
+  it('binds every provider series token in leaderboard.css', () => {
+    const css = read('leaderboard.css');
+    for (const series of ['local', 'openai', 'gemini', 'anthropic', 'mistral', 'meta', 'xai', 'nebius', 'baseten', 'openrouter', 'multi']) {
+      expect(css).toContain(`[data-series="${series}"] { --series-color: var(--series-${series}); }`);
+    }
   });
 });

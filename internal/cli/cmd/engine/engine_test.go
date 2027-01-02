@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	eng "github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -68,7 +71,7 @@ deny_patterns:
 	var packRes validatePackResult
 	require.NoError(t, json.Unmarshal(out.Bytes(), &packRes))
 	assert.True(t, packRes.Valid)
-	assert.Equal(t, "ztd-domain-pack-v1", packRes.Version)
+	assert.Equal(t, governance.DomainPackVersion, packRes.Version)
 	assert.Equal(t, "ztd-devops-reference", packRes.Name)
 	assert.Len(t, packRes.PackDigestSHA256, 64)
 	assert.Len(t, packRes.PolicyBundleDigest, 64)
@@ -163,7 +166,6 @@ func TestEngineCLI_ServeValidatesPromptCacheAndKVFlags(t *testing.T) {
 		"invalid cache-type-k":              {"--cache-type-k", "int2"},
 		"invalid cache-type-v":              {"--cache-type-v", "fp8"},
 		"quantized cache-type-v without fa": {"--cache-type-v", "q8_0", "--flash-attn", "off"},
-		"invalid reasoning-budget-tokens":   {"--reasoning-budget-tokens", "-2"},
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -172,6 +174,23 @@ func TestEngineCLI_ServeValidatesPromptCacheAndKVFlags(t *testing.T) {
 			root.SetArgs(args)
 			err := root.Execute()
 			require.ErrorIs(t, err, constants.ErrEnginePromptCacheConfig)
+		})
+	}
+
+	t.Run("reasoning-budget-tokens below -1", func(t *testing.T) {
+		root := wrapWithJSONFlag(Cmd())
+		root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--reasoning-budget-tokens", "-2"})
+		err := root.Execute()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+
+	if math.MaxInt > math.MaxInt32 {
+		t.Run("reasoning-budget-tokens exceeds int32", func(t *testing.T) {
+			root := wrapWithJSONFlag(Cmd())
+			over := strconv.FormatInt(int64(math.MaxInt32)+1, 10)
+			root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--reasoning-budget-tokens", over})
+			err := root.Execute()
+			require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
 		})
 	}
 }

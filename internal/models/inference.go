@@ -510,7 +510,7 @@ func ReconcileInferenceProgress(events []*operatorv1.InferenceProgressEvent, res
 	}
 	gotHash, err := ComputeInferenceOutputHash(parts, result.GetFinishReason())
 	if err != nil {
-		return fmt.Errorf("%w: %v", constants.ErrInferenceProgressHashMismatch, err)
+		return fmt.Errorf("%w: %w", constants.ErrInferenceProgressHashMismatch, err)
 	}
 	if gotHash != result.GetOutputHash() {
 		return fmt.Errorf("%w: concatenated progress hash mismatch", constants.ErrInferenceProgressHashMismatch)

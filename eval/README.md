@@ -30,7 +30,7 @@ See [Criterion Judge Calibration](judge-calibration/README.md) for calibration f
 ## Personas, governance freeze, and campaign immutability
 
 - **Frozen personas (`v1.19.0`)**: Campaigns freeze every registry persona's version, authoring digest, and vote digest (`Sage 1.3.0`, `Dash 1.3.0`, `Triage 1.5.0`, `Interrogator 1.3.0`, honest Tribunal / `Marshal` / `Auditor 1.6.0`, `Nemesis 1.8.0`). Run start and resume verify both platform release (`ErrEvaluationPlatformReleaseMismatch`) and persona digests (`ErrPersonaDigestMismatch`) before scheduling; create a new campaign after any release or persona update while retaining historical campaigns and evidence.
-- **Run governance freeze**: Campaigns do not freeze governance; each run freezes the live Gateway posture (`doctrine`, `consensus`, `ratify`, `notary`) and L2 consensus binding at start and refuses to resume if either changes (`ErrEvaluationRunGovernanceChanged`). Evaluation summaries project `governance_posture` (Explorer view schema `1.19.0`) without cross-posture pooling.
+- **Run governance freeze**: Campaigns do not freeze governance; each run freezes the live Gateway posture (`doctrine`, `consensus`, `ratify`, `notary`) and L2 consensus binding at start and refuses to resume if either changes (`ErrEvaluationRunGovernanceChanged`). Evaluation summaries project `governance_posture` alongside formation/assignment `escalations` (Explorer view schema `1.20.0`) without cross-posture pooling.
 - **Public refusal benchmarks**: Run `eval/suites/` refusal suites only with `--publish=false` because published assignment projections include model replies. Never run them through `ztd eval rollout` (named rollouts publish by default).
 
 ## Runtime files (campaign host)

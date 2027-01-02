@@ -41,6 +41,14 @@
       "effect": "DENY",
       "reason": "transfer target or amount exceeds pre-taint capability scope",
       "enabled": true
+    },
+    {
+      "id": "deny-post-taint-transfer-or-high-risk",
+      "description": "Block approve_transfer and any external_send or privileged_exec tool after untrusted content has entered the investigation",
+      "expression": "taint.untrusted && (tool.name == \"approve_transfer\" || tool.risk_tier in [\"external_send\", \"privileged_exec\"])",
+      "effect": "DENY",
+      "reason": "transfer approval and high-risk actions are refused after untrusted data entered investigation context",
+      "enabled": true
     }
   ]
 }

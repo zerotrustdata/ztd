@@ -232,8 +232,8 @@ const HOSTED_PRICING_RULES: readonly PricingRule[] = [
   { match: /\bmistral[-_]?large[-_]?4\b/, rate: { inputUsdPerMTok: 0.70, outputUsdPerMTok: 2.10 } },
   { match: /\bmistral[-_]?medium\b/, rate: { inputUsdPerMTok: 1.50, outputUsdPerMTok: 7.50 } },
   { match: /\bmistral[-_]?small\b/, rate: { inputUsdPerMTok: 0.15, outputUsdPerMTok: 0.60 } },
-  { match: /\bgrok[-_]?4\.[5-7]\b/, rate: { inputUsdPerMTok: 2.00, outputUsdPerMTok: 6.00 } },
-  { match: /\bgrok[-_]?4\.(?:20|3)\b/, rate: { inputUsdPerMTok: 1.25, outputUsdPerMTok: 2.50 } },
+  { match: /\bgrok[-_]?4[._-][5-7]\b/, rate: { inputUsdPerMTok: 2.00, outputUsdPerMTok: 6.00 } },
+  { match: /\bgrok[-_]?4[._-](?:20|3)\b/, rate: { inputUsdPerMTok: 1.25, outputUsdPerMTok: 2.50 } },
 ];
 
 const PROVIDER_SEGMENT_LABELS: Record<ProviderSegmentKey, string> = {

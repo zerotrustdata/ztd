@@ -342,6 +342,7 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 
 	stoppedRepeating := finishReason == constants.InferenceFinishReasonRepetition
 	if outcome.stats.PromptTokens < 0 || outcome.stats.CompletionTokens < 0 ||
+		outcome.stats.PromptTokens > math.MaxInt32 || outcome.stats.CompletionTokens > math.MaxInt32 ||
 		outcome.stats.CachedTokens < 0 || outcome.stats.CachedTokens > outcome.stats.PromptTokens ||
 		int64(outcome.stats.PromptTokens)+int64(outcome.stats.CompletionTokens) > math.MaxInt32 {
 		return nil, fmt.Errorf("engine_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
@@ -374,7 +375,7 @@ func (b *EngineBackend) Generate(ctx context.Context, req models.GenerateRequest
 
 	promptEvalDuration, generationDuration := engineDurations(outcome.stats)
 	timingSource := operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_UNSPECIFIED
-	if promptEvalDuration != nil || generationDuration != nil || outcome.timeToFirstToken != nil {
+	if loaded.LoadDurationNS != nil || promptEvalDuration != nil || generationDuration != nil || outcome.timeToFirstToken != nil {
 		timingSource = operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER
 	}
 

@@ -53,6 +53,7 @@ const KINDS: Record<string, ActivityKind> = {
   'models pull': { title: 'Download models', page: 'models', topics: () => ['models'], unlinked: true },
   'models freeze': { title: 'Sync model registry', page: 'models', topics: () => ['models'] },
   'models train': { title: 'Train adapter', page: 'training', topics: () => ['training', 'models'], unlinked: true },
+  'jobs pipelines run': { title: 'Training pipeline', page: 'training', topics: () => ['training', 'runs', 'campaigns', 'models'], unlinked: true },
   'jobs run': { title: 'Training job', page: 'training', topics: () => ['training', 'runs', 'campaigns', 'models'] },
   'jobs resume': { title: 'Resume training job', page: 'training', topics: () => ['training', 'runs', 'campaigns', 'models'] },
   'rollout run': { title: 'Rollout', page: 'rollouts', topics: () => ['rollouts', 'runs', 'campaigns'] },

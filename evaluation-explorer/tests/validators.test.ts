@@ -706,3 +706,67 @@ describe('evaluation_summary run_seconds', () => {
     expect(() => decodeViewRecord('evaluation_summary', { ...nativeEvaluation, run_seconds: '1' })).toThrow(ValidationError);
   });
 });
+
+describe('schema 1.20.0 assignment escalations and live judge token invariants', () => {
+  const validEscalation = {
+    from_role: 'assistant' as const,
+    to_role: 'primary' as const,
+    reason: 'system_one_controller' as const,
+    turn: 2,
+    probability: 0.85,
+  };
+
+  it('accepts assignment_result.escalations on 1.20.0 and rejects it below 1.20.0', () => {
+    const valid = {
+      ...fixtureEnrichedAssignmentResult,
+      schema_version: '1.20.0',
+      escalations: [validEscalation],
+    };
+    expect(() => isAssignmentResult(valid)).not.toThrow();
+    expect(() => isAssignmentResult({ ...valid, schema_version: '1.19.0' })).toThrow(ValidationError);
+  });
+
+  it.each([
+    ['from_role equals to_role', [{ ...validEscalation, to_role: 'assistant' }]],
+    ['turn < 1', [{ ...validEscalation, turn: 0 }]],
+    ['turn > 1000', [{ ...validEscalation, turn: 1001 }]],
+    ['probability < 0', [{ ...validEscalation, probability: -0.1 }]],
+    ['probability > 1', [{ ...validEscalation, probability: 1.1 }]],
+    ['unknown reason', [{ ...validEscalation, reason: 'custom_reason' }]],
+    ['unknown field', [{ ...validEscalation, secret: 'leak' }]],
+  ])('rejects invalid assignment_result.escalations (%s)', (_label, escalations) => {
+    expect(() =>
+      isAssignmentResult({
+        ...fixtureEnrichedAssignmentResult,
+        schema_version: '1.20.0',
+        escalations,
+      }),
+    ).toThrow(ValidationError);
+  });
+
+  it('rejects live judge activity where cache_tokens exceeds prompt_tokens', () => {
+    const judgeEvent = fixtureLiveEvents.find((event) => event.kind === 'judge_completed');
+    expect(judgeEvent).toBeDefined();
+    const withValidCache = {
+      ...judgeEvent!,
+      judge: {
+        ...judgeEvent!.judge!,
+        usage_reported: true,
+        prompt_tokens: 500,
+        cache_tokens: 500,
+      },
+    };
+    expect(() => decodeViewRecord('judge_completed', withValidCache)).not.toThrow();
+
+    const withExceedingCache = {
+      ...judgeEvent!,
+      judge: {
+        ...judgeEvent!.judge!,
+        usage_reported: true,
+        prompt_tokens: 500,
+        cache_tokens: 501,
+      },
+    };
+    expect(() => decodeViewRecord('judge_completed', withExceedingCache)).toThrow(ValidationError);
+  });
+});

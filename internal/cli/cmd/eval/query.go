@@ -418,6 +418,10 @@ func runQueryEvalCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFla
 	if flags.surprises {
 		return runQuerySurprisesCmd(cmd, deps, flags)
 	}
+	if len(flags.surpriseKinds) > 0 || strings.TrimSpace(flags.domainPack) != "" ||
+		cmd.Flags().Changed("surprise-kind") || cmd.Flags().Changed("domain-pack") {
+		return fmt.Errorf("evaluation: query: --surprise-kind and --domain-pack require --surprises: %w", constants.ErrEvaluationFlagsInvalid)
+	}
 	var (
 		opts      evaluation.QueryOptions
 		unionOpts evaluation.QueryUnionOptions
@@ -1031,13 +1035,31 @@ func runQuerySurprisesCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryC
 	if len(flags.unions) > 0 {
 		return fmt.Errorf("evaluation: query: --surprises cannot be combined with --union: %w", constants.ErrEvaluationFlagsInvalid)
 	}
+	for _, unsupported := range []struct {
+		name string
+		set  bool
+	}{
+		{"--since", strings.TrimSpace(flags.since) != "" || cmd.Flags().Changed("since")},
+		{"--until", strings.TrimSpace(flags.until) != "" || cmd.Flags().Changed("until")},
+		{"--category", len(flags.categories) > 0 || cmd.Flags().Changed("category")},
+		{"--verdict", len(flags.verdicts) > 0 || cmd.Flags().Changed("verdict")},
+		{"--preset", strings.TrimSpace(flags.preset) != "" || cmd.Flags().Changed("preset")},
+		{"--group-by", strings.TrimSpace(flags.groupBySpec) != "" || cmd.Flags().Changed("group-by")},
+		{"--strict", flags.strict || cmd.Flags().Changed("strict")},
+	} {
+		if unsupported.set {
+			return fmt.Errorf("evaluation: query: --surprises cannot be combined with %s: %w", unsupported.name, constants.ErrEvaluationFlagsInvalid)
+		}
+	}
 	kinds, err := evaluation.ParseSurpriseKinds(flags.surpriseKinds)
 	if err != nil {
 		return err
 	}
-	fmtMode, err := parseQueryFormat(flags.format)
-	if err != nil {
-		return err
+	normFmt := strings.ToLower(strings.TrimSpace(flags.format))
+	switch normFmt {
+	case "", string(queryFormatTable), string(queryFormatSummary), "json", string(queryFormatJSONL):
+	default:
+		return fmt.Errorf("evaluation: query: --surprises does not support --format %q (valid: table, summary, json, jsonl): %w", flags.format, constants.ErrEvaluationFlagsInvalid)
 	}
 
 	_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
@@ -1072,7 +1094,7 @@ func runQuerySurprisesCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryC
 		Limit:         flags.limit,
 		Offset:        flags.offset,
 		SanitizePaths: flags.sanitizeWorkspacePaths,
-		IncludeDrills: flags.outputDir != "" || fmtMode == queryFormatJSONL,
+		IncludeDrills: flags.outputDir != "" || normFmt == string(queryFormatJSONL) || normFmt == "json" || output.JSONEnabled(cmd),
 	})
 	if err != nil {
 		return err
@@ -1083,20 +1105,20 @@ func runQuerySurprisesCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryC
 		if err != nil {
 			return err
 		}
-		if output.JSONEnabled(cmd) {
+		if output.JSONEnabled(cmd) || normFmt == "json" {
 			return output.WriteJSON(cmd.OutOrStdout(), report)
 		}
 		return writeSurpriseExportSummary(cmd.OutOrStdout(), report)
 	}
 
-	if output.JSONEnabled(cmd) {
+	if output.JSONEnabled(cmd) || normFmt == "json" {
 		return output.WriteJSON(cmd.OutOrStdout(), result)
 	}
 	out := cmd.OutOrStdout()
-	switch fmtMode {
-	case queryFormatSummary:
+	switch normFmt {
+	case string(queryFormatSummary):
 		return writeSurpriseSummaryText(out, result.Summary)
-	case queryFormatJSONL:
+	case string(queryFormatJSONL):
 		enc := json.NewEncoder(out)
 		enc.SetEscapeHTML(false)
 		for _, s := range result.Surprises {
@@ -1122,8 +1144,8 @@ func writeSurpriseTable(out io.Writer, surprises []evaluation.SurpriseRecord) er
 
 func writeSurpriseSummaryText(out io.Writer, s evaluation.SurpriseHarvestSummary) error {
 	_, _ = fmt.Fprintf(out, "Runs scanned:              %d active, %d archived\n", s.ActiveRunsScanned, s.ArchivedRunsScanned)
-	_, _ = fmt.Fprintf(out, "Traces scanned:            %d (dropped excluded_suite=%d, holdout_overlap=%d)\n",
-		s.TracesScanned, s.DroppedExcludedSuite, s.DroppedHoldoutOverlap)
+	_, _ = fmt.Fprintf(out, "Traces scanned:            %d (parse_errors=%d, dropped excluded_suite=%d, holdout_overlap=%d)\n",
+		s.TracesScanned, s.ParseErrors, s.DroppedExcludedSuite, s.DroppedHoldoutOverlap)
 	_, _ = fmt.Fprintf(out, "Surprises harvested:       %d (local_only=%d, grpo_drills_ready=%d)\n",
 		s.TotalSurprises, s.LocalOnlyCount, s.GRPODrillsReady)
 	if len(s.CountsByKind) > 0 {

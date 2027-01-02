@@ -6,6 +6,7 @@ package evaluation
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -172,7 +173,9 @@ func projectedEscalations(records []*evalv1.EscalationRecord) []*evalv1.PublicEs
 		}
 		if rec.Probability != nil {
 			p := rec.GetProbability()
-			pub.Probability = &p
+			if !math.IsNaN(p) && !math.IsInf(p, 0) && p >= 0 && p <= 1 {
+				pub.Probability = &p
+			}
 		}
 		out = append(out, pub)
 	}

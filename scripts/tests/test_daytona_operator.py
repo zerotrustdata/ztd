@@ -953,6 +953,73 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
         self.assertFalse(mod.has_active_eval_runs({"runs": [{"status": "verified"}, {"status": "verify_failed"}]}))
         self.assertFalse(mod.has_active_eval_runs({"runs": "invalid"}))
 
+    def test_hosted_provider_xai_resolves_grok_and_xai_keys_and_exports_grok_api_key(self) -> None:
+        with _repo_scratch_dir() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+
+            grok_env = root / "grok.env"
+            grok_env.write_text("DAYTONA_API_KEY=dtn_1\nGROK_API_KEY=grok_secret_1\n", encoding="utf-8")
+            xai_env = root / "xai.env"
+            xai_env.write_text("DAYTONA_API_KEY=dtn_1\nXAI_API_KEY=xai_secret_2\n", encoding="utf-8")
+
+            parser = mod.build_parser()
+            args = parser.parse_args(
+                [
+                    "--api-key-file",
+                    str(xai_env),
+                    "up",
+                    "--role",
+                    "hosted",
+                    "--provider",
+                    "xai",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            cfg = mod.build_up_config(args)
+            self.assertEqual(cfg.role, "hosted")
+            self.assertEqual(cfg.hosted_provider, "xai")
+            self.assertEqual(cfg.name_prefix, "ztd-hosted-xai")
+
+            # Resolves GROK_API_KEY from file and env, exporting GROK_API_KEY.
+            self.assertEqual(
+                mod.load_provider_api_key("xai", None, fallback_env_file=grok_env),
+                ("GROK_API_KEY", "grok_secret_1"),
+            )
+            # Resolves XAI_API_KEY alias from file and env, exporting GROK_API_KEY.
+            self.assertEqual(
+                mod.load_provider_api_key("xai", None, fallback_env_file=xai_env),
+                ("GROK_API_KEY", "xai_secret_2"),
+            )
+            with mock.patch.dict(os.environ, {"GROK_API_KEY": "env_grok_secret"}, clear=True):
+                self.assertEqual(mod.load_provider_api_key("xai", None), ("GROK_API_KEY", "env_grok_secret"))
+            with mock.patch.dict(os.environ, {"XAI_API_KEY": "env_xai_secret"}, clear=True):
+                self.assertEqual(mod.load_provider_api_key("xai", None), ("GROK_API_KEY", "env_xai_secret"))
+            with mock.patch.dict(
+                os.environ, {"GROK_API_KEY": "preferred_grok", "XAI_API_KEY": "fallback_xai"}, clear=True
+            ):
+                self.assertEqual(mod.load_provider_api_key("xai", None), ("GROK_API_KEY", "preferred_grok"))
+
+            script = mod.build_remote_operator_script(
+                "gateway.example.com",
+                "inference",
+                role="hosted",
+                provider_env_var="GROK_API_KEY",
+            )
+            self.assertIn('GROK_API_KEY="$(cat /root/.ztd-op/provider.key)"', script)
+            self.assertIn("export GROK_API_KEY", script)
+            self.assertIn("rm -f /root/.ztd-op/provider.key", script)
+            self.assertNotIn("xai_secret_2", script)
+            self.assertNotIn("grok_secret_1", script)
+
 
 if __name__ == "__main__":
     unittest.main()

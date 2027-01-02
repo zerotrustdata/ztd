@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +21,9 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 func TestBuildLocalStackPlan_ProfilesAndPostures(t *testing.T) {
@@ -554,4 +558,187 @@ func TestRenderUpBanner_HybridBYOSageVsSovereign(t *testing.T) {
 		out := buf.String()
 		assert.Contains(t, out, "local air-gapped Sovereign Sage")
 	})
+}
+
+func TestBuildLocalStackPlan_PolicyGuardOptions(t *testing.T) {
+	manifest, err := inference.DefaultModelManifest()
+	require.NoError(t, err)
+	resolved, err := inference.SelectHardwareProfile(
+		manifest,
+		inference.HardwareInfo{EngineBuilt: true},
+		inference.LocalStackModeHybrid,
+		inference.HardwareProfileLocalEdge,
+	)
+	require.NoError(t, err)
+
+	cases := []struct {
+		name           string
+		profile        string
+		bundlePath     string
+		wantErr        error
+		wantArgs       []string
+		wantAbsentArgs []string
+	}{
+		{
+			name:           "neither profile nor bundle omits policy guard flags",
+			wantAbsentArgs: []string{"--policy-guard", "--policy-guard-profile", "--policy-bundle"},
+		},
+		{
+			name:           "strict profile emits policy-guard and profile flags",
+			profile:        "strict",
+			wantArgs:       []string{"--policy-guard", "--policy-guard-profile", "strict"},
+			wantAbsentArgs: []string{"--policy-bundle"},
+		},
+		{
+			name:           "devops profile emits policy-guard and profile flags",
+			profile:        "devops",
+			wantArgs:       []string{"--policy-guard", "--policy-guard-profile", "devops"},
+			wantAbsentArgs: []string{"--policy-bundle"},
+		},
+		{
+			name:           "policy bundle path emits policy-guard and bundle flags",
+			bundlePath:     "/etc/ztd/custom-policy.json",
+			wantArgs:       []string{"--policy-guard", "--policy-bundle", "/etc/ztd/custom-policy.json"},
+			wantAbsentArgs: []string{"--policy-guard-profile"},
+		},
+		{
+			name:       "profile and bundle path are mutually exclusive",
+			profile:    "devops",
+			bundlePath: "/etc/ztd/custom-policy.json",
+			wantErr:    constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:    "invalid profile name fails closed",
+			profile: "nonexistent-profile",
+			wantErr: constants.ErrPolicyBundleInvalid,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan, planErr := BuildLocalStackPlan(LocalStackOptions{
+				Mode:               inference.LocalStackModeHybrid,
+				Posture:            constants.PostureDoctrine,
+				ListenHost:         "127.0.0.1",
+				HTTPSPort:          8443,
+				SkipModels:         true,
+				PolicyGuardProfile: tc.profile,
+				PolicyBundlePath:   tc.bundlePath,
+			}, resolved, "/runtime/.ztd/models", "/runtime/.ztd/operators")
+			if tc.wantErr != nil {
+				require.ErrorIs(t, planErr, tc.wantErr)
+				return
+			}
+			require.NoError(t, planErr)
+			if len(tc.wantArgs) > 0 {
+				assert.Contains(t, strings.Join(plan.GatewayStartArgs, " "), strings.Join(tc.wantArgs, " "))
+			}
+			for _, absent := range tc.wantAbsentArgs {
+				assert.NotContains(t, plan.GatewayStartArgs, absent)
+			}
+		})
+	}
+}
+
+func TestUp_PolicyBundleCanonicalizesAndValidatesBeforeModelStaging(t *testing.T) {
+	bundleDir := testutil.TempDir(t)
+	workDir := testutil.TempDir(t)
+
+	rawBundle, err := json.Marshal(governance.DevOpsWorkspacePolicyBundle())
+	require.NoError(t, err)
+	validBundleAbs := filepath.Join(bundleDir, "policy.json")
+	require.NoError(t, os.WriteFile(validBundleAbs, rawBundle, constants.PermFilePrivate))
+
+	corruptBundleAbs := filepath.Join(bundleDir, "corrupt.json")
+	require.NoError(t, os.WriteFile(corruptBundleAbs, []byte(`{"version":"v1","name":"n","bogus":true}`), constants.PermFilePrivate))
+
+	t.Run("relative policy-bundle is canonicalized before invoking gw start under --working-dir", func(t *testing.T) {
+		fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+		var capturedGWArgs []string
+		deps := upDeps{
+			newFileSvc:   cmdtest.FileSvcFactoryFor(fileSvc),
+			loadManifest: inference.DefaultModelManifest,
+			probeHardware: func(string) inference.HardwareInfo {
+				return inference.HardwareInfo{OS: "linux", Arch: "amd64", HostRAMTotalBytes: 16 << 30, EngineBuilt: true}
+			},
+			readOpDeployState: func(context.Context, string) (*models.OperatorDeploymentState, error) {
+				return &models.OperatorDeploymentState{OperatorSessionID: "sess-data"}, nil
+			},
+			runZTD: func(_ context.Context, _ string, args ...string) (string, string, error) {
+				joined := strings.Join(args, " ")
+				if strings.HasPrefix(joined, "gw start") {
+					capturedGWArgs = append([]string(nil), args...)
+				}
+				if strings.Contains(joined, "operator list") {
+					return `{"operators":[{"operator_id":"op-data","operator_session_id":"sess-data","status":"active"}]}`, "", nil
+				}
+				return "ok", "", nil
+			},
+			now: time.Now,
+		}
+
+		t.Chdir(bundleDir)
+		cmd := upCmdWithDeps(deps)
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs([]string{
+			"--posture", "doctrine",
+			"--skip-models",
+			"--working-dir", workDir,
+			"--policy-bundle", "policy.json",
+		})
+		require.NoError(t, cmd.Execute())
+		assert.Contains(t, strings.Join(capturedGWArgs, " "), "--policy-guard --policy-bundle "+validBundleAbs)
+	})
+
+	failCases := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "missing policy-bundle fails before model staging",
+			args: []string{"--policy-bundle", filepath.Join(bundleDir, "missing.json")},
+		},
+		{
+			name: "corrupt policy-bundle fails before model staging",
+			args: []string{"--policy-bundle", corruptBundleAbs},
+		},
+		{
+			name: "invalid policy-guard-profile fails before model staging",
+			args: []string{"--policy-guard-profile", "unknown"},
+		},
+	}
+
+	for _, tc := range failCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fileSvc, _ := cmdtest.NewCmdTestEnv(t)
+			stageCalled := false
+			ztdCalled := false
+			deps := upDeps{
+				newFileSvc:   cmdtest.FileSvcFactoryFor(fileSvc),
+				loadManifest: inference.DefaultModelManifest,
+				probeHardware: func(string) inference.HardwareInfo {
+					return inference.HardwareInfo{OS: "linux", Arch: "amd64", HostRAMTotalBytes: 16 << 30, EngineBuilt: true}
+				},
+				stageModels: func(context.Context, fs.RuntimeFileService, *inference.ModelManifest, inference.StageModelPackOptions) ([]inference.StageModelResult, error) {
+					stageCalled = true
+					return nil, nil
+				},
+				runZTD: func(context.Context, string, ...string) (string, string, error) {
+					ztdCalled = true
+					return "", "", nil
+				},
+			}
+			cmd := upCmdWithDeps(deps)
+			var buf bytes.Buffer
+			cmd.SetOut(&buf)
+			cmd.SetErr(&buf)
+			cmd.SetArgs(tc.args)
+			err := cmd.Execute()
+			require.ErrorIs(t, err, constants.ErrPolicyBundleInvalid)
+			assert.False(t, stageCalled, "model staging must not run when policy guard config is invalid")
+			assert.False(t, ztdCalled, "gateway must not start when policy guard config is invalid")
+		})
+	}
 }

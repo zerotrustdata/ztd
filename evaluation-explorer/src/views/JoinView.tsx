@@ -444,7 +444,7 @@ export function JoinView() {
   // Playground state
   const [selectedOperatorId, setSelectedOperatorId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState('');
-  const [sending, setSending] = useState(false);
+  const [sendingOperatorId, setSendingOperatorId] = useState<string | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [turnsByOperator, setTurnsByOperator] = useState<Record<string, PlaygroundTurn[]>>({});
 
@@ -466,6 +466,8 @@ export function JoinView() {
   const copyTimerRef = useRef<number | null>(null);
   const mintControllerRef = useRef<AbortController | null>(null);
   const chatControllerRef = useRef<AbortController | null>(null);
+  const activeSelectedOperatorIdRef = useRef<string | null>(null);
+  const unmountedRef = useRef(false);
   const nextTurnIdRef = useRef(0);
 
   const nextTurnId = useCallback((prefix: 'u' | 'a'): string => {
@@ -475,7 +477,9 @@ export function JoinView() {
 
   // Abort in-flight mutation requests and clear copy timers on unmount.
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
@@ -732,6 +736,7 @@ export function JoinView() {
   }, [operators, chatEligibleOperators, selectedOperatorId]);
 
   const activeSelectedOperatorId = selectedOperator?.id ?? null;
+  const isSendingSelected = activeSelectedOperatorId !== null && sendingOperatorId === activeSelectedOperatorId;
 
   // Refresh countdown clock whenever returning to the Join tab.
   useEffect(() => {
@@ -740,8 +745,9 @@ export function JoinView() {
     }
   }, [tab]);
 
-  // Clear stale chat error when switching active Playground Operator.
+  // Track active Playground Operator and clear stale chat error on switch.
   useEffect(() => {
+    activeSelectedOperatorIdRef.current = activeSelectedOperatorId;
     setChatError(null);
   }, [activeSelectedOperatorId]);
 
@@ -907,18 +913,25 @@ export function JoinView() {
   const handleSendPrompt = useCallback(
     async (event: FormEvent) => {
       event.preventDefault();
-      if (!selectedOperator || !isChatEligible(selectedOperator) || !prompt.trim() || sending) return;
+      if (!selectedOperator || !isChatEligible(selectedOperator) || !prompt.trim() || sendingOperatorId === selectedOperator.id) return;
       const userText = prompt.trim();
+      const entryId = selectedOperator.id;
       setPrompt('');
       setChatError(null);
-      setSending(true);
+      setSendingOperatorId(entryId);
 
-      const entryId = selectedOperator.id;
       const prevTurns = turnsByOperator[entryId] ?? [];
       const userTurn: PlaygroundTurn = {
         id: nextTurnId('u'),
         role: 'user',
         content: userText,
+      };
+      const rollbackUserTurn = () => {
+        if (unmountedRef.current) return;
+        setTurnsByOperator((prev) => ({
+          ...prev,
+          [entryId]: (prev[entryId] ?? []).filter((t) => t.id !== userTurn.id),
+        }));
       };
       setTurnsByOperator((prev) => ({
         ...prev,
@@ -951,6 +964,10 @@ export function JoinView() {
             max_tokens: 256,
           }),
         });
+        if (controller.signal.aborted) {
+          rollbackUserTurn();
+          return;
+        }
         if (!res.ok) {
           throw new Error(await readErrorMessage(res));
         }
@@ -958,6 +975,10 @@ export function JoinView() {
           throw new Error(JOIN_UNAVAILABLE_MESSAGE);
         }
         const data: unknown = await res.json();
+        if (controller.signal.aborted) {
+          rollbackUserTurn();
+          return;
+        }
         if (!isChatPayload(data)) {
           throw new Error('Gateway join API returned an unexpected inference payload.');
         }
@@ -970,25 +991,29 @@ export function JoinView() {
           totalTokens: data.usage.total_tokens,
           receipt: data.receipt,
         };
-        setTurnsByOperator((prev) => ({
-          ...prev,
-          [entryId]: [...(prev[entryId] ?? []), assistantTurn],
-        }));
+        if (!unmountedRef.current) {
+          setTurnsByOperator((prev) => ({
+            ...prev,
+            [entryId]: [...(prev[entryId] ?? []), assistantTurn],
+          }));
+        }
       } catch (err) {
-        if (isAbortError(err)) return;
-        setTurnsByOperator((prev) => ({
-          ...prev,
-          [entryId]: (prev[entryId] ?? []).filter((t) => t.id !== userTurn.id),
-        }));
-        setPrompt((current) => (current.length === 0 ? userText : current));
-        setChatError(err instanceof Error ? err.message : 'Inference request failed');
+        if (isAbortError(err) || controller.signal.aborted) {
+          rollbackUserTurn();
+          return;
+        }
+        rollbackUserTurn();
+        if (!unmountedRef.current && activeSelectedOperatorIdRef.current === entryId) {
+          setPrompt((current) => (current.length === 0 ? userText : current));
+          setChatError(err instanceof Error ? err.message : 'Inference request failed');
+        }
       } finally {
-        if (!controller.signal.aborted) {
-          setSending(false);
+        if (!unmountedRef.current) {
+          setSendingOperatorId((current) => (current === entryId ? null : current));
         }
       }
     },
-    [nextTurnId, prompt, selectedOperator, sending, turnsByOperator],
+    [nextTurnId, prompt, selectedOperator, sendingOperatorId, turnsByOperator],
   );
 
   const handleRetryOperators = useCallback(() => {
@@ -1445,7 +1470,13 @@ export function JoinView() {
                             </div>
                             <div>
                               <dt>Operator ID</dt>
-                              <dd><code>{item.operator.operator_id.slice(0, 12)}…</code></dd>
+                              <dd>
+                                <code>
+                                  {item.operator.operator_id.length > 12
+                                    ? `${item.operator.operator_id.slice(0, 12)}…`
+                                    : item.operator.operator_id}
+                                </code>
+                              </dd>
                             </div>
                           </dl>
                         ) : itemPending ? (
@@ -1514,7 +1545,7 @@ export function JoinView() {
                   <span>Pipeline: <code>L1–L5 Governed Dispatch → L5 Signed Receipt</code></span>
                 </div>
 
-                <div className="join-messages" aria-live="polite" aria-busy={sending}>
+                <div className="join-messages" aria-live="polite" aria-busy={isSendingSelected}>
                   {currentTurns.length === 0 ? (
                     <p className="join-muted">
                       Send a prompt to execute live governed inference on <strong>{selectedOperator.name}</strong>.
@@ -1563,18 +1594,18 @@ export function JoinView() {
                   </div>
                 ) : null}
 
-                <form className="join-chat-form" onSubmit={handleSendPrompt} aria-busy={sending}>
+                <form className="join-chat-form" onSubmit={handleSendPrompt} aria-busy={isSendingSelected}>
                   <input
                     type="text"
                     className="join-input"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
                     placeholder={`Ask ${selectedOperator.model} anything…`}
-                    disabled={sending}
+                    disabled={isSendingSelected}
                     aria-label="Prompt"
                   />
-                  <button type="submit" className="join-btn-primary" disabled={sending || !prompt.trim()}>
-                    {sending ? 'Running…' : 'Send'}
+                  <button type="submit" className="join-btn-primary" disabled={isSendingSelected || !prompt.trim()}>
+                    {isSendingSelected ? 'Running…' : 'Send'}
                   </button>
                 </form>
               </div>

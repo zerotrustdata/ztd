@@ -3,8 +3,8 @@ doc_id: about
 title: About ztd
 audience: developers, operators, security architects, researchers, and coding agents
 status: current
-version: v1.18.2
-last_updated: 2026-12-28
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - cmd/ztd/
   - internal/services/gateway/
@@ -51,17 +51,17 @@ Zoomed all the way in, **ztd is a post-quantum cryptographic events protocol for
 
 It governs **actions rather than actors**, and it treats every layer—from starting an Operator process to executing a single tool call—as explicit, revocable intent:
 
-- **Layer 0 — Process & Scope Intent (Start to Grant, Stop to Revoke):** Nothing is installed into the host OS. No root daemon, no kernel module, and zero inbound network ports exist. Execution authority begins only when you start an Operator process (`ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`) and approve its SPIFFE-bound post-quantum mTLS enrollment. Stopping the process or revoking its certificate immediately dissolves that execution surface.
+- **Layer 0 — Process & Scope Intent (Start to Grant, Stop to Revoke):** Nothing is installed into the host OS. No root daemon, no kernel module, and zero inbound network ports exist. Execution authority begins only when you start an Operator process (`ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`, `web`) and approve its SPIFFE-bound post-quantum mTLS enrollment. Stopping the process or revoking its certificate immediately dissolves that execution surface.
 - **Typed Event Contracts:** Every governed mutation is encapsulated as a canonical protobuf `GovernanceEnvelope` bound by SHA-256 transaction hash, durable replay nonce, expiration timestamp, and incremental state Merkle root.
 - **Strict PDP/PEP Separation:** The Gateway decides; the host Operator independently re-verifies and executes. Neither trusts the other blindly.
 
 | Component | Architecture Role | Responsibilities |
 | :--- | :--- | :--- |
-| **`ztd Protocol`** | Cryptographic Events Contract | Canonical Protobuf contracts (`GovernanceEnvelope`, `EventReceipt`, `CommitmentAttestation`), deterministic hashing, SPIFFE identity bindings, replay defenses, and post-quantum proof schemas. See [protocol/docs/spec.md](../../protocol/docs/spec.md). |
+| **`ztd Protocol`** | Cryptographic Events Contract | Canonical Protobuf contracts (`GovernanceEnvelope`, `EventReceipt`, `CommitmentAttestation`), deterministic hashing, SPIFFE identity bindings, replay defenses, and post-quantum proof schemas (defined in `protocol/docs/spec.md`). |
 | **`Governance Gateway (ztdg)`** | Policy Decision Point (PDP) | Workload authentication over post-quantum mTLS (ML-KEM + ML-DSA-65), PKI CA management, envelope construction, L1 Doctrine and Data-Flow PolicyGuard, L2 Consensus coordination, L3 Notary ceremonies, routing, embedded Browser Console, and Evaluation Explorer. Hosts an in-process Operator substrate strictly for Gateway-local actions. |
 | **`Governed Operator (ztdo)`** | Policy Execution Point (PEP) | Host-side runtime on macOS, Linux, Windows, or mobile/edge targets. Connects strictly outbound over post-quantum mTLS with zero inbound listening ports. Re-verifies envelopes at L4 Warden, executes inside unprivileged OS kernel confinement at L5 Actuator, and retains the authoritative local events store and encrypted git file ledger. |
 | **`Consensus`** | Quorum Decision Body | Collects and verifies $K$-of-$N$ ML-DSA-65 (FIPS 204) votes over `<transaction_hash>\|<decision>` from an enrolled consensus application or the Gateway-hosted 5-seat Tribunal panel (default 3-of-5 quorum, including a single `3.2 GB` local System One logit-head controller running in-process via `ztd-engine`). |
-| **`Clients & Harnesses`** | Untrusted Proposers & Observers | AI models (local open-weights or hosted APIs), coding agents (Claude Code, Codex, Gemini CLI, Goose, Devin CLI), MCP/A2A callers, OpenAI/Anthropic SDK agents behind `ztd harness proxy`, CLI sessions, and the browser console. All operate outside the execution boundary. |
+| **`Clients & Harnesses`** | Untrusted Proposers & Observers | AI models (local open-weights or hosted APIs), all 11 supported coding agents (Claude Code, Cline, Codex, Cursor, Devin CLI, Gemini CLI, Goose, Hermes Agent, OpenClaw, OpenCode, VS Code), MCP/A2A callers, OpenAI/Anthropic SDK agents behind `ztd harness proxy`, CLI sessions, and the browser console. All operate outside the execution boundary. |
 
 The operating thesis and full empirical proofs across `v1.15.0`–`v1.18.2` are documented in the [Position Paper](position_paper.md).
 

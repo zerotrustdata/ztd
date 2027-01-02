@@ -1,17 +1,18 @@
 # Architecture, defaults and pinned stack
 
-`posttrain-kit` is a self-contained SFT -> preference -> GRPO -> Phase-0 eval gate toolkit inside the `ztd`
-monorepo. It runs from local code, local data and pinned open-weight models. No hosted LLM is called and no
-closed-model output is used as training data or target.
+`posttrain-kit` is a self-contained SFT -> preference -> GRPO -> Phase-0 eval gate toolkit inside the `ztd` monorepo (see [PLAN.md](../PLAN.md) and the [Post-Training Guide](../../docs/guides/post-training.md)). It runs from local code, local data and pinned open-weight models. No hosted LLM is called and no closed-model output is used as training data or target.
 
 ## Division of responsibility with `ztd`
 
 | Concern | Owner | Entry point |
-| --- | --- | --- |
-| Governed trace curation, SMPO export, holdout validation | `ztd` | `ztd eval missions`, `ztd eval query --format smpo`, `ztd eval jobs check` |
-| GRPO & SFT dataset builders from curated ZTD traces | `posttrain-kit` | `scripts/export_ztd_grpo.py`, `scripts/build_primary_v3_grpo.py`, `scripts/build_functiongemma_v2_sft.py` |
+| :--- | :--- | :--- |
+| Governed trace curation, surprise harvesting, SMPO export, holdout validation | `ztd` | `ztd eval missions`, `ztd eval query --format smpo`, `ztd eval query --surprises`, `ztd eval jobs check` |
+| Declarative end-to-end training pipelines & standing-floor gating | `ztd` + `posttrain-kit` | `ztd eval jobs pipelines validate|run|status|list`, `configs/pipelines/*.yaml` |
+| Compiled offline Policy Oracle for GRPO & drill verification | `ztd` + `posttrain-kit` | `ztd engine policy-eval-batch --serve-stdio`, `src/rewards/ztd_policy_oracle.py` |
+| Policy-to-drill synthesis, GRPO & SFT dataset builders | `posttrain-kit` | `scripts/synthesize_policy_drills.py`, `scripts/export_ztd_grpo.py`, `scripts/build_primary_v3_grpo.py`, `scripts/build_functiongemma_v2_sft.py`, `scripts/build_functiongemma_v3_sft.py`, `scripts/build_functiongemma_v3_grpo.py` |
 | SFT, SMPO/SimPO/DPO/ORPO, and online GRPO training | `posttrain-kit` | `src/sft.py`, `src/pref.py`, `src/grpo.py` |
-| System One single-position decision-head training, mining & calibration | `posttrain-kit` | `src/decider.py`, `scripts/build_decider_dataset.py`, `scripts/mine_escalation_traces.py`, `scripts/fit_gguf_temperature.py` |
+| System One decision-head training (KD soft-label distillation & `exclude_tasks`), mining, teacher scoring & calibration | `posttrain-kit` | `src/decider.py`, `scripts/build_decider_dataset.py`, `scripts/mine_escalation_traces.py`, `scripts/score_decider_teacher.py`, `scripts/fit_gguf_temperature.py` |
+| Arbiter GGUF export, production-parity auditing, cascade/jury analysis, model comparison & champion publishing | `posttrain-kit` | `scripts/export_arbiter_gguf.sh`, `scripts/audit_arbiter_gguf.py`, `scripts/analyze_cascade_and_jury.py`, `scripts/compare_decision_models.py`, `scripts/publish_hf_champions.py` |
 | Fast pre-merge Phase-0 contamination & OOD regression gate | `posttrain-kit` | `eval/gate.py` (`make gate`) |
 | Tensor-level LoRA merge, orthogonal souping, imatrix GGUF quant | `ztd` | `scripts/lora_merge.py` (consumes `runs/<stage>/final/` directly) |
 | Witnessed multi-role benchmark evaluation & promotion | `ztd` | `ztd eval campaigns/runs`, `ztd eval runs compare --cross-model` |
@@ -22,6 +23,7 @@ closed-model output is used as training data or target.
 configs/
   models.yaml         Model adapter specs (repo, full SHA revision, stop tokens, template facts, LoRA regexes; covers Gemma 4, Qwen 3/3.5, Granite 4.2, `functiongemma-270m`, `k2-horizon-4b`, and more)
   optim/*.yaml        Optimizer configs (adamw, adamw_8bit, adamw_paged, muon)
+  pipelines/*.yaml    Declarative `ztd-training-pipeline-v1` manifests consumed by `ztd eval jobs pipelines`
   templates/*.jinja   System One Jinja templates matching GGUF `tokenizer.chat_template.systemone`
   train/*.yaml        Stage configs (sft, pref, grpo, decider/controller, smoke-*, ztd-*)
   gate*.yaml          Phase-0 eval gate suites, tolerances, and contamination thresholds
@@ -38,40 +40,47 @@ src/
   metrics.py          Appends step time, token throughput, peak VRAM to metrics.jsonl; stops on NaN/Inf loss
   serve.py            Manages local vLLM render/serve subprocess and no-proxy HTTP client
   sft.py pref.py grpo.py  Thin stage entry points over TRL SFTTrainer, CPOTrainer/DPOTrainer, GRPOTrainer
-  decider.py          Single-position `logits_to_keep=1` System One decision-head trainer (`ztd-engine` parity)
-  rewards/            Pure deterministic rewards (math + ZTD security rewards)
+  decider.py          Single-position `logits_to_keep=1` System One decision-head trainer (`ztd-engine` parity,
+                      soft-label KD via `teacher_probs`/`distill_alpha`/`distill_temperature`/`distill_alpha_by_task`,
+                      and `exclude_tasks` filtering)
+  rewards/            Pure deterministic rewards (`answers.py`, `ztd_security.py`) plus persistent Go Policy
+                      Oracle client (`ztd_policy_oracle.py` over `ztd engine policy-eval-batch --serve-stdio`)
 eval/
   contamination.py    Word n-gram overlap check across the full init_adapter run.json lineage
   engines.py          HFEngine (CPU/CUDA/4-bit) and VLLMEngine (base/LoRA/merged, prompt_logprobs verified)
   scoring.py          Flat JSONL scoring for SFT (loss), Pref (pair_accuracy, margin), GRPO (rewards, cut_off)
   gate.py             Baseline cache, regression diff, runs/.accepted/ pointer, exit codes 0 / 1 / 2
 scripts/
-  show_mask.py        Visualizes rendered prefix-diff loss masks for a model and JSONL row
-  sweep.py            Runs reproducible optimizer/hyperparameter grids from configs/sweep.yaml
-  toy_data.py         Generates synthetic smoke datasets for CPU pipeline verification
-  export_ztd_grpo.py  Exports curated ZTD traces into validated GRPO JSONL datasets
+  show_mask.py                  Visualizes rendered prefix-diff loss masks for a model and JSONL row
+  sweep.py                      Runs reproducible optimizer/hyperparameter grids from configs/sweep.yaml
+  toy_data.py                   Generates synthetic smoke datasets for CPU pipeline verification
+  export_ztd_grpo.py            Exports curated ZTD traces into validated GRPO JSONL datasets
+  synthesize_policy_drills.py   Cold-start policy-to-drill synthesizer reading `ztd-domain-pack-v1` packs and verifying drills via `ztd engine policy-eval-batch --serve-stdio`
   build_decider_dataset.py      Builds multi-task System One decision-head corpora
   mine_escalation_traces.py     Mines Dash->Sage escalation labels from sealed formation chat traces
+  score_decider_teacher.py      Scores decider training rows via `/v1/systemone` and fits train-only Platt calibration for KD `teacher_probs`
   build_primary_v3_grpo.py      Builds zero-leakage receipt-verified GRPO drills for `ztd-primary-e4b-v3`
   build_functiongemma_v2_sft.py Builds zero-leakage tool-calling SFT datasets for `functiongemma-270m`
+  build_functiongemma_v3_sft.py Builds zero-leakage multi-turn tool-use, IPI-immunity, and receipt-reconciliation SFT datasets for `functiongemma-270m-zero-trust-dash-v3`
+  build_functiongemma_v3_grpo.py Builds balanced Policy-Oracle + IPI-immunity GRPO drills for `functiongemma-270m-zero-trust-dash-v3`
   fit_gguf_temperature.py       Fits post-quantization temperature calibration on GGUF decision logits
+  export_arbiter_gguf.sh        RAM-safe multi-stage LoRA/HF-to-Q8_0 GGUF export stamped with `pplx-decider` and System One template metadata
+  audit_arbiter_gguf.py         Production-parity audit of System One Arbiter GGUFs via `ztd engine serve` (`/v1/systemone`)
+  analyze_cascade_and_jury.py   Offline Confident-Exit Cascade Pareto and Condorcet Heterogeneous Tiny-Decider Jury analysis
+  compare_decision_models.py    Compares ZTD Policy-Compiled Arbiters against external decision models (calibration, bootstrap CIs, exact McNemar, Pareto)
+  publish_hf_champions.py       Renders model cards, verifies SHA-256 digests, publishes champion GGUFs to Hugging Face, and guards legacy cleanup
 ```
 
 ## Stage chaining and provenance
 
-Each LoRA stage writes `<output_dir>/run.json` (resolved config, optimizer options, repo + pinned revision,
-dataset SHA-256 hashes, package versions, and `init_adapter_sha256`), `metrics.jsonl`, and `final/`.
-Chaining uses `init_adapter: runs/<prev>/final` and requires the same `lora.r` and target modules.
+Each LoRA stage writes `<output_dir>/run.json` (resolved config, optimizer options, repo + pinned revision, dataset SHA-256 hashes, package versions, and `init_adapter_sha256`), `metrics.jsonl`, and `final/`. Chaining uses `init_adapter: runs/<prev>/final` and requires the same `lora.r` and target modules.
 
-- **No full-model chaining:** `init_adapter` requires a `lora` section. A full fine-tune (`lora: null`) always
-  restarts from the base model in `models.yaml` (or `model_path`).
-- **Local merged bases:** Set `model_path` (or `--set model_path=...`) to train against a local offline merged
-  HF directory while retaining the `models.yaml` template/stop-token spec. Hub repos remain pinned to 40-char
-  commit SHAs.
+- **No full-model chaining:** `init_adapter` requires a `lora` section. A full fine-tune (`lora: null`) always restarts from the base model in `models.yaml` (or `model_path`).
+- **Local merged bases:** Set `model_path` (or `--set model_path=...`) to train against a local offline merged HF directory while retaining the `models.yaml` template/stop-token spec. Hub repos remain pinned to 40-char commit SHAs.
 
 ## Defaults rationale (summary)
 
-Details live in `docs/tokenizer.md`, `docs/optimizer.md`, and `docs/rl.md`. Key kit-wide defaults:
+Details live in [tokenizer.md](tokenizer.md), [optimizer.md](optimizer.md), and [rl.md](rl.md). Key kit-wide defaults:
 
 | Area | Default | Why |
 | --- | --- | --- |

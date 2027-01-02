@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
 # Phase 3.4c: Nemotron-3.5-Decision-8B Soft-Label Knowledge Distillation -> ztd-arbiter-e2b-v4
 # Strictly zero-leakage controlled ablation over ztd-arbiter-v3-train.jsonl:
 #   - Same base (gemma-4-E2B-it), same 5,745 train rows, same 715 val rows, same LoRA r=32/a=64

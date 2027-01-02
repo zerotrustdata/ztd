@@ -30,10 +30,11 @@ delete ANY file in the following restricted areas:
 - **Training, adversarial, and GPU flywheel scripts:**
   - `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/nebius-gpu-flywheel.sh`.
 - **Native `ztd` training, dataset-export, and red-team flywheel code:**
-  - `internal/cli/cmd/eval/jobs.go`, `jobs_check.go`, `jobs_test.go`, `models_train.go`, `models_train_test.go`,
-    `query.go`, `query_union.go`, and `missions*.go`.
-  - `internal/services/evaluation/training_job*.go`, `training_rows_check*.go`, `training_row_thinking*.go`,
-    `model_training*.go`, `query_smpo*.go`, `query_union*.go`, and `mission_*.go`.
+  - `internal/cli/cmd/eval/jobs.go`, `jobs_check.go`, `jobs_pipeline*.go`, `jobs_test.go`, `models_train.go`,
+    `models_train_test.go`, `query.go`, `query_union.go`, and `missions*.go`.
+  - `internal/services/evaluation/training_job*.go`, `training_pipeline*.go`, `training_rows_check*.go`,
+    `training_row_thinking*.go`, `model_training*.go`, `query_smpo*.go`, `query_union*.go`,
+    `surprise_harvester*.go`, and `mission_*.go`.
 - **Gemma & open-weights model catalogs, inventories, fixtures, and local inference backends:**
   - `eval/base-model-inventory.json`, `eval/model-pull-catalog.json`, `eval/formation-catalog*.json`,
     `eval/base-init-campaign-queue.json`, `eval/judge-calibration/`, `eval/backups/`, `eval/exports/`.
@@ -114,8 +115,8 @@ It is a polyglot monorepo:
   Gateway at `/console/`. Passkey auth, approvals, Operator inventory/binding, and evaluation management. The browser talks only to the
   Gateway.
 - **`ztd-adapter/`** and **`evaluation-explorer/`** — audited adapter + contract pack for generated observe
-  frontends, and the evaluation explorer SPA (`make build` compiles its committed embed; `make explorer-embed`
-  refreshes it).
+  frontends, and the **Governed Scaling Index (GSI)** evaluation explorer SPA (`make build` compiles its
+  committed embed; `make explorer-embed` refreshes it).
 
 Full architectural detail lives in `docs/`, not in this file — see "Where to look" below.
 
@@ -220,10 +221,10 @@ protocol/             Protobuf contracts, constants registries, generated Go/Typ
 console/              Browser console (React/TS), embedded in the Gateway at /console/
 ztd-adapter/          Audited browser adapter + observe-frontend contract pack
 claude-plugin/        Claude Code plugin (marketplace manifest in .claude-plugin/)
-evaluation-explorer/  Frontend for live model-campaign inspection (UI/transport only; model catalogs/fixtures RESTRICTED)
+evaluation-explorer/  Frontend SPA for live Governed Scaling Index (GSI) model-campaign inspection (UI/transport only; model catalogs/fixtures RESTRICTED)
 mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
 eval/                 Evaluation fixtures, campaign schemas, model catalogs/inventories [Gemma/open-weights assets RESTRICTED]
-examples/             Runnable Go, engine policy, external console, and MCP client integration examples
+examples/             Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, and MCP client examples
 demos/                Runnable fictional business sandboxes (Zero Trust Paper Company)
 website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
 posttrain-kit/        [STRICTLY PROHIBITED — DO NOT TOUCH] Post-training, SMPO/GRPO, rewards, Gemma configs & gate
@@ -246,9 +247,10 @@ current than any summary here:
 - **`docs/devs/tests.md`** — the four-tier test model, fixture/cleanup rules (`t.Cleanup`, no `t.Parallel()` in
   Tier 2/3, no double-closing `NewGatewayFixture`), `testutil` isolation helpers.
 - **`docs/devs/docs.md`** — documentation format/audit rules if you edit anything under `docs/`.
-- **`docs/architecture/`** — one file per subsystem (`gateway.md`, `operator.md`, `governance.md`, `consensus.md`,
-  `auth.md`, `network.md`, `encryption.md`, `storage.md`, `agents.md`, `console.md`, `protocol.md`,
-  `evals.md`, `engine.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`).
+- **`docs/architecture/`** — one file per subsystem (`overview.md`, `gateway.md`, `operator.md`, `governance.md`,
+  `consensus.md`, `auth.md`, `network.md`, `encryption.md`, `storage.md`, `events.md`, `agents.md`, `console.md`,
+  `protocol.md`, `evals.md`, `engine.md`, `models.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`,
+  `scripts.md`; `lora-training-workflow.md` is restricted above).
 - **`docs/architecture/console.md`** — console architecture and dev guide (routing, API client, embed lifecycle,
   source layout).
 - **CLI behavior** (flags, defaults) — always confirm with `./ztd <command> --help`; do not trust older docs or

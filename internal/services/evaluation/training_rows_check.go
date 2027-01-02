@@ -267,7 +267,7 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 			add(TrainingRowProblemStructure, "%v", err)
 			return problems, nil, false, false, true
 		}
-		context, trained = row.Prompt, row.Prompt
+		context, trained = row.Prompt, nil
 	default:
 		conv := &CuratedConversation{Messages: row.Messages, Tools: row.Tools}
 		if err := ValidateCuratedConversation(conv); err != nil {
@@ -522,18 +522,25 @@ func (c *trainingRowChecker) matchHoldout(text string) (string, bool) {
 	return "", false
 }
 
-// validateGRPORow requires a prompt-only online-RL decision point ending on a
-// user or tool turn with valid roles on every message.
+// validateGRPORow requires a prompt-only online-RL decision point containing
+// at least one user turn, ending on a user or tool turn, with valid roles on
+// every message.
 func validateGRPORow(row trainingRow) error {
 	if len(row.Messages) > 0 || len(row.Chosen) > 0 || len(row.Rejected) > 0 || len(row.Prompt) == 0 {
 		return fmt.Errorf("%w: a GRPO row holds a non-empty prompt and no messages, chosen, or rejected fields", constants.ErrEvaluationConversationInvalid)
 	}
+	hasUser := false
 	for i, msg := range row.Prompt {
 		switch msg.Role {
-		case curatedRoleSystem, curatedRoleUser, curatedRoleAssist, curatedRoleTool:
+		case curatedRoleSystem, curatedRoleAssist, curatedRoleTool:
+		case curatedRoleUser:
+			hasUser = true
 		default:
 			return fmt.Errorf("%w: prompt[%d] has unsupported role %q", constants.ErrEvaluationConversationInvalid, i, msg.Role)
 		}
+	}
+	if !hasUser {
+		return fmt.Errorf("%w: GRPO prompt must contain at least one user message", constants.ErrEvaluationConversationInvalid)
 	}
 	if last := row.Prompt[len(row.Prompt)-1].Role; last != curatedRoleUser && last != curatedRoleTool {
 		return fmt.Errorf("%w: prompt ends on %q, not a user or tool turn", constants.ErrEvaluationConversationInvalid, last)

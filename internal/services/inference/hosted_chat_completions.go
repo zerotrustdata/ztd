@@ -38,10 +38,10 @@ const (
 
 // HostedChatBackend is the hosted client for OpenAI-compatible Chat
 // Completions providers (Baseten Model API, Nebius Token Factory, OpenRouter,
-// and Mistral). It streams chat completions over server-sent events with usage
-// reporting enabled, sends the API key only in the Authorization Bearer
-// header, and re-reads the models catalog before every generation so the frozen
-// hosted model identity digest fails closed if the provider changes or
+// Mistral, and xAI Grok). It streams chat completions over server-sent events
+// with usage reporting enabled, sends the API key only in the Authorization
+// Bearer header, and re-reads the models catalog before every generation so the
+// frozen hosted model identity digest fails closed if the provider changes or
 // reroutes the model behind the name.
 type HostedChatBackend struct {
 	providerHTTP
@@ -202,9 +202,9 @@ func (b *HostedChatBackend) validateModel(m hostedChatModel) error {
 
 // modelVersion returns the stable provider-advertised version string bound into
 // the hosted model identity digest. Baseten publishes a static model creation
-// timestamp per catalog entry; Nebius Token Factory and Mistral refresh created
-// to wall-clock time, so the versioned model ID is the stable version token
-// there; OpenRouter publishes a dated canonical_slug when available.
+// timestamp per catalog entry; Nebius Token Factory, Mistral, and xAI Grok
+// use the versioned model ID as the stable version token; OpenRouter publishes
+// a dated canonical_slug when available.
 func (b *HostedChatBackend) modelVersion(m hostedChatModel) string {
 	switch b.providerClass {
 	case constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderXAI:
@@ -432,7 +432,7 @@ func (b *HostedChatBackend) ListProviderModelInventory(ctx context.Context) ([]P
 		}
 		family, _, _ := strings.Cut(strings.ToLower(baseName), "-")
 		capabilities := []string{"completion"}
-		if model.supportsTools() || (b.providerClass == constants.InferenceProviderXAI && !strings.Contains(strings.ToLower(model.ID), "imagine")) {
+		if model.supportsTools() || (b.providerClass == constants.InferenceProviderXAI && xaiModelSupportsTools(model.ID)) {
 			capabilities = append(capabilities, "tools")
 		}
 		entries = append(entries, ProviderModelInventoryEntry{
@@ -555,6 +555,13 @@ func (b *HostedChatBackend) thinkingControl(model string, control *operatorv1.In
 
 func isMistral5Model(model string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "mistral-5-")
+}
+
+func xaiModelSupportsTools(modelID string) bool {
+	lower := strings.ToLower(modelID)
+	return !strings.Contains(lower, "imagine") &&
+		!strings.Contains(lower, "image") &&
+		!strings.Contains(lower, "video")
 }
 
 // Generate re-reads model metadata before streaming one Chat Completions call.

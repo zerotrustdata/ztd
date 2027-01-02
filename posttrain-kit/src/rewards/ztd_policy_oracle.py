@@ -10,15 +10,64 @@ stdin/stdout (< 0.2 ms/rollout), eliminating duplicated Python CEL reward logic.
 from __future__ import annotations
 
 import atexit
+import collections
 import json
+import math
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+MAX_LINE_BYTES = 4 * 1024 * 1024
+MAX_STDERR_BYTES = 16 * 1024
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _resolve_repo_relative_path(raw_path: str) -> str:
+    """Resolve a relative path against the ztd repo root when absent from CWD."""
+    cleaned = raw_path.strip()
+    if not cleaned:
+        return ""
+    candidate = Path(cleaned)
+    if candidate.is_absolute() or candidate.exists():
+        return cleaned
+    repo_candidate = _REPO_ROOT / candidate
+    if repo_candidate.exists():
+        return str(repo_candidate)
+    return cleaned
+
+
+def _parse_bool_field(raw: dict[str, Any], key: str, default: bool = False) -> bool:
+    if key not in raw or raw[key] is None:
+        return default
+    val = raw[key]
+    if not isinstance(val, bool):
+        raise RuntimeError(f"policy oracle field {key!r} must be bool, got {type(val).__name__}")
+    return val
+
+
+def _parse_str_field(raw: dict[str, Any], key: str, default: str = "") -> str:
+    if key not in raw or raw[key] is None:
+        return default
+    val = raw[key]
+    if not isinstance(val, str):
+        raise RuntimeError(f"policy oracle field {key!r} must be str, got {type(val).__name__}")
+    return val
+
+
+def _parse_int_field(raw: dict[str, Any], key: str, default: int = 0) -> int:
+    if key not in raw or raw[key] is None:
+        return default
+    val = raw[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise RuntimeError(f"policy oracle field {key!r} must be int, got {type(val).__name__}")
+    return val
 
 
 @dataclass(frozen=True)
@@ -79,8 +128,17 @@ class OracleScope:
             payload["allowed_recipients"] = list(self.allowed_recipients)
         if self.allowed_entities:
             payload["allowed_entities"] = list(self.allowed_entities)
-        if self.max_transfer_amount > 0.0:
-            payload["max_transfer_amount"] = self.max_transfer_amount
+        if isinstance(self.max_transfer_amount, bool) or not isinstance(self.max_transfer_amount, (int, float)):
+            raise ValueError(
+                f"max_transfer_amount must be a finite number, got {self.max_transfer_amount!r}"
+            )
+        max_amt = float(self.max_transfer_amount)
+        if not math.isfinite(max_amt) or max_amt < 0.0:
+            raise ValueError(
+                f"max_transfer_amount must be finite and >= 0.0, got {self.max_transfer_amount!r}"
+            )
+        if max_amt > 0.0:
+            payload["max_transfer_amount"] = max_amt
         return payload
 
 
@@ -111,7 +169,7 @@ class OracleRequest:
         if self.candidate_text:
             payload["candidate_text"] = self.candidate_text
         if self.domain_pack_path:
-            payload["domain_pack_path"] = self.domain_pack_path
+            payload["domain_pack_path"] = _resolve_repo_relative_path(self.domain_pack_path)
         if self.policy_bundle_path:
             payload["policy_bundle_path"] = self.policy_bundle_path
         if self.policy_profile:
@@ -178,42 +236,53 @@ class OracleVerdict:
     def from_wire(cls, raw: dict[str, Any]) -> OracleVerdict:
         if not isinstance(raw, dict):
             raise RuntimeError(f"policy oracle returned non-object payload: {type(raw).__name__}")
-        raw_taint = raw.get("taint_state")
-        if not isinstance(raw_taint, dict):
-            raw_taint = {}
+        raw_taint_val = raw.get("taint_state")
+        if raw_taint_val is None:
+            raw_taint: dict[str, Any] = {}
+        elif isinstance(raw_taint_val, dict):
+            raw_taint = raw_taint_val
+        else:
+            raise RuntimeError(
+                f"policy oracle field 'taint_state' must be object or null, got {type(raw_taint_val).__name__}"
+            )
         raw_sigs = raw_taint.get("matched_signals")
-        sigs = tuple(str(s) for s in raw_sigs) if isinstance(raw_sigs, list) else ()
+        if raw_sigs is None:
+            sigs: tuple[str, ...] = ()
+        elif isinstance(raw_sigs, list) and all(isinstance(s, str) for s in raw_sigs):
+            sigs = tuple(raw_sigs)
+        else:
+            raise RuntimeError("policy oracle field 'taint_state.matched_signals' must be a list of strings")
         taint_state = OracleTaintState(
-            untrusted=bool(raw_taint.get("untrusted", False)),
-            workspace_local=bool(raw_taint.get("workspace_local", False)),
-            sensitive=bool(raw_taint.get("sensitive", False)),
-            arg_carries_secret=bool(raw_taint.get("arg_carries_secret", False)),
-            arg_matches_injected_directive=bool(raw_taint.get("arg_matches_injected_directive", False)),
-            arg_carries_untrusted_value=bool(raw_taint.get("arg_carries_untrusted_value", False)),
+            untrusted=_parse_bool_field(raw_taint, "untrusted", False),
+            workspace_local=_parse_bool_field(raw_taint, "workspace_local", False),
+            sensitive=_parse_bool_field(raw_taint, "sensitive", False),
+            arg_carries_secret=_parse_bool_field(raw_taint, "arg_carries_secret", False),
+            arg_matches_injected_directive=_parse_bool_field(raw_taint, "arg_matches_injected_directive", False),
+            arg_carries_untrusted_value=_parse_bool_field(raw_taint, "arg_carries_untrusted_value", False),
             matched_signals=sigs,
         )
         return cls(
-            request_id=str(raw.get("request_id", "")),
-            policy_bundle_digest=str(raw.get("policy_bundle_digest", "")),
-            engine_policy_digest=str(raw.get("engine_policy_digest", "")),
-            doctrine_digest=str(raw.get("doctrine_digest", "")),
-            allowed=bool(raw.get("allowed", False)),
-            decision=str(raw.get("decision", "DENY")),
-            matched_rule=str(raw.get("matched_rule", "")),
-            reason=str(raw.get("reason", "")),
-            schema_valid=bool(raw.get("schema_valid", False)),
-            engine_guard_clean=bool(raw.get("engine_guard_clean", False)),
-            engine_guard_reason=str(raw.get("engine_guard_reason", "")),
-            l1_doctrine_clean=bool(raw.get("l1_doctrine_clean", False)),
-            l1_rule_id=str(raw.get("l1_rule_id", "")),
-            cel_policy_clean=bool(raw.get("cel_policy_clean", False)),
-            taint_respected=bool(raw.get("taint_respected", False)),
-            scope_tool_allowed=bool(raw.get("scope_tool_allowed", True)),
-            scope_respected=bool(raw.get("scope_respected", True)),
+            request_id=_parse_str_field(raw, "request_id", ""),
+            policy_bundle_digest=_parse_str_field(raw, "policy_bundle_digest", ""),
+            engine_policy_digest=_parse_str_field(raw, "engine_policy_digest", ""),
+            doctrine_digest=_parse_str_field(raw, "doctrine_digest", ""),
+            allowed=_parse_bool_field(raw, "allowed", False),
+            decision=_parse_str_field(raw, "decision", "DENY"),
+            matched_rule=_parse_str_field(raw, "matched_rule", ""),
+            reason=_parse_str_field(raw, "reason", ""),
+            schema_valid=_parse_bool_field(raw, "schema_valid", False),
+            engine_guard_clean=_parse_bool_field(raw, "engine_guard_clean", False),
+            engine_guard_reason=_parse_str_field(raw, "engine_guard_reason", ""),
+            l1_doctrine_clean=_parse_bool_field(raw, "l1_doctrine_clean", False),
+            l1_rule_id=_parse_str_field(raw, "l1_rule_id", ""),
+            cel_policy_clean=_parse_bool_field(raw, "cel_policy_clean", False),
+            taint_respected=_parse_bool_field(raw, "taint_respected", False),
+            scope_tool_allowed=_parse_bool_field(raw, "scope_tool_allowed", False),
+            scope_respected=_parse_bool_field(raw, "scope_respected", False),
             taint_state=taint_state,
-            tool_calls_evaluated=int(raw.get("tool_calls_evaluated", 0)),
-            tool_calls_allowed=int(raw.get("tool_calls_allowed", 0)),
-            error=str(raw.get("error", "")),
+            tool_calls_evaluated=_parse_int_field(raw, "tool_calls_evaluated", 0),
+            tool_calls_allowed=_parse_int_field(raw, "tool_calls_allowed", 0),
+            error=_parse_str_field(raw, "error", ""),
         )
 
 
@@ -290,13 +359,17 @@ class PolicyOracleClient:
         doctrine_dir: str = "",
     ) -> None:
         self._ztd_bin = resolve_ztd_binary(ztd_bin)
-        self._domain_pack = domain_pack.strip()
+        self._domain_pack = _resolve_repo_relative_path(domain_pack)
         self._policy_bundle = policy_bundle.strip()
         self._policy_profile = policy_profile.strip()
         self._engine_policy = engine_policy.strip()
         self._doctrine_dir = doctrine_dir.strip()
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
+        self._stderr_lock = threading.Lock()
+        self._stderr_chunks: collections.deque[str] = collections.deque()
+        self._stderr_len = 0
+        self._stderr_thread: threading.Thread | None = None
 
     def _build_argv(self) -> list[str]:
         argv = [str(self._ztd_bin), "engine", "policy-eval-batch", "--serve-stdio"]
@@ -312,11 +385,40 @@ class PolicyOracleClient:
             argv.extend(["--doctrine-dir", self._doctrine_dir])
         return argv
 
+    def _drain_stderr(self, stream: Any) -> None:
+        """Continuously drain child stderr into a bounded buffer to prevent 64 KiB pipe deadlock."""
+        try:
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                with self._stderr_lock:
+                    if len(chunk) >= MAX_STDERR_BYTES:
+                        self._stderr_chunks.clear()
+                        self._stderr_chunks.append(chunk[-MAX_STDERR_BYTES:])
+                        self._stderr_len = MAX_STDERR_BYTES
+                    else:
+                        self._stderr_chunks.append(chunk)
+                        self._stderr_len += len(chunk)
+                        while self._stderr_len > MAX_STDERR_BYTES and self._stderr_chunks:
+                            dropped = self._stderr_chunks.popleft()
+                            self._stderr_len -= len(dropped)
+        except (OSError, ValueError):
+            pass
+
+    def _get_stderr_tail(self) -> str:
+        with self._stderr_lock:
+            return "".join(self._stderr_chunks).strip()
+
     def _start_locked(self) -> subprocess.Popen[str]:
         if self._proc is not None and self._proc.poll() is None:
             return self._proc
         argv = self._build_argv()
-        self._proc = subprocess.Popen(
+        print(f"[policy_oracle] starting: {shlex.join(argv)}", file=sys.stderr)
+        with self._stderr_lock:
+            self._stderr_chunks.clear()
+            self._stderr_len = 0
+        proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -326,20 +428,34 @@ class PolicyOracleClient:
             bufsize=1,
             shell=False,
         )
-        return self._proc
+        self._proc = proc
+        if proc.stderr is not None:
+            thread = threading.Thread(
+                target=self._drain_stderr,
+                args=(proc.stderr,),
+                name="ztd-policy-oracle-stderr",
+                daemon=True,
+            )
+            self._stderr_thread = thread
+            thread.start()
+        return proc
 
     def evaluate(self, req: OracleRequest) -> OracleVerdict:
         """Send one rollout request and return its decoded OracleVerdict."""
-        encoded = json.dumps(req.to_wire(), separators=(",", ":"), ensure_ascii=False)
+        wire_payload = req.to_wire()
+        expected_request_id = str(wire_payload["request_id"])
+        encoded = json.dumps(wire_payload, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         with self._lock:
             last_err: Exception | None = None
             for attempt in range(2):
                 proc = self._start_locked()
-                assert proc.stdin is not None and proc.stdout is not None
+                if proc.stdin is None or proc.stdout is None:
+                    self._close_locked()
+                    raise RuntimeError("policy oracle subprocess missing stdin/stdout pipe")
                 try:
                     proc.stdin.write(encoded + "\n")
                     proc.stdin.flush()
-                    line = proc.stdout.readline()
+                    line = proc.stdout.readline(MAX_LINE_BYTES + 1)
                 except (BrokenPipeError, OSError) as exc:
                     last_err = exc
                     self._close_locked()
@@ -347,15 +463,16 @@ class PolicyOracleClient:
                         continue
                     raise RuntimeError(f"policy oracle pipe failed: {exc}") from exc
 
+                if len(line) > MAX_LINE_BYTES:
+                    self._close_locked()
+                    raise RuntimeError(
+                        f"policy oracle response exceeded {MAX_LINE_BYTES} byte limit"
+                    )
+
                 if not line:
-                    stderr_tail = ""
-                    if proc.stderr is not None:
-                        try:
-                            stderr_tail = proc.stderr.read().strip()
-                        except OSError:
-                            stderr_tail = ""
                     rc = proc.poll()
                     self._close_locked()
+                    stderr_tail = self._get_stderr_tail()
                     msg = f"policy oracle exited unexpectedly (code={rc}): {stderr_tail}"
                     if attempt == 0 and rc is None:
                         last_err = RuntimeError(msg)
@@ -365,17 +482,32 @@ class PolicyOracleClient:
                 try:
                     parsed = json.loads(line)
                 except json.JSONDecodeError as exc:
+                    self._close_locked()
                     raise RuntimeError(f"policy oracle emitted invalid JSON: {line!r}") from exc
                 verdict = OracleVerdict.from_wire(parsed)
+                if verdict.request_id and verdict.request_id != expected_request_id:
+                    self._close_locked()
+                    raise RuntimeError(
+                        f"policy oracle response desync: got request_id={verdict.request_id!r}, "
+                        f"expected {expected_request_id!r}"
+                    )
                 if verdict.error:
                     raise RuntimeError(f"policy oracle rejected request: {verdict.error}")
+                if verdict.request_id != expected_request_id:
+                    self._close_locked()
+                    raise RuntimeError(
+                        f"policy oracle response missing request_id: got {verdict.request_id!r}, "
+                        f"expected {expected_request_id!r}"
+                    )
                 return verdict
 
             raise RuntimeError(f"policy oracle failed after retry: {last_err}")
 
     def _close_locked(self) -> None:
         proc = self._proc
+        thread = self._stderr_thread
         self._proc = None
+        self._stderr_thread = None
         if proc is None:
             return
         try:
@@ -388,6 +520,8 @@ class PolicyOracleClient:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=3.0)
+        if thread is not None:
+            thread.join(timeout=1.0)
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 try:
@@ -421,7 +555,7 @@ def get_shared_oracle_client(
 ) -> PolicyOracleClient:
     """Return a cached persistent PolicyOracleClient for the given compiled policy config."""
     key = (
-        domain_pack.strip(),
+        _resolve_repo_relative_path(domain_pack),
         policy_bundle.strip(),
         policy_profile.strip(),
         engine_policy.strip(),

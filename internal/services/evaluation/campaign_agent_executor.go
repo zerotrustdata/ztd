@@ -30,6 +30,7 @@ import (
 	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
+	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
@@ -1623,7 +1624,7 @@ func (r *agentRun) runFormationTriage(ctx context.Context, opening []*operatorv1
 	call.Text, call.Thinking, call.ToolCallCount = tText, tThinking, len(tCalls)
 
 	parsed, parseErr := agentpersona.ParseTriageResult(tText)
-	valid := parseErr == nil
+	valid := parseErr == nil && modelanswer.Truncated(result.GetFinishReason()) == nil
 	routing.TriageParseValid = valid
 	if valid {
 		routing.TriageComplexity = string(parsed.Complexity)
@@ -2059,8 +2060,8 @@ func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
 	return r.designated
 }
 
-func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
-	return r.dispatchInferenceWithDecision(ctx, call, messages, tools, nil)
+func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
+	return r.dispatchInferenceWithDecision(ctx, call, messages, nil, nil)
 }
 
 func (r *agentRun) dispatchInferenceWithDecision(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration, decision *operatorv1.InferenceDecisionRequest) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
@@ -2074,9 +2075,10 @@ func (r *agentRun) dispatchInferenceWithDecision(ctx context.Context, call Agent
 	if err != nil {
 		return nil, call, false, err
 	}
+	attachedEscalation := false
 	if call.IsTurn() && r.pendingEscalation != nil && dispatch.GetRole() == r.pendingEscalation.GetToRole() {
 		dispatch.Escalation = proto.Clone(r.pendingEscalation).(*operatorv1.InferenceEscalationContext)
-		r.pendingEscalation = nil
+		attachedEscalation = true
 	}
 	r.emitModelTurnStarted(ctx, call)
 	response, err := r.executor.inference.DispatchInference(ctx, dispatch)
@@ -2087,6 +2089,9 @@ func (r *agentRun) dispatchInferenceWithDecision(ctx context.Context, call Agent
 		}
 		recordObservationReceipts(&call, inferencedispatch.ObservationReceipts(err))
 		return nil, call, true, fmt.Errorf("%s inference turn %d: %w", purpose, turn, err)
+	}
+	if attachedEscalation {
+		r.pendingEscalation = nil
 	}
 	if err := recordInferenceResponse(&call, probe, response); err != nil {
 		return nil, call, true, fmt.Errorf("%s inference turn %d: %w", purpose, turn, err)

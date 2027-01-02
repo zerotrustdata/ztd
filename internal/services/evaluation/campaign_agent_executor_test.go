@@ -6,6 +6,7 @@ package evaluation
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -258,7 +259,7 @@ func TestCampaignAgentExecutor_HeterogeneousLiteDispatchesLiteVariant(t *testing
 	require.NoError(t, err)
 	messages, err := run.conversation()
 	require.NoError(t, err)
-	_, call, _, err := run.dispatchInference(t.Context(), AgentModelCall{Purpose: agentModelCallPurposeTurn}, messages, nil)
+	_, call, _, err := run.dispatchInference(t.Context(), AgentModelCall{Purpose: agentModelCallPurposeTurn}, messages)
 	require.Error(t, err)
 	assert.Equal(t, 1, inference.dispatched)
 	assert.Equal(t, lite.GetVariantId(), call.ModelVariantID)
@@ -686,4 +687,203 @@ func TestInterrogate_CoalescesAdjacentRolesForStrictAlternation(t *testing.T) {
 			}
 		})
 	}
+}
+
+type scriptedInferenceDispatcher struct {
+	requests []*operatorv1.InferenceDispatchRequest
+	respond  func(attempt int, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
+}
+
+func (s *scriptedInferenceDispatcher) DispatchInference(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+	idx := len(s.requests)
+	s.requests = append(s.requests, proto.Clone(req).(*operatorv1.InferenceDispatchRequest))
+	return s.respond(idx, req)
+}
+
+func TestDispatchInference_PreservesPendingEscalationAcrossFailedRetry(t *testing.T) {
+	t.Parallel()
+	dispatcher := &scriptedInferenceDispatcher{
+		respond: func(attempt int, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			if attempt == 0 {
+				return nil, errors.New("transient provider timeout")
+			}
+			result := &operatorv1.InferenceResult{
+				ProviderAttemptId:   req.GetProviderAttemptId(),
+				RequestedModel:      req.GetModel(),
+				RetryCount:          req.GetRetryCount(),
+				FinishReason:        "stop",
+				ResultDigest:        "digest-" + req.GetProviderAttemptId(),
+				CampaignId:          req.GetCampaignId(),
+				ModelRegistryDigest: req.GetModelRegistryDigest(),
+				RunId:               req.GetRunId(),
+				AssignmentId:        req.GetAssignmentId(),
+				ScenarioId:          req.GetScenarioId(),
+				Parts: []*operatorv1.InferenceResponsePart{{
+					Part: &operatorv1.InferenceResponsePart_Text{Text: "Primary resolved issue."},
+				}},
+			}
+			return &operatorv1.InferenceDispatchResponse{
+				TransactionId: "tx-" + req.GetProviderAttemptId(),
+				Result:        result,
+				Receipt:       &operatorv1.EventReceipt{ResultSummary: result.GetResultDigest()},
+			}, nil
+		},
+	}
+
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Inference: dispatcher})
+	req := heterogeneousLiteRequest(t)
+	req.Assignment.GetHeterogeneous().DesignatedRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+	run, err := executor.newRun(req)
+	require.NoError(t, err)
+
+	prob := 0.88
+	run.pendingEscalation = &operatorv1.InferenceEscalationContext{
+		FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+		ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+		Reason:               operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+		Turn:                 2,
+		Probability:          &prob,
+		TriggerTransactionId: "tx-esc-1",
+	}
+
+	msgs := []*operatorv1.InferenceMessage{
+		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, "Continue investigation."),
+	}
+	// First dispatch fails: pendingEscalation must NOT be cleared.
+	_, _, _, err = run.dispatchInference(testutil.Context(t), AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: 2}, msgs)
+	require.Error(t, err)
+	require.NotNil(t, run.pendingEscalation, "failed dispatch must retain pendingEscalation for retry")
+	require.Len(t, dispatcher.requests, 1)
+	require.NotNil(t, dispatcher.requests[0].GetEscalation())
+
+	// Retry succeeds: receives the same Escalation context and then clears pendingEscalation.
+	_, _, _, err = run.dispatchInference(testutil.Context(t), AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: 2, RetryCount: 1}, msgs)
+	require.NoError(t, err)
+	assert.Nil(t, run.pendingEscalation, "successful dispatch must clear pendingEscalation")
+	require.Len(t, dispatcher.requests, 2)
+	require.NotNil(t, dispatcher.requests[1].GetEscalation())
+	assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER, dispatcher.requests[1].GetEscalation().GetReason())
+	assert.Equal(t, uint32(2), dispatcher.requests[1].GetEscalation().GetTurn())
+
+	// Subsequent turn must not re-attach the cleared escalation.
+	_, _, _, err = run.dispatchInference(testutil.Context(t), AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: 3}, msgs)
+	require.NoError(t, err)
+	require.Len(t, dispatcher.requests, 3)
+	assert.Nil(t, dispatcher.requests[2].GetEscalation())
+}
+
+func TestRunFormationTriage_FailsClosedOnTruncatedFinishReason(t *testing.T) {
+	t.Parallel()
+	const simpleTriageText = "Complexity: simple\nComplexity confidence: high\nIntent: information\nIntent confidence: high\nRequest posture: normal\nPosture confidence: high\nIntent summary: Check service status."
+
+	cases := []struct {
+		name         string
+		finishReason string
+		wantValid    bool
+		wantRole     evalv1.ModelCampaignRole
+	}{
+		{
+			name:         "complete stop routes simple normal request to assistant",
+			finishReason: "stop",
+			wantValid:    true,
+			wantRole:     evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+		},
+		{
+			name:         "truncated length fails closed to primary",
+			finishReason: constants.InferenceFinishReasonLength,
+			wantValid:    false,
+			wantRole:     evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		},
+		{
+			name:         "truncated repetition fails closed to primary",
+			finishReason: constants.InferenceFinishReasonRepetition,
+			wantValid:    false,
+			wantRole:     evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &scriptedInferenceDispatcher{
+				respond: func(_ int, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+					result := &operatorv1.InferenceResult{
+						ProviderAttemptId:   req.GetProviderAttemptId(),
+						RequestedModel:      req.GetModel(),
+						FinishReason:        tc.finishReason,
+						ResultDigest:        "digest-" + req.GetProviderAttemptId(),
+						CampaignId:          req.GetCampaignId(),
+						ModelRegistryDigest: req.GetModelRegistryDigest(),
+						RunId:               req.GetRunId(),
+						AssignmentId:        req.GetAssignmentId(),
+						ScenarioId:          req.GetScenarioId(),
+						Parts: []*operatorv1.InferenceResponsePart{{
+							Part: &operatorv1.InferenceResponsePart_Text{Text: simpleTriageText},
+						}},
+					}
+					return &operatorv1.InferenceDispatchResponse{
+						TransactionId: "tx-" + req.GetProviderAttemptId(),
+						Result:        result,
+						Receipt:       &operatorv1.EventReceipt{ResultSummary: result.GetResultDigest()},
+					}, nil
+				},
+			}
+			executor := newTestExecutor(t, CampaignAgentExecutorDeps{Inference: dispatcher})
+			req := heterogeneousLiteRequest(t)
+			req.Assignment.GetHeterogeneous().DesignatedRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
+			req.Assignment.GetHeterogeneous().ExecutionMode = evalv1.FormationExecutionMode_FORMATION_EXECUTION_MODE_CHAT
+			run, err := executor.newRun(req)
+			require.NoError(t, err)
+
+			opening := []*operatorv1.InferenceMessage{
+				agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, "Check service status."),
+			}
+			require.NoError(t, run.runFormationTriage(testutil.Context(t), opening))
+			require.NotNil(t, run.trace.FormationRouting)
+			assert.Equal(t, tc.wantValid, run.trace.FormationRouting.TriageParseValid)
+			assert.Equal(t, tc.wantRole, run.activeRole)
+		})
+	}
+}
+
+func TestProjectedEscalations_ValidatesFiniteUnitProbability(t *testing.T) {
+	t.Parallel()
+	valid := 0.75
+	zero := 0.0
+	one := 1.0
+	neg := -0.1
+	over := 1.1
+	nan := math.NaN()
+	inf := math.Inf(1)
+
+	makeRec := func(p *float64) *evalv1.EscalationRecord {
+		return &evalv1.EscalationRecord{
+			FromRole:    evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+			ToRole:      evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+			Reason:      operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+			Turn:        1,
+			Probability: p,
+		}
+	}
+
+	got := projectedEscalations([]*evalv1.EscalationRecord{
+		makeRec(&valid),
+		makeRec(&zero),
+		makeRec(&one),
+		makeRec(&neg),
+		makeRec(&over),
+		makeRec(&nan),
+		makeRec(&inf),
+	})
+	require.Len(t, got, 7)
+	require.NotNil(t, got[0].Probability)
+	assert.InDelta(t, 0.75, *got[0].Probability, 1e-9)
+	require.NotNil(t, got[1].Probability)
+	assert.InDelta(t, 0.0, *got[1].Probability, 1e-9)
+	require.NotNil(t, got[2].Probability)
+	assert.InDelta(t, 1.0, *got[2].Probability, 1e-9)
+	assert.Nil(t, got[3].Probability, "negative probability must be omitted")
+	assert.Nil(t, got[4].Probability, "probability > 1 must be omitted")
+	assert.Nil(t, got[5].Probability, "NaN probability must be omitted")
+	assert.Nil(t, got[6].Probability, "Inf probability must be omitted")
 }

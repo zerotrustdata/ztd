@@ -6,7 +6,6 @@
 package llama
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -15,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 const (
@@ -498,9 +499,9 @@ func TestChatTemplate_RejectsCorruptedAutoparserGrammar(t *testing.T) {
 // TestLiveGGUFToolCallingProbe runs the real probe_echo request on CPU when
 // ZTD_TEST_GGUF_PROBE_MODELS is set (comma-separated GGUF paths).
 func TestLiveGGUFToolCallingProbe(t *testing.T) {
-	paths := strings.TrimSpace(os.Getenv("ZTD_TEST_GGUF_PROBE_MODELS"))
+	paths := strings.TrimSpace(os.Getenv(string(constants.EnvVar.TestGGUFProbeModels)))
 	if paths == "" {
-		t.Skip("ZTD_TEST_GGUF_PROBE_MODELS not set")
+		t.Skipf("%s not set", constants.EnvVar.TestGGUFProbeModels)
 	}
 	for _, modelPath := range strings.Split(paths, ",") {
 		modelPath = strings.TrimSpace(modelPath)
@@ -508,6 +509,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			continue
 		}
 		t.Run(modelPath, func(t *testing.T) {
+			ctx := testutil.Context(t)
 			m, err := Load(Params{
 				Path:      modelPath,
 				Name:      modelPath,
@@ -520,7 +522,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			defer m.Close()
 
 			temp := float32(0.0)
-			st, err := m.Start(context.Background(), engine.GenParams{
+			st, err := m.Start(ctx, engine.GenParams{
 				Messages:          json.RawMessage(probeMessagesJSON),
 				Tools:             json.RawMessage(probeToolsJSON),
 				ToolChoice:        json.RawMessage(`"auto"`),
@@ -532,7 +534,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			})
 			require.NoError(t, err)
 			for {
-				_, done, stepErr := st.Step(context.Background())
+				_, done, stepErr := st.Step(ctx)
 				if stepErr != nil {
 					st.Close()
 					require.NoError(t, stepErr)
@@ -556,7 +558,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			assert.Equal(t, map[string]string{"message": "capability-probe-tool"}, args)
 
 			// Also verify a tool-less [system, user] generation succeeds cleanly.
-			stNoTools, err := m.Start(context.Background(), engine.GenParams{
+			stNoTools, err := m.Start(ctx, engine.GenParams{
 				Messages:    json.RawMessage(`[{"role":"system","content":"You are a concise assistant."},{"role":"user","content":"Reply with the single word OK."}]`),
 				MaxTokens:   32,
 				Temperature: &temp,
@@ -565,7 +567,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			require.NoError(t, err)
 			defer stNoTools.Close()
 			for {
-				_, done, stepErr := stNoTools.Step(context.Background())
+				_, done, stepErr := stNoTools.Step(ctx)
 				require.NoError(t, stepErr)
 				if done {
 					break

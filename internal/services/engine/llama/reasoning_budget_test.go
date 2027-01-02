@@ -6,8 +6,8 @@
 package llama
 
 import (
-	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -15,7 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 func TestReasoningBudget_ExactCapAndChannelClosure(t *testing.T) {
@@ -234,13 +236,56 @@ func TestReasoningBudget_ChatTemplatesPreserveToolCallsAfterForcedClose(t *testi
 	})
 }
 
+func TestMakeGenParams_RejectsInt32Overflow(t *testing.T) {
+	if math.MaxInt <= math.MaxInt32 {
+		t.Skip("int is 32-bit on this platform")
+	}
+	over := int(math.MaxInt32) + 1
+	tooLowBudget := -2
+	negTopK := -1
+
+	t.Run("max_tokens exceeds int32", func(t *testing.T) {
+		_, freeAll, err := makeGenParams(engine.GenParams{MaxTokens: over})
+		defer freeAll()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+	t.Run("reasoning_budget_tokens exceeds int32", func(t *testing.T) {
+		_, freeAll, err := makeGenParams(engine.GenParams{ReasoningBudgetTokens: &over})
+		defer freeAll()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+	t.Run("reasoning_budget_tokens below -1", func(t *testing.T) {
+		_, freeAll, err := makeGenParams(engine.GenParams{ReasoningBudgetTokens: &tooLowBudget})
+		defer freeAll()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+	t.Run("top_k exceeds int32", func(t *testing.T) {
+		_, freeAll, err := makeGenParams(engine.GenParams{TopK: &over})
+		defer freeAll()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+	t.Run("top_k negative", func(t *testing.T) {
+		_, freeAll, err := makeGenParams(engine.GenParams{TopK: &negTopK})
+		defer freeAll()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+}
+
+func TestModelSupportsDecision_ReturnsCachedValueWithoutChannelSend(t *testing.T) {
+	m := &Model{supportsDecision: true}
+	assert.True(t, m.SupportsDecision())
+
+	m2 := &Model{supportsDecision: false}
+	assert.False(t, m2.SupportsDecision())
+}
+
 // TestLlamaReasoningBudget_LiveCPU verifies end-to-end C++ decode-time
 // reasoning token capping against a real thinking-capable GGUF model on CPU
 // when ZTD_TEST_CPU_GGUF points to a GGUF file.
 func TestLlamaReasoningBudget_LiveCPU(t *testing.T) {
-	modelPath := strings.TrimSpace(os.Getenv("ZTD_TEST_CPU_GGUF"))
+	modelPath := strings.TrimSpace(os.Getenv(string(constants.EnvVar.TestCPUGGUF)))
 	if modelPath == "" {
-		t.Skip("set ZTD_TEST_CPU_GGUF=/path/to/model.gguf to run live CPU reasoning budget verification")
+		t.Skipf("set %s=/path/to/model.gguf to run live CPU reasoning budget verification", constants.EnvVar.TestCPUGGUF)
 	}
 
 	m, err := Load(Params{
@@ -260,10 +305,11 @@ func TestLlamaReasoningBudget_LiveCPU(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	ctx := testutil.Context(t)
 	temp := float32(0.0)
 	enableThinking := true
 	budget := 8
-	stm, err := m.Start(context.Background(), engine.GenParams{
+	stm, err := m.Start(ctx, engine.GenParams{
 		Messages:              msgs,
 		MaxTokens:             64,
 		Temperature:           &temp,
@@ -275,7 +321,7 @@ func TestLlamaReasoningBudget_LiveCPU(t *testing.T) {
 	defer stm.Close()
 
 	for {
-		_, done, stepErr := stm.Step(context.Background())
+		_, done, stepErr := stm.Step(ctx)
 		require.NoError(t, stepErr)
 		if done {
 			break

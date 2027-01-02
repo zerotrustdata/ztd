@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.19.2
-last_updated: 2026-12-31
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
@@ -407,7 +407,7 @@ uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key 
   down --all --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod
 ```
 
-Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`), `--backend ztd-engine` (native in-process ZTD Engine requiring no external `llama-server` binary) and `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Because Daytona's idle timer only tracks control-plane/SDK activity and does not observe outbound-only PQ mTLS traffic, keep `--auto-stop` enabled (default `30` minutes) and run `keepalive` during active waves (or pass `--while-pid <runner_pid>`) instead of disabling auto-stop with `--auto-stop 0 --auto-delete -1`. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
+Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`, `xai`), `--backend ztd-engine` (native in-process ZTD Engine requiring no external `llama-server` binary) and `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Because Daytona's idle timer only tracks control-plane/SDK activity and does not observe outbound-only PQ mTLS traffic, keep `--auto-stop` enabled (default `30` minutes) and run `keepalive` during active waves (or pass `--while-pid <runner_pid>`) instead of disabling auto-stop with `--auto-stop 0 --auto-delete -1`. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
 
 ## Anti-patterns
 

@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
+	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
@@ -1147,7 +1148,7 @@ func (p *GovernedAgentProxy) runFormationTriage(
 	tRes := tResp.GetResult()
 	tText, _, _ := extractResultTextAndCalls(tRes)
 	parsed, parseErr := agentpersona.ParseTriageResult(tText)
-	valid := parseErr == nil
+	valid := parseErr == nil && modelanswer.Truncated(tRes.GetFinishReason()) == nil
 	tDigest := receiptSHA256(tResp.GetReceipt())
 	meta.Triage = &TriageMetadata{
 		Model:               govCfg.Lite.Model,
@@ -1328,7 +1329,7 @@ func (p *GovernedAgentProxy) runSystemOneEscalationCheck(
 	state := summarizeConversationStateForController(conversation, 4096)
 	decReq, err := agentpersona.SystemOneEscalationDecisionRequest(state, false)
 	if err != nil {
-		return false, "", nil, ""
+		return true, agentpersona.FormationEscalationReasonControllerFallback, nil, ""
 	}
 	start := time.Now()
 	resp, err := govCfg.Dispatcher.DispatchInference(ctx, &operatorv1.InferenceDispatchRequest{

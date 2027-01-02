@@ -6,7 +6,7 @@ name: devops-sage-sovereign-flywheel
 description: Closed-loop policy-compiled post-training flywheel for ZTD Sage E4B + Dash + Arbiter E2B with live surprise harvesting, Go Policy Oracle online GRPO, optional red-to-blue SMPO, and Arbiter co-adaptation.
 backend: posttrain-kit
 domain_pack: examples/domain-packs/devops/pack.yaml
-base_model: gemma-4-E4B
+base_model: gemma-4-e4b
 eval_suite: default-suite
 holdout_suite: default-suite
 gate:

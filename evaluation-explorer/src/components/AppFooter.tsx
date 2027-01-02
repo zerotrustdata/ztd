@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { useFeedStatus } from '../state/store';
 import { useMirrorOrigin } from '../state/mirror';
 import { AMAZON_AFFILIATE_DISCLOSURE, AMAZON_GPU_AFFILIATE_LABEL, AMAZON_GPU_AFFILIATE_URL, ZTD_PAPER_PDF_URL, ZTD_REPO_URL, ZTD_SITE_URL } from '../content/platform';
+import { VIEW_SCHEMA_VERSION } from '../contract/types';
 import descriptorUrl from '../contract/descriptor.json?url';
 import { formatNumber, formatTimestamp } from '../utils/format';
 
@@ -49,7 +50,7 @@ export function AppFooter() {
         ) : (
           <span className="app-footer-unavailable">Feed origin unavailable</span>
         )}
-        <a href={descriptorUrl} {...external}>Schema <code>v1.5</code></a>
+        <a href={descriptorUrl} {...external}>Schema <code>v{VIEW_SCHEMA_VERSION}</code></a>
       </nav>
       <nav className="app-footer-links app-footer-affiliate" aria-label="Eval hardware">
         <a

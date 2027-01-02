@@ -137,6 +137,14 @@ func LoadPolicyBundle(path string) (PolicyBundle, error) {
 	}
 	defer func() { _ = f.Close() }()
 
+	info, err := f.Stat()
+	if err != nil {
+		return PolicyBundle{}, fmt.Errorf("%w: stat policy bundle: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	if !info.Mode().IsRegular() {
+		return PolicyBundle{}, fmt.Errorf("%w: policy bundle path must be a regular file", constants.ErrPolicyBundleInvalid)
+	}
+
 	raw, err := io.ReadAll(io.LimitReader(f, MaxPolicyBundleBytes+1))
 	if err != nil {
 		return PolicyBundle{}, fmt.Errorf("%w: read policy bundle: %w", constants.ErrPolicyBundleInvalid, err)

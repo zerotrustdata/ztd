@@ -3,8 +3,8 @@ doc_id: build-gateway
 title: Build Gateway
 audience: developers and operators
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - docs/guides/build_gateway.md
   - Makefile
@@ -155,7 +155,7 @@ Posture, capabilities, provider endpoints, llama.cpp tuning, ports, listen host,
 
 To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local engine or provider: built-in **ZTD Engine** (`--inference-engine` with `--inference-llamacpp-model-root`), or an optional external local provider (`--inference-llamacpp-managed` / `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`); hosted provider classes (`INV-OP-CAP-05`) join when their API keys are present in `.env` or the Gateway environment. Hosted classes are outside the trust boundary and carry no weight provenance; leave every hosted key unset for a local-only Gateway ([Local Models Guide](local_models.md)). See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for ZTD Engine and external local provider startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
 
-Use `./ztd gw start --help` for current startup flags and defaults, including `--policy-guard` (`--policy-guard-profile strict|devops`) for Phase 2 DataFlowPolicyGuard enforcement and `--eval-explorer` / `--public-spectator` for the built-in evaluation feed. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
+Use `./ztd gw start --help` for current startup flags and defaults, including `--policy-guard` (`--policy-guard-profile strict|devops` or `--policy-bundle <path>`) for Phase 2 DataFlowPolicyGuard enforcement and `--eval-explorer` / `--public-spectator` for the built-in evaluation feed. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
 
 ---
 

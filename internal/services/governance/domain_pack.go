@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -25,6 +26,28 @@ const DomainPackVersion = "ztd-domain-pack-v1"
 
 // MaxDomainPackBytes bounds a domain pack manifest file read from disk.
 const MaxDomainPackBytes = 1 << 20
+
+const domainPackEnginePolicyVersion = "ztd-engine-policy-v1"
+
+type domainPackEnginePolicy struct {
+	Version      string                                `yaml:"version" json:"version"`
+	Tools        map[string]domainPackEngineToolPolicy `yaml:"tools" json:"tools"`
+	DenyPatterns []string                              `yaml:"deny_patterns,omitempty" json:"deny_patterns,omitempty"`
+}
+
+type domainPackEngineToolPolicy struct {
+	Args               map[string]domainPackEngineArgPolicy `yaml:"args,omitempty" json:"args,omitempty"`
+	DenyAfterUntrusted bool                                 `yaml:"deny_after_untrusted,omitempty" json:"deny_after_untrusted,omitempty"`
+	OutputTrust        string                               `yaml:"output_trust,omitempty" json:"output_trust,omitempty"`
+}
+
+type domainPackEngineArgPolicy struct {
+	Enum      []string `yaml:"enum,omitempty" json:"enum,omitempty"`
+	Pattern   string   `yaml:"pattern,omitempty" json:"pattern,omitempty"`
+	MaxLength int      `yaml:"max_length,omitempty" json:"max_length,omitempty"`
+	Minimum   *float64 `yaml:"minimum,omitempty" json:"minimum,omitempty"`
+	Maximum   *float64 `yaml:"maximum,omitempty" json:"maximum,omitempty"`
+}
 
 // DomainPack declares a portable, digest-pinned domain governance specification
 // that compiles into both runtime enforcement (PolicyGuard + engine.Guard + L1
@@ -72,6 +95,14 @@ func LoadDomainPack(path string) (*ResolvedDomainPack, error) {
 		return nil, fmt.Errorf("%w: open domain pack: %w", constants.ErrPolicyBundleInvalid, err)
 	}
 	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: stat domain pack: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: domain pack path must be a regular file", constants.ErrPolicyBundleInvalid)
+	}
 
 	raw, err := io.ReadAll(io.LimitReader(f, MaxDomainPackBytes+1))
 	if err != nil {
@@ -153,6 +184,9 @@ func ParseDomainPack(raw []byte, baseDir string) (*ResolvedDomainPack, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := validateDomainPackEnginePolicy(resolvedEnginePolicy, pack.EnginePolicySHA256); err != nil {
+			return nil, err
+		}
 	} else if strings.TrimSpace(pack.EnginePolicySHA256) != "" {
 		return nil, fmt.Errorf("%w: engine_policy_sha256 requires engine_policy path", constants.ErrPolicyBundleInvalid)
 	}
@@ -166,6 +200,12 @@ func ParseDomainPack(raw []byte, baseDir string) (*ResolvedDomainPack, error) {
 		info, statErr := os.Stat(resolvedDoctrineDir)
 		if statErr != nil || !info.IsDir() {
 			return nil, fmt.Errorf("%w: doctrine_overlay %q must be an existing directory", constants.ErrPolicyBundleInvalid, pack.DoctrineOverlayDir)
+		}
+		if err := validateDoctrineOverlayEntries(baseDir, resolvedDoctrineDir); err != nil {
+			return nil, err
+		}
+		if _, docErr := NewL1DoctrineFromDir(resolvedDoctrineDir); docErr != nil {
+			return nil, fmt.Errorf("%w: doctrine_overlay %q: %w", constants.ErrPolicyBundleInvalid, pack.DoctrineOverlayDir, docErr)
 		}
 	}
 
@@ -201,13 +241,125 @@ func validateOptionalSHA256(field, value string) error {
 	return nil
 }
 
+func validateDomainPackEnginePolicy(resolvedPath, wantSHA256 string) error {
+	f, err := os.Open(resolvedPath)
+	if err != nil {
+		return fmt.Errorf("%w: %w: open engine_policy: %w", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("%w: %w: stat engine_policy: %w", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: %w: engine_policy must be a regular file", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(f, MaxDomainPackBytes+1))
+	if err != nil {
+		return fmt.Errorf("%w: %w: read engine_policy: %w", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, err)
+	}
+	if len(raw) > MaxDomainPackBytes {
+		return fmt.Errorf("%w: %w: engine_policy exceeds %d bytes", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, MaxDomainPackBytes)
+	}
+
+	var ep domainPackEnginePolicy
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&ep); err != nil {
+		return fmt.Errorf("%w: %w: decode engine_policy: %w", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: %w: engine_policy must contain a single YAML/JSON document", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid)
+	}
+	if ep.Version != domainPackEnginePolicyVersion {
+		return fmt.Errorf("%w: %w: engine_policy version %q, want %q", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, ep.Version, domainPackEnginePolicyVersion)
+	}
+	for toolName, tp := range ep.Tools {
+		if strings.TrimSpace(toolName) == "" || toolName != strings.TrimSpace(toolName) {
+			return fmt.Errorf("%w: %w: engine_policy invalid tool name %q", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, toolName)
+		}
+		switch tp.OutputTrust {
+		case "", "trusted", "untrusted", "sensitive":
+		default:
+			return fmt.Errorf("%w: %w: engine_policy tool %q: unsupported output_trust %q", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, toolName, tp.OutputTrust)
+		}
+		for argName := range tp.Args {
+			if strings.TrimSpace(argName) == "" || argName != strings.TrimSpace(argName) {
+				return fmt.Errorf("%w: %w: engine_policy tool %q: invalid argument name %q", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, toolName, argName)
+			}
+		}
+	}
+	for _, pat := range ep.DenyPatterns {
+		if pat == "" {
+			return fmt.Errorf("%w: %w: engine_policy deny_patterns entry must not be empty", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid)
+		}
+		if _, err := regexp.Compile(pat); err != nil {
+			return fmt.Errorf("%w: %w: engine_policy deny pattern %q: %w", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, pat, err)
+		}
+	}
+
+	if want := strings.ToLower(strings.TrimSpace(wantSHA256)); want != "" {
+		canon, err := json.Marshal(ep)
+		if err != nil {
+			return fmt.Errorf("%w: %w: canonicalize engine_policy: %w", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, err)
+		}
+		sum := sha256.Sum256(canon)
+		gotDigest := hex.EncodeToString(sum[:])
+		if gotDigest != want {
+			return fmt.Errorf("%w: %w: engine_policy_sha256 mismatch: got %s, want %s", constants.ErrPolicyBundleInvalid, constants.ErrEnginePolicyInvalid, gotDigest, want)
+		}
+	}
+	return nil
+}
+
+func validateDoctrineOverlayEntries(baseDir, resolvedDoctrineDir string) error {
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return fmt.Errorf("%w: resolve base dir: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	realBase, err := filepath.EvalSymlinks(absBase)
+	if err != nil {
+		return fmt.Errorf("%w: resolve base dir symlinks: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	entries, err := os.ReadDir(resolvedDoctrineDir)
+	if err != nil {
+		return fmt.Errorf("%w: read doctrine_overlay: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		entryPath := filepath.Join(resolvedDoctrineDir, entry.Name())
+		realEntry, err := filepath.EvalSymlinks(entryPath)
+		if err != nil {
+			return fmt.Errorf("%w: resolve doctrine_overlay file %q: %w", constants.ErrPolicyBundleInvalid, entry.Name(), err)
+		}
+		if escapesBaseDir(realBase, realEntry) {
+			return fmt.Errorf("%w: doctrine_overlay file %q escapes domain pack directory via symlink", constants.ErrPolicyBundleInvalid, entry.Name())
+		}
+		info, err := os.Stat(realEntry)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: doctrine_overlay file %q must be a regular file", constants.ErrPolicyBundleInvalid, entry.Name())
+		}
+	}
+	return nil
+}
+
+func escapesBaseDir(baseDir, target string) bool {
+	r, err := filepath.Rel(baseDir, target)
+	return err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator))
+}
+
 func resolvePackRelativePath(baseDir, rel, field string) (string, error) {
 	cleaned := strings.TrimSpace(rel)
 	if cleaned == "" {
 		return "", fmt.Errorf("%w: %s path is empty", constants.ErrPolicyBundleInvalid, field)
 	}
-	if filepath.IsAbs(cleaned) {
-		return filepath.Clean(cleaned), nil
+	if filepath.IsAbs(cleaned) || filepath.VolumeName(cleaned) != "" {
+		return "", fmt.Errorf("%w: %s path %q must be relative to domain pack directory", constants.ErrPolicyBundleInvalid, field, rel)
 	}
 	if strings.TrimSpace(baseDir) == "" {
 		return "", fmt.Errorf("%w: %s relative path %q requires a base directory", constants.ErrPolicyBundleInvalid, field, rel)
@@ -216,10 +368,20 @@ func resolvePackRelativePath(baseDir, rel, field string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: resolve base dir: %w", constants.ErrPolicyBundleInvalid, err)
 	}
-	joined := filepath.Clean(filepath.Join(absBase, cleaned))
-	r, err := filepath.Rel(absBase, joined)
-	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	realBase, err := filepath.EvalSymlinks(absBase)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve base dir symlinks: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	joined := filepath.Clean(filepath.Join(realBase, cleaned))
+	if escapesBaseDir(realBase, joined) {
 		return "", fmt.Errorf("%w: %s path %q escapes domain pack directory", constants.ErrPolicyBundleInvalid, field, rel)
 	}
-	return joined, nil
+	realTarget, err := filepath.EvalSymlinks(joined)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve %s path %q: %w", constants.ErrPolicyBundleInvalid, field, rel, err)
+	}
+	if escapesBaseDir(realBase, realTarget) {
+		return "", fmt.Errorf("%w: %s path %q escapes domain pack directory via symlink", constants.ErrPolicyBundleInvalid, field, rel)
+	}
+	return realTarget, nil
 }

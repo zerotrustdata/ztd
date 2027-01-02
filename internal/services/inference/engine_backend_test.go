@@ -5,6 +5,7 @@ package inference
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1193,4 +1194,122 @@ func TestEngineBackend_GenerateRejectsCachedTokensExceedingPromptTokens(t *testi
 		Messages:    engineUserMsg("hello"),
 	})
 	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+}
+
+func TestEngineBackend_GenerateSetsProviderTimingSourceWhenOnlyLoadDurationPresent(t *testing.T) {
+	t.Parallel()
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
+	model := &fakeEngineModel{
+		name:   "gemma4-e4b",
+		digest: digest,
+		nCtx:   16384,
+		makeStm: func(_ engine.GenParams) engine.Stream {
+			return &fakeEngineStream{
+				steps:    []fakeEngineStep{{done: true}},
+				finalMsg: engine.Message{Role: "assistant"},
+				stats: engine.Stats{
+					PromptTokens:     5,
+					CompletionTokens: 0,
+					FinishReason:     "stop",
+				},
+			}
+		},
+	}
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, _ engineLoadParams) (engineModel, error) { return model, nil },
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := testutil.Context(t)
+	req := models.GenerateRequest{
+		Model:       "gemma4-e4b",
+		ModelDigest: digest,
+		Messages:    engineUserMsg("hello"),
+	}
+
+	resp, err := backend.Generate(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, resp.LoadDurationNS)
+	assert.Nil(t, resp.PromptEvalDurationNS)
+	assert.Nil(t, resp.GenerationDurationNS)
+	assert.Nil(t, resp.TimeToFirstTokenNS)
+	assert.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp.TimingSource)
+
+	resp2, err := backend.Generate(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, resp2.LoadDurationNS)
+	assert.Equal(t, int64(0), *resp2.LoadDurationNS)
+	assert.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp2.TimingSource)
+}
+
+func TestEngineBackend_GenerateRejectsTokenUsageOverflow(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name             string
+		promptTokens     int
+		completionTokens int
+	}{
+		{
+			name:             "prompt tokens overflow int32 and wrap int64 sum",
+			promptTokens:     math.MaxInt,
+			completionTokens: 1,
+		},
+		{
+			name:             "completion tokens overflow int32 and wrap int64 sum",
+			promptTokens:     1,
+			completionTokens: math.MaxInt,
+		},
+		{
+			name:             "combined tokens exceed int32",
+			promptTokens:     math.MaxInt32,
+			completionTokens: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := testutil.TempDir(t)
+			digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
+			finalContent := "ok"
+			model := &fakeEngineModel{
+				name:   "gemma4-e4b",
+				digest: digest,
+				nCtx:   16384,
+				makeStm: func(_ engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: "ok", content: "ok", done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &finalContent},
+						stats: engine.Stats{
+							PromptTokens:     tc.promptTokens,
+							CompletionTokens: tc.completionTokens,
+							FinishReason:     "stop",
+						},
+					}
+				},
+			}
+			backend, err := newEngineBackendWithLoader(
+				root,
+				config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+				nil,
+				testutil.NewTestLogger(),
+				func(_ context.Context, _ engineLoadParams) (engineModel, error) { return model, nil },
+			)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, backend.Close()) }()
+
+			_, err = backend.Generate(testutil.Context(t), models.GenerateRequest{
+				Model:       "gemma4-e4b",
+				ModelDigest: digest,
+				Messages:    engineUserMsg("hello"),
+			})
+			require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+		})
+	}
 }

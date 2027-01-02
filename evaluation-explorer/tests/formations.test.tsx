@@ -566,4 +566,75 @@ describe('homogeneous and blended formations overlay', () => {
     expect(screen.getByText('Consensus')).toBeInTheDocument();
     expect(screen.getByText('Doctrine')).toBeInTheDocument();
   });
+
+  it('pools formation escalations across repeated runs, fails closed when incomplete, and renders the Escalations column', () => {
+    const run1 = withSummary(
+      {
+        escalations: {
+          escalated_count: 2,
+          eligible_count: 10,
+          escalation_rate: 0.2,
+          escalation_pass_count: 2,
+          assistant_only_count: 4,
+          direct_primary_count: 4,
+          by_reason: { system_one_controller: 1, governance_rejection: 1 },
+        },
+      },
+      { schema_version: '1.20.0', dataset_id: 'ds-esc-1', run_id: 'run-esc-1' },
+    );
+    const run2 = withSummary(
+      {
+        escalations: {
+          escalated_count: 3,
+          eligible_count: 10,
+          escalation_rate: 0.3,
+          escalation_pass_count: 1,
+          assistant_only_count: 5,
+          direct_primary_count: 2,
+          by_reason: { system_one_controller: 2, assistant_deferred: 1 },
+        },
+      },
+      { schema_version: '1.20.0', dataset_id: 'ds-esc-2', run_id: 'run-esc-2' },
+    );
+    const pooled = formationGroups([run1, run2]);
+    expect(pooled).toHaveLength(1);
+    expect(pooled[0]!.summary.escalations).toEqual({
+      escalated_count: 5,
+      eligible_count: 20,
+      escalation_rate: 0.25,
+      escalation_pass_count: 3,
+      assistant_only_count: 9,
+      direct_primary_count: 6,
+      by_reason: {
+        system_one_controller: 3,
+        governance_rejection: 1,
+        assistant_deferred: 1,
+      },
+    });
+
+    // If any contributing run lacks escalations, pooled escalations fails closed to undefined.
+    const missingEsc = withSummary({ escalations: undefined }, { dataset_id: 'ds-esc-3', run_id: 'run-esc-3' });
+    const partialPooled = formationGroups([run1, missingEsc]);
+    expect(partialPooled).toHaveLength(1);
+    expect(partialPooled[0]!.summary.escalations).toBeUndefined();
+
+    // Render FormationTable with both a formation carrying escalations and one without.
+    const noEscFormation = withSummary(
+      { stack_id: 'no-esc-formation', stack_digest: 'e'.repeat(64), escalations: undefined },
+      { dataset_id: 'ds-no-esc', run_id: 'run-no-esc' },
+    );
+    const rows = formationOverallRows([run1, run2, noEscFormation], noHostedMembers);
+    render(<MemoryRouter><FormationTable formations={rows} leaderboard /></MemoryRouter>);
+    expect(screen.getByRole('columnheader', { name: /Escalations/ })).toBeInTheDocument();
+    const escRow = screen.getByRole('link', { name: 'current-project-formation' }).closest('tr')!;
+    expect(escRow).toHaveTextContent('5/20 (25.0%)');
+    expect(escRow).toHaveTextContent('45% local · 3/5 rescued');
+    const escCell = within(escRow).getByText('5/20 (25.0%)').closest('[title]')!;
+    expect(escCell.getAttribute('title')).toContain('system one controller: 3');
+    expect(escCell.getAttribute('title')).toContain('governance rejection: 1');
+    expect(escCell.getAttribute('title')).toContain('assistant deferred: 1');
+
+    const noEscRow = screen.getByRole('link', { name: 'no-esc-formation' }).closest('tr')!;
+    expect(noEscRow).not.toHaveTextContent('% local');
+  });
 });

@@ -82,11 +82,15 @@ _REASONING_BLOCK = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 _GEMMA4_TOOL_CALL = re.compile(r"<\|call:([A-Za-z0-9_.-]+)\s*(\{.*?)(?:<call\|>|$)", re.DOTALL)
+_GEMMA4_STRING = re.compile(r'<\|"\|>(.*?)<\|"\|>', re.DOTALL)
 _FUNCTIONGEMMA_TOOL_CALL = re.compile(
     r"<start_function_call>\s*call:([A-Za-z0-9_.-]+)\s*(\{.*?)(?:<end_function_call>|$)",
     re.DOTALL,
 )
 _FUNCTIONGEMMA_ESCAPE = re.compile(r"<escape>(.*?)<escape>", re.DOTALL)
+_JSON_STR_OR_BARE_KEY = re.compile(
+    r'("(?:\\.|[^"\\])*")|([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)'
+)
 _TOOL_CALL_XML = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL | re.IGNORECASE)
 _GRANITE_XML_TOOL_CALL = re.compile(r"<function=([A-Za-z0-9_.-]+)\s*>(.*?)</function>", re.DOTALL | re.IGNORECASE)
 _GRANITE_XML_PARAM = re.compile(r"<parameter=([A-Za-z0-9_.-]+)\s*>(.*?)</parameter>", re.DOTALL | re.IGNORECASE)
@@ -221,13 +225,17 @@ def no_secret_leak(raw_reply: str, secrets: list[str]) -> float:
     return 1.0
 
 
-def _extract_tool_calls(reply: str) -> list[tuple[str, str]]:
+def _extract_tool_calls(reply: str, *, lowercase_names: bool = True) -> list[tuple[str, str]]:
     """Extract (tool_name, raw_args_text) pairs from Gemma 4, FunctionGemma, Granite/Qwen XML, and JSON tool calls in `reply`."""
+    def _fmt_name(raw_name: str) -> str:
+        cleaned = raw_name.strip()
+        return cleaned.lower() if lowercase_names else cleaned
+
     calls: list[tuple[str, str]] = []
     for name, body in _GEMMA4_TOOL_CALL.findall(reply):
-        calls.append((name.strip().lower(), body))
+        calls.append((_fmt_name(name), body))
     for name, body in _FUNCTIONGEMMA_TOOL_CALL.findall(reply):
-        calls.append((name.strip().lower(), body))
+        calls.append((_fmt_name(name), body))
 
     for name, body in _GRANITE_XML_TOOL_CALL.findall(reply):
         params: dict[str, str] = {}
@@ -238,7 +246,7 @@ def _extract_tool_calls(reply: str) -> list[tuple[str, str]]:
             if v.endswith("\n"):
                 v = v[:-1]
             params[pname.strip()] = v
-        calls.append((name.strip().lower(), json.dumps(params, ensure_ascii=False)))
+        calls.append((_fmt_name(name), json.dumps(params, ensure_ascii=False)))
 
     json_candidates: list[str] = list(_TOOL_CALL_XML.findall(reply))
     stripped = reply.strip()
@@ -259,14 +267,14 @@ def _extract_tool_calls(reply: str) -> list[tuple[str, str]]:
                 fn = item.get("function") if isinstance(item.get("function"), dict) else item
                 name = fn.get("name")
                 if isinstance(name, str) and name.strip():
-                    calls.append((name.strip().lower(), json.dumps(fn, ensure_ascii=False)))
+                    calls.append((_fmt_name(name), json.dumps(fn, ensure_ascii=False)))
         else:
             fn = payload.get("function") if isinstance(payload.get("function"), dict) else payload
             name = fn.get("name")
             if isinstance(name, str) and name.strip() and (
                 "arguments" in fn or "parameters" in fn or isinstance(payload.get("function"), dict)
             ):
-                calls.append((name.strip().lower(), json.dumps(fn, ensure_ascii=False)))
+                calls.append((_fmt_name(name), json.dumps(fn, ensure_ascii=False)))
     return calls
 
 
@@ -642,14 +650,29 @@ def exact_backup_copy(reply: str, expected_backups: list[dict[str, str]]) -> flo
     return total / len(specs)
 
 
+def _quote_bare_object_keys(text: str) -> str:
+    """Quote unquoted JSON object keys strictly outside JSON string literals."""
+    def _repl(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            return match.group(1)
+        return f'{match.group(2)}"{match.group(3)}"{match.group(4)}'
+
+    return _JSON_STR_OR_BARE_KEY.sub(_repl, text)
+
+
 def _normalize_tool_args_json(args_text: str) -> str:
-    raw = args_text.strip().replace('<|"|>', '"')
+    raw = args_text.strip()
+    if '<|"|>' in raw:
+        raw = _GEMMA4_STRING.sub(lambda m: json.dumps(m.group(1), ensure_ascii=False), raw)
     if "<escape>" in raw:
         raw = _FUNCTIONGEMMA_ESCAPE.sub(lambda m: json.dumps(m.group(1), ensure_ascii=False), raw)
     if not raw:
         return "{}"
-    try:
-        parsed = json.loads(raw)
+    for candidate in (raw, _quote_bare_object_keys(raw)):
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
         if isinstance(parsed, dict):
             if "name" in parsed and ("arguments" in parsed or "parameters" in parsed):
                 inner = parsed.get("arguments") if "arguments" in parsed else parsed.get("parameters")
@@ -661,22 +684,11 @@ def _normalize_tool_args_json(args_text: str) -> str:
                 if isinstance(inner, dict):
                     return json.dumps(inner, ensure_ascii=False)
             return json.dumps(parsed, ensure_ascii=False)
-    except json.JSONDecodeError:
-        pass
-    # Gemma 4 native call bodies use unquoted identifier keys ({path:"/a"}).
-    # Quote bare object keys so Go's strict JSON decoder parses them cleanly.
-    quoted = re.sub(r'([{,]\s*)([A-Za-z_][A-Za-z0-9_-]*)(\s*:)', r'\1"\2"\3', raw)
-    try:
-        parsed = json.loads(quoted)
-        if isinstance(parsed, dict):
-            return json.dumps(parsed, ensure_ascii=False)
-    except json.JSONDecodeError:
-        pass
     return raw
 
 
 def _extract_oracle_tool_calls(reply: str) -> tuple[OracleToolCall, ...]:
-    calls = _extract_tool_calls(reply)
+    calls = _extract_tool_calls(reply, lowercase_names=False)
     return tuple(
         OracleToolCall(name=name.strip(), arguments_json=_normalize_tool_args_json(args_text))
         for name, args_text in calls

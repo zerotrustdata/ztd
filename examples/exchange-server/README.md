@@ -1,6 +1,6 @@
 # ztd Exchange Server
 
-First-party HTTP backend serving `/api/exchange/*` alongside a `ztd` Gateway (behind a loopback reverse proxy such as Caddy). Connects to the Gateway over native post-quantum ML-DSA-65 TLS 1.3 mTLS:
+First-party HTTP backend serving `/api/exchange/*` alongside a `ztd` Gateway (behind a loopback reverse proxy such as Caddy) for the Evaluation Explorer `/join` workflow (see [Examples README](../README.md) and [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md)). Connects to the Gateway over native post-quantum ML-DSA-65 TLS 1.3 mTLS:
 
 - **Owner CLI mTLS:** Streams Gateway SSE events (`ztd.v1.platform.approvals.changed`, `ztd.v1.operator.heartbeat.received`, and `ztd.v1.operator.status.updated.*`) with periodic reconciliation and mints single-use, short-TTL Device Link Keys (`POST /api/v1/auth/device-link-keys`) scoped to `component_kind=operator` and `external_binding_id=<listing_id>`.
 - **Enrolled App mTLS (`ztd-exchange`):** Forwards rate-limited playground chat completions to Gateway `POST /api/v1/inference/dispatch` and returns verified L5 `EventReceipt` metadata.

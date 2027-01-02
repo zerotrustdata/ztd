@@ -89,6 +89,14 @@ func TestDecisionInferenceRejectsChatControlsAndOversize(t *testing.T) {
 		func(r *operatorv1.InferenceRequested) { r.Stream = true },
 		func(r *operatorv1.InferenceRequested) { r.MaxTokens = 1 },
 		func(r *operatorv1.InferenceRequested) { r.Thinking = &operatorv1.InferenceThinkingControl{} },
+		func(r *operatorv1.InferenceRequested) {
+			r.Escalation = &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+				Turn:     1,
+			}
+		},
 	} {
 		copy := proto.Clone(req).(*operatorv1.InferenceRequested)
 		edit(copy)
@@ -96,6 +104,35 @@ func TestDecisionInferenceRejectsChatControlsAndOversize(t *testing.T) {
 	}
 	req.Decision.State = strings.Repeat("x", maxDecisionBodyBytes)
 	require.ErrorIs(t, ValidateDecisionInference(req), constants.ErrInferenceRequestTooLarge)
+}
+
+func TestValidateDecisionDispatchRequest_RejectsEscalationContext(t *testing.T) {
+	t.Parallel()
+
+	esc := &operatorv1.InferenceEscalationContext{
+		FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+		ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+		Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+		Turn:     1,
+	}
+
+	validDecision := &operatorv1.InferenceDispatchRequest{
+		Model:                "tev1:0.8b",
+		Decision:             decisionInput(),
+		RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+	}
+	require.NoError(t, ValidateDecisionDispatchRequest(validDecision))
+
+	mixed := proto.Clone(validDecision).(*operatorv1.InferenceDispatchRequest)
+	mixed.Escalation = esc
+	require.ErrorIs(t, ValidateDecisionDispatchRequest(mixed), constants.ErrInferenceDecisionRequestInvalid)
+
+	chatWithEscalation := &operatorv1.InferenceDispatchRequest{
+		Model:                "primary-model",
+		RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+		Escalation:           esc,
+	}
+	require.NoError(t, ValidateDecisionDispatchRequest(chatWithEscalation))
 }
 
 type decisionStub struct {

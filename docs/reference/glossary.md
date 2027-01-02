@@ -3,8 +3,8 @@ doc_id: glossary
 title: ztd Glossary
 audience: developers, maintainers, and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - protocol/
   - internal/services/
@@ -136,7 +136,7 @@ A framework-neutral, atomic statement of technical behavior defined in the proto
 
 ## Data-Flow PolicyGuard
 
-The deterministic taint-tracking, capability-scope, and CEL policy engine (`DataFlowPolicyGuard`, `internal/services/governance/policy_guard.go`, `policy_engine.go`) attached to **L1 Doctrine** when `--policy-guard` is enabled at Gateway startup (`--policy-guard-profile`, e.g. `devops` or `strict`). It tracks session taint from untrusted inputs, enforces pre-taint capability scopes and digest-pinned CEL rules over tool arguments, and isolates opaque secret handles so prompt-injected payloads cannot pivot into unauthorized mutations or exfiltration.
+The deterministic taint-tracking, capability-scope, and CEL policy engine (`DataFlowPolicyGuard`, `internal/services/governance/policy_guard.go`, `policy_engine.go`) attached to **L1 Doctrine** when `--policy-guard` is enabled at Gateway startup via a built-in profile (`--policy-guard-profile`, e.g. `strict` or `devops`) or a file-backed JSON bundle (`--policy-bundle`, also packaged inside portable **Domain Policy Packs** `ztd-domain-pack-v1` via `internal/services/governance/domain_pack.go`). It tracks session taint from untrusted inputs, enforces pre-taint capability scopes and digest-pinned CEL rules over tool arguments, and isolates opaque secret handles so prompt-injected payloads cannot pivot into unauthorized mutations or exfiltration.
 
 ---
 
@@ -155,6 +155,12 @@ The canonical protobuf `ztd.operator.v1.DeterministicStageEvidence`, which recor
 ## Device Link Key
 
 A short-lived, one-time cryptographic enrollment key (`ztd_dlk_*`, default 2-minute TTL, `constants.DeviceLinkKeyDefaultTTL`, minted via `ztd auth link-key` or `ztd operator link-key` and managed by `DeviceLinkKeyService` in `internal/services/gateway/device_link_key_service.go`). The key embeds the Gateway Root CA SHA-256 fingerprint so remote Operators (`ztd operator start --link-key`) and headless CLI recovery (`ztd login cli --link-key`) verify the Gateway certificate over single-port post-quantum HTTPS `:8443` without a plain-HTTP bootstrap port or insecure TLS skip.
+
+---
+
+## Domain Policy Pack
+
+A portable, SHA-256-pinned YAML or JSON governance specification (`ztd-domain-pack-v1`, `internal/services/governance/domain_pack.go`, `internal/services/engine/domain_pack.go`) that binds a CEL **Data-Flow PolicyGuard** bundle (or profile), an optional **ZTD Engine** tool policy (`ztd-engine-policy-v1`), an optional **L1 Doctrine** overlay directory, and evaluation/holdout suite identifiers. Validated offline via `ztd engine validate-pack` and evaluated deterministically against candidate rollouts by `ztd engine policy-eval-batch` (`PolicyOracle`) using the same compiled policy stack enforced at runtime. Reference packs reside under `examples/domain-packs/`.
 
 ---
 
@@ -309,7 +315,7 @@ The model digest of a hosted model: lowercase hex SHA-256 over a domain-separate
 
 ## Hosted Provider Class
 
-The provider class of a model served by a hosted provider API: `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, or `meta` (`constants.HostedInferenceProviders`, `internal/constants/inference.go`). Each class has one fixed API origin that is never configured. A hosted class is outside the trust boundary: prompts and outputs leave the deployment, and its provenance is the vendor's reported model identity only, never a weight digest (see [Model Provenance](../architecture/model-provenance.md#hosted-provider-provenance)). An Inference Operator with the `inference` capability serves a hosted class only when its API key was set at startup and the owner's enrollment approval bound that class to it. The local classes are `ztd-engine` (built-in ZTD Engine), `llamacpp`, and `ollama`. The Gateway routes a governed inference with a non-empty provider class only to an Operator that serves that class. See [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-05`).
+The provider class of a model served by a hosted provider API: `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`, or `xai` (`GROK_API_KEY`) (`constants.HostedInferenceProviders`, `internal/constants/inference.go`). Each class has one fixed API origin that is never configured. A hosted class is outside the trust boundary: prompts and outputs leave the deployment, and its provenance is the vendor's reported model identity only, never a weight digest (see [Model Provenance](../architecture/model-provenance.md#hosted-provider-provenance)). An Inference Operator with the `inference` capability serves a hosted class only when its API key was set at startup and the owner's enrollment approval bound that class to it. The local classes are `ztd-engine` (built-in ZTD Engine), `llamacpp`, and `ollama`. The Gateway routes a governed inference with a non-empty provider class only to an Operator that serves that class. See [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-05`).
 
 ---
 
@@ -616,7 +622,7 @@ The built-in single-binary in-process `llama.cpp` inference engine (`internal/se
 
 ## ztd Binary
 
-The statically linked Go executable (`cmd/ztd/main.go`) that operates as a **Governance Gateway** (`ztd gw`), **Governed Operator** (`ztd operator`), or unified administrative tool (`ztd auth`, `autochthon`, `consensus`, `mcp`, `harness`, `engine`, `vault`, `test`, `audit`, `report`, `public`, `compliance`, `eval`, `tui`). The selected subcommand determines the role; both Gateway and Operator share the same underlying protocol contracts and governance substrate.
+The statically linked Go executable (`cmd/ztd/main.go`) that operates as a **Governance Gateway** (`ztd gw`), **Governed Operator** (`ztd operator`), or unified administrative tool (`up`, `down`, `models`, `login`, `logout`, `auth`, `autochthon`, `consensus`, `mcp`, `harness`, `engine`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `version`, `compliance`, `eval`, `tui`). The selected subcommand determines the role; both Gateway and Operator share the same underlying protocol contracts and governance substrate.
 
 ---
 

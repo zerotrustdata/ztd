@@ -234,9 +234,9 @@ type DispatchInferenceRequest struct {
 	Model string
 
 	// ProviderClass names the hosted provider class (e.g. gemini, anthropic,
-	// openai, baseten, nebius, openrouter, mistral, meta) serving Model. Empty
-	// selects the Inference Operator's local provider. A hosted class routes
-	// only to an Operator whose enrolled runtime config lists it
+	// openai, baseten, nebius, openrouter, mistral, meta, xai) serving Model.
+	// Empty selects the Inference Operator's local provider. A hosted class
+	// routes only to an Operator whose enrolled runtime config lists it
 	// (inference_hosted_providers).
 	ProviderClass string
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"syscall"
 	"testing"
@@ -1286,4 +1287,161 @@ func TestInferenceHandler_LogsProviderFailureWithSafeCauseAndAttemptID(t *testin
 	assert.Contains(t, output.String(), "failure_class: backend_unavailable")
 	assert.NotContains(t, output.String(), "private backend detail")
 	assert.NotContains(t, output.String(), "private prompt")
+}
+
+func TestInferenceHandler_ExecuteInference_ValidatesEscalationContext(t *testing.T) {
+	t.Parallel()
+
+	float64Ptr := func(v float64) *float64 { return &v }
+
+	invalidCases := []struct {
+		name string
+		role operatorv1.ModelRole
+		esc  *operatorv1.InferenceEscalationContext
+	}{
+		{
+			name: "unspecified from role",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_UNSPECIFIED,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED,
+				Turn:     1,
+			},
+		},
+		{
+			name: "from role equals to role",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED,
+				Turn:     1,
+			},
+		},
+		{
+			name: "to role mismatches request role",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_LITE,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED,
+				Turn:     1,
+			},
+		},
+		{
+			name: "unspecified escalation reason",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED,
+				Turn:     1,
+			},
+		},
+		{
+			name: "zero escalation turn",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION,
+				Turn:     0,
+			},
+		},
+		{
+			name: "probability above one",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole:    operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:      operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:      operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+				Turn:        1,
+				Probability: float64Ptr(1.25),
+			},
+		},
+		{
+			name: "probability is NaN",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole:    operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:      operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:      operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+				Turn:        1,
+				Probability: float64Ptr(math.NaN()),
+			},
+		},
+		{
+			name: "trigger transaction id contains newline",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:               operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION,
+				Turn:                 1,
+				TriggerTransactionId: "tx-1\ninjected",
+			},
+		},
+		{
+			name: "trigger transaction id exceeds max length",
+			role: operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			esc: &operatorv1.InferenceEscalationContext{
+				FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:               operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK,
+				Turn:                 1,
+				TriggerTransactionId: strings.Repeat("a", 257),
+			},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			backend := &stubBackend{}
+			handler := mustNewHandler(t, backend, &config.Config{Inference: config.InferenceConfig{Enabled: true}}, mustNewScrubbingSvc(t), testutil.NewTestLogger())
+			payload := mustMarshalInferenceRequested(t, &operatorv1.InferenceRequested{
+				RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+				Role:                 tc.role,
+				Model:                "test-model",
+				Messages:             textInferenceMessages("test"),
+				Escalation:           tc.esc,
+			})
+
+			resp, err := handler.ExecuteInference(t.Context(), &testCommandMessage{payload: payload})
+			require.ErrorIs(t, err, constants.ErrInferenceEscalationInvalid)
+			assert.Nil(t, resp)
+			assert.Zero(t, backend.calls)
+		})
+	}
+
+	t.Run("accepts valid escalation context", func(t *testing.T) {
+		t.Parallel()
+		backend := &stubBackend{generateResp: &models.GenerateResponse{
+			Parts:        textInferenceResponseParts("handled by primary"),
+			FinishReason: "stop",
+			Model:        "primary-model",
+		}}
+		handler := mustNewHandler(t, backend, &config.Config{Inference: config.InferenceConfig{Enabled: true}}, mustNewScrubbingSvc(t), testutil.NewTestLogger())
+		payload := mustMarshalInferenceRequested(t, &operatorv1.InferenceRequested{
+			RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+			Role:                 operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			Model:                "primary-model",
+			Messages:             textInferenceMessages("escalated task"),
+			Escalation: &operatorv1.InferenceEscalationContext{
+				FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:               operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+				Turn:                 2,
+				Probability:          float64Ptr(0.82),
+				TriggerTransactionId: "tx-trigger-1",
+			},
+		})
+
+		resp, err := handler.ExecuteInference(t.Context(), &testCommandMessage{payload: payload})
+		require.NoError(t, err)
+		require.NotNil(t, resp)
+		assert.Equal(t, 1, backend.calls)
+		assert.Equal(t, "primary-model", resp.Model)
+	})
 }

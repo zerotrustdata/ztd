@@ -3,8 +3,8 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.19.2
-last_updated: 2026-12-31
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - docs/guides/getting_started.md
   - Makefile
@@ -145,7 +145,7 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 | :--- | :--- |
 | `ZTD_OLLAMA_ENDPOINT` | Optional: only when using an external Ollama local provider that is not on this host (default `http://127.0.0.1:11434`). Ignored when `--inference-engine` (ZTD Engine) or a llama.cpp flag is set. |
 | `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` (see `docs/guides/cloudflare_tunnel.md`). |
-| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance (see `docs/guides/local_models.md`). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY`, `GROK_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator; `GROK_API_KEY` enables `xai`), and requests to it leave your hosts with no weight provenance (see `docs/guides/local_models.md`). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
 
 For Cloudflare Tunnel setup see [Cloudflare Tunnel](cloudflare_tunnel.md); for the hosted provider trust boundary see [Hosted providers are a separate trust boundary](local_models.md#hosted-providers-are-a-separate-trust-boundary).
 
@@ -290,7 +290,7 @@ The download route does not verify signatures. For production use, verify a rele
 
 ### Verify a release binary
 
-Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.19.2`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
+Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.20.0`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
 
 Run the checksum check on Linux:
 
@@ -317,7 +317,7 @@ Then verify the signer identity with `cosign`. On macOS the binary name is `ztd-
 ```bash
 cosign verify-blob \
   --bundle ztd-linux-amd64.sigstore.json \
-  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.19.2' \
+  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.20.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ztd-linux-amd64
 ```
@@ -468,7 +468,7 @@ make down
 To import the ztd wire protocol, constants, or protobuf definitions into custom clients or services, add the module from inside your own Go module (`go mod init` first if you have none):
 
 ```bash
-go get github.com/zerotrustdata/ztd@v1.19.2
+go get github.com/zerotrustdata/ztd@v1.20.0
 ```
 
 Import in Go code, then run `go mod tidy` to record the protobuf runtime dependencies:

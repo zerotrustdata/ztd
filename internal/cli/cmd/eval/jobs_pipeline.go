@@ -9,19 +9,22 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	stdfs "io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/output"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/engine"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
-	"github.com/zerotrustdata/ztd/internal/services/governance"
 )
 
 func jobsPipelineCmd(deps nativeEvalDeps) *cobra.Command {
@@ -54,6 +57,41 @@ type pipelineValidateJSON struct {
 	Stages         []evaluation.TrainingPipelineStageSpec `json:"stages"`
 }
 
+func resolvePipelineDomainPackPath(manifestPath, domainPack string) string {
+	trimmed := strings.TrimSpace(domainPack)
+	if trimmed == "" || filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	if _, err := os.Stat(trimmed); err == nil {
+		return trimmed
+	}
+	absManifest, err := filepath.Abs(strings.TrimSpace(manifestPath))
+	if err != nil {
+		return trimmed
+	}
+	dir := filepath.Dir(absManifest)
+	for {
+		candidate := filepath.Join(dir, trimmed)
+		if _, statErr := os.Stat(candidate); statErr == nil {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return trimmed
+}
+
+func resolvePipelineOutputPath(projectRoot, outputPath string) string {
+	trimmed := strings.TrimSpace(outputPath)
+	if trimmed == "" || filepath.IsAbs(trimmed) || strings.TrimSpace(projectRoot) == "" {
+		return trimmed
+	}
+	return filepath.Join(projectRoot, trimmed)
+}
+
 func jobsPipelineValidateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "validate <pipeline.yaml>",
@@ -67,11 +105,12 @@ func jobsPipelineValidateCmd() *cobra.Command {
 			}
 			packDigest := ""
 			if strings.TrimSpace(manifest.DomainPack) != "" {
-				pack, err := governance.LoadDomainPack(manifest.DomainPack)
+				resolvedPack := resolvePipelineDomainPackPath(manifestPath, manifest.DomainPack)
+				loaded, err := engine.LoadDomainPack(resolvedPack)
 				if err != nil {
-					return fmt.Errorf("evaluation: jobs pipeline validate: domain_pack %q: %w", manifest.DomainPack, err)
+					return fmt.Errorf("evaluation: jobs pipelines validate: domain_pack %q: %w", manifest.DomainPack, err)
 				}
-				packDigest = pack.PackDigest
+				packDigest = loaded.Pack.PackDigest
 			}
 			if output.JSONEnabled(cmd) {
 				return output.WriteJSON(cmd.OutOrStdout(), pipelineValidateJSON{
@@ -112,12 +151,12 @@ func jobsPipelineRunCmd(deps nativeEvalDeps) *cobra.Command {
 		Short: "Execute a declarative posttrain-kit training pipeline with standing-floor gating",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			manifestPath := strings.TrimSpace(args[0])
-			manifest, digest, err := evaluation.LoadTrainingPipelineManifest(manifestPath)
+			cfg, files, err := nativeEvalEnvironment(cmd, deps)
 			if err != nil {
 				return err
 			}
-			cfg, files, err := nativeEvalEnvironment(cmd, deps)
+			manifestPath := strings.TrimSpace(args[0])
+			manifest, digest, err := evaluation.LoadTrainingPipelineManifest(manifestPath)
 			if err != nil {
 				return err
 			}
@@ -129,7 +168,6 @@ func jobsPipelineRunCmd(deps nativeEvalDeps) *cobra.Command {
 				files:     files,
 				pythonBin: strings.TrimSpace(pythonBin),
 				dryRun:    dryRun,
-				stdout:    cmd.OutOrStdout(),
 				stderr:    cmd.ErrOrStderr(),
 			}
 			state, err := evaluation.RunTrainingPipeline(cmd.Context(), files, manifest, digest, executor, cfg.ProjectRoot, ztdBin)
@@ -205,7 +243,6 @@ type cliPipelineStageExecutor struct {
 	files     fs.RuntimeFileService
 	pythonBin string
 	dryRun    bool
-	stdout    io.Writer
 	stderr    io.Writer
 }
 
@@ -214,6 +251,8 @@ func (e *cliPipelineStageExecutor) ExecuteStage(
 	input evaluation.PipelineStageExecutionInput,
 ) (*evaluation.PipelineStageOutcome, error) {
 	st := input.Stage
+	resolvedOutput := resolvePipelineOutputPath(input.ProjectRoot, st.OutputPath)
+
 	switch st.Kind {
 	case evaluation.PipelineStageSynthesizeDrills,
 		evaluation.PipelineStageSFT,
@@ -238,20 +277,26 @@ func (e *cliPipelineStageExecutor) ExecuteStage(
 				Notes:          "dry-run: " + strings.Join(argv, " "),
 			}, nil
 		}
+		if resolvedOutput != "" {
+			if _, err := evaluation.ValidateQueryExportDir(e.files, resolvedOutput); err != nil {
+				return nil, fmt.Errorf("evaluation: jobs pipelines: stage %q output %q: %w", st.ID, st.OutputPath, err)
+			}
+		}
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 -- typed internal posttrain-kit runner
 		cmd.Dir = input.PosttrainKitRoot
 		cmd.Stdout = e.stderr
 		cmd.Stderr = e.stderr
-		cmd.Env = os.Environ()
-		for k, v := range extraEnv {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
+		cmd.Env = sanitizedPipelineEnv(os.Environ(), extraEnv)
 		if err := cmd.Run(); err != nil {
 			return nil, fmt.Errorf("%w: %s failed: %w", constants.ErrEvaluationTrainerUnavailable, st.ID, err)
 		}
+		digest, err := fileOrLabelDigest(e.files, resolvedOutput, st.ID)
+		if err != nil {
+			return nil, err
+		}
 		return &evaluation.PipelineStageOutcome{
-			ArtifactPath:   st.OutputPath,
-			ArtifactDigest: fileOrLabelDigest(st.OutputPath, st.ID),
+			ArtifactPath:   resolvedOutput,
+			ArtifactDigest: digest,
 		}, nil
 
 	case evaluation.PipelineStageHarvestSurprises:
@@ -281,14 +326,19 @@ func (e *cliPipelineStageExecutor) ExecuteStage(
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(st.OutputPath) != "" {
-			if _, err := evaluation.ExportSurpriseHarvest(ctx, e.files, res, st.OutputPath); err != nil {
+		digest := ""
+		if resolvedOutput != "" {
+			if _, err := evaluation.ExportSurpriseHarvest(ctx, e.files, res, resolvedOutput); err != nil {
+				return nil, err
+			}
+			digest, err = fileOrLabelDigest(e.files, resolvedOutput, st.ID)
+			if err != nil {
 				return nil, err
 			}
 		}
 		return &evaluation.PipelineStageOutcome{
-			ArtifactPath:   st.OutputPath,
-			ArtifactDigest: dryRunDigest(st.ID, fmt.Sprintf("surprises=%d", res.Summary.TotalSurprises)),
+			ArtifactPath:   resolvedOutput,
+			ArtifactDigest: digest,
 			Notes:          fmt.Sprintf("harvested %d surprises (%d GRPO drills)", res.Summary.TotalSurprises, res.Summary.GRPODrillsReady),
 		}, nil
 
@@ -301,13 +351,30 @@ func (e *cliPipelineStageExecutor) ExecuteStage(
 				Notes:          fmt.Sprintf("dry-run: %s stage planned (active_adapter=%s)", st.Kind, input.ActiveAdapter),
 			}, nil
 		}
-		return &evaluation.PipelineStageOutcome{
-			ModelTag:       st.ModelTag,
-			ArtifactPath:   input.ActiveAdapter,
-			ArtifactDigest: input.ActiveDigest,
-			Notes:          fmt.Sprintf("stage %s recorded (external eval/freeze runner hook)", st.Kind),
-		}, nil
+		return nil, fmt.Errorf("%w: stage %q (%s) is not yet executed automatically outside --dry-run",
+			constants.ErrEvaluationTrainingPipelineInvalid, st.ID, st.Kind)
 	}
+}
+
+func sanitizedPipelineEnv(baseEnv []string, extra map[string]string) []string {
+	cleaned := cliconfig.WithoutUserEnv(baseEnv)
+	env := make([]string, 0, len(cleaned)+len(extra))
+	for _, kv := range cleaned {
+		key, _, _ := strings.Cut(kv, "=")
+		if _, overridden := extra[key]; overridden {
+			continue
+		}
+		env = append(env, kv)
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+extra[k])
+	}
+	return env
 }
 
 func dryRunDigest(stageID, payload string) string {
@@ -315,14 +382,81 @@ func dryRunDigest(stageID, payload string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func fileOrLabelDigest(targetPath, label string) string {
-	if strings.TrimSpace(targetPath) != "" {
-		if raw, err := os.ReadFile(targetPath); err == nil { // #nosec G304 -- pipeline artifact outside .ztd/
-			sum := sha256.Sum256(raw)
-			return hex.EncodeToString(sum[:])
-		}
+func hashRegularFileStreaming(filePath string) (string, error) {
+	f, err := os.Open(filePath) // #nosec G304 -- validated pipeline artifact outside .ztd/
+	if err != nil {
+		return "", err
 	}
-	return dryRunDigest(label, targetPath)
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func fileOrLabelDigest(files fs.RuntimeFileService, targetPath, label string) (string, error) {
+	if strings.TrimSpace(targetPath) == "" {
+		return "", nil
+	}
+	absPath, err := evaluation.ValidateQueryExportDir(files, targetPath)
+	if err != nil {
+		return "", fmt.Errorf("evaluation: jobs pipelines: stage %q artifact %q: %w", label, targetPath, err)
+	}
+	info, err := os.Stat(absPath)
+	if err != nil {
+		return "", fmt.Errorf("evaluation: jobs pipelines: stat stage %q artifact %q: %w", label, absPath, err)
+	}
+	if info.Mode().IsRegular() {
+		digest, err := hashRegularFileStreaming(absPath)
+		if err != nil {
+			return "", fmt.Errorf("evaluation: jobs pipelines: hash stage %q artifact %q: %w", label, absPath, err)
+		}
+		return digest, nil
+	}
+	if info.IsDir() {
+		var relFiles []string
+		err := filepath.WalkDir(absPath, func(p string, d stdfs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if p == absPath {
+				return nil
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("symlink %q not permitted inside pipeline artifact directory: %w", p, constants.ErrEvaluationQueryExportDirInvalid)
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("non-regular file %q inside pipeline artifact directory: %w", p, constants.ErrEvaluationQueryExportDirInvalid)
+			}
+			rel, relErr := filepath.Rel(absPath, p)
+			if relErr != nil {
+				return relErr
+			}
+			relFiles = append(relFiles, filepath.ToSlash(rel))
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("evaluation: jobs pipelines: walk stage %q artifact %q: %w", label, absPath, err)
+		}
+		sort.Strings(relFiles)
+		outer := sha256.New()
+		for _, rel := range relFiles {
+			fileDigest, hashErr := hashRegularFileStreaming(filepath.Join(absPath, filepath.FromSlash(rel)))
+			if hashErr != nil {
+				return "", fmt.Errorf("evaluation: jobs pipelines: hash stage %q artifact %q (%s): %w", label, absPath, rel, hashErr)
+			}
+			_, _ = io.WriteString(outer, rel)
+			_, _ = outer.Write([]byte{0})
+			_, _ = io.WriteString(outer, fileDigest)
+			_, _ = outer.Write([]byte{'\n'})
+		}
+		return hex.EncodeToString(outer.Sum(nil)), nil
+	}
+	return "", fmt.Errorf("evaluation: jobs pipelines: unsupported artifact type %q for stage %q: %w", absPath, label, constants.ErrEvaluationQueryExportDirInvalid)
 }
 
 func writePipelineStateSummary(out io.Writer, state *evaluation.TrainingPipelineState) error {

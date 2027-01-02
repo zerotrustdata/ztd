@@ -6,6 +6,7 @@ package llamacpp
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,13 +76,89 @@ func TestComputeGGUFKVBytesPerToken_HybridArrayHeadCountKV(t *testing.T) {
 	assert.Equal(t, uint64(32*8*256*2), scalar)
 }
 
+func TestComputeGGUFKVBytesPerToken_HighBitBlockCountAndOverflowFailClosed(t *testing.T) {
+	t.Parallel()
+
+	// High-bit uint64 block_count previously truncated to a negative signed int,
+	// making len(pattern) >= int(uniqueLayers) true and panicking on pattern[i].
+	highBitBlocks := uint64(1) << 63
+	gotScalar := computeGGUFKVBytesPerToken(
+		"gemma",
+		map[string]uint64{
+			"gemma.block_count":              highBitBlocks,
+			"gemma.attention.head_count":     8,
+			"gemma.attention.head_count_kv":  4,
+			"gemma.attention.key_length":     128,
+			"gemma.attention.value_length":   128,
+			"gemma.attention.key_length_swa": 64,
+		},
+		nil,
+		nil,
+	)
+	assert.Equal(t, uint64(0), gotScalar, "uint64 overflow with high-bit block_count must return 0 without panicking")
+
+	// Per-layer array with high-bit block_count and SWA key lengths but empty
+	// sliding_window_pattern must not panic and must compute cleanly from array length.
+	gotArray := computeGGUFKVBytesPerToken(
+		"hybrid",
+		map[string]uint64{
+			"hybrid.block_count":              highBitBlocks,
+			"hybrid.attention.head_count":     8,
+			"hybrid.attention.key_length":     128,
+			"hybrid.attention.value_length":   128,
+			"hybrid.attention.key_length_swa": 64,
+		},
+		map[string][]uint64{
+			"hybrid.attention.head_count_kv": {4, 4},
+		},
+		nil,
+	)
+	assert.Equal(t, uint64(2*4*256*2), gotArray)
+
+	// Overflow inside key_length + value_length and per-layer accumulation must return 0.
+	gotDimOverflow := computeGGUFKVBytesPerToken(
+		"llama",
+		map[string]uint64{
+			"llama.block_count":            1,
+			"llama.attention.head_count":   1,
+			"llama.attention.key_length":   math.MaxUint64,
+			"llama.attention.value_length": 1,
+		},
+		nil,
+		nil,
+	)
+	assert.Equal(t, uint64(0), gotDimOverflow)
+
+	gotArrayOverflow := computeGGUFKVBytesPerToken(
+		"hybrid",
+		map[string]uint64{
+			"hybrid.block_count":            2,
+			"hybrid.attention.head_count":   8,
+			"hybrid.attention.key_length":   128,
+			"hybrid.attention.value_length": 128,
+		},
+		map[string][]uint64{
+			"hybrid.attention.head_count_kv": {math.MaxUint64 / 512, math.MaxUint64 / 512},
+		},
+		nil,
+	)
+	assert.Equal(t, uint64(0), gotArrayOverflow)
+}
+
 func TestReadMetadata_HybridArrayHeadCountKVGGUF(t *testing.T) {
 	t.Parallel()
 
 	var buf bytes.Buffer
-	writeU32 := func(v uint32) { require.NoError(t, binary.Write(&buf, binary.LittleEndian, v)) }
-	writeU64 := func(v uint64) { require.NoError(t, binary.Write(&buf, binary.LittleEndian, v)) }
+	writeU32 := func(v uint32) {
+		t.Helper()
+		require.NoError(t, binary.Write(&buf, binary.LittleEndian, v))
+	}
+	writeU64 := func(v uint64) {
+		t.Helper()
+		require.NoError(t, binary.Write(&buf, binary.LittleEndian, v))
+	}
 	writeStr := func(s string) {
+		t.Helper()
 		writeU64(uint64(len(s)))
 		buf.WriteString(s)
 	}
@@ -125,7 +202,7 @@ func TestReadMetadata_HybridArrayHeadCountKVGGUF(t *testing.T) {
 	}
 
 	ggufPath := filepath.Join(testutil.TempDir(t), "nemotron-test.gguf")
-	require.NoError(t, os.WriteFile(ggufPath, buf.Bytes(), 0o600))
+	require.NoError(t, os.WriteFile(ggufPath, buf.Bytes(), constants.PermFilePrivate))
 
 	meta, err := ReadMetadata([]string{ggufPath})
 	require.NoError(t, err)

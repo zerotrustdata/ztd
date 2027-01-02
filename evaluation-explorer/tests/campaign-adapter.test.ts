@@ -14,7 +14,7 @@ import {
   liveEventProgressCounts,
 } from '../src/state/campaign-adapter';
 import { decodeViewRecord, ValidationError } from '../src/contract/validators';
-import { decodeCampaignProjectionEnvelope } from '../src/contract/campaign-wire';
+import { decodeCampaignProjectionEnvelope, type CampaignResultRecord } from '../src/contract/campaign-wire';
 import type { LiveEvent } from '../src/contract/types';
 import { EvalStore } from '../src/state/store';
 import { fixtureCampaignResultEnvelope } from '../src/fixtures/fixtures';
@@ -663,6 +663,93 @@ describe('adaptCampaignProjectionEnvelope', () => {
       }),
       verification_disposition: 'passed',
     });
+  });
+
+  it('maps wire escalations and prompt_eval_duration_nanos from envelope 1.3.0 into valid view records', () => {
+    const baseRecord = fixtureCampaignResultEnvelope.record as CampaignResultRecord;
+    const records = adaptCampaignProjectionEnvelope(
+      {
+        ...fixtureCampaignResultEnvelope,
+        schema_version: '1.3.0',
+        record: {
+          ...baseRecord,
+          activity_summary: {
+            ...baseRecord.activity_summary!,
+            model_activity: {
+              availability: 'PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED',
+              records: [
+                {
+                  model_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+                  variant_id: 'qwen3-4b',
+                  usage_availability: 'EVALUATION_USAGE_AVAILABILITY_REPORTED',
+                  input_tokens: '1000',
+                  cache_tokens: '200',
+                  output_tokens: '100',
+                  prompt_eval_duration_nanos: '125000000',
+                  finish_state: 'PUBLIC_FINISH_STATE_STOP',
+                  load_state: 'EVALUATION_LOAD_STATE_WARM',
+                },
+              ],
+            },
+          },
+          escalations: [
+            {
+              from_role: 'MODEL_CAMPAIGN_ROLE_ASSISTANT',
+              to_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+              reason: 'INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER',
+              turn: 2,
+              probability: 0.87,
+            },
+            {
+              from_role: 'MODEL_CAMPAIGN_ROLE_LITE',
+              to_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+              reason: 'INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION',
+              turn: 3,
+            },
+          ],
+        },
+      },
+      createCampaignAdaptContext(),
+    );
+
+    const assignment = records.find((record) => record.kind === 'assignment_result');
+    expect(assignment).toBeDefined();
+    expect(() => decodeViewRecord('assignment_result', assignment)).not.toThrow();
+    expect(assignment).toMatchObject({
+      escalations: [
+        {
+          from_role: 'assistant',
+          to_role: 'primary',
+          reason: 'system_one_controller',
+          turn: 2,
+          probability: 0.87,
+        },
+        {
+          from_role: 'lite',
+          to_role: 'primary',
+          reason: 'governance_rejection',
+          turn: 3,
+        },
+      ],
+    });
+    expect(assignment?.escalations?.[1]).not.toHaveProperty('probability');
+    const adaptedActivity = assignment?.activity_summary?.model_activity;
+    expect(adaptedActivity?.availability).toBe('observed');
+    if (adaptedActivity?.availability === 'observed') {
+      expect(adaptedActivity.records[0]?.prompt_eval_duration_nanos).toEqual({ value: 125000000 });
+    }
+
+    // Empty wire escalations array omits escalations on the view record.
+    const emptyRecords = adaptCampaignProjectionEnvelope(
+      {
+        ...fixtureCampaignResultEnvelope,
+        schema_version: '1.3.0',
+        record: { ...fixtureCampaignResultEnvelope.record, escalations: [] },
+      },
+      createCampaignAdaptContext(),
+    );
+    const emptyAssignment = emptyRecords.find((record) => record.kind === 'assignment_result');
+    expect(emptyAssignment?.escalations).toBeUndefined();
   });
 
   it('carries role_transcripts through adaptation and view validation unchanged', () => {

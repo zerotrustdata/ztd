@@ -1110,7 +1110,7 @@ demos-test:
 
 .PHONY: py-test
 py-test: demos-test
-	@python3 -B -m py_compile $$(git ls-files '*.py') scripts/tests/test_scripts.py
+	@python3 -B -m py_compile $$(git ls-files --cached --others --exclude-standard '*.py' | while IFS= read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done) scripts/tests/test_scripts.py
 	@python3 -B -m unittest discover -s scripts/tests -v
 
 # Record a one-shot `ztd mcp agent run claude` session against the paper company

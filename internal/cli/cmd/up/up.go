@@ -25,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 )
@@ -204,6 +205,14 @@ Stop everything cleanly with:
 			if err != nil {
 				return fmt.Errorf("ztd up: %w", err)
 			}
+			trimmedPolicyBundle := strings.TrimSpace(policyBundlePath)
+			if trimmedPolicyBundle != "" {
+				absBundle, absErr := filepath.Abs(trimmedPolicyBundle)
+				if absErr != nil {
+					return fmt.Errorf("ztd up: resolve --policy-bundle %q: %w", trimmedPolicyBundle, absErr)
+				}
+				trimmedPolicyBundle = absBundle
+			}
 			opts := LocalStackOptions{
 				Mode:                mode,
 				Posture:             constants.Posture(strings.ToLower(strings.TrimSpace(postureFlag))),
@@ -221,7 +230,7 @@ Stop everything cleanly with:
 				TribunalQuorum:      tribunalQuorum,
 				TribunalThreshold:   tribunalThreshold,
 				PolicyGuardProfile:  strings.TrimSpace(policyGuardProfile),
-				PolicyBundlePath:    strings.TrimSpace(policyBundlePath),
+				PolicyBundlePath:    trimmedPolicyBundle,
 			}
 			return executeUp(cmd, fileSvc, deps, opts)
 		},
@@ -293,6 +302,11 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 	plan, err := BuildLocalStackPlan(opts, resolved, modelsRoot, operatorsRoot)
 	if err != nil {
 		return fmt.Errorf("ztd up: %w", err)
+	}
+	if strings.TrimSpace(opts.PolicyGuardProfile) != "" || strings.TrimSpace(opts.PolicyBundlePath) != "" {
+		if _, err := governance.ResolvePolicyBundle(opts.PolicyGuardProfile, opts.PolicyBundlePath); err != nil {
+			return fmt.Errorf("ztd up: validate policy guard: %w", err)
+		}
 	}
 
 	workDir := resolveWorkingDir(opts.WorkingDir, fileSvc)

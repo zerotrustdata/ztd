@@ -48,19 +48,19 @@ func main() {
 
 func run() int {
 	var (
-		listenAddr       string
-		projectRoot      string
-		dbPath           string
+		listenAddr                  string
+		projectRoot                 string
+		dbPath                      string
 		gatewayEndpoint             string
 		publicEndpoint              string
 		allowLoopbackPublicEndpoint bool
 		gatewayPort                 int
-		appName          string
-		syncInterval     time.Duration
-		inferenceTimeout time.Duration
-		providerPasscode string
-		seedOperators    stringSliceFlag
-		verbose          bool
+		appName                     string
+		syncInterval                time.Duration
+		inferenceTimeout            time.Duration
+		providerPasscode            string
+		seedOperators               stringSliceFlag
+		verbose                     bool
 	)
 
 	flag.StringVar(&listenAddr, "listen", "127.0.0.1:8788", "HTTP listen address behind Caddy (/api/exchange/*)")

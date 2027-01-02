@@ -522,6 +522,9 @@ func (v *CampaignAssignmentVerifier) verifyHomogeneousAssignment(req CampaignAss
 			}
 		}
 	}
+	// Pre-v1.20.0 assignment results were sealed before Escalations was added to
+	// EvaluationAssignmentResult. Verify escalation parity whenever the stored
+	// result carries escalation records so historical results remain verifiable.
 	if len(req.Result.GetEscalations()) > 0 {
 		expectedEscalations := escalationRecordsFromAgentTrace(req.Assignment.GetAssignmentId(), trace)
 		if len(expectedEscalations) != len(req.Result.GetEscalations()) {

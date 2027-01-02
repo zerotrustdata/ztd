@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
 # SPDX-License-Identifier: Apache-2.0
-# Qwen3-0.6B System One Arbiter (v1, 3-task runtime-only LoRA, 2 epochs)
+# Qwen3-0.6B System One Arbiter (v1, 3-task runtime-only LoRA, 1 epoch)
 # Drops offline criterion_noul so 100% capacity serves Tribunal + Escalation + Triage.
 model: qwen3-0.6b
 systemone_template: configs/templates/qwen3-systemone.jinja

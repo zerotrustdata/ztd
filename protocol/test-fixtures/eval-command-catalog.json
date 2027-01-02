@@ -279,7 +279,7 @@
   },
   "jobs pipelines run": {
     "json_supported": true,
-    "long_running": false,
+    "long_running": true,
     "flags": {
       "dry-run": "bool",
       "python": "string"

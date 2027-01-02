@@ -17,9 +17,13 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	eng "github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 )
 
-const maxOracleLineBytes = 4 << 20
+const (
+	maxOracleLineBytes  = 4 << 20
+	maxOracleBatchBytes = 64 << 20
+)
 
 type policyEvalBatchOptions struct {
 	domainPack   string
@@ -78,7 +82,7 @@ func runPolicyEvalBatch(cmd *cobra.Command, o policyEvalBatchOptions) error {
 
 	out := cmd.OutOrStdout()
 	if o.serveStdio {
-		return serveOracleNDJSON(cmd.InOrStdin(), out, oracle)
+		return serveOracleNDJSON(cmd.InOrStdin(), out, oracle, "stdin")
 	}
 
 	reader := cmd.InOrStdin()
@@ -93,7 +97,7 @@ func runPolicyEvalBatch(cmd *cobra.Command, o policyEvalBatchOptions) error {
 	return evalOracleBatch(reader, out, oracle)
 }
 
-func serveOracleNDJSON(in io.Reader, out io.Writer, oracle *eng.PolicyOracle) error {
+func serveOracleNDJSON(in io.Reader, out io.Writer, oracle *eng.PolicyOracle, source string) error {
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64*1024), maxOracleLineBytes)
 	bw := bufio.NewWriter(out)
@@ -109,9 +113,22 @@ func serveOracleNDJSON(in io.Reader, out io.Writer, oracle *eng.PolicyOracle) er
 		if err := dec.Decode(&req); err != nil {
 			verdict := eng.PolicyOracleVerdict{
 				Allowed:  false,
-				Decision: "DENY",
+				Decision: string(governance.PolicyDecisionDeny),
 				Reason:   "invalid request JSON: " + err.Error(),
 				Error:    err.Error(),
+			}
+			if werr := writeNDJSONLine(bw, verdict); werr != nil {
+				return werr
+			}
+			continue
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+			verdict := eng.PolicyOracleVerdict{
+				Allowed:  false,
+				Decision: string(governance.PolicyDecisionDeny),
+				Reason:   "invalid request JSON: trailing data",
+				Error:    "invalid request JSON: trailing data",
 			}
 			if werr := writeNDJSONLine(bw, verdict); werr != nil {
 				return werr
@@ -124,15 +141,18 @@ func serveOracleNDJSON(in io.Reader, out io.Writer, oracle *eng.PolicyOracle) er
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("engine policy-eval-batch: read stdin: %w", err)
+		return fmt.Errorf("engine policy-eval-batch: read %s: %w", source, err)
 	}
 	return bw.Flush()
 }
 
 func evalOracleBatch(in io.Reader, out io.Writer, oracle *eng.PolicyOracle) error {
-	raw, err := io.ReadAll(io.LimitReader(in, 64<<20))
+	raw, err := io.ReadAll(io.LimitReader(in, maxOracleBatchBytes+1))
 	if err != nil {
 		return fmt.Errorf("engine policy-eval-batch: read input: %w", err)
+	}
+	if len(raw) > maxOracleBatchBytes {
+		return fmt.Errorf("engine policy-eval-batch: input exceeds %d bytes: %w", maxOracleBatchBytes, constants.ErrEngineRequestInvalid)
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -159,7 +179,7 @@ func evalOracleBatch(in io.Reader, out io.Writer, oracle *eng.PolicyOracle) erro
 		return bw.Flush()
 	}
 
-	return serveOracleNDJSON(bytes.NewReader(trimmed), out, oracle)
+	return serveOracleNDJSON(bytes.NewReader(trimmed), out, oracle, "input")
 }
 
 func writeNDJSONLine(bw *bufio.Writer, verdict eng.PolicyOracleVerdict) error {

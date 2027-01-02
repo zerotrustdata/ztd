@@ -84,6 +84,14 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if cfg.Backend == nil || cfg.Guard == nil || cfg.Logger == nil {
 		return nil, fmt.Errorf("engine server: backend, guard, and logger are required: %w", constants.ErrMissingRequiredField)
 	}
+	var reasoningBudget *int
+	if cfg.ReasoningBudgetTokens != nil {
+		v := *cfg.ReasoningBudgetTokens
+		if v < -1 || v > math.MaxInt32 {
+			return nil, fmt.Errorf("engine server: reasoning_budget_tokens must be in [-1, %d]: %w", math.MaxInt32, constants.ErrEngineRequestInvalid)
+		}
+		reasoningBudget = &v
+	}
 	maxBody := cfg.MaxBodyBytes
 	if maxBody <= 0 {
 		maxBody = defaultMaxBodyBytes
@@ -99,7 +107,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		canonicalPrompt:        cfg.CanonicalPrompt,
 		hoistVolatile:          cfg.HoistVolatile,
 		autoPrefetch:           cfg.AutoPrefetch,
-		reasoningBudgetTokens:  cfg.ReasoningBudgetTokens,
+		reasoningBudgetTokens:  reasoningBudget,
 		reasoningBudgetMessage: cfg.ReasoningBudgetMessage,
 		transcripts:            newTranscriptStore(defaultTranscriptCap),
 		prefetchSem:            make(chan struct{}, 1),
@@ -176,6 +184,13 @@ func (s *Server) Handler() http.Handler {
 // HealthResponse is the typed payload for GET /health.
 type HealthResponse struct {
 	Status string `json:"status"`
+}
+
+// SystemOneRequestEnvelope extracts the optional target model name from a
+// POST /v1/systemone payload before forwarding the raw body to Decider
+// (INV-TYPE-05).
+type SystemOneRequestEnvelope struct {
+	Model string `json:"model"`
 }
 
 // PrefetchResponse is the typed payload for POST /v1/cache/prefetch.
@@ -439,9 +454,7 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body", nil)
 		return
 	}
-	var env struct {
-		Model string `json:"model"`
-	}
+	var env SystemOneRequestEnvelope
 	if err := json.Unmarshal(body, &env); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", nil)
 		return
@@ -452,6 +465,9 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := decider.Decide(r.Context(), s.backend.ModelName(), body)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		switch {
 		case errors.Is(err, constants.ErrInferenceDecisionUnsupported):
 			writeError(w, http.StatusUnprocessableEntity, "decision_unsupported", err.Error(), nil)
@@ -976,8 +992,9 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 		enableThinking = req.ChatTemplateKwargs.EnableThinking
 	}
 	reasoningBudget := req.ReasoningBudgetTokens
-	if reasoningBudget == nil {
-		reasoningBudget = s.reasoningBudgetTokens
+	if reasoningBudget == nil && s.reasoningBudgetTokens != nil {
+		v := *s.reasoningBudgetTokens
+		reasoningBudget = &v
 	}
 	reasoningBudgetMsg := req.ReasoningBudgetMessage
 	if reasoningBudgetMsg == "" {
@@ -1021,13 +1038,13 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 func validateSamplingOptions(req ChatCompletionRequest) (validatedSampling, error) {
 	var out validatedSampling
 	if req.MaxCompletionTokens != nil {
-		if *req.MaxCompletionTokens < 0 {
-			return out, fmt.Errorf("%w: max_completion_tokens must be non-negative", constants.ErrEngineRequestInvalid)
+		if *req.MaxCompletionTokens < 0 || *req.MaxCompletionTokens > math.MaxInt32 {
+			return out, fmt.Errorf("%w: max_completion_tokens must be in [0, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 		}
 		out.maxTokens = *req.MaxCompletionTokens
 	} else if req.MaxTokens != nil {
-		if *req.MaxTokens < 0 {
-			return out, fmt.Errorf("%w: max_tokens must be non-negative", constants.ErrEngineRequestInvalid)
+		if *req.MaxTokens < 0 || *req.MaxTokens > math.MaxInt32 {
+			return out, fmt.Errorf("%w: max_tokens must be in [0, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 		}
 		out.maxTokens = *req.MaxTokens
 	}
@@ -1040,11 +1057,11 @@ func validateSamplingOptions(req ChatCompletionRequest) (validatedSampling, erro
 	if req.TopP != nil && (math.IsNaN(float64(*req.TopP)) || math.IsInf(float64(*req.TopP), 0) || *req.TopP < 0 || *req.TopP > 1) {
 		return out, fmt.Errorf("%w: top_p must be in [0, 1]", constants.ErrEngineRequestInvalid)
 	}
-	if req.TopK != nil && *req.TopK < 1 {
-		return out, fmt.Errorf("%w: top_k must be >= 1", constants.ErrEngineRequestInvalid)
+	if req.TopK != nil && (*req.TopK < 1 || *req.TopK > math.MaxInt32) {
+		return out, fmt.Errorf("%w: top_k must be in [1, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 	}
-	if req.ReasoningBudgetTokens != nil && *req.ReasoningBudgetTokens < -1 {
-		return out, fmt.Errorf("%w: reasoning_budget_tokens must be >= -1", constants.ErrEngineRequestInvalid)
+	if req.ReasoningBudgetTokens != nil && (*req.ReasoningBudgetTokens < -1 || *req.ReasoningBudgetTokens > math.MaxInt32) {
+		return out, fmt.Errorf("%w: reasoning_budget_tokens must be in [-1, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 	}
 	if req.MinP != nil && (math.IsNaN(float64(*req.MinP)) || math.IsInf(float64(*req.MinP), 0) || *req.MinP < 0 || *req.MinP > 1) {
 		return out, fmt.Errorf("%w: min_p must be in [0, 1]", constants.ErrEngineRequestInvalid)

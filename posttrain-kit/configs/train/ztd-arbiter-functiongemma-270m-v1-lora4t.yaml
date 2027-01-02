@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
 # Phase 3.1a (v1.20.0): FunctionGemma-270M System One Arbiter — Arm 2 (High-Rank LoRA r=64, 4-Task)
 # Base: unsloth/functiongemma-270m-it (Apache 2.0, 270M params, 278 MiB Q8_0).
 model: functiongemma-270m

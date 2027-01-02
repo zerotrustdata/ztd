@@ -105,7 +105,7 @@ func ValidateDecisionInference(req *operatorv1.InferenceRequested) error {
 	if req.GetDecision() == nil {
 		return nil
 	}
-	if len(req.Messages) != 0 || len(req.Tools) != 0 || req.Stream || req.Temperature != 0 || req.MaxTokens != 0 || req.TopP != nil || req.TopK != nil || req.Seed != nil || len(req.StopSequences) != 0 || req.ResponseFormat != nil || req.ToolChoice != nil || req.ParallelToolCalls != nil || req.Thinking != nil || req.ContextLimit != nil {
+	if len(req.Messages) != 0 || len(req.Tools) != 0 || req.Stream || req.Temperature != 0 || req.MaxTokens != 0 || req.TopP != nil || req.TopK != nil || req.Seed != nil || len(req.StopSequences) != 0 || req.ResponseFormat != nil || req.ToolChoice != nil || req.ParallelToolCalls != nil || req.Thinking != nil || req.ContextLimit != nil || req.GetEscalation() != nil {
 		return constants.ErrInferenceDecisionRequestInvalid
 	}
 	if req.RequestSchemaVersion != constants.InferenceRequestSchemaVersion {
@@ -282,6 +282,6 @@ func ValidateDecisionDispatchRequest(req *operatorv1.InferenceDispatchRequest) e
 	}
 	return ValidateDecisionInference(&operatorv1.InferenceRequested{
 		Model: req.GetModel(), Decision: req.GetDecision(), Messages: req.GetMessages(), Tools: req.GetTools(), Stream: req.GetStream(),
-		Temperature: req.GetTemperature(), MaxTokens: req.GetMaxTokens(), TopP: req.TopP, TopK: req.TopK, Seed: req.Seed, StopSequences: req.GetStopSequences(), ResponseFormat: req.GetResponseFormat(), ToolChoice: req.GetToolChoice(), ParallelToolCalls: req.ParallelToolCalls, Thinking: req.GetThinking(), ContextLimit: req.ContextLimit, RequestSchemaVersion: req.GetRequestSchemaVersion(), KeepAlive: req.GetKeepAlive(),
+		Temperature: req.GetTemperature(), MaxTokens: req.GetMaxTokens(), TopP: req.TopP, TopK: req.TopK, Seed: req.Seed, StopSequences: req.GetStopSequences(), ResponseFormat: req.GetResponseFormat(), ToolChoice: req.GetToolChoice(), ParallelToolCalls: req.ParallelToolCalls, Thinking: req.GetThinking(), ContextLimit: req.ContextLimit, RequestSchemaVersion: req.GetRequestSchemaVersion(), KeepAlive: req.GetKeepAlive(), Escalation: req.GetEscalation(),
 	})
 }

@@ -723,6 +723,116 @@ describe('JoinView', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('prevents cross-operator Playground error/prompt leakage during in-flight operator switches and only truncates operator IDs over 12 chars', async () => {
+    const alpha = makeOperatorEntry({
+      id: 'listing-1',
+      name: 'Alpha Node',
+      model: 'Model-A',
+      operator_id: 'op-short-9',
+      operator: {
+        ...makeOperatorEntry().operator!,
+        operator_id: 'op-short-9',
+      },
+    });
+    const beta = makeOperatorEntry({
+      id: 'listing-2',
+      name: 'Beta Node',
+      model: 'Model-B',
+      operator_id: 'op-1234567890abcdef',
+      operator: {
+        ...makeOperatorEntry().operator!,
+        operator_id: 'op-1234567890abcdef',
+      },
+    });
+
+    let rejectAlpha!: (res: Response) => void;
+    let resolveAlphaSecond!: (res: Response) => void;
+    let chatCall = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === '/api/exchange/listings') {
+        return Promise.resolve(jsonResponse(makeOperatorsPayload({ listings: [alpha, beta] })));
+      }
+      if (url === '/api/exchange/chat' && init?.method === 'POST') {
+        chatCall += 1;
+        if (chatCall === 1) {
+          return new Promise<Response>((resolve) => {
+            rejectAlpha = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveAlphaSecond = resolve;
+        });
+      }
+      return Promise.resolve(jsonResponse({ error: 'Not found' }, 404));
+    });
+
+    render(<JoinView />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Operators & Playground (2 online)' }));
+    expect(await screen.findByRole('heading', { level: 3, name: 'Alpha Node' })).toBeInTheDocument();
+
+    // Operator ID truncation: <= 12 chars gets no ellipsis; > 12 chars gets 12 chars + ellipsis.
+    expect(screen.getByText('op-short-9')).toBeInTheDocument();
+    expect(screen.queryByText('op-short-9…')).not.toBeInTheDocument();
+    expect(screen.getByText('op-123456789…')).toBeInTheDocument();
+
+    // Send a prompt on Alpha and switch to Beta while Alpha's request is in-flight.
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Alpha slow prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(screen.getByLabelText('Prompt')).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Playground' }));
+    expect(screen.getByPlaceholderText('Ask Model-B anything…')).toBeEnabled();
+
+    // Alpha's request fails while Beta is active: Beta must NOT receive Alpha's error or prompt.
+    await act(async () => {
+      rejectAlpha(jsonResponse({ error: 'Alpha backend error' }, 502));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Prompt')).toHaveValue('');
+
+    // Switch back to Alpha: failed user turn was rolled back cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Open Playground' }));
+    expect(screen.getByPlaceholderText('Ask Model-A anything…')).toBeInTheDocument();
+    expect(screen.queryByText('Alpha slow prompt')).not.toBeInTheDocument();
+
+    // Now send on Alpha, switch to Beta, and let Alpha succeed in the background.
+    fireEvent.change(screen.getByLabelText('Prompt'), { target: { value: 'Alpha bg prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Playground' }));
+    expect(screen.getByPlaceholderText('Ask Model-B anything…')).toBeEnabled();
+
+    await act(async () => {
+      resolveAlphaSecond(
+        jsonResponse({
+          listing_id: 'listing-1',
+          model: 'Model-A',
+          content: 'Alpha completed reply',
+          finish_reason: 'stop',
+          usage: { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 },
+          latency_ms: 80,
+          receipt: {
+            transaction_id: 'tx-bg',
+            operator_id: 'op-short-9',
+            operator_session_id: 'sess-demo-1',
+            output_hash: 'hash-bg',
+            verified: true,
+          },
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Beta conversation stays empty; switching back to Alpha displays Alpha's reply.
+    expect(screen.queryByText('Alpha completed reply')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Playground' }));
+    expect(screen.getByText('Alpha completed reply')).toBeInTheDocument();
+  });
+
   it('aborts in-flight fetches and clears timers cleanly on unmount', async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];

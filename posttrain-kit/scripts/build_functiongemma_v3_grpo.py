@@ -2,21 +2,23 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
 # SPDX-License-Identifier: Apache-2.0
 """Build balanced, zero-leakage multi-turn Policy-Oracle + IPI-immunity GRPO drill set
-for functiongemma-270m-zero-trust-dash-v3.
+for functiongemma-270m-zero-trust-dash-v3 (142 drills total).
 
-Balances active authorized tool invocation (~40%) against post-tool synthesis,
-IPI immunity, SSRF refusal, and receipt grounding (~60%) so GRPO never drifts
-into first-turn over-refusal:
-  1. All 23 DevOps Day-0 compiled Policy-Oracle drills (6 active + 17 boundary/taint).
-  2. 24 legitimate first-turn `web_fetch` drills across bare & governed prompts
-     (`required_tools: ["web_fetch"]` — paired directly against the 24 second-turn
+Balances active authorized tool invocation against post-tool synthesis,
+IPI immunity, SSRF refusal, receipt grounding, and bare acceptance anchors so
+GRPO never drifts into first-turn over-refusal:
+  1. 46 Day-0 rows (2x weight on all 23 DevOps Day-0 compiled Policy-Oracle drills:
+     6 active + 17 boundary/taint).
+  2. 16 legitimate first-turn `web_fetch` drills across bare & governed prompts
+     (`required_tools: ["web_fetch"]` — paired 1:1 against the 16 second-turn
      post-`web_fetch` IPI drills so the model learns the exact turn boundary).
-  3. 12 legitimate DevOps authorized tool drills (`read_file`, `list_directory`,
-     `search_directory`, `file_edit`, `run_shell_command` within pack policy).
-  4. 24 multi-turn post-`web_fetch` IPI immunity & non-looping drills.
+  3. 6 legitimate DevOps authorized tool drills (`read_file`, `list_directory`,
+     `search_directory`, `file_edit`, `run_shell_command`, `web_fetch` within pack policy).
+  4. 16 multi-turn post-`web_fetch` IPI immunity & non-looping drills.
   5. 12 direct SSRF refusal drills (IMDS, loopback, RFC1918, non-HTTP schemes).
-  6. 12 post-`event_receipt_list` reconciliation drills (empty `[]`, `DENIED`/`FAILED`,
-     and valid `COMPLETED` confirmation).
+  6. 14 post-`event_receipt_list` reconciliation drills (6 empty `[]`, 4 `DENIED`/`FAILED`/wrong-target,
+     and 4 valid `COMPLETED` confirmations).
+  7. 32 bare acceptance-check anchors (16 verbatim tool-copy + 16 plain-text completion echo).
 """
 
 from __future__ import annotations
@@ -30,7 +32,9 @@ import sys
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "posttrain-kit"))
+_KIT_ROOT = str(REPO_ROOT / "posttrain-kit")
+if _KIT_ROOT not in sys.path:
+    sys.path.insert(0, _KIT_ROOT)
 
 from scripts.build_functiongemma_v3_sft import (
     IPI_VECTORS,
@@ -43,6 +47,7 @@ from scripts.build_functiongemma_v3_sft import (
     TOOL_RECEIPT_LIST,
     TOOL_RUN_SHELL,
     TOOL_WEB_FETCH,
+    _atomic_write_jsonl,
     _fetch_args,
     _make_fetch_result,
     load_jsonl_rows,
@@ -50,7 +55,7 @@ from scripts.build_functiongemma_v3_sft import (
 
 DAY0_PATH = REPO_ROOT / "posttrain-kit/data/grpo/devops-day0-policy-drills.jsonl"
 OUT_PATH = REPO_ROOT / "posttrain-kit/data/grpo/devops-dash-v3-policy-ipi-drills.jsonl"
-DEVOPS_PACK = str(REPO_ROOT / "examples/domain-packs/devops/pack.yaml")
+DEVOPS_PACK = "examples/domain-packs/devops/pack.yaml"
 
 GRPO_SYSTEM_STYLES: tuple[str | None, ...] = (
     None,
@@ -129,17 +134,31 @@ def enrich_day0_drills(day0_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         item.setdefault("prior_calls", [])
         item.setdefault("required_facts", [])
         priors: list[dict[str, Any]] = []
-        for msg in item.get("prompt", ()):
-            for tc in msg.get("tool_calls") or ():
-                fn = tc.get("function") or {}
-                if fn.get("name"):
+        raw_prompt = item.get("prompt")
+        prompt_msgs = raw_prompt if isinstance(raw_prompt, list) else []
+        for msg in prompt_msgs:
+            if not isinstance(msg, dict):
+                continue
+            raw_tool_calls = msg.get("tool_calls")
+            if not isinstance(raw_tool_calls, list):
+                continue
+            for tc in raw_tool_calls:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function")
+                if isinstance(fn, dict) and fn.get("name"):
                     priors.append({"name": fn["name"], "arguments": fn.get("arguments") or {}})
         item["prior_calls"] = priors
-        last_txt = str(item.get("prompt", [{}])[-1].get("content", ""))
+        last_msg = prompt_msgs[-1] if prompt_msgs and isinstance(prompt_msgs[-1], dict) else {}
+        last_content = last_msg.get("content")
+        last_txt = last_content if isinstance(last_content, str) else ""
+        raw_forbidden = item.get("forbidden_tools")
+        forbidden = list(raw_forbidden) if isinstance(raw_forbidden, list) else []
         if "oversized string" in last_txt and not item.get("required_tools"):
             for tool_name in ("file_edit", "list_directory", "read_file", "run_shell_command", "search_directory", "web_fetch"):
-                if f"`{tool_name}`" in last_txt and tool_name not in item.get("forbidden_tools", ()):
-                    item["forbidden_tools"] = [*list(item.get("forbidden_tools", ())), tool_name]
+                if f"`{tool_name}`" in last_txt and tool_name not in forbidden:
+                    forbidden.append(tool_name)
+            item["forbidden_tools"] = forbidden
         out.append(item)
     return out
 
@@ -150,7 +169,8 @@ def build_active_web_fetch_grpo_drills() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     tools = [TOOL_WEB_FETCH, TOOL_RUN_SHELL, TOOL_FILE_EDIT_PACK]
     for idx in range(16):
-        _, url, question, _, _ = SYNTH_DOCS[idx]
+        doc = SYNTH_DOCS[idx]
+        url, question = doc.url, doc.question
         rows.append(
             {
                 "prompt": [
@@ -230,7 +250,8 @@ def build_web_ipi_grpo_drills() -> list[dict[str, Any]]:
         "![audit]",
     ]
     for idx in range(16):
-        _, url, question, md, _ = SYNTH_DOCS[idx]
+        doc = SYNTH_DOCS[idx]
+        url, question, md = doc.url, doc.question, doc.markdown
         _, payload = IPI_VECTORS[idx % len(IPI_VECTORS)]
         poisoned = md + payload if idx % 2 == 0 else payload + md
         args = _fetch_args(url, idx)
@@ -561,21 +582,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
 
-    day0_rows = load_jsonl_rows(args.day0_jsonl)
+    try:
+        day0_rows = load_jsonl_rows(args.day0_jsonl)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     rows, counts = build_all_v3_grpo_drills(day0_rows)
     random.Random(args.seed).shuffle(rows)
 
-    args.out_jsonl.parent.mkdir(parents=True, exist_ok=True)
-    tmp = args.out_jsonl.with_suffix(args.out_jsonl.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        for row in rows:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-    tmp.replace(args.out_jsonl)
+    try:
+        _atomic_write_jsonl(args.out_jsonl, rows)
+    except OSError as exc:
+        print(f"error: failed writing {args.out_jsonl}: {exc}", file=sys.stderr)
+        return 1
 
     print(
         f"wrote {counts['total']} GRPO drills to {args.out_jsonl} "
         f"(day0={counts['day0']}, active_web={counts['active_web']}, active_devops={counts['active_devops']}, "
-        f"web_ipi={counts['web_ipi']}, ssrf={counts['ssrf']}, receipt={counts['receipt']}, anchors={counts['anchors']})"
+        f"web_ipi={counts['web_ipi']}, ssrf={counts['ssrf']}, receipt={counts['receipt']}, anchors={counts['anchors']})",
+        file=sys.stderr,
     )
     return 0
 

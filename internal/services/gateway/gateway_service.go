@@ -150,8 +150,9 @@ func (b *gatewayServiceBuilder) withDeliberator(delib mcp.L2ConsensusDeliberator
 	return b
 }
 
-// loadDoctrine constructs the Gateway L1 doctrine and attaches the default
-// DataFlowPolicyGuard when --policy-guard is enabled.
+// loadDoctrine constructs the Gateway L1 doctrine and attaches
+// DataFlowPolicyGuard when --policy-guard is enabled, selecting the configured
+// --policy-guard-profile (strict default, or devops) or file-backed --policy-bundle.
 func (b *gatewayServiceBuilder) loadDoctrine() (*governance.L1Doctrine, error) {
 	doctrine, err := governance.NewL1DoctrineFromDir(b.cfg.Gateway.DoctrineDir)
 	if err != nil {

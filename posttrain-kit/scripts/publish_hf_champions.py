@@ -27,14 +27,16 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 from typing import Any
+import urllib.parse
 
 DEFAULT_NAMESPACE = "zerotrustdata"
 DEFAULT_SOURCE_NAMESPACE = "badoot"
@@ -192,11 +194,12 @@ All models evaluated on identical `llama.cpp b13885` hardware (`GTX 1070 8GB` pa
 ztd up
 
 # Or fetch this artifact explicitly
-ztd models pull ztd-arbiter-e2b-v4-Q4_K_M
+ztd models pull --model ztd-arbiter-e2b-v4-Q4_K_M
 
 # Enroll as a 5-seat ML-DSA-65 post-quantum Tribunal
 ztd consensus enroll tribunal \\
   --model ztd-arbiter-e2b-v4-Q4_K_M \\
+  --inference-operator <operator-id> \\
   --vote-kind decision \\
   --vote-threshold 0.70 \\
   --quorum 3
@@ -271,7 +274,7 @@ llama-server -m ztd-arbiter-e2b-v4-Q4_K_M.gguf -c 8192 -ngl 99 --port 8080
 ztd up --profile local-edge
 
 # Or fetch directly
-ztd models pull functiongemma-270m-zero-trust-dash-v3-Q8_0
+ztd models pull --model functiongemma-270m-zero-trust-dash-v3-Q8_0
 ```
 
 > **Engine Compatibility Note:** `ztd >= v1.20.0` patches an upstream `llama.cpp` + Google FunctionGemma multi-turn chat-template bug (`supports_object_arguments` probe abort when `tool` messages omit `name`), ensuring exact `<start_function_call>call:fn{k:<escape>v<escape>}` parity on multi-turn tool calls.""",
@@ -336,7 +339,7 @@ All formations cryptographically witnessed on [`opendevops.ai`](https://opendevo
 ztd up --profile local-16g
 
 # Or fetch explicitly
-ztd models pull ztd-dash-k2-4b-v1-Q4_K_M
+ztd models pull --model ztd-dash-k2-4b-v1-Q4_K_M
 ```""",
     ),
     ChampionSpec(
@@ -390,7 +393,7 @@ ztd models pull ztd-dash-k2-4b-v1-Q4_K_M
 ztd up --profile local-8g
 
 # Or fetch explicitly
-ztd models pull ztd-dash-granite42-3b-v1-Q4_K_M
+ztd models pull --model ztd-dash-granite42-3b-v1-Q4_K_M
 ```""",
     ),
     ChampionSpec(
@@ -449,7 +452,7 @@ ztd models pull ztd-dash-granite42-3b-v1-Q4_K_M
 ztd up --mode sovereign
 
 # Or fetch explicitly
-ztd models pull gemma4-e4b-zero-trust-sage-v1-Q4_K_M
+ztd models pull --model gemma4-e4b-zero-trust-sage-v1-Q4_K_M
 ```""",
     ),
     ChampionSpec(
@@ -515,7 +518,7 @@ ztd models pull gemma4-e4b-zero-trust-sage-v1-Q4_K_M
 
 ```bash
 # Serve as an ultra-fast System One decision router
-ztd engine serve --model qwen3-0.6b-zero-trust-arbiter-v1-Q4_K_M.gguf --ctx-size 8192
+ztd engine serve --model qwen3-0.6b-zero-trust-arbiter-v1-Q4_K_M.gguf --policy <engine-policy.yaml> --ctx-size 8192
 
 # Standalone llama.cpp
 llama-server -m qwen3-0.6b-zero-trust-arbiter-v1-Q4_K_M.gguf -c 8192 -ngl 99 --port 8080
@@ -572,12 +575,13 @@ llama-server -m qwen3-0.6b-zero-trust-arbiter-v1-Q4_K_M.gguf -c 8192 -ngl 99 --p
 
 ```bash
 # Serve locally with ztd >= v1.20.0
-ztd engine serve --model functiongemma-270m-zero-trust-finance-v1-Q8_0.gguf --ctx-size 8192
+ztd engine serve --model functiongemma-270m-zero-trust-finance-v1-Q8_0.gguf --policy <engine-policy.yaml> --ctx-size 8192
 ```""",
     ),
 )
 
 PROTECTED_CHAMPION_SLUGS: frozenset[str] = frozenset(c.slug for c in CHAMPIONS) | frozenset({"ztd-datasets"})
+PROTECTED_CHAMPION_SLUGS_LOWER: frozenset[str] = frozenset(s.lower() for s in PROTECTED_CHAMPION_SLUGS)
 
 
 def _fmt_size(size_bytes: int) -> str:
@@ -593,6 +597,73 @@ def _validate_namespace(ns: str) -> str:
     if not SAFE_NAMESPACE_RE.match(cleaned):
         raise ValueError(f"invalid Hugging Face namespace {ns!r}")
     return cleaned
+
+
+def _validate_repo_id(repo_id: str, *, label: str = "dataset_repo") -> str:
+    cleaned = repo_id.strip()
+    if not SAFE_REPO_ID_RE.match(cleaned):
+        raise ValueError(f"invalid {label} {repo_id!r}")
+    return cleaned
+
+
+def _validate_hf_endpoint_env() -> str | None:
+    raw = os.environ.get("HF_ENDPOINT")
+    if raw is None or not raw.strip():
+        return None
+    cleaned = raw.strip()
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme != "https":
+        raise ValueError(f"invalid HF_ENDPOINT scheme {parsed.scheme!r}: expected 'https'")
+    if not parsed.hostname:
+        raise ValueError(f"invalid HF_ENDPOINT missing hostname: {cleaned!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("HF_ENDPOINT must not contain embedded userinfo credentials")
+    return cleaned
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
+def _extract_whoami_owners(who: Any) -> tuple[str, list[str]]:
+    if not isinstance(who, dict):
+        raise RuntimeError(f"unexpected whoami() response type: {type(who).__name__}")
+    raw_name = who.get("name")
+    user_name = raw_name.strip() if isinstance(raw_name, str) else ""
+    raw_orgs = who.get("orgs")
+    if raw_orgs is None:
+        org_entries: list[Any] = []
+    elif isinstance(raw_orgs, list):
+        org_entries = raw_orgs
+    else:
+        raise RuntimeError(f"unexpected whoami() orgs type: {type(raw_orgs).__name__}")
+    org_names: list[str] = []
+    for entry in org_entries:
+        if isinstance(entry, dict):
+            org_name = entry.get("name")
+            if isinstance(org_name, str) and org_name.strip():
+                org_names.append(org_name.strip())
+    return user_name, org_names
 
 
 def _sha256_file(path: Path) -> str:
@@ -638,8 +709,7 @@ def render_model_card(
     include_optional_links: bool = True,
 ) -> str:
     ns = _validate_namespace(namespace)
-    if not SAFE_REPO_ID_RE.match(dataset_repo):
-        raise ValueError(f"invalid dataset_repo {dataset_repo!r}")
+    dataset_repo = _validate_repo_id(dataset_repo, label="dataset_repo")
     tags_yaml = "\n".join(f"  - {t}" for t in spec.tags)
     datasets_yaml = f"  - {dataset_repo}"
 
@@ -758,8 +828,7 @@ def render_org_readme(
     include_optional: bool = True,
 ) -> str:
     ns = _validate_namespace(namespace)
-    if not SAFE_REPO_ID_RE.match(dataset_repo):
-        raise ValueError(f"invalid dataset_repo {dataset_repo!r}")
+    dataset_repo = _validate_repo_id(dataset_repo, label="dataset_repo")
     rows = []
     for spec in select_champions(include_optional=include_optional):
         art = spec.artifacts[0]
@@ -857,7 +926,7 @@ def _resolve_token(token_file: Path | None) -> str:
     env_tok = os.environ.get("HF_TOKEN", "").strip()
     if env_tok:
         return env_tok
-    raise RuntimeError("HF_TOKEN environment variable or --token-file is required for remote Hugging Face actions")
+    raise ValueError("HF_TOKEN environment variable or --token-file is required for remote Hugging Face actions")
 
 
 def validate_cleanup_targets(
@@ -873,14 +942,15 @@ def validate_cleanup_targets(
         if not SAFE_REPO_ID_RE.match(repo_id):
             raise ValueError(f"invalid repo_id format: {repo_id!r}")
         owner, name = repo_id.split("/", 1)
-        if owner != ns:
+        if owner.lower() != ns.lower():
             raise ValueError(
                 f"refusing to target repo {repo_id!r}: owner {owner!r} != --namespace {ns!r}"
             )
-        if name in PROTECTED_CHAMPION_SLUGS:
+        if name.lower() in PROTECTED_CHAMPION_SLUGS_LOWER:
             raise ValueError(f"refusing to delete protected champion repo: {repo_id!r}")
-        if repo_id not in seen:
-            seen.add(repo_id)
+        dedup_key = repo_id.lower()
+        if dedup_key not in seen:
+            seen.add(dedup_key)
             validated.append(repo_id)
     if not validated:
         raise ValueError("at least one --confirm-delete <namespace/repo> target is required")
@@ -889,6 +959,7 @@ def validate_cleanup_targets(
 
 def cmd_render(args: argparse.Namespace) -> int:
     ns = _validate_namespace(args.namespace)
+    dataset_repo = _validate_repo_id(args.dataset_repo, label="dataset_repo")
     out_dir = Path(args.output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     champions = select_champions(only=args.only, include_optional=not args.core_only)
@@ -900,37 +971,37 @@ def cmd_render(args: argparse.Namespace) -> int:
 
     rendered_files: list[str] = []
     for spec in champions:
-        card_dir = out_dir / spec.slug
-        card_dir.mkdir(parents=True, exist_ok=True)
-        card_path = card_dir / "README.md"
-        card_path.write_text(
+        card_path = out_dir / spec.slug / "README.md"
+        _atomic_write_text(
+            card_path,
             render_model_card(
                 spec,
                 namespace=ns,
                 release=args.release,
-                dataset_repo=args.dataset_repo,
+                dataset_repo=dataset_repo,
                 include_optional_links=not args.core_only,
             ),
-            encoding="utf-8",
         )
         rendered_files.append(str(card_path))
 
     org_path = out_dir / "ORG_README.md"
-    org_path.write_text(
+    _atomic_write_text(
+        org_path,
         render_org_readme(
             namespace=ns,
             release=args.release,
-            dataset_repo=args.dataset_repo,
+            dataset_repo=dataset_repo,
             include_optional=not args.core_only,
         ),
-        encoding="utf-8",
     )
     rendered_files.append(str(org_path))
 
     collections_plan = []
     for col in COLLECTIONS:
         items = [f"{ns}/{c.slug}" for c in champions if c.collection_key == col.key]
-        ds_items = [f"datasets/{args.dataset_repo}"] if col.extra_datasets else []
+        ds_items = [f"datasets/{dataset_repo}"] if (col.extra_datasets and not args.only) else []
+        if not items and not ds_items:
+            continue
         collections_plan.append(
             {
                 "key": col.key,
@@ -941,7 +1012,7 @@ def cmd_render(args: argparse.Namespace) -> int:
             }
         )
     plan_path = out_dir / "COLLECTIONS_PLAN.json"
-    plan_path.write_text(json.dumps(collections_plan, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_text(plan_path, json.dumps(collections_plan, indent=2) + "\n")
     rendered_files.append(str(plan_path))
 
     print(
@@ -965,14 +1036,17 @@ def cmd_render(args: argparse.Namespace) -> int:
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
-    from huggingface_hub import HfApi  # deferred so offline render/tests need no third-party pkg
-
     source_ns = _validate_namespace(args.source_namespace)
     target_ns = _validate_namespace(args.target_namespace)
+    _validate_hf_endpoint_env()
     token = _resolve_token(Path(args.token_file) if args.token_file else None)
+
+    from huggingface_hub import HfApi  # deferred so offline render/tests need no third-party pkg
+
     api = HfApi(token=token)
     who = api.whoami()
-    org_names = [str(o.get("name") or "") for o in (who.get("orgs") or [])]
+    user_name, org_names = _extract_whoami_owners(who)
+    allowed_lower = {x.lower() for x in (user_name, *org_names) if x}
 
     src_models = [
         {
@@ -980,7 +1054,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             "downloads": int(getattr(m, "downloads", 0) or 0),
             "likes": int(getattr(m, "likes", 0) or 0),
             "private": bool(getattr(m, "private", False)),
-            "is_champion_slug": m.id.split("/", 1)[-1] in PROTECTED_CHAMPION_SLUGS,
+            "is_champion_slug": m.id.split("/", 1)[-1].lower() in PROTECTED_CHAMPION_SLUGS_LOWER,
         }
         for m in api.list_models(author=source_ns)
     ]
@@ -990,7 +1064,7 @@ def cmd_audit(args: argparse.Namespace) -> int:
             "downloads": int(getattr(d, "downloads", 0) or 0),
             "likes": int(getattr(d, "likes", 0) or 0),
             "private": bool(getattr(d, "private", False)),
-            "is_canonical": d.id.split("/", 1)[-1] == "ztd-datasets",
+            "is_canonical": d.id.split("/", 1)[-1].lower() == "ztd-datasets",
         }
         for d in api.list_datasets(author=source_ns)
     ]
@@ -1001,9 +1075,9 @@ def cmd_audit(args: argparse.Namespace) -> int:
         json.dumps(
             {
                 "status": "ok",
-                "authenticated_user": str(who.get("name") or ""),
+                "authenticated_user": user_name,
                 "authenticated_orgs": org_names,
-                "target_namespace_ready": target_ns in org_names or target_ns == str(who.get("name") or ""),
+                "target_namespace_ready": target_ns.lower() in allowed_lower,
                 "source_namespace": source_ns,
                 "source_models": src_models,
                 "source_datasets": src_datasets,
@@ -1018,9 +1092,9 @@ def cmd_audit(args: argparse.Namespace) -> int:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
-    from huggingface_hub import HfApi  # deferred
-
     ns = _validate_namespace(args.namespace)
+    dataset_repo = _validate_repo_id(args.dataset_repo, label="dataset_repo")
+    _validate_hf_endpoint_env()
     champions = select_champions(only=args.only, include_optional=not args.core_only)
     models_dir = Path(args.models_dir)
     license_path = Path(args.license_file).resolve()
@@ -1050,13 +1124,18 @@ def cmd_publish(args: argparse.Namespace) -> int:
         return 0
 
     token = _resolve_token(Path(args.token_file) if args.token_file else None)
+
+    from huggingface_hub import HfApi  # deferred
+    from huggingface_hub.errors import RepositoryNotFoundError
+
     api = HfApi(token=token)
     who = api.whoami()
-    allowed_owners = {str(who.get("name") or "")} | {str(o.get("name") or "") for o in (who.get("orgs") or [])}
-    if ns not in allowed_owners:
+    user_name, org_names = _extract_whoami_owners(who)
+    allowed_owners = {x for x in (user_name, *org_names) if x}
+    if ns.lower() not in {x.lower() for x in allowed_owners}:
         raise RuntimeError(
             f"authenticated HF account cannot publish to namespace {ns!r}; "
-            f"available namespaces: {sorted(x for x in allowed_owners if x)}"
+            f"available namespaces: {sorted(allowed_owners)}"
         )
 
     published: list[dict[str, Any]] = []
@@ -1069,7 +1148,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             spec,
             namespace=ns,
             release=args.release,
-            dataset_repo=args.dataset_repo,
+            dataset_repo=dataset_repo,
             include_optional_links=not args.core_only,
         )
         api.upload_file(
@@ -1110,6 +1189,10 @@ def cmd_publish(args: argparse.Namespace) -> int:
     if not args.skip_collections:
         existing_cols = {c.title: c for c in api.list_collections(owner=ns)}
         for col in COLLECTIONS:
+            col_specs = [spec for spec in champions if spec.collection_key == col.key]
+            col_datasets = () if args.only else col.extra_datasets
+            if not col_specs and not col_datasets:
+                continue
             col_obj = existing_cols.get(col.title)
             if col_obj is None:
                 col_obj = api.create_collection(
@@ -1120,26 +1203,26 @@ def cmd_publish(args: argparse.Namespace) -> int:
                     exists_ok=True,
                 )
             slug = col_obj.slug
-            for spec in champions:
-                if spec.collection_key == col.key:
-                    api.add_collection_item(
-                        collection_slug=slug,
-                        item_id=f"{ns}/{spec.slug}",
-                        item_type="model",
-                        exists_ok=True,
-                    )
-            for _ds_name in col.extra_datasets:
-                ds_id = args.dataset_repo
+            for spec in col_specs:
+                api.add_collection_item(
+                    collection_slug=slug,
+                    item_id=f"{ns}/{spec.slug}",
+                    item_type="model",
+                    exists_ok=True,
+                )
+            for _ds_name in col_datasets:
+                ds_id = dataset_repo
                 try:
                     api.dataset_info(ds_id)
-                    api.add_collection_item(
-                        collection_slug=slug,
-                        item_id=ds_id,
-                        item_type="dataset",
-                        exists_ok=True,
-                    )
-                except Exception as exc:
+                except RepositoryNotFoundError as exc:
                     print(f"[publish] note: dataset {ds_id} not yet present for collection: {exc}", file=sys.stderr)
+                    continue
+                api.add_collection_item(
+                    collection_slug=slug,
+                    item_id=ds_id,
+                    item_type="dataset",
+                    exists_ok=True,
+                )
             collections_synced.append(slug)
 
     print(
@@ -1159,6 +1242,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
 
 def cmd_cleanup(args: argparse.Namespace) -> int:
     targets = validate_cleanup_targets(args.confirm_delete or (), allowed_namespace=args.namespace)
+    _validate_hf_endpoint_env()
     repo_type = args.repo_type
 
     if not args.execute or not args.i_have_user_consent:

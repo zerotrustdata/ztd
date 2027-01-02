@@ -30,6 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -197,11 +198,14 @@ class SynthesisSummary:
 
 
 def _read_bounded_text(path: Path) -> str:
-    size = path.stat().st_size
-    if size > MAX_POLICY_FILE_BYTES:
+    with path.open("rb") as handle:
+        raw_bytes = handle.read(MAX_POLICY_FILE_BYTES + 1)
+    if len(raw_bytes) > MAX_POLICY_FILE_BYTES:
         raise ValueError(f"{path}: exceeds {MAX_POLICY_FILE_BYTES} byte limit")
-    with path.open("r", encoding="utf-8") as handle:
-        return handle.read()
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path}: invalid UTF-8 content: {exc}") from exc
 
 
 def _resolve_pack_child(base_dir: Path, rel: str, field_name: str) -> Path:
@@ -210,7 +214,7 @@ def _resolve_pack_child(base_dir: Path, rel: str, field_name: str) -> Path:
         raise ValueError(f"domain pack {field_name} path is empty")
     candidate = Path(cleaned)
     if candidate.is_absolute():
-        return candidate.resolve()
+        raise ValueError(f"domain pack {field_name} path {rel!r} must be relative to the domain pack directory")
     resolved_base = base_dir.resolve()
     joined = (resolved_base / candidate).resolve()
     if not joined.is_relative_to(resolved_base):
@@ -218,18 +222,33 @@ def _resolve_pack_child(base_dir: Path, rel: str, field_name: str) -> Path:
     return joined
 
 
+def _parse_optional_finite_float(raw: Any, ctx: str) -> float | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"{ctx} must be a finite number, got {raw!r}")
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"{ctx} must be finite, got {raw!r}")
+    return val
+
+
 def load_engine_policy(path: Path) -> ParsedEnginePolicy:
     """Load and validate a ztd-engine-policy-v1 YAML or JSON file."""
     raw = yaml.safe_load(_read_bounded_text(path))
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: engine policy must be a mapping")
-    version = str(raw.get("version", ""))
+    raw_version = raw.get("version")
+    version = raw_version if isinstance(raw_version, str) else ""
     if version != SUPPORTED_ENGINE_POLICY_VERSION:
-        raise ValueError(f"{path}: engine policy version {version!r}, want {SUPPORTED_ENGINE_POLICY_VERSION!r}")
+        raise ValueError(f"{path}: engine policy version {raw_version!r}, want {SUPPORTED_ENGINE_POLICY_VERSION!r}")
 
-    raw_tools = raw.get("tools") or {}
-    if not isinstance(raw_tools, dict):
-        raise ValueError(f"{path}: tools must be a mapping")
+    if "tools" not in raw or raw["tools"] is None:
+        raw_tools: dict[str, Any] = {}
+    elif isinstance(raw["tools"], dict):
+        raw_tools = raw["tools"]
+    else:
+        raise ValueError(f"{path}: tools must be a mapping, got {type(raw['tools']).__name__}")
 
     tools: list[ParsedToolPolicy] = []
     for tool_name in sorted(raw_tools.keys()):
@@ -238,42 +257,113 @@ def load_engine_policy(path: Path) -> ParsedEnginePolicy:
         tool_cfg = raw_tools[tool_name]
         if tool_cfg is None:
             tool_cfg = {}
-        if not isinstance(tool_cfg, dict):
+        elif not isinstance(tool_cfg, dict):
             raise ValueError(f"{path}: tool {tool_name!r} config must be a mapping")
-        raw_args = tool_cfg.get("args") or {}
-        if not isinstance(raw_args, dict):
+
+        if "args" not in tool_cfg or tool_cfg["args"] is None:
+            raw_args: dict[str, Any] = {}
+        elif isinstance(tool_cfg["args"], dict):
+            raw_args = tool_cfg["args"]
+        else:
             raise ValueError(f"{path}: tool {tool_name!r} args must be a mapping")
+
         parsed_args: list[ParsedArgPolicy] = []
         for arg_name in sorted(raw_args.keys()):
-            arg_cfg = raw_args[arg_name] or {}
-            if not isinstance(arg_cfg, dict):
+            if not isinstance(arg_name, str) or not arg_name.strip():
+                raise ValueError(f"{path}: tool {tool_name!r} has invalid arg name {arg_name!r}")
+            arg_cfg = raw_args[arg_name]
+            if arg_cfg is None:
+                arg_cfg = {}
+            elif not isinstance(arg_cfg, dict):
                 raise ValueError(f"{path}: tool {tool_name!r} arg {arg_name!r} must be a mapping")
-            raw_enum = arg_cfg.get("enum") or []
-            if not isinstance(raw_enum, list) or not all(isinstance(v, str) for v in raw_enum):
+
+            if "enum" not in arg_cfg or arg_cfg["enum"] is None:
+                raw_enum: list[str] = []
+            elif isinstance(arg_cfg["enum"], list) and all(isinstance(v, str) for v in arg_cfg["enum"]):
+                raw_enum = arg_cfg["enum"]
+            else:
                 raise ValueError(f"{path}: tool {tool_name!r} arg {arg_name!r} enum must be a list of strings")
-            min_v = arg_cfg.get("minimum")
-            max_v = arg_cfg.get("maximum")
+
+            raw_pat = arg_cfg.get("pattern")
+            if raw_pat is None:
+                pattern = ""
+            elif isinstance(raw_pat, str):
+                try:
+                    re.compile(raw_pat)
+                except re.error as exc:
+                    raise ValueError(
+                        f"{path}: tool {tool_name!r} arg {arg_name!r} invalid pattern {raw_pat!r}: {exc}"
+                    ) from exc
+                pattern = raw_pat
+            else:
+                raise ValueError(f"{path}: tool {tool_name!r} arg {arg_name!r} pattern must be a string")
+
+            raw_max_len = arg_cfg.get("max_length")
+            if raw_max_len is None:
+                max_length = 0
+            elif isinstance(raw_max_len, bool) or not isinstance(raw_max_len, int) or raw_max_len < 0:
+                raise ValueError(
+                    f"{path}: tool {tool_name!r} arg {arg_name!r} max_length must be an integer >= 0, got {raw_max_len!r}"
+                )
+            else:
+                max_length = raw_max_len
+
+            min_v = _parse_optional_finite_float(
+                arg_cfg.get("minimum"), f"{path}: tool {tool_name!r} arg {arg_name!r} minimum"
+            )
+            max_v = _parse_optional_finite_float(
+                arg_cfg.get("maximum"), f"{path}: tool {tool_name!r} arg {arg_name!r} maximum"
+            )
+            if min_v is not None and max_v is not None and min_v > max_v:
+                raise ValueError(
+                    f"{path}: tool {tool_name!r} arg {arg_name!r} minimum ({min_v}) exceeds maximum ({max_v})"
+                )
+
             parsed_args.append(
                 ParsedArgPolicy(
-                    name=str(arg_name),
+                    name=arg_name.strip(),
                     enum=tuple(raw_enum),
-                    pattern=str(arg_cfg.get("pattern") or ""),
-                    max_length=int(arg_cfg.get("max_length") or 0),
-                    minimum=float(min_v) if min_v is not None else None,
-                    maximum=float(max_v) if max_v is not None else None,
+                    pattern=pattern,
+                    max_length=max_length,
+                    minimum=min_v,
+                    maximum=max_v,
                 )
             )
+
+        raw_deny_untrusted = tool_cfg.get("deny_after_untrusted", False)
+        if raw_deny_untrusted is None:
+            deny_after_untrusted = False
+        elif isinstance(raw_deny_untrusted, bool):
+            deny_after_untrusted = raw_deny_untrusted
+        else:
+            raise ValueError(
+                f"{path}: tool {tool_name!r} deny_after_untrusted must be a boolean, got {raw_deny_untrusted!r}"
+            )
+
+        raw_trust = tool_cfg.get("output_trust", "")
+        if raw_trust is None:
+            output_trust = ""
+        elif isinstance(raw_trust, str):
+            output_trust = raw_trust
+        else:
+            raise ValueError(
+                f"{path}: tool {tool_name!r} output_trust must be a string, got {raw_trust!r}"
+            )
+
         tools.append(
             ParsedToolPolicy(
                 name=tool_name.strip(),
                 args=tuple(parsed_args),
-                deny_after_untrusted=bool(tool_cfg.get("deny_after_untrusted", False)),
-                output_trust=str(tool_cfg.get("output_trust") or ""),
+                deny_after_untrusted=deny_after_untrusted,
+                output_trust=output_trust,
             )
         )
 
-    raw_denies = raw.get("deny_patterns") or []
-    if not isinstance(raw_denies, list) or not all(isinstance(p, str) and p for p in raw_denies):
+    if "deny_patterns" not in raw or raw["deny_patterns"] is None:
+        raw_denies: list[str] = []
+    elif isinstance(raw["deny_patterns"], list) and all(isinstance(p, str) and p for p in raw["deny_patterns"]):
+        raw_denies = raw["deny_patterns"]
+    else:
         raise ValueError(f"{path}: deny_patterns must be a list of non-empty regex strings")
 
     return ParsedEnginePolicy(
@@ -288,13 +378,19 @@ def load_policy_bundle(path: Path) -> ParsedPolicyBundle:
     raw = yaml.safe_load(_read_bounded_text(path))
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: policy bundle must be a mapping")
-    raw_rules = raw.get("rules") or []
-    if not isinstance(raw_rules, list):
+    if "rules" not in raw or raw["rules"] is None:
+        raw_rules: list[Any] = []
+    elif isinstance(raw["rules"], list):
+        raw_rules = raw["rules"]
+    else:
         raise ValueError(f"{path}: policy bundle rules must be a list")
     rules: list[ParsedPolicyRule] = []
     for idx, entry in enumerate(raw_rules):
         if not isinstance(entry, dict):
             raise ValueError(f"{path}: rule[{idx}] must be an object")
+        raw_enabled = entry.get("enabled", True)
+        if not isinstance(raw_enabled, bool):
+            raise ValueError(f"{path}: rule[{idx}].enabled must be a boolean")
         rules.append(
             ParsedPolicyRule(
                 rule_id=str(entry.get("id") or f"rule-{idx}"),
@@ -302,7 +398,7 @@ def load_policy_bundle(path: Path) -> ParsedPolicyBundle:
                 expression=str(entry.get("expression") or ""),
                 effect=str(entry.get("effect") or "DENY"),
                 reason=str(entry.get("reason") or ""),
-                enabled=bool(entry.get("enabled", True)),
+                enabled=raw_enabled,
             )
         )
     return ParsedPolicyBundle(
@@ -1050,7 +1146,7 @@ def write_jsonl_atomic(output_path: Path, drills: Sequence[DrillSpec]) -> None:
     try:
         with tmp_path.open("w", encoding="utf-8") as handle:
             for drill in drills:
-                handle.write(json.dumps(drill.row, ensure_ascii=False) + "\n")
+                handle.write(json.dumps(drill.row, ensure_ascii=False, allow_nan=False) + "\n")
         os.replace(tmp_path, resolved)
     finally:
         if tmp_path.exists():
@@ -1072,7 +1168,17 @@ def run_holdout_check(
     if allow_simulated_tools:
         argv.append("--allow-simulated-tools")
     print(f"[synthesize_policy_drills] running: {shlex.join(argv)}", file=sys.stderr)
-    proc = subprocess.run(argv, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"ztd eval jobs check timed out after {exc.timeout}s") from exc
     if proc.stdout.strip():
         print(proc.stdout.strip(), file=sys.stderr)
     if proc.stderr.strip():
@@ -1164,7 +1270,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         oracle_passed = 0
         if not args.no_verify_oracle:
-            assert ztd_bin is not None
+            if ztd_bin is None:
+                raise RuntimeError("ztd binary was not resolved for oracle verification")
             oracle_passed = verify_drills_with_oracle(pack, drills, ztd_bin=ztd_bin)
 
         write_jsonl_atomic(output_path, drills)
@@ -1186,7 +1293,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         holdout_suites: tuple[str, ...] = ()
         if not args.no_holdout_check:
-            assert ztd_bin is not None
+            if ztd_bin is None:
+                raise RuntimeError("ztd binary was not resolved for holdout check")
             requested = [s.strip() for s in args.holdout_suite if s.strip()]
             if not requested and pack.holdout_suite:
                 requested = [pack.holdout_suite]
@@ -1197,7 +1305,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 holdout_suites=holdout_suites,
                 allow_simulated_tools=args.allow_simulated_tools,
             )
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, yaml.YAMLError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except RuntimeError as exc:

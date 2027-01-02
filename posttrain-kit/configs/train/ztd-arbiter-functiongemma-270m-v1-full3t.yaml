@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
 # Phase 3.1a (v1.20.0): FunctionGemma-270M System One Arbiter — Arm 3 (Full-Param BF16, 3-Task Runtime-Only)
 # Drops offline criterion_noul so 100% of 270M capacity serves live control-plane heads:
 #   1. L2 Tribunal (tribunal_noul)

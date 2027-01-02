@@ -11,21 +11,18 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
-	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-
-	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
-
-	"github.com/spf13/cobra"
-
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/spf13/cobra"
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	evalcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/eval"
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	cligateway "github.com/zerotrustdata/ztd/internal/cli/gateway"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
@@ -36,12 +33,14 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keyring"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/services/profiling"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func getBinaryName() string {
@@ -176,6 +175,33 @@ func validateAuditRetentionDays(days int) error {
 func validateDetailReleaseSeries(series int) error {
 	if series < 1 {
 		return fmt.Errorf("gateway: --public-spectator-detail-release-series %d: %w", series, constants.ErrPublicFeedDetailWindowConfig)
+	}
+	return nil
+}
+
+// validateAndNormalizePolicyGuardFlags canonicalizes a relative --policy-bundle
+// path at the CLI edge and fails closed on inconsistent or invalid policy guard
+// configuration before network detection or process launch.
+func validateAndNormalizePolicyGuardFlags(f *GatewayFlags) error {
+	f.PolicyGuardProfile = strings.TrimSpace(f.PolicyGuardProfile)
+	f.PolicyGuardBundlePath = strings.TrimSpace(f.PolicyGuardBundlePath)
+	if !f.PolicyGuardEnabled && (f.PolicyGuardProfile != "" || f.PolicyGuardBundlePath != "") {
+		return fmt.Errorf("gateway: --policy-guard-profile and --policy-bundle require --policy-guard: %w", constants.ErrPolicyBundleInvalid)
+	}
+	if f.PolicyGuardProfile != "" && f.PolicyGuardBundlePath != "" {
+		return fmt.Errorf("gateway: --policy-guard-profile and --policy-bundle are mutually exclusive: %w", constants.ErrPolicyBundleInvalid)
+	}
+	if f.PolicyGuardBundlePath != "" {
+		absPath, err := filepath.Abs(f.PolicyGuardBundlePath)
+		if err != nil {
+			return fmt.Errorf("gateway: resolve --policy-bundle %q: %w", f.PolicyGuardBundlePath, err)
+		}
+		f.PolicyGuardBundlePath = absPath
+	}
+	if f.PolicyGuardEnabled {
+		if _, err := governance.ResolvePolicyBundle(f.PolicyGuardProfile, f.PolicyGuardBundlePath); err != nil {
+			return fmt.Errorf("gateway: validate policy guard: %w", err)
+		}
 	}
 	return nil
 }
@@ -562,6 +588,9 @@ Valid posture values are 'doctrine', 'consensus', 'ratify', and 'notary'.`,
 				if err := profiling.ValidateListenAddress(resolved.PprofListenAddr); err != nil {
 					return err
 				}
+			}
+			if err := validateAndNormalizePolicyGuardFlags(&resolved); err != nil {
+				return err
 			}
 
 			// A running Gateway is checked before identity detection so a

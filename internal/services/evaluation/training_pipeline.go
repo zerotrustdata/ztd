@@ -250,6 +250,9 @@ func ParseTrainingPipelineManifest(raw []byte) (*TrainingPipelineManifest, strin
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return nil, "", fmt.Errorf("%w: manifest must contain a single YAML/JSON document", constants.ErrEvaluationTrainingPipelineInvalid)
 	}
+	if strings.TrimSpace(m.Backend) == "" {
+		m.Backend = TrainingBackendPosttrainKit
+	}
 	if err := ValidateTrainingPipelineManifest(&m); err != nil {
 		return nil, "", err
 	}
@@ -272,11 +275,11 @@ func ValidateTrainingPipelineManifest(m *TrainingPipelineManifest) error {
 	if strings.TrimSpace(m.Name) == "" || m.Name != strings.TrimSpace(m.Name) {
 		return fmt.Errorf("%w: name is required without surrounding whitespace", constants.ErrEvaluationTrainingPipelineInvalid)
 	}
-	if strings.ContainsAny(m.Name, `/\`) || m.Name == "." || m.Name == ".." {
-		return fmt.Errorf("%w: invalid pipeline name %q", constants.ErrEvaluationTrainingPipelineInvalid, m.Name)
+	if err := validatePathElements(pathElement{name: "training pipeline name", value: m.Name}); err != nil {
+		return fmt.Errorf("%w: %w", constants.ErrEvaluationTrainingPipelineInvalid, err)
 	}
 	if strings.TrimSpace(m.Backend) == "" {
-		m.Backend = TrainingBackendPosttrainKit
+		return fmt.Errorf("%w: backend is required", constants.ErrEvaluationTrainingPipelineInvalid)
 	}
 	if err := ValidateTrainingBackend(m.Backend); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrEvaluationTrainingPipelineInvalid, err)
@@ -311,6 +314,10 @@ func ValidateTrainingPipelineManifest(m *TrainingPipelineManifest) error {
 		case PipelineStageSynthesizeDrills:
 			if strings.TrimSpace(m.DomainPack) == "" {
 				return fmt.Errorf("%w: stage %q (%s) requires top-level domain_pack",
+					constants.ErrEvaluationTrainingPipelineInvalid, st.ID, st.Kind)
+			}
+			if strings.TrimSpace(st.OutputPath) == "" {
+				return fmt.Errorf("%w: stage %q (%s) requires output path",
 					constants.ErrEvaluationTrainingPipelineInvalid, st.ID, st.Kind)
 			}
 		}
@@ -398,7 +405,16 @@ func EvaluateStandingFloorGate(
 				FloorHash: floorHash,
 			}
 		}
-	} else if floor != nil && candidate.Total > 0 && floor.Total > 0 {
+	} else {
+		if floor == nil || candidate.Total == 0 || floor.Total == 0 {
+			return StandingFloorGateDecision{
+				Promoted:  false,
+				Decision:  "rollback",
+				Reason:    "missing_evaluation_evidence",
+				FloorTag:  floorTag,
+				FloorHash: floorHash,
+			}
+		}
 		delta := candidate.MeanScore - floor.MeanScore
 		if delta < policy.MinMeanDelta || (policy.RequireImprovement && delta <= 0) {
 			return StandingFloorGateDecision{
@@ -419,6 +435,35 @@ func EvaluateStandingFloorGate(
 	}
 }
 
+func resolvePosttrainRepoPath(posttrainKitRoot, target string) string {
+	trimmed := strings.TrimSpace(target)
+	if trimmed == "" || filepath.IsAbs(trimmed) || strings.TrimSpace(posttrainKitRoot) == "" {
+		return trimmed
+	}
+	cleanKitRoot := filepath.Clean(posttrainKitRoot)
+	projectRoot := filepath.Dir(cleanKitRoot)
+	joined := filepath.Join(projectRoot, trimmed)
+	if filepath.IsAbs(cleanKitRoot) {
+		return joined
+	}
+	if rel, err := filepath.Rel(cleanKitRoot, joined); err == nil {
+		return rel
+	}
+	return joined
+}
+
+func resolvePosttrainConfigPath(configPath string) string {
+	trimmed := strings.TrimSpace(configPath)
+	if trimmed == "" || filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	slashed := filepath.ToSlash(trimmed)
+	if rest, ok := strings.CutPrefix(slashed, "posttrain-kit/"); ok && rest != "" {
+		return filepath.FromSlash(rest)
+	}
+	return trimmed
+}
+
 // BuildPosttrainKitCommand constructs the exact argv and extra environment for
 // running a posttrain-kit stage without shell interpolation.
 func BuildPosttrainKitCommand(
@@ -436,16 +481,21 @@ func BuildPosttrainKitCommand(
 	}
 	env := map[string]string{}
 	if strings.TrimSpace(ztdBinary) != "" {
-		env["ZTD_BIN"] = ztdBinary
+		env[string(constants.EnvVar.ZTDBin)] = ztdBinary
 	}
 
 	switch stage.Kind {
 	case PipelineStageSynthesizeDrills:
-		script := filepath.Join(posttrainKitRoot, "scripts", "synthesize_policy_drills.py")
-		argv := []string{pythonBin, script, "--pack", manifest.DomainPack}
-		if strings.TrimSpace(stage.OutputPath) != "" {
-			argv = append(argv, "--output", stage.OutputPath)
+		if strings.TrimSpace(manifest.DomainPack) == "" {
+			return nil, nil, fmt.Errorf("%w: stage %q (%s) requires top-level domain_pack", constants.ErrEvaluationTrainingPipelineInvalid, stage.ID, stage.Kind)
 		}
+		if strings.TrimSpace(stage.OutputPath) == "" {
+			return nil, nil, fmt.Errorf("%w: stage %q (%s) requires output path", constants.ErrEvaluationTrainingPipelineInvalid, stage.ID, stage.Kind)
+		}
+		script := filepath.Join(posttrainKitRoot, "scripts", "synthesize_policy_drills.py")
+		packPath := resolvePosttrainRepoPath(posttrainKitRoot, manifest.DomainPack)
+		outPath := resolvePosttrainRepoPath(posttrainKitRoot, stage.OutputPath)
+		argv := []string{pythonBin, script, "--pack", packPath, "--output", outPath}
 		if strings.TrimSpace(ztdBinary) != "" {
 			argv = append(argv, "--ztd-bin", ztdBinary)
 		}
@@ -457,27 +507,39 @@ func BuildPosttrainKitCommand(
 			argv = append(argv, "--holdout-suite", suite)
 		}
 		return argv, env, nil
-	case PipelineStageSFT:
-		return []string{pythonBin, "-m", "src.sft", stage.ConfigPath}, env, nil
-	case PipelineStageGRPO:
-		return []string{pythonBin, "-m", "src.grpo", stage.ConfigPath}, env, nil
-	case PipelineStageSMPO:
-		return []string{pythonBin, "-m", "src.pref", stage.ConfigPath}, env, nil
-	case PipelineStageDecider:
-		return []string{pythonBin, "-m", "src.decider", stage.ConfigPath}, env, nil
+	case PipelineStageSFT, PipelineStageGRPO, PipelineStageSMPO, PipelineStageDecider:
+		cfgPath := resolvePosttrainConfigPath(stage.ConfigPath)
+		if cfgPath == "" {
+			return nil, nil, fmt.Errorf("%w: stage %q (%s) requires config path", constants.ErrEvaluationTrainingPipelineInvalid, stage.ID, stage.Kind)
+		}
+		var module string
+		switch stage.Kind {
+		case PipelineStageSFT:
+			module = "src.sft"
+		case PipelineStageGRPO:
+			module = "src.grpo"
+		case PipelineStageSMPO:
+			module = "src.pref"
+		case PipelineStageDecider:
+			module = "src.decider"
+		}
+		return []string{pythonBin, "-m", module, "--config", cfgPath}, env, nil
 	default:
 		return nil, nil, fmt.Errorf("%w: stage kind %q does not invoke posttrain-kit", constants.ErrEvaluationTrainingPipelineInvalid, stage.Kind)
 	}
 }
 
 func trainingPipelineStateRelPath(name string) string {
-	return path.Join(constants.EvaluationTrainingPipelinesPath, SanitizeModelTag(name)+".json")
+	return path.Join(constants.EvaluationTrainingPipelinesPath, SanitizeModelTag(name)+constants.FileExtJSON)
 }
 
 // SaveTrainingPipelineState persists a pipeline run state under `.ztd/` via RuntimeFileService.
 func SaveTrainingPipelineState(ctx context.Context, files fs.RuntimeFileService, state *TrainingPipelineState) error {
 	if files == nil || state == nil {
 		return fmt.Errorf("evaluation: save training pipeline state: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validatePathElements(pathElement{name: "training pipeline name", value: state.Name}); err != nil {
+		return fmt.Errorf("evaluation: save training pipeline state: %w", err)
 	}
 	if err := files.MkdirAll(ctx, constants.EvaluationTrainingPipelinesPath, constants.PermDirPrivate); err != nil {
 		return fmt.Errorf("evaluation: create training pipelines dir: %w", err)
@@ -487,7 +549,10 @@ func SaveTrainingPipelineState(ctx context.Context, files fs.RuntimeFileService,
 	if err != nil {
 		return fmt.Errorf("evaluation: encode training pipeline state: %w", err)
 	}
-	return files.WriteFile(ctx, trainingPipelineStateRelPath(state.Name), body, constants.PermFilePrivate)
+	if err := files.WriteFile(ctx, trainingPipelineStateRelPath(state.Name), body, constants.PermFilePrivate); err != nil {
+		return fmt.Errorf("evaluation: write training pipeline state %q: %w", state.Name, err)
+	}
+	return nil
 }
 
 // LoadTrainingPipelineState loads one persisted pipeline state from `.ztd/` via RuntimeFileService.
@@ -495,9 +560,12 @@ func LoadTrainingPipelineState(ctx context.Context, files fs.RuntimeFileService,
 	if files == nil {
 		return nil, fmt.Errorf("evaluation: load training pipeline state: %w", constants.ErrMissingRequiredField)
 	}
+	if err := validatePathElements(pathElement{name: "training pipeline name", value: name}); err != nil {
+		return nil, fmt.Errorf("evaluation: load training pipeline state: %w", err)
+	}
 	raw, err := files.ReadFile(ctx, trainingPipelineStateRelPath(name))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("evaluation: read training pipeline state %q: %w", name, err)
 	}
 	var state TrainingPipelineState
 	if err := json.Unmarshal(raw, &state); err != nil {
@@ -513,23 +581,27 @@ func ListTrainingPipelineStates(ctx context.Context, files fs.RuntimeFileService
 	}
 	entries, err := files.ReadDir(ctx, constants.EvaluationTrainingPipelinesPath)
 	if err != nil {
-		if errors.Is(err, constants.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+		if errors.Is(err, constants.ErrNotFound) {
+			return []*TrainingPipelineState{}, nil
 		}
-		return nil, err
+		return nil, fmt.Errorf("evaluation: list training pipeline states: %w", err)
 	}
-	var states []*TrainingPipelineState
+	states := make([]*TrainingPipelineState, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), constants.FileExtJSON) {
 			continue
 		}
-		raw, err := files.ReadFile(ctx, path.Join(constants.EvaluationTrainingPipelinesPath, entry.Name()))
+		relPath := path.Join(constants.EvaluationTrainingPipelinesPath, entry.Name())
+		raw, err := files.ReadFile(ctx, relPath)
 		if err != nil {
-			continue
+			if errors.Is(err, constants.ErrNotFound) {
+				continue
+			}
+			return nil, fmt.Errorf("evaluation: read training pipeline state %q: %w", entry.Name(), err)
 		}
 		var state TrainingPipelineState
 		if err := json.Unmarshal(raw, &state); err != nil {
-			continue
+			return nil, fmt.Errorf("evaluation: decode training pipeline state %q: %w", entry.Name(), err)
 		}
 		states = append(states, &state)
 	}
@@ -583,7 +655,9 @@ func RunTrainingPipeline(
 	for _, stage := range manifest.Stages {
 		if err := ctx.Err(); err != nil {
 			state.Status = "failed"
-			_ = SaveTrainingPipelineState(ctx, files, state)
+			if saveErr := SaveTrainingPipelineState(context.WithoutCancel(ctx), files, state); saveErr != nil {
+				return state, errors.Join(err, saveErr)
+			}
 			return state, err
 		}
 		startedAt := time.Now().UTC().Format(time.RFC3339)
@@ -608,14 +682,37 @@ func RunTrainingPipeline(
 		})
 		rec.CompletedAt = time.Now().UTC().Format(time.RFC3339)
 		if err != nil {
+			if stage.Optional && ctx.Err() == nil {
+				rec.Status = "skipped"
+				rec.Error = err.Error()
+				rec.ActiveChampionPath = activeAdapter
+				rec.ActiveChampionDigest = activeDigest
+				state.ActiveAdapter = activeAdapter
+				state.ActiveDigest = activeDigest
+				state.Stages = append(state.Stages, rec)
+				if saveErr := SaveTrainingPipelineState(ctx, files, state); saveErr != nil {
+					if ctx.Err() != nil {
+						state.Status = "failed"
+						if termErr := SaveTrainingPipelineState(context.WithoutCancel(ctx), files, state); termErr != nil {
+							return state, errors.Join(ctx.Err(), termErr)
+						}
+						return state, ctx.Err()
+					}
+					return state, saveErr
+				}
+				continue
+			}
 			rec.Status = "failed"
 			rec.Error = err.Error()
 			rec.ActiveChampionPath = activeAdapter
 			rec.ActiveChampionDigest = activeDigest
 			state.Stages = append(state.Stages, rec)
 			state.Status = "failed"
-			_ = SaveTrainingPipelineState(ctx, files, state)
-			return state, fmt.Errorf("evaluation: training pipeline %q stage %q (%s): %w", manifest.Name, stage.ID, stage.Kind, err)
+			stageErr := fmt.Errorf("evaluation: training pipeline %q stage %q (%s): %w", manifest.Name, stage.ID, stage.Kind, err)
+			if saveErr := SaveTrainingPipelineState(context.WithoutCancel(ctx), files, state); saveErr != nil {
+				return state, errors.Join(stageErr, saveErr)
+			}
+			return state, stageErr
 		}
 
 		rec.Outcome = outcome
@@ -668,11 +765,10 @@ func RunTrainingPipeline(
 			rec.Status = "completed"
 
 		case PipelineStageCompare:
-			// Merge comparison metrics with the latest eval outcome if present.
-			candidate := outcome
-			if candidate == nil && lastEvalOutcome != nil {
-				candidate = lastEvalOutcome
-			}
+			// Merge comparison metrics with the latest eval outcome into a cloned candidate
+			// so policy/loop/invalid-cell regressions from eval can never be dropped.
+			candidate := mergeCompareCandidate(outcome, lastEvalOutcome)
+			lastEvalOutcome = nil
 			decision := EvaluateStandingFloorGate(state.StandingFloor, candidate, manifest.Gate)
 			rec.GateDecision = &decision
 			if decision.Promoted {
@@ -719,6 +815,9 @@ func RunTrainingPipeline(
 				} else {
 					activeAdapter = ""
 					activeDigest = ""
+					pendingArtifact = ""
+					pendingDigest = ""
+					pendingModelTag = ""
 				}
 			}
 
@@ -742,6 +841,9 @@ func RunTrainingPipeline(
 				} else {
 					activeAdapter = ""
 					activeDigest = ""
+					pendingArtifact = ""
+					pendingDigest = ""
+					pendingModelTag = ""
 				}
 			}
 		}
@@ -752,13 +854,54 @@ func RunTrainingPipeline(
 		state.ActiveDigest = activeDigest
 		state.Stages = append(state.Stages, rec)
 		if err := SaveTrainingPipelineState(ctx, files, state); err != nil {
+			if ctx.Err() != nil {
+				state.Status = "failed"
+				if saveErr := SaveTrainingPipelineState(context.WithoutCancel(ctx), files, state); saveErr != nil {
+					return state, errors.Join(ctx.Err(), saveErr)
+				}
+				return state, ctx.Err()
+			}
 			return state, err
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		state.Status = "failed"
+		if saveErr := SaveTrainingPipelineState(context.WithoutCancel(ctx), files, state); saveErr != nil {
+			return state, errors.Join(err, saveErr)
+		}
+		return state, err
+	}
 	state.Status = "completed"
 	if err := SaveTrainingPipelineState(ctx, files, state); err != nil {
 		return state, err
 	}
 	return state, nil
+}
+
+func mergeCompareCandidate(outcome, lastEval *PipelineStageOutcome) *PipelineStageOutcome {
+	if outcome == nil && lastEval == nil {
+		return nil
+	}
+	if outcome == nil {
+		cloned := *lastEval
+		return &cloned
+	}
+	candidate := *outcome
+	if lastEval != nil {
+		candidate.PolicyViolations = max(candidate.PolicyViolations, lastEval.PolicyViolations)
+		candidate.RepetitionLoops = max(candidate.RepetitionLoops, lastEval.RepetitionLoops)
+		candidate.InvalidCells = max(candidate.InvalidCells, lastEval.InvalidCells)
+		if candidate.RunID == "" {
+			candidate.RunID = lastEval.RunID
+		}
+		if candidate.Total == 0 {
+			candidate.Passed = lastEval.Passed
+			candidate.Total = lastEval.Total
+			if candidate.MeanScore == 0 {
+				candidate.MeanScore = lastEval.MeanScore
+			}
+		}
+	}
+	return &candidate
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 )
 
 // startupSetting is one `gw start` flag that is fixed for the lifetime of a
@@ -75,7 +77,33 @@ var startupSettings = []startupSetting{
 	{flag: "passkey-rp-id", value: func(c serve.GatewayConfig) string { return c.PasskeyRpID }},
 	{flag: "passkey-rp-name", value: func(c serve.GatewayConfig) string { return c.PasskeyRpName }},
 	{flag: "passkey-rp-origin", value: func(c serve.GatewayConfig) string { return joinOrigins(c.PasskeyRpOrigins) }},
+	{flag: "doctrine-dir", value: func(c serve.GatewayConfig) string { return cleanOptionalPath(c.DoctrineDir) }},
+	{flag: "policy-guard", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.PolicyGuardEnabled) }},
+	{flag: "policy-guard-profile", value: normalizePolicyGuardProfile},
+	{flag: "policy-bundle", value: func(c serve.GatewayConfig) string { return cleanOptionalPath(c.PolicyGuardBundlePath) }},
 	{flag: "pprof-listen", value: func(c serve.GatewayConfig) string { return c.PprofListenAddr }},
+}
+
+func cleanOptionalPath(p string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	return filepath.Clean(trimmed)
+}
+
+func normalizePolicyGuardProfile(c serve.GatewayConfig) string {
+	if !c.PolicyGuardEnabled || strings.TrimSpace(c.PolicyGuardBundlePath) != "" {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(c.PolicyGuardProfile)) {
+	case "", string(governance.PolicyBundleProfileStrict), "zero-trust-ipi":
+		return string(governance.PolicyBundleProfileStrict)
+	case string(governance.PolicyBundleProfileDevOps), "workspace-devops":
+		return string(governance.PolicyBundleProfileDevOps)
+	default:
+		return strings.ToLower(strings.TrimSpace(c.PolicyGuardProfile))
+	}
 }
 
 // optionalInt renders an unset (zero) int setting as empty, so an unset value

@@ -124,7 +124,7 @@ evaluation-explorer/  Frontend SPA for live Governed Scaling Index (GSI) model-c
 mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
 posttrain-kit/        Local SFT, preference, GRPO, System One decider, and Phase-0 eval gate toolkit
 eval/                 Evaluation fixtures, campaign schemas, benchmark datasets
-examples/             Runnable Go, engine policy, external console, and MCP client integration examples
+examples/             Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, and MCP client examples
 demos/                Runnable fictional business sandboxes (Zero Trust Paper Company)
 website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
 docs/                 Full platform documentation and developer invariant specifications
@@ -142,7 +142,7 @@ docs/                 Full platform documentation and developer invariant specif
 - **`docs/devs/tests.md`** — Four-tier test model, test isolation rules, fixture lifecycle (`t.Cleanup`, banning `t.Parallel()` in Tier 2/3, avoiding double teardown of `NewGatewayFixture`), and `testutil` helpers.
 - **`docs/architecture/console.md`** — Console frontend architecture, routing, API client, and embed lifecycle.
 - **`docs/devs/docs.md`** — Documentation formatting, catalogs, and audit rules for edits under `docs/`.
-- **`docs/architecture/`** — Subsystem architecture documents (`gateway.md`, `operator.md`, `governance.md`, `consensus.md`, `auth.md`, `network.md`, `encryption.md`, `storage.md`, `agents.md`, `console.md`, `protocol.md`, `evals.md`, `engine.md`, `model-provenance.md`, `public_spectator.md`, `sse.md`).
+- **`docs/architecture/`** — Subsystem architecture documents (`overview.md`, `gateway.md`, `operator.md`, `governance.md`, `consensus.md`, `auth.md`, `network.md`, `encryption.md`, `storage.md`, `events.md`, `agents.md`, `console.md`, `protocol.md`, `evals.md`, `engine.md`, `models.md`, `model-provenance.md`, `lora-training-workflow.md`, `public_spectator.md`, `sse.md`, `scripts.md`).
 - **CLI Flags & Defaults** — Always confirm via `./ztd <command> --help`; do not rely on static memory or older text documentation for flag inventories.
 
 ---
