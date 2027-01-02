@@ -7,7 +7,7 @@ version: v1.3.0
 last_updated: 2026-10-23
 owners:
   - docs/guides/build_observe_frontend.md
-  - ztd-adapter/
+  - web/ztd-adapter/
   - protocol/docs/reference/
 related:
   - docs/guides/build_frontend.md
@@ -28,7 +28,7 @@ do_not_use_for:
 
 ## Purpose
 
-This guide explains runtime capability requirements and integration guarantees that a generated observe frontend must satisfy. A generated observe frontend is a read-only browser dashboard that displays agent and run lifecycle projections, evaluation summaries, downloads, and a live SSE narrative. It is produced by a builder (Lovable or another supported SPA builder) consuming the deterministic contract pack from `ztd-adapter/contract-pack/`. The builder produces a deployable single-page application that runs in a top-level browser tab and connects directly to a ztd Gateway with passkey authentication.
+This guide explains runtime capability requirements and integration guarantees that a generated observe frontend must satisfy. A generated observe frontend is a read-only browser dashboard that displays agent and run lifecycle projections, evaluation summaries, downloads, and a live SSE narrative. It is produced by a builder (Lovable or another supported SPA builder) consuming the deterministic contract pack from `web/ztd-adapter/contract-pack/`. The builder produces a deployable single-page application that runs in a top-level browser tab and connects directly to a ztd Gateway with passkey authentication.
 
 This guide covers the owner-local observe frontend specifically and the audited adapter boundary that builders must respect. It is separate from the anonymous [Public Spectator](../architecture/public_spectator.md) mirror. For minimal Lovable setup, see [Connect a Lovable App](./lovable.md). For full browser integration reference, see [Build a ztd-Compatible Frontend](./build_frontend.md).
 
@@ -51,7 +51,7 @@ This guide covers the owner-local observe frontend specifically and the audited 
 
 ## Prerequisites and workflow
 
-The builder output is a browser SPA. The [ztd-adapter package](../../ztd-adapter/package.json) declares `engines.node` as `^22.22.2 || ^24.15.0 || >=26.0.0`. The generated project uses the package manager it requires.
+The builder output is a browser SPA. The [ztd-adapter package](../../web/ztd-adapter/package.json) declares `engines.node` as `^22.22.2 || ^24.15.0 || >=26.0.0`. The generated project uses the package manager it requires.
 
 1. Consume `contract-pack/builder-prompt.md`, `runtime-config.schema.json`, `observe.openapi.json`, `event-schemas.json`, `models.ts`, and `fixtures/` as builder inputs. Do not copy the adapter's transport implementation into generated presentation code.
 2. Generate a top-level SPA that imports the built `ztd-adapter` package.
@@ -84,24 +84,24 @@ The builder output is a browser SPA. The [ztd-adapter package](../../ztd-adapter
                       https://localhost:8443 (ztd Gateway)
 ```
 
-The generated SPA wraps the audited `ztd-adapter` package. The adapter owns runtime configuration parsing, endpoint allowlist enforcement, credentialed fetch, WebAuthn ceremonies, SSE normalization, reconciliation signals, typed stores, and the safe presentation registry (`ztd-adapter/src/presentation/`, not exported from the package root).
+The generated SPA wraps the audited `ztd-adapter` package. The adapter owns runtime configuration parsing, endpoint allowlist enforcement, credentialed fetch, WebAuthn ceremonies, SSE normalization, reconciliation signals, typed stores, and the safe presentation registry (`web/ztd-adapter/src/presentation/`, not exported from the package root).
 
 ## The audited adapter
 
-The `ztd-adapter/` package is the audited integration core. It exposes:
+The `web/ztd-adapter/` package is the audited integration core. It exposes:
 
-- `parseRuntimeConfig`: Validates a parsed `FrontendRuntimeConfig` object, such as the JSON read from the `ztd-runtime-config` script tag. Throws `RuntimeConfigError` for unknown fields, credential-like keys, origins that are not HTTPS or loopback HTTP, origins with userinfo, fragment, path, or query, and a `passkey_rp_id` that is not a bare domain. Source: [runtime_config.ts](../../ztd-adapter/src/config/runtime_config.ts).
-- `createCredentialedFetch`: Enforces allowlisted operations before any network call, throwing `EndpointNotAllowedError` for other paths, and sets `credentials: 'include'`. Source: [fetch.ts](../../ztd-adapter/src/api/fetch.ts), [allowlist.ts](../../ztd-adapter/src/api/allowlist.ts).
+- `parseRuntimeConfig`: Validates a parsed `FrontendRuntimeConfig` object, such as the JSON read from the `ztd-runtime-config` script tag. Throws `RuntimeConfigError` for unknown fields, credential-like keys, origins that are not HTTPS or loopback HTTP, origins with userinfo, fragment, path, or query, and a `passkey_rp_id` that is not a bare domain. Source: [runtime_config.ts](../../web/ztd-adapter/src/config/runtime_config.ts).
+- `createCredentialedFetch`: Enforces allowlisted operations before any network call, throwing `EndpointNotAllowedError` for other paths, and sets `credentials: 'include'`. Source: [fetch.ts](../../web/ztd-adapter/src/api/fetch.ts), [allowlist.ts](../../web/ztd-adapter/src/api/allowlist.ts).
 - `createObserveClient`: Typed client for the 7 observe endpoints (bootstrap, runs, run detail, evals, eval detail, downloads, download detail).
 - `registerPasskey`, `authenticatePasskey`, `enrollPasskey`: WebAuthn ceremonies. Each takes a `CredentialedFetch` as its first argument.
-- `SseStream`: Manages EventSource on `/api/v1/sse/stream` with `withCredentials: true`, reconnect backoff (doubling from 1 second, capped at 30 seconds by default), a 10-second open timeout, and reconciliation signals typed as `ReconcileReason`. Source: [stream.ts](../../ztd-adapter/src/sse/stream.ts).
+- `SseStream`: Manages EventSource on `/api/v1/sse/stream` with `withCredentials: true`, reconnect backoff (doubling from 1 second, capped at 30 seconds by default), a 10-second open timeout, and reconciliation signals typed as `ReconcileReason`. Source: [stream.ts](../../web/ztd-adapter/src/sse/stream.ts).
 - `normalizeGatewayEvent`: Parses outer envelopes and validates recognized payloads.
 - `adapterReducer`: Pure reducers for auth, projections, narrative, transport, and runtime feature stores.
 - Error classes, for `instanceof` checks: `RuntimeConfigError` (invalid runtime config), `GatewayFetchError` (failed Gateway request), `EndpointNotAllowedError` (operation outside the allowlist), `ObserveResponseValidationError` (malformed observe response), `NormalizedEventError` (malformed SSE event).
 
 ## The contract pack
 
-The `ztd-adapter/contract-pack/` directory contains deterministic, generator-neutral inputs:
+The `web/ztd-adapter/contract-pack/` directory contains deterministic, generator-neutral inputs:
 
 | File | Purpose |
 | :--- | :--- |
@@ -162,7 +162,7 @@ Generated UI MUST provide:
 
 ## Acceptance
 
-Run verification from `ztd-adapter/`:
+Run verification from `web/ztd-adapter/`:
 
 ```bash
 npm run gen:contract-pack:check   # verify contract pack is current
@@ -186,4 +186,4 @@ npm run build:host                # build the minimal host
 - [Connect a Lovable App](lovable.md) — Local Lovable setup with `gw connect`.
 - [Public Spectator Operations Guide](public_spectator.md) — Anonymous public mirror.
 - [SSE Architecture](../architecture/sse.md) — Event streaming architecture.
-- [Contract Pack README](../../ztd-adapter/contract-pack/README.md) — Deterministic generation reference.
+- [Contract Pack README](../../web/ztd-adapter/contract-pack/README.md) — Deterministic generation reference.

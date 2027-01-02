@@ -121,19 +121,19 @@ if [[ -n $CHECK_HOME ]]; then
 fi
 
 # 5. Secrets. CI runs gitleaks over full history (build-and-test.yml secret-scan);
-#    locally it runs when installed. .gitleaks.toml uses [[allowlists]], which
+#    locally it runs when installed. .github/gitleaks.toml uses [[allowlists]], which
 #    gitleaks older than 8.25 silently ignores, flagging every allowlisted test
 #    fixture; refuse to run such a version rather than report false findings.
 GITLEAKS_MIN_VERSION=8.25.0
 if command -v gitleaks >/dev/null 2>&1; then
     GITLEAKS_VERSION="$(gitleaks version 2>/dev/null | sed 's/^v//')"
     if [[ "$(printf '%s\n%s\n' "$GITLEAKS_MIN_VERSION" "$GITLEAKS_VERSION" | sort -V | head -1)" != "$GITLEAKS_MIN_VERSION" ]]; then
-        fail "gitleaks $GITLEAKS_VERSION is older than $GITLEAKS_MIN_VERSION and ignores .gitleaks.toml [[allowlists]]; upgrade it (CI pins 8.27.2)"
+        fail "gitleaks $GITLEAKS_VERSION is older than $GITLEAKS_MIN_VERSION and ignores .github/gitleaks.toml [[allowlists]]; upgrade it (CI pins 8.27.2)"
     elif [[ $MODE == staged ]]; then
-        gitleaks git --pre-commit --staged --config .gitleaks.toml --redact --no-banner --log-level warn -v . \
+        gitleaks git --pre-commit --staged --config .github/gitleaks.toml --redact --no-banner --log-level warn -v . \
             || fail "gitleaks reported secrets in the staged changes (see above)"
     elif [[ -z ${CI:-} ]]; then
-        gitleaks git --config .gitleaks.toml --redact --no-banner --log-level warn -v \
+        gitleaks git --config .github/gitleaks.toml --redact --no-banner --log-level warn -v \
             --log-opts="${REV_ARGS[*]}" . \
             || fail "gitleaks reported secrets in the pushed commits (see above)"
     fi

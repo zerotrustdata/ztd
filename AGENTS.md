@@ -15,8 +15,8 @@ This file provides guidance and operational constraints for AI coding agents, au
 
 - **Go** (`cmd/ztd/`, `internal/`) — The single static `ztd` binary. Runs as Gateway (`ztd gw start`), Operator (`ztd operator start`), CLI, TUI, and evaluation/compliance tooling.
 - **`protocol/`** — Canonical Protobuf contracts (`protocol/proto/ztd/`) plus generated Go and TypeScript bindings and JSON constant registries. Shared wire contract for every service.
-- **`console/`** — Browser frontend: React + TypeScript (Vite) SPA, embedded in the Go binary and served by the Gateway at `/console/`. Handles passkey authentication, human approvals, Operator inventory/binding, and evaluation management (its committed embed is compiled by `make build` and refreshed with `make console-embed`). The browser communicates only with the Gateway.
-- **`ztd-adapter/` and `evaluation-explorer/`** — Audited browser adapter + contract pack for generated observe frontends, and the **Governed Scaling Index (GSI)** evaluation explorer SPA (its committed embed is compiled by `make build` and refreshed with `make explorer-embed`).
+- **`web/console/`** — Browser frontend: React + TypeScript (Vite) SPA, embedded in the Go binary and served by the Gateway at `/console/`. Handles passkey authentication, human approvals, Operator inventory/binding, and evaluation management (its committed embed is compiled by `make build` and refreshed with `make console-embed`). The browser communicates only with the Gateway.
+- **`web/ztd-adapter/` and `web/evaluation-explorer/`** — Audited browser adapter + contract pack for generated observe frontends, and the **Governed Scaling Index (GSI)** evaluation explorer SPA (its committed embed is compiled by `make build` and refreshed with `make explorer-embed`).
 - **`eval/`** — Evaluation fixtures, campaign schemas, and benchmark datasets.
 
 Full architectural specifications live in `docs/` — see [Where to look before making changes](#where-to-look-before-making-changes).
@@ -49,14 +49,14 @@ make build
 # Narrow Go integration tests by package or test name
 ./ztd test integration --pkg ./internal/cli/cmd/gw --run TestGatewayConnect
 
-# Console (React/TS) — run from console/ or via root makefile
-cd console && npm test             # Run Vitest once
+# Console (React/TS) — run from web/console/ or via root makefile
+cd web/console && npm test         # Run Vitest once
 make console-test                  # Run Vitest suite from repo root
 make console-lint                  # Typecheck (tsc --noEmit) + Oxlint
 make console-embed   # Rebuild console and refresh Gateway embedded assets (commit static/)
-make console-embed-check           # Fails if committed embedded assets are stale relative to console/
+make console-embed-check           # Fails if committed embedded assets are stale relative to web/console/
 
-# Claude Code plugin (claude-plugin/)
+# Claude Code plugin (integrations/claude-plugin/)
 make claude-plugin-test            # Hook tests, shellcheck, claude plugin validate
 
 # Protocol / Code Generation
@@ -117,17 +117,17 @@ internal/cli/cmd/     Cobra CLI command groups (up, down, models, gw, auth, cons
 internal/services/    Gateway, outbound Operator, governance (L1–L5), consensus, storage, network,
                       vault, SSE, pubsub, MCP native tools, evaluation, compliance
 protocol/             Canonical Protobuf contracts, constants registries, generated Go/TypeScript bindings
-console/              Browser console (React + TypeScript + Vite), embedded in Gateway at /console/
-ztd-adapter/          Audited browser adapter + observe-frontend contract pack
-claude-plugin/        Claude Code plugin (marketplace manifest in .claude-plugin/)
-evaluation-explorer/  Frontend SPA for live Governed Scaling Index (GSI) model-campaign inspection
-mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
-posttrain-kit/        Local SFT, preference, GRPO, System One decider, and Phase-0 eval gate toolkit
-eval/                 Evaluation fixtures, campaign schemas, benchmark datasets
-examples/             Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, and MCP client examples
-demos/                Runnable fictional business sandboxes (Zero Trust Paper Company)
-website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
-docs/                 Full platform documentation and developer invariant specifications
+web/console/              Browser console (React + TypeScript + Vite), embedded in Gateway at /console/
+web/ztd-adapter/          Audited browser adapter + observe-frontend contract pack
+web/evaluation-explorer/  Frontend SPA for live Governed Scaling Index (GSI) model-campaign inspection
+web/website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
+integrations/claude-plugin/  Claude Code plugin (marketplace manifest in .claude-plugin/)
+integrations/mobile/      Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
+posttrain-kit/            Local SFT, preference, GRPO, System One decider, and Phase-0 eval gate toolkit
+eval/                     Evaluation fixtures, campaign schemas, benchmark datasets
+examples/                 Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, MCP client configs, and cloud deployment (examples/deploy/)
+examples/demos/           Runnable fictional business sandboxes (Zero Trust Paper Company)
+docs/                     Full platform documentation and developer invariant specifications
 ```
 
 ---

@@ -92,7 +92,7 @@ Run generation from the repository root:
 - `make proto-go` regenerates Go protobuf outputs and Markdown API references.
 - `make proto-node` installs the Node generator when needed and regenerates TypeScript protobuf outputs.
 
-The root `buf.gen.yaml` configures Go and Markdown generation. `node/buf.gen.yaml` configures TypeScript generation.
+`protocol/buf.gen.yaml` configures Go and Markdown generation. `protocol/node/buf.gen.yaml` configures TypeScript generation.
 
 ## Verification
 
@@ -103,7 +103,7 @@ Run the checks that correspond to the changed protocol surface from the reposito
 - `make protocol-lint` runs TypeScript typechecking (`npm run typecheck --prefix protocol/node`).
 - `make constants-check` validates `protocol/constants/env_vars.json`, `events.json`, and `status.json`, and checks generated Go and TypeScript constants.
 - `make doctrines-validate` validates JSON syntax across `protocol/constants/doctrine/*.json`.
-- `make -C protocol test` and `make -C protocol vet` run Go tests (with race detection) and static analysis on the `protocol/` package.
+- `./ztd test unit --pkg ./protocol/...` runs Go tests on the `protocol/` package.
 
 See the [conformance test guide](conformance/README.md) for the contracts covered by the cross-language suite.
 
@@ -121,7 +121,7 @@ Follow the repository [documentation guide](../docs/devs/docs.md) when changing 
 
 ## License
 
-The protocol is licensed under the Apache License, Version 2.0. See `LICENSE`.
+The protocol is licensed under the Apache License, Version 2.0. See [LICENSE](../LICENSE).
 
 ## Support
 

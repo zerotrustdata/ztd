@@ -4,7 +4,7 @@
 #
 # Cross-compiles llama.cpp's llama-server for Android using the Android NDK
 # CMake toolchain and stages libllama_server.so (plus companion shared libraries)
-# into mobile/android/app/src/main/jniLibs/<ANDROID_ABI>/ so Android 10+ W^X
+# into integrations/mobile/android/app/src/main/jniLibs/<ANDROID_ABI>/ so Android 10+ W^X
 # permits launching it from applicationInfo.nativeLibraryDir.
 #
 # Required:
@@ -16,7 +16,7 @@
 #   ANDROID_API      Minimum Android API level (default: 26)
 #   LLAMACPP_VULKAN  Set to 1 to enable GGML Vulkan backend (default: 0)
 #   BUILD_DIR        Out-of-tree CMake build dir (default: .ztd/tmp/llamacpp-android-<ABI>)
-#   JNILIBS_DIR      Destination jniLibs dir (default: mobile/android/app/src/main/jniLibs/<ABI>)
+#   JNILIBS_DIR      Destination jniLibs dir (default: integrations/mobile/android/app/src/main/jniLibs/<ABI>)
 #   JOBS             Parallel build jobs (default: nproc or 4)
 
 set -euo pipefail
@@ -28,7 +28,7 @@ ANDROID_ABI="${ANDROID_ABI:-arm64-v8a}"
 ANDROID_API="${ANDROID_API:-26}"
 LLAMACPP_VULKAN="${LLAMACPP_VULKAN:-0}"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/.ztd/tmp/llamacpp-android-${ANDROID_ABI}}"
-JNILIBS_DIR="${JNILIBS_DIR:-$ROOT_DIR/mobile/android/app/src/main/jniLibs/${ANDROID_ABI}}"
+JNILIBS_DIR="${JNILIBS_DIR:-$ROOT_DIR/integrations/mobile/android/app/src/main/jniLibs/${ANDROID_ABI}}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
 if [[ -z "${LLAMACPP_DIR:-}" && -f "$HOME/.local/src/llama.cpp/CMakeLists.txt" ]]; then

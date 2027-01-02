@@ -47,10 +47,10 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as HTTPRequest, build_opener
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_SCENARIOS_PATH = REPO_ROOT / "demos" / "vhs-scenarios.json"
+DEFAULT_SCENARIOS_PATH = REPO_ROOT / "examples" / "demos" / "vhs-scenarios.json"
 DEFAULT_OUTPUT_ROOT = REPO_ROOT / "build" / "demos"
-PAPER_SCRIPT = REPO_ROOT / "demos" / "zero-trust-paper-company" / "paper.py"
-PAPER_ZTD_APP_DIR = REPO_ROOT / "demos" / "zero-trust-paper-company" / "ztd-app"
+PAPER_SCRIPT = REPO_ROOT / "examples" / "demos" / "zero-trust-paper-company" / "paper.py"
+PAPER_ZTD_APP_DIR = REPO_ROOT / "examples" / "demos" / "zero-trust-paper-company" / "ztd-app"
 BROWSER_RECORDER_SCRIPT = REPO_ROOT / "scripts" / "demo-browser-record.mjs"
 DEFAULT_SEED_DATE = "2026-12-17"
 MAX_HTTP_BYTES = 2 * 1024 * 1024
@@ -727,7 +727,7 @@ def composite_clips_with_xfade(clips: Sequence[Path], out_mp4: Path, pacing: Pac
 
 def _format_step_command(step: ReleaseStep, paper_url: str, repo_root: Path) -> str:
     """Format a readable, real shell command for the VHS terminal."""
-    paper_rel = "demos/zero-trust-paper-company/paper.py"
+    paper_rel = "examples/demos/zero-trust-paper-company/paper.py"
     raw = step.cmd
     if step.kind == "operator_run":
         # Operator executes from its own directory; use $PAPER so the command stays crisp on screen.
@@ -735,7 +735,7 @@ def _format_step_command(step: ReleaseStep, paper_url: str, repo_root: Path) -> 
         if "paper.py" in raw and "--url" not in raw:
             expanded = f"{expanded} --url {paper_url}"
         if "requests/" in expanded:
-            expanded = expanded.replace("demos/zero-trust-paper-company/requests/", "$REPO/demos/zero-trust-paper-company/requests/")
+            expanded = expanded.replace("examples/demos/zero-trust-paper-company/requests/", "$REPO/examples/demos/zero-trust-paper-company/requests/")
         return f'ztd operator run "$OP_SESSION" --cmd "{expanded}"'
     return raw
 
@@ -1225,7 +1225,7 @@ def _record_interactive_ztd_ui(
 
     ratify_root = ep_dir.parent / "_ratify_gw"
     if ratify_root.exists():
-        safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
+        safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "examples" / "demos", REPO_ROOT / "scripts"])
         shutil.rmtree(safe)
     ratify_root.mkdir(parents=True)
     beats_dir = ep_dir / "interactive-beats"
@@ -1329,7 +1329,7 @@ def _record_interactive_ztd_ui(
             "--key",
             "demo-ratify-ui-load",
             "--data-file",
-            str(REPO_ROOT / "demos" / "zero-trust-paper-company" / "requests" / "load-acorn.json"),
+            str(REPO_ROOT / "examples" / "demos" / "zero-trust-paper-company" / "requests" / "load-acorn.json"),
         ]
         mcp_payload.write_text(
             json.dumps({
@@ -1441,7 +1441,7 @@ def _record_interactive_ztd_ui(
         _stop_ephemeral_ssh_agent(agent)
         if ratify_root.exists():
             try:
-                safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
+                safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "examples" / "demos", REPO_ROOT / "scripts"])
                 shutil.rmtree(safe)
             except (ValueError, OSError) as exc:
                 _log(f"WARNING: failed to clean up ratify scratch dir {ratify_root}: {exc}")
@@ -1688,7 +1688,7 @@ def _stage_bundle(out_root: Path, stage_dir: Path, manifest: DemoManifest, artif
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Record the guided Zero Trust Paper Company demo videos for zerotrustdata.io.")
-    parser.add_argument("--scenarios", type=Path, default=DEFAULT_SCENARIOS_PATH, help="Path to demos/vhs-scenarios.json")
+    parser.add_argument("--scenarios", type=Path, default=DEFAULT_SCENARIOS_PATH, help="Path to examples/demos/vhs-scenarios.json")
     parser.add_argument("--only", default="", help="Comma- or space-separated scenario IDs to record (default: all)")
     parser.add_argument("--gateway", choices=("isolated", "live"), default="isolated", help="Start an isolated ephemeral Gateway (default, release-ready) or use the live repo Gateway")
     parser.add_argument("--ztd-bin", type=Path, default=REPO_ROOT / "ztd", help="Path to ztd binary")
@@ -1798,7 +1798,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for cleanup_dir in (paper_state, out_root / "_gw_runtime"):
             if cleanup_dir.exists():
                 try:
-                    safe = _validate_safe_rmtree(cleanup_dir, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
+                    safe = _validate_safe_rmtree(cleanup_dir, [REPO_ROOT / "examples" / "demos", REPO_ROOT / "scripts"])
                     shutil.rmtree(safe)
                 except (ValueError, OSError) as exc:
                     _log(f"WARNING: failed to clean up scratch dir {cleanup_dir}: {exc}")

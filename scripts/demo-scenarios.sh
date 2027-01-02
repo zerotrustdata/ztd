@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
 # SPDX-License-Identifier: Apache-2.0
 
-# Record the persona scenarios in demos/vhs-scenarios.json, one take each, with
+# Record the persona scenarios in examples/demos/vhs-scenarios.json, one take each, with
 # scripts/demo-record.sh, for a human to review and keep the good ones. Local
 # only: no CI or release workflow runs this. Same prerequisites as
 # demo-record.sh (a running Gateway, VHS, Claude Code signed in).
@@ -21,7 +21,7 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-SCEN_FILE="$REPO_ROOT/demos/vhs-scenarios.json"
+SCEN_FILE="$REPO_ROOT/examples/demos/vhs-scenarios.json"
 
 ids="$*"
 [ -n "$ids" ] || ids="$(python3 -c 'import json,sys; print(" ".join(s["id"] for s in json.load(open(sys.argv[1]))["scenarios"]))' "$SCEN_FILE")" || exit 1

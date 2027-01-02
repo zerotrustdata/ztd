@@ -7,7 +7,7 @@
 // and outbound mode for MCP/A2A protocol translation and downstream dispatch. The service is
 // truly polymorphic - the same implementation is used in both modes.
 //
-// For more information on service modes, see docs/architecture/service_modes.md.
+// For more information on runtime modes, see docs/devs/codemap.md and docs/architecture/gateway.md.
 package mcp
 
 import (

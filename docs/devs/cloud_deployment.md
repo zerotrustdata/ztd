@@ -6,7 +6,7 @@ status: current
 version: v1.20.0
 last_updated: 2027-01-02
 owners:
-  - deploy/cloud_gateway/
+  - examples/deploy/cloud_gateway/
   - internal/cli/cmd/gw/
   - internal/services/gateway/
   - internal/services/network/
@@ -79,24 +79,24 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | Claim | Path | Verify |
 | :--- | :--- | :--- |
-| Automated Cloud Deployment | `deploy/cloud_gateway/` | `terraform -chdir=deploy/cloud_gateway validate` |
+| Automated Cloud Deployment | `examples/deploy/cloud_gateway/` | `terraform -chdir=examples/deploy/cloud_gateway validate` |
 | Gateway startup and flags | `internal/cli/cmd/gw/gateway.go` | `./ztd gw start --help` |
 | Network identity detection | `internal/services/network/identity.go` | `./ztd test unit --pkg ./internal/services/network` |
 | Route authentication policy | `internal/services/gateway/gateway_auth.go` | `./ztd test unit --pkg ./internal/services/gateway --run 'TestRouteAuthRegistry\|TestAuthService\|TestAuthMiddleware'` |
 | Public spectator runtime | `internal/services/gateway/public_spectator_runtime.go` | `./ztd test integration --pkg ./internal/services/gateway --run TestPublicSpectator` |
-| Public mirror TLS proxy template | `deploy/cloud_gateway/Caddyfile.example` | Loopback `:8082` reverse proxy with `flush_interval -1` for live `GET /stream` SSE |
+| Public mirror TLS proxy template | `examples/deploy/cloud_gateway/Caddyfile.example` | Loopback `:8082` reverse proxy with `flush_interval -1` for live `GET /stream` SSE |
 | Ephemeral Daytona Operator launcher | `scripts/daytona_operator.py`, `scripts/tests/test_daytona_operator.py` | `python3 -m unittest scripts/tests/test_daytona_operator.py` |
-| Systemd service specification | `deploy/cloud_gateway/startup.sh`, `docs/devs/cloud_deployment.md` | Verification via unit tests and integration suites |
+| Systemd service specification | `examples/deploy/cloud_gateway/startup.sh`, `docs/devs/cloud_deployment.md` | Verification via unit tests and integration suites |
 
 ## Procedures
 
 ### Automated Infrastructure Provisioning (Terraform)
 
-The recommended production approach defines infrastructure declaratively in `deploy/cloud_gateway/`:
+The recommended production approach defines infrastructure declaratively in `examples/deploy/cloud_gateway/`:
 
 1. **Initialize Terraform**:
    ```bash
-   cd deploy/cloud_gateway
+   cd examples/deploy/cloud_gateway
    terraform init
    ```
 
@@ -119,7 +119,7 @@ The recommended production approach defines infrastructure declaratively in `dep
    ```bash
    make deploy PROJECT_ID=<PROJECT_ID> PUBLIC_HOSTNAME=gateway.example.com
    ```
-   Pass `SSH_KEY_FILE=/path/to/key` if OS Login uses a dedicated SSH key. The `deploy` target in `deploy/cloud_gateway/Makefile` builds `bin/ztd-linux-amd64` (`make -C ../.. build`), transfers it to `/usr/local/bin/ztd`, and restarts `ztd-gateway`. Because the Gateway enforces post-quantum TLS 1.3 (`X25519MLKEM768`, FIPS 203), older `curl` or OpenSSL builds without ML-KEM fail the TLS handshake (`tls: no key exchanges supported by both client and server`); verify liveness with the `ztd` CLI, a modern PQ-capable browser, or a Go 1.24+ TLS 1.3 client.
+   Pass `SSH_KEY_FILE=/path/to/key` if OS Login uses a dedicated SSH key. The `deploy` target in `examples/deploy/cloud_gateway/Makefile` builds `bin/ztd-linux-amd64` (`make -C ../../.. build`), transfers it to `/usr/local/bin/ztd`, and restarts `ztd-gateway`. Because the Gateway enforces post-quantum TLS 1.3 (`X25519MLKEM768`, FIPS 203), older `curl` or OpenSSL builds without ML-KEM fail the TLS handshake (`tls: no key exchanges supported by both client and server`); verify liveness with the `ztd` CLI, a modern PQ-capable browser, or a Go 1.24+ TLS 1.3 client.
 
 ### Manual Cloud VM Provisioning (GCP CLI Example)
 

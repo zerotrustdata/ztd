@@ -6,7 +6,7 @@
 // It covers the two dependency sets that ship inside the ztd binary:
 //   - Go modules, read from vendor/modules.txt with each module's license and
 //     notice files taken from its vendored module root.
-//   - Production npm packages of console/ and evaluation-explorer/ (both are
+//   - Production npm packages of web/console/ and web/evaluation-explorer/ (both are
 //     embedded in the binary), read from each package-lock.json. License text
 //     comes from node_modules when it is installed; otherwise only the
 //     name, version, and license identifier from the lock are recorded.
@@ -23,7 +23,7 @@ import (
 )
 
 func main() {
-	repo := flag.String("repo", ".", "repository root containing vendor/, console/, and evaluation-explorer/")
+	repo := flag.String("repo", ".", "repository root containing vendor/, web/console/, and web/evaluation-explorer/")
 	out := flag.String("out", "THIRD_PARTY_NOTICES.md", "output file path")
 	flag.Parse()
 

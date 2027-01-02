@@ -225,7 +225,7 @@ Selection, timeouts, race settings, fixtures, and CI scope live in [Testing Guid
 | Root `README.md` | Handwritten product overview | Re-read changed sections, verify links, and run every command described |
 | Go, TypeScript, and Markdown protobuf output | `protocol/proto/ztd/` | `make proto-generate` (runs `proto-go` and `proto-node`) plus affected conformance tests |
 | Gateway OpenAPI | Swagger annotations in Go owners | `make swagger-generate` plus route and contract tests |
-| Website | `website/src/index.html`, `website/content/`, root `README.md`, and `docs/release_notes/` (rendered by `website/src/release-notes.js`) | `make website-test` and `make website-build`; never hand-edit `website/dist/` |
+| Website | `web/website/src/index.html`, `web/website/content/`, root `README.md`, and `docs/release_notes/` (rendered by `web/website/src/release-notes.js`) | `make website-test` and `make website-build`; never hand-edit `web/website/dist/` |
 | Doctrine references | `protocol/constants/doctrine/` | `make doctrines-validate` |
 
 ### Doctrine (`INV-DOCTRINE`)

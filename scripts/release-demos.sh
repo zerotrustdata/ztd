@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Record and publish release-cycle guided demo videos to Cloudflare R2
-# under v<version>/demos/ (served by website/worker.js at /demos/media/
+# under v<version>/demos/ (served by web/website/worker.js at /demos/media/
 # and /v/<version>/demos/).
 #
 #   record <stage-dir> [ONLY="id ..."]
@@ -58,7 +58,7 @@ cmd_upload() {
 	[ -d "$stage_dir" ] || die "stage directory not found: $stage_dir"
 	stage_dir="$(cd "$stage_dir" && pwd)"
 	[ -f "$stage_dir/$MANIFEST" ] || die "stage directory missing $MANIFEST: $stage_dir"
-	[ -x "$ROOT/website/node_modules/.bin/wrangler" ] || die "wrangler not installed; run npm ci in website/"
+	[ -x "$ROOT/web/website/node_modules/.bin/wrangler" ] || die "wrangler not installed; run npm ci in web/website/"
 
 	local storage=()
 	if [ -n "${ZTD_R2_PERSIST_TO:-}" ]; then
@@ -127,7 +127,7 @@ PY
 		base="$(basename "$f")"
 		key="v${version}/demos/${base}"
 		ctype="$(content_type_for "$base")"
-		(cd "$ROOT/website" && node_modules/.bin/wrangler r2 object put "$BUCKET/$key" --file "$f" --content-type "$ctype" "${storage[@]}" >/dev/null)
+		(cd "$ROOT/web/website" && node_modules/.bin/wrangler r2 object put "$BUCKET/$key" --file "$f" --content-type "$ctype" "${storage[@]}" >/dev/null)
 		count=$((count + 1))
 	done
 	echo "uploaded $count demo asset(s) to $BUCKET/v${version}/demos/"

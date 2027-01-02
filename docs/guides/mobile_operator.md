@@ -7,15 +7,15 @@ version: v1.19.0
 last_updated: 2026-12-29
 owners:
   - docs/guides/mobile_operator.md
-  - mobile/ztdmobile/
-  - mobile/android/
+  - integrations/mobile/ztdmobile/
+  - integrations/mobile/android/
   - Makefile
 related:
   - docs/architecture/operator.md
   - docs/guides/connect_operator_to_gateway.md
   - docs/guides/build_operator.md
   - docs/guides/local_models.md
-when_to_read: Building, enrolling, and qualifying the embeddable Go Operator (`mobile/ztdmobile`) and native Android Kotlin app (`mobile/android`) with `WORKSPACE_ONLY` data tools and on-device managed `llama.cpp` inference.
+when_to_read: Building, enrolling, and qualifying the embeddable Go Operator (`integrations/mobile/ztdmobile`) and native Android Kotlin app (`integrations/mobile/android`) with `WORKSPACE_ONLY` data tools and on-device managed `llama.cpp` inference.
 do_not_use_for:
   - Desktop or server Operator deployment (docs/guides/connect_operator_to_gateway.md)
   - Full Operator capability invariants and architecture (docs/architecture/operator.md)
@@ -38,13 +38,13 @@ Run a sovereign, outbound-only ztd Operator on an Android device that executes w
 
 ## How the Mobile Operator Runs
 
-- **Same Go Operator core**: `mobile/ztdmobile/` embeds `services.ZtdoService` (`L4Warden`, `L5Actuator`, egress scrubbing, Local-First Events Store, Git file ledger, and `LlamaCppBackend` / `LlamaCppServer`) into `mobile/android/app/libs/ztdmobile.aar` (`libgojni.so`).
-- **Native managed `llamacpp` inference**: The mobile Operator uses ztd's own managed `llamacpp` Inference Operator (`LlamaCppServer` + `LlamaCppBackend`). Because Android 10+ W^X permits executing native ELF binaries only from `applicationInfo.nativeLibraryDir`, `make mobile-android-llamacpp` cross-compiles `llama.cpp`'s `llama-server` and companion shared libraries (`libllama.so`, `libllama-common.so`, `libllama-server-impl.so`, `libggml*.so`, `libmtmd.so`, `libc++_shared.so`), strips them with NDK `llvm-strip`, and stages `libllama_server.so` into `mobile/android/app/src/main/jniLibs/<ABI>/`. At runtime, `LlamaCppServer` launches `libllama_server.so` on key-gated loopback `127.0.0.1` with `LD_LIBRARY_PATH` pinned to `nativeLibraryDir`. An external loopback endpoint mode is also available when a separate local `llama-server` is already running.
+- **Same Go Operator core**: `integrations/mobile/ztdmobile/` embeds `services.ZtdoService` (`L4Warden`, `L5Actuator`, egress scrubbing, Local-First Events Store, Git file ledger, and `LlamaCppBackend` / `LlamaCppServer`) into `integrations/mobile/android/app/libs/ztdmobile.aar` (`libgojni.so`).
+- **Native managed `llamacpp` inference**: The mobile Operator uses ztd's own managed `llamacpp` Inference Operator (`LlamaCppServer` + `LlamaCppBackend`). Because Android 10+ W^X permits executing native ELF binaries only from `applicationInfo.nativeLibraryDir`, `make mobile-android-llamacpp` cross-compiles `llama.cpp`'s `llama-server` and companion shared libraries (`libllama.so`, `libllama-common.so`, `libllama-server-impl.so`, `libggml*.so`, `libmtmd.so`, `libc++_shared.so`), strips them with NDK `llvm-strip`, and stages `libllama_server.so` into `integrations/mobile/android/app/src/main/jniLibs/<ABI>/`. At runtime, `LlamaCppServer` launches `libllama_server.so` on key-gated loopback `127.0.0.1` with `LD_LIBRARY_PATH` pinned to `nativeLibraryDir`. An external loopback endpoint mode is also available when a separate local `llama-server` is already running.
 - **Governed workspace `data` execution**: Mobile Operators always register with `OperatorExecutionProfile = WORKSPACE_ONLY` (`INV-OP-CAP-07`). Both Gateway dispatch (HTTP 422 up front) and the executing Operator (L5 boundary) admit only workspace-confined file/audit tools and fail closed on `EXECUTE_BASH`, `OPERATOR_DEPLOY`, `PORT_CHECK`, `run_shell_command`, and host-admin native tools.
 
 ## Trust Boundary, Identity, and Limitations
 
-- **Governance posture and ingress**: Every mutation and inference request arrives from the remote Gateway as a canonical `GovernanceEnvelope` over outbound-only TLS 1.3 mTLS WebSocket (`INV-OP-CONN-01`). The mobile Operator enforces the posture carried by each envelope (`doctrine`, `consensus`, `ratify`, or `notary`) identically to host Operators. Cleartext HTTP is blocked globally in `mobile/android/app/src/main/res/xml/network_security_config.xml` except `127.0.0.1` and `localhost` for the key-gated local `llama-server`, and both the Android UI and Go `ztdmobile` runtime enforce loopback-only endpoints for external `llama-server` mode.
+- **Governance posture and ingress**: Every mutation and inference request arrives from the remote Gateway as a canonical `GovernanceEnvelope` over outbound-only TLS 1.3 mTLS WebSocket (`INV-OP-CONN-01`). The mobile Operator enforces the posture carried by each envelope (`doctrine`, `consensus`, `ratify`, or `notary`) identically to host Operators. Cleartext HTTP is blocked globally in `integrations/mobile/android/app/src/main/res/xml/network_security_config.xml` except `127.0.0.1` and `localhost` for the key-gated local `llama-server`, and both the Android UI and Go `ztdmobile` runtime enforce loopback-only endpoints for external `llama-server` mode.
 - **Identity and key custody**: Enrollment requires a Gateway-minted one-time Device Link Key (`./ztd operator link-key`) and explicit owner approval (`./ztd auth enroll approve`). `DeviceIdentityStore` persists an app-scoped `device_id` (`android-<uuid>`) so distinct devices never collide on `system_fingerprint` (`INV-OP-FPR-01`). `AndroidKeystoreKeyring` wraps the 32-byte ZTD master encryption key with an `AndroidKeyStore` AES-256-GCM key (StrongBox preferred, TEE fallback) stored atomically as versioned ciphertext in `filesDir/keystore/master_key.enc`; cloud backup and device-to-device transfer are disabled (`android:allowBackup="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`), and Operator mTLS keys stay in process memory (`INV-OP-STOR-02`).
 - **Directory separation (`INV-OP-STOR-03`, `INV-OP-STOR-04`)**:
   - `filesDir/runtime/.ztd/` holds the Local-First Events Store (`ztd.db`), Git file ledger, and sealed secrets (`RuntimeBaseDir`).
@@ -67,10 +67,10 @@ Run a sovereign, outbound-only ztd Operator on an Android device that executes w
 Run from the repository root:
 
 ```bash
-# 1. Build the Go Operator AAR (mobile/android/app/libs/ztdmobile.aar)
+# 1. Build the Go Operator AAR (integrations/mobile/android/app/libs/ztdmobile.aar)
 make mobile-android-aar
 
-# 2. Cross-compile and strip llama-server for arm64-v8a into mobile/android/app/src/main/jniLibs/arm64-v8a/
+# 2. Cross-compile and strip llama-server for arm64-v8a into integrations/mobile/android/app/src/main/jniLibs/arm64-v8a/
 make mobile-android-llamacpp
 ```
 
@@ -87,7 +87,7 @@ LLAMACPP_DIR="$HOME/.local/src/llama.cpp" LLAMACPP_VULKAN=1 make mobile-android-
 Build the Android APK, run Kotlin JVM unit tests, and install to a USB-connected `arm64-v8a` device:
 
 ```bash
-cd mobile/android
+cd integrations/mobile/android
 gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
@@ -121,9 +121,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 Run Tier 1 unit tests, Tier 2 real-Gateway integration tests, and `android/arm64` compilation check:
 
 ```bash
-./ztd test unit --pkg ./mobile/ztdmobile
-./ztd test integration --pkg ./mobile/ztdmobile
-CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags netgo,osusergo -o /dev/null ./mobile/ztdmobile
+./ztd test unit --pkg ./integrations/mobile/ztdmobile
+./ztd test integration --pkg ./integrations/mobile/ztdmobile
+CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags netgo,osusergo -o /dev/null ./integrations/mobile/ztdmobile
 ```
 
 ### Real Android Device Qualification
@@ -139,4 +139,4 @@ CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags netgo,osusergo -o /dev/nu
 - [Operator Architecture: Mobile Operators (Android)](../architecture/operator.md#mobile-operators-android) — Canonical `WORKSPACE_ONLY` invariants (`INV-OP-CAP-07`), directory isolation, and lifecycle model.
 - [Connect Operator to Gateway](connect_operator_to_gateway.md) — Gateway listener requirements, Device Link Keys, and owner enrollment approval.
 - [Build and Run an Operator](build_operator.md) — Host Operator build targets and capabilities.
-- [Android Mobile Operator README](../../mobile/android/README.md) — Quick-start build instructions for the Android Gradle project.
+- [Android Mobile Operator README](../../integrations/mobile/android/README.md) — Quick-start build instructions for the Android Gradle project.

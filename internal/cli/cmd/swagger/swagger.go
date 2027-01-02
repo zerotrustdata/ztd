@@ -16,6 +16,22 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/network"
 )
 
+const (
+	defaultSwaggerDocsDir       = "internal/services/gateway/docs"
+	defaultSwaggerOverridesFile = "internal/services/gateway/docs/.swaggo"
+)
+
+func swagInitArgs(absSearchDir, absOutputDir, absOverridesFile string) []string {
+	return []string{
+		"init",
+		"--dir", absSearchDir,
+		"--output", absOutputDir,
+		"--overridesFile", absOverridesFile,
+		"--parseDependency",
+		"--parseInternal",
+	}
+}
+
 func Cmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "swagger",
@@ -52,7 +68,7 @@ The generated documentation includes:
 				searchDir = "cmd/ztd,internal/services/gateway"
 			}
 			if outputDir == "" {
-				outputDir = "internal/services/gateway/docs"
+				outputDir = defaultSwaggerDocsDir
 			}
 
 			// Ensure paths are absolute
@@ -64,6 +80,10 @@ The generated documentation includes:
 			if err != nil {
 				return fmt.Errorf("%w: %w", constants.ErrPathValidation, err)
 			}
+			absOverridesFile, err := shared.AbsUnderSourceRoot(defaultSwaggerOverridesFile)
+			if err != nil {
+				return fmt.Errorf("%w: %w", constants.ErrPathValidation, err)
+			}
 
 			// Check if swag is available
 			if _, err := exec.LookPath("swag"); err != nil {
@@ -72,12 +92,7 @@ The generated documentation includes:
 				return fmt.Errorf("%w: swag not installed", constants.ErrPathNotFound)
 			} else {
 				// Use installed swag binary
-				swagCmd := exec.Command("swag", "init",
-					"--dir", absSearchDir,
-					"--output", absOutputDir,
-					"--parseDependency",
-					"--parseInternal",
-				)
+				swagCmd := exec.Command("swag", swagInitArgs(absSearchDir, absOutputDir, absOverridesFile)...)
 				swagCmd.Stdout = cmd.OutOrStdout()
 				swagCmd.Stderr = cmd.ErrOrStderr()
 				if err := swagCmd.Run(); err != nil {

@@ -13,7 +13,7 @@ owners:
   - internal/services/gateway/platform_enrollment_controller.go
   - internal/services/gateway/tribunal_consensus_deliberator.go
   - internal/services/gateway/public_publisher.go
-  - evaluation-explorer/src/components/LiveEventStream.tsx
+  - web/evaluation-explorer/src/components/LiveEventStream.tsx
   - internal/constants/consensus.go
   - internal/models/consensus_binding.go
   - internal/cli/auth/tribunal_consensus_signer.go

@@ -65,11 +65,11 @@ func newRepo(t *testing.T, platform, declared string) string {
 		writeFile(t, root, "protocol/docs/"+doc, "# Doc\n\nVersion: v"+declared+"\n")
 	}
 	writeFile(t, root, "README.md", readme(declared))
-	writeFile(t, root, "website/src/index.html", heroChip(declared))
+	writeFile(t, root, "web/website/src/index.html", heroChip(declared))
 	writeFile(t, root, "internal/services/inference/model_manifest.json", modelManifest(declared))
 	writeFile(t, root, "cmd/ztd/main.go", cmdMainGo(declared))
 	for _, pkg := range npmPackages {
-		if pkg == "website" {
+		if pkg == "web/website" {
 			writeFile(t, root, pkg+"/package.json", "{\n  \"name\": \"site\"\n}\n")
 			continue
 		}
@@ -91,10 +91,10 @@ func TestRun_CheckReportsDriftWithoutWriting(t *testing.T) {
 	root := newRepo(t, "1.2.4", "1.2.3")
 	var stdout, stderr bytes.Buffer
 	assert.Equal(t, 1, run([]string{"-check"}, root, &stdout, &stderr))
-	assert.Contains(t, stderr.String(), `console/package-lock.json packages[""]: "1.2.3" != 1.2.4`)
+	assert.Contains(t, stderr.String(), `web/console/package-lock.json packages[""]: "1.2.3" != 1.2.4`)
 	assert.Contains(t, stderr.String(), "protocol/docs/spec.md Version header")
 	assert.Contains(t, stderr.String(), "cmd/ztd/main.go Swagger @version")
-	assert.Contains(t, readFile(t, root, "console/package.json"), `"version": "1.2.3"`)
+	assert.Contains(t, readFile(t, root, "web/console/package.json"), `"version": "1.2.3"`)
 	assert.Contains(t, readFile(t, root, "cmd/ztd/main.go"), "// @version\t\t1.2.3")
 }
 
@@ -102,15 +102,15 @@ func TestRun_WriteSyncsOnlyVersionSpans(t *testing.T) {
 	root := newRepo(t, "2.0.0", "1.2.3")
 	var stdout, stderr bytes.Buffer
 	require.Equal(t, 0, run([]string{"-write"}, root, &stdout, &stderr), stderr.String())
-	assert.Contains(t, stdout.String(), "synced console/package.json: 1.2.3 -> 2.0.0")
+	assert.Contains(t, stdout.String(), "synced web/console/package.json: 1.2.3 -> 2.0.0")
 
-	assert.Equal(t, packageJSON("2.0.0"), readFile(t, root, "console/package.json"))
+	assert.Equal(t, packageJSON("2.0.0"), readFile(t, root, "web/console/package.json"))
 	lock := readFile(t, root, "protocol/node/package-lock.json")
 	assert.Equal(t, packageLockJSON("2.0.0"), lock)
 	assert.Contains(t, lock, `"version": "9.9.9"`)
 	assert.Equal(t, "# Doc\n\nVersion: v2.0.0\n", readFile(t, root, "protocol/docs/mcp.md"))
 	assert.Equal(t, readme("2.0.0"), readFile(t, root, "README.md"))
-	assert.Equal(t, heroChip("2.0.0"), readFile(t, root, "website/src/index.html"))
+	assert.Equal(t, heroChip("2.0.0"), readFile(t, root, "web/website/src/index.html"))
 	assert.Equal(t, modelManifest("2.0.0"), readFile(t, root, "internal/services/inference/model_manifest.json"))
 	assert.Equal(t, cmdMainGo("2.0.0"), readFile(t, root, "cmd/ztd/main.go"))
 
@@ -121,7 +121,7 @@ func TestRun_WriteSyncsOnlyVersionSpans(t *testing.T) {
 // Windows checkouts with core.autocrlf=true see CRLF lockfiles.
 func TestRun_CheckAcceptsCRLFLockfiles(t *testing.T) {
 	root := newRepo(t, "1.2.3", "1.2.3")
-	for _, pkg := range []string{"console", "protocol/node"} {
+	for _, pkg := range []string{"web/console", "protocol/node"} {
 		writeFile(t, root, pkg+"/package-lock.json", strings.ReplaceAll(packageLockJSON("1.2.3"), "\n", "\r\n"))
 	}
 	var stdout, stderr bytes.Buffer

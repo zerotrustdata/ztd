@@ -5,7 +5,7 @@ Version: v1.20.0
 
 The ztd platform maintains a centralized, cryptographically verified constant management architecture. The JSON specifications located in `protocol/constants/` represent the **Single Source of Truth (SSOT)** for the registries they cover (collections, status and action types, events, API paths, ports, channels, senders, and env vars). Some constants are hand-maintained Go with no JSON source; section 7 marks them. See [Protocol Architecture](../../docs/architecture/protocol.md) for wire serialization and compatibility invariants, and [Protocol Specification](spec.md) for the authoritative five-layer envelope and receipt contract.
 
-Code generators synthesize Go types (`internal/constants/*_gen.go`) and TypeScript frontend definitions (`console/src/generated/events.ts`) directly from these canonical registries. Hand-editing generated constant files is strictly forbidden.
+Code generators synthesize Go types (`internal/constants/*_gen.go`) and TypeScript frontend definitions (`web/console/src/generated/events.ts`) directly from these canonical registries. Hand-editing generated constant files is strictly forbidden.
 
 ---
 
@@ -18,7 +18,7 @@ The platform utilizes `internal/tools/constgen` to enforce schema validation and
 protocol/constants/events.json ─────────────────┐
 protocol/constants/status.json ─────────────────┼──▶ [ constgen ] ──┬──▶ internal/constants/events_gen.go
 internal/tools/constgen/operator_hierarchy.json ┘                   ├──▶ internal/constants/action_types_gen.go
-                                                                    └──▶ console/src/generated/events.ts
+                                                                    └──▶ web/console/src/generated/events.ts
 ```
 
 Before generating, `constgen` validates `protocol/constants/env_vars.json` (categories, `_go_const`, names, descriptions) and requires every `secret` and `user_endpoint` key to appear in `.env.example` (`internal/tools/constgen/check_env.go`). The env registry produces no generated output.

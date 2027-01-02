@@ -4,13 +4,13 @@ on:
   push:
     branches: [main]
     paths:
-      - evaluation-explorer/**
-      - ztd-adapter/**
+      - web/evaluation-explorer/**
+      - web/ztd-adapter/**
       - .github/workflows/deploy-explorer.yml
   pull_request:
     paths:
-      - evaluation-explorer/**
-      - ztd-adapter/**
+      - web/evaluation-explorer/**
+      - web/ztd-adapter/**
       - .github/workflows/deploy-explorer.yml
   workflow_dispatch:
 
@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: evaluation-explorer/package-lock.json
+          cache-dependency-path: web/evaluation-explorer/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Build production dist
@@ -52,7 +52,7 @@ jobs:
       url: https://next.opendevops.ai
     defaults:
       run:
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,7 +61,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: evaluation-explorer/package-lock.json
+          cache-dependency-path: web/evaluation-explorer/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Build production dist

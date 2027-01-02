@@ -32,8 +32,8 @@ import (
 )
 
 const (
-	outputRelPath = "evaluation-explorer/src/content/scenario-catalog.generated.ts"
-	enumsRelPath  = "evaluation-explorer/src/contract/proto-enums.generated.ts"
+	outputRelPath = "web/evaluation-explorer/src/content/scenario-catalog.generated.ts"
+	enumsRelPath  = "web/evaluation-explorer/src/contract/proto-enums.generated.ts"
 )
 
 // wireEnums are the protobuf enums the campaign projection envelopes carry by

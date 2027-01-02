@@ -26,22 +26,21 @@ func writeFile(t *testing.T, root, rel, content string) {
 
 func TestShouldCheck(t *testing.T) {
 	cases := map[string]bool{
-		"cmd/ztd/main.go":                 true,
-		"console/src/App.tsx":             true,
-		"scripts/dev-check.sh":            true,
-		"protocol/proto/ztd/v1/x.proto":   true,
-		"Makefile":                        true,
-		"protocol/Makefile":               true,
-		"tools/legacy.py":                 false,
-		"README.md":                       false,
-		"vendor/github.com/x/y.go":        false,
-		"console/node_modules/a/index.js": false,
-		"console/dist/app.js":             false,
-		"internal/static/assets/app.js":   false,
-		"website/site/assets/bundle.js":   false,
-		"website/lib.min.js":              false,
-		"console/package-lock.json":       false,
-		"internal/x/__pycache__/thing.go": false,
+		"cmd/ztd/main.go":                     true,
+		"web/console/src/App.tsx":             true,
+		"scripts/dev-check.sh":                true,
+		"protocol/proto/ztd/v1/x.proto":       true,
+		"Makefile":                            true,
+		"tools/legacy.py":                     false,
+		"README.md":                           false,
+		"vendor/github.com/x/y.go":            false,
+		"web/console/node_modules/a/index.js": false,
+		"web/console/dist/app.js":             false,
+		"internal/static/assets/app.js":       false,
+		"web/website/site/assets/bundle.js":   false,
+		"web/website/lib.min.js":              false,
+		"web/console/package-lock.json":       false,
+		"internal/x/__pycache__/thing.go":     false,
 	}
 	for rel, want := range cases {
 		assert.Equal(t, want, shouldCheck(rel), rel)

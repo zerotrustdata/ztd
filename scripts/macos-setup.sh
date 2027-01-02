@@ -149,7 +149,7 @@ ztd_macos_install_optional() {
         ztd_ui_info "Docker Desktop installs into /Applications and adds a privileged helper. Decline anything in its own installer you do not want."
     elif [[ "$1" == chromium ]]; then
         ztd_ui_info "This is the Chromium cask in /Applications. Playwright's browser is separate and stays in your user cache:"
-        ztd_ui_info "  (cd evaluation-explorer && npx playwright install chromium)"
+        ztd_ui_info "  (cd web/evaluation-explorer && npx playwright install chromium)"
     fi
     brew install --cask "$cask" || return 1
     if [[ "$1" == docker ]]; then

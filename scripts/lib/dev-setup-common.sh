@@ -13,12 +13,12 @@
 
 # Node.js lines the frontend toolchains accept. This mirrors the strictest
 # frontend engines range (jsdom: ^22.22.2 || ^24.15.0 || >=26.0.0); keep it in
-# step with console/package.json "engines".
+# step with web/console/package.json "engines".
 ZTD_NODE_REQUIREMENT="22.22.2+, 24.15+, or 26+"
 # Release line installed from nodejs.org when node is missing. Its latest
 # release must satisfy ZTD_NODE_REQUIREMENT.
 ZTD_NODE_LTS_MAJOR=22
-ZTD_EXPLORER_DIR="evaluation-explorer"
+ZTD_EXPLORER_DIR="web/evaluation-explorer"
 ZTD_EXPLORER_DIST="${ZTD_EXPLORER_DIR}/dist/index.html"
 ZTD_PATH_MARKER="# ztd: add repository root to PATH"
 
@@ -742,7 +742,7 @@ ztd_node_deps_current() {
 
 ztd_check_node_deps() {
     local failed=0 dir
-    for dir in console protocol/node ztd-adapter website; do
+    for dir in web/console protocol/node web/ztd-adapter web/website; do
         if [[ -d "$dir/node_modules" ]]; then
             ztd_ui_ok "$dir/node_modules"
         else

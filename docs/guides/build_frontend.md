@@ -49,7 +49,7 @@ For minimal local Lovable setup with guided one-command configuration, see [Conn
 
 The browser SPA communicates with the ztd Gateway over HTTPS at the configured origin. Authentication uses WebAuthn passkeys (no passwords, no API keys). The Gateway issues an HttpOnly, Secure session cookie after successful passkey verification. All authenticated API calls include `credentials: 'include'` to send the session cookie cross-origin. Real-time telemetry arrives via Server-Sent Events (SSE), not WebSockets (the WebSocket endpoint at `/api/v1/pubsub/stream` requires mTLS and is not browser-accessible).
 
-The Gateway ships with an embedded console at `/console/` (React and TypeScript, source in `console/`) that implements passkey registration and authentication, transaction approvals, CLI recovery approval, platform workload enrollment approval, and Operator inventory and binding.
+The Gateway ships with an embedded console at `/console/` (React and TypeScript, source in `web/console/`) that implements passkey registration and authentication, transaction approvals, CLI recovery approval, platform workload enrollment approval, and Operator inventory and binding.
 
 ## Zero-Friction Same-Origin UI Apps
 
@@ -62,7 +62,7 @@ For the fastest path from binary download to a live, passkey-authenticated UI (i
 
 ### Embedded Browser SDK (`/.well-known/ztd/client.js`)
 
-Built directly from the Console's `console/src/lib/` modules (`webauthn.ts`, `sse.ts`, `api.ts`, `liveness.ts`, `paths.ts`), the standalone ES module exports `createZtdClient` and operator liveness helpers:
+Built directly from the Console's `web/console/src/lib/` modules (`webauthn.ts`, `sse.ts`, `api.ts`, `liveness.ts`, `paths.ts`), the standalone ES module exports `createZtdClient` and operator liveness helpers:
 
 ```js
 import { createZtdClient, operatorStatusAt } from '/.well-known/ztd/client.js';
@@ -81,7 +81,7 @@ const stream = ztd.stream((ev) => console.log(ev.type, ev.data));
 - Strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`)—no inline `<script>` tags, inline `<style>` blocks, or inline event handlers. Standalone `.svg` responses are served under `default-src 'none'; style-src 'unsafe-inline'; sandbox`, and all responses include `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
 - **Same-origin trust boundary**: Every app installed under `/apps/<name>/` shares the Gateway origin (and therefore the authenticated user's `ztd_web_session_cookie` with `/console/`). Only install apps you have authored or reviewed.
 - Allowlisted static extensions only (`.html`, `.js`, `.mjs`, `.css`, `.json`, `.svg`, `.png`, `.ico`, `.webp`, `.txt`); dotfiles, path traversal, special files, and symlinks are rejected.
-- Reference zero-dependency app: `demos/zero-trust-paper-company/ztd-app/` (install via `make paper-ztd-app`).
+- Reference zero-dependency app: `examples/demos/zero-trust-paper-company/ztd-app/` (install via `make paper-ztd-app`).
 
 ## Prerequisites
 

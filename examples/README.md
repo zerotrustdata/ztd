@@ -1,11 +1,13 @@
 # ztd Examples
 
-Runnable examples, client configuration templates, and reference shapes for integrating with ztd. This is the home for integration examples; complete fictional business sandboxes live under [demos](../demos/README.md), and evaluation campaigns live under [`eval/`](../eval/README.md).
+Runnable examples, fictional business sandboxes, reference deployment configurations, client configuration templates, and reference shapes for integrating with ztd. Evaluation campaigns and checked-in evaluation fixtures live under [`eval/`](../eval/README.md).
 
 ## Index
 
 | Directory | Kind | Description | Run |
 | :--- | :--- | :--- | :--- |
+| `demos/` | Fictional business sandboxes | Runnable target infrastructure (Zero Trust Paper Company) and guided demo pipeline scenarios | `make demos-test` |
+| `deploy/` | Deployment configs | Reference Cloud Gateway Terraform/Makefile/Caddy (`cloud_gateway/`) and systemd tunnel unit (`systemd/`) | `make -C examples/deploy/cloud_gateway help` |
 | `domain-packs/` | Domain policy packs | Reference `ztd-domain-pack-v1` packs (`devops/`, `finance-approval/`) pairing `pack.yaml`, `engine-policy.yaml`, and `policy-bundle.json` for `ztd engine validate-pack` and `policy-eval-batch` | `./ztd engine validate-pack examples/domain-packs/devops/pack.yaml` |
 | `exchange-server/` | Go program | Loopback mTLS Exchange API backend serving `/api/exchange/*` for Evaluation Explorer `/join` | `go build -o bin/ztd-exchange-server ./examples/exchange-server` |
 | `exchange-bridge/` | Go program | Dual-credential mTLS bridge (owner CLI + enrolled app) syncing Gateway SSE status and exposing `--proxy-listen` (`/v1/link-keys`, `/v1/inference/chat`, `/v1/rentals/revoke`) | `go build -o bin/ztd-exchange-bridge ./examples/exchange-bridge` |
@@ -14,9 +16,17 @@ Runnable examples, client configuration templates, and reference shapes for inte
 | `workload-identity/` | Go program | Generates, matches, extracts, and parses ztd SPIFFE workload identities | `go run ./examples/workload-identity/` |
 | `mcp-client-configs/` | JSON templates | MCP client configurations for governed stdio and agent launch | Copy and edit |
 | `engine/` | Policy & tool templates | Reference `ztd-engine-policy-v1` YAML policy and OpenAI tool definitions for `ztd engine serve` | `./ztd engine validate-policy examples/engine/policy.yaml` |
-| `eval/` | JSON template | Minimal init-campaign queue shape | Reference only |
 
 Run the Go examples from the repository root: the governance envelope example imports the repository's internal transaction-hash implementation.
+
+## Demos
+
+[`examples/demos/README.md`](demos/README.md) contains runnable fictional business sandboxes (starting with [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)) and the guided VHS demo catalog (`demos/vhs-scenarios.json`).
+
+## Deploy
+
+- [`deploy/cloud_gateway/`](deploy/cloud_gateway/Makefile): Repeatable Terraform, startup script, Caddyfile, and Makefile workflow for provisioning and updating a Cloud Gateway VM.
+- [`deploy/systemd/opendevops-feed-tunnel.service`](deploy/systemd/opendevops-feed-tunnel.service): Reference systemd unit for fronting the public spectator feed over Cloudflare Tunnel.
 
 ## Domain Policy Packs
 
@@ -84,4 +94,4 @@ See the [protocol overview](../protocol/README.md#workload-identities) for the i
 
 ## Eval
 
-[`eval/init-campaign-queue.example.json`](eval/init-campaign-queue.example.json) is a minimal queue shape reference. The full checked-in evaluation data layout is documented in [`eval/README.md`](../eval/README.md).
+[`eval/init-campaign-queue.example.json`](../eval/init-campaign-queue.example.json) is a minimal queue shape reference. The full checked-in evaluation data layout is documented in [`eval/README.md`](../eval/README.md).

@@ -124,6 +124,26 @@ func TestSwaggerInitCmd(t *testing.T) {
 		err := cmd.RunE(cmd, []string{})
 		require.Error(t, err)
 	})
+	t.Run("init passes overridesFile pointing to gateway docs .swaggo", func(t *testing.T) {
+		tmpDir := testutil.TempDir(t)
+		cmdtest.UseCLISourceRoot(t, tmpDir)
+
+		absOverrides := filepath.Join(tmpDir, "internal", "services", "gateway", "docs", ".swaggo")
+		args := swagInitArgs(
+			filepath.Join(tmpDir, "cmd/ztd,internal/services/gateway"),
+			filepath.Join(tmpDir, "internal", "services", "gateway", "docs"),
+			absOverrides,
+		)
+		assert.Equal(t, []string{
+			"init",
+			"--dir", filepath.Join(tmpDir, "cmd/ztd,internal/services/gateway"),
+			"--output", filepath.Join(tmpDir, "internal", "services", "gateway", "docs"),
+			"--overridesFile", absOverrides,
+			"--parseDependency",
+			"--parseInternal",
+		}, args)
+		assert.Equal(t, "internal/services/gateway/docs/.swaggo", defaultSwaggerOverridesFile)
+	})
 }
 
 func TestSwaggerServeCmd(t *testing.T) {

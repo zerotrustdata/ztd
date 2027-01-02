@@ -10,6 +10,7 @@ Checked-in evaluation program data, fixtures, and generated benchmark suites for
 | :--- | :--- |
 | `eval/base-model-inventory.json` | Default genesis program reference inventory (`eval-genesis-homogeneous`, 98 models). Re-freeze from your live Inference Operator before scored runs; catalog membership does not establish provider availability. |
 | `eval/base-init-campaign-queue.json` | Template rollout queue (`status: pending`, 33 entries, `cells_per_run: 200` and `cells_per_run_l2_enforced: 200`). New catalogs run all scenarios across all four postures (`INV-EVAL-CAMP-46`). |
+| `eval/init-campaign-queue.example.json` | Minimal two-entry init-campaign rollout queue shape reference for `ztd eval rollout`. |
 | `eval/rollout-intake-priority.json` | Variant IDs ordered ahead of the backlog by `ztd eval rollout add` (empty list keeps default ordering). |
 | `eval/model-pull-catalog.json` | Optional Hugging Face / Ollama model pull catalog recording pull routes and pinned GGUF staging entries for `ztd eval models pull`. |
 | `eval/formation-catalog.json` | Base formation catalog for system-lane campaigns (`--formations`); missing, undecodable, or empty catalogs fail closed. |

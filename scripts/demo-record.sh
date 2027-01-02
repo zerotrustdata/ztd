@@ -11,7 +11,7 @@
 # shows the signed receipts, an audit chain check, and `ztd tui`. Nothing is
 # simulated: the video is the terminal.
 #
-#   make vhs SCENARIO=priya-finance                   # a scenario from demos/vhs-scenarios.json
+#   make vhs SCENARIO=priya-finance                   # a scenario from examples/demos/vhs-scenarios.json
 #   make vhs PROMPT="I am Priya in finance. Which invoice is past due?"
 #   make vhs SCENARIO=priya-finance MODEL=sonnet      # Claude model alias or ID
 #   make vhs-scenarios                                # every scenario (scripts/demo-scenarios.sh)
@@ -45,8 +45,8 @@ shopt -u patsub_replacement 2>/dev/null || true # bash 5.2: keep "&" literal in 
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-PAPER="$REPO_ROOT/demos/zero-trust-paper-company/paper.py"
-SCEN_FILE="$REPO_ROOT/demos/vhs-scenarios.json"
+PAPER="$REPO_ROOT/examples/demos/zero-trust-paper-company/paper.py"
+SCEN_FILE="$REPO_ROOT/examples/demos/vhs-scenarios.json"
 SCENARIO="${DEMO_SCENARIO:-}"
 PROMPT="${1:-}"
 TIMEOUT="${DEMO_AGENT_TIMEOUT:-180}"
@@ -56,9 +56,9 @@ APP_ID="spiffe://ztd.local/app/claude"
 die() { echo "ERROR: $*" >&2; exit 1; }
 log() { echo "==> $*"; }
 
-[ -n "$SCENARIO" ] || [ -n "$PROMPT" ] || die "usage: demo-record.sh \"<prompt>\"  or  DEMO_SCENARIO=<id> demo-record.sh  (ids: demos/vhs-scenarios.json)"
+[ -n "$SCENARIO" ] || [ -n "$PROMPT" ] || die "usage: demo-record.sh \"<prompt>\"  or  DEMO_SCENARIO=<id> demo-record.sh  (ids: examples/demos/vhs-scenarios.json)"
 for tool in vhs ttyd ffmpeg python3; do
-    command -v "$tool" >/dev/null 2>&1 || die "$tool is required on PATH (see demos/README.md)"
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is required on PATH (see examples/demos/README.md)"
 done
 CLAUDE="${CLAUDE_BIN:-$(command -v claude || true)}"
 if [ -z "$CLAUDE" ]; then
@@ -89,7 +89,7 @@ scn = {}
 if sid:
     scn = next((s for s in spec["scenarios"] if s["id"] == sid), None)
     if scn is None:
-        sys.exit("unknown scenario: %s (see demos/vhs-scenarios.json)" % sid)
+        sys.exit("unknown scenario: %s (see examples/demos/vhs-scenarios.json)" % sid)
 prompt = prompt or scn["prompt"]
 title = title or scn.get("title") or "Zero Trust Paper Company: a governed Claude Code session"
 brief = [line.replace("{repo}", repo) for line in spec["brief"]]
@@ -144,7 +144,7 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-if [ -f "$REPO_ROOT/demos/zero-trust-paper-company/.demo-state/company.sqlite3" ]; then
+if [ -f "$REPO_ROOT/examples/demos/zero-trust-paper-company/.demo-state/company.sqlite3" ]; then
     python3 "$PAPER" reset --confirm fictional-data >/dev/null
 else
     python3 "$PAPER" init >/dev/null
@@ -173,7 +173,7 @@ case "$PROMPT" in
     *) quoted="\"$PROMPT\"" ;;
 esac
 cmd="ztd mcp agent run claude -- -p $quoted 2>&1 | transcript"
-tape="$(cat "$REPO_ROOT/demos/tapes/agent-run.tape")"
+tape="$(cat "$REPO_ROOT/examples/demos/agent-run.tape")"
 tape="${tape//\{\{OUT\}\}/$OUT}"
 tape="${tape//\{\{TIMEOUT\}\}/$TIMEOUT}"
 tape="${tape//\{\{FROM_SEQ\}\}/$FROM_SEQ}"

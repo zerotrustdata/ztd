@@ -387,8 +387,8 @@ echo 'PASS: signing conflict recovery, fresh bundles, bounded failure, and fail-
 
 # Exercise real R2 orchestration with a local object-transport double. Lost
 # replies must be recoverable without deleting or overwriting immutable bytes.
-mkdir -p "$REPO/website/node_modules/.bin"
-cat > "$REPO/website/node_modules/.bin/wrangler" <<'EOF'
+mkdir -p "$REPO/web/website/node_modules/.bin"
+cat > "$REPO/web/website/node_modules/.bin/wrangler" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 [ "$1 $2" = 'r2 object' ] || exit 2
@@ -422,7 +422,7 @@ case "$operation" in
 	*) exit 2 ;;
 esac
 EOF
-chmod +x "$REPO/website/node_modules/.bin/wrangler"
+chmod +x "$REPO/web/website/node_modules/.bin/wrangler"
 R2_STORE="$SCRATCH/r2-store"
 export R2_STORE
 mkdir "$R2_STORE"

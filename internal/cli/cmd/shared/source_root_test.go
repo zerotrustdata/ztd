@@ -33,7 +33,7 @@ func TestAbsUnderSourceRoot_ResolvesRelativePathsAgainstTheSourceRoot(t *testing
 		want  string
 	}{
 		{name: "plain relative path", input: "docs/swagger.json", want: filepath.Join(root, "docs", "swagger.json")},
-		{name: "dot-prefixed path", input: "./demos", want: filepath.Join(root, "demos")},
+		{name: "dot-prefixed path", input: "./examples/demos", want: filepath.Join(root, "examples", "demos")},
 		{name: "redundant segments are cleaned", input: "a//b/../c", want: filepath.Join(root, "a", "c")},
 		{name: "empty path is the root itself", input: "", want: root},
 	}
@@ -70,10 +70,10 @@ func TestAbsUnderSourceRoot_PropagatesSourceRootFailureForRelativePaths(t *testi
 }
 
 func TestAbsUnderSourceRoot_MatchesFilepathAbsWithTheDefaultSourceRoot(t *testing.T) {
-	want, err := filepath.Abs("demos/fedramp")
+	want, err := filepath.Abs("examples/demos/fedramp")
 	require.NoError(t, err)
 
-	got, err := AbsUnderSourceRoot("demos/fedramp")
+	got, err := AbsUnderSourceRoot("examples/demos/fedramp")
 
 	require.NoError(t, err)
 	assert.Equal(t, want, got)

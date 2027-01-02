@@ -23,7 +23,7 @@ type generationOutputs struct {
 const (
 	relPathEventsGo          = "internal/constants/events_gen.go"
 	relPathActionTypesGo     = "internal/constants/action_types_gen.go"
-	relPathConsoleTS         = "console/src/generated/events.ts"
+	relPathConsoleTS         = "web/console/src/generated/events.ts"
 	relPathProtocolEvents    = "protocol/constants/events.json"
 	relPathProtocolStatus    = "protocol/constants/status.json"
 	relPathOperatorHierarchy = "internal/tools/constgen/operator_hierarchy.json"

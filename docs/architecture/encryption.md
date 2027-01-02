@@ -14,7 +14,7 @@ owners:
   - internal/services/gateway/secret_manager.go
   - internal/cli/cmd/vault/
   - internal/cli/auth/identity_keys.go
-  - mobile/ztdmobile/keyring_bridge.go
+  - integrations/mobile/ztdmobile/keyring_bridge.go
 related:
   - docs/architecture/auth.md
   - docs/architecture/governance.md
@@ -104,7 +104,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | PKI Authority & TLS | `internal/services/gateway/gateway_certs.go` | `./ztd test unit --pkg ./internal/services/gateway --run TestPKIAuthority` |
 | Vault CLI Commands | `internal/cli/cmd/vault/` | `./ztd vault status` |
 | Sealed client identity keys | `internal/cli/auth/identity_keys.go` | `./ztd test unit --pkg ./internal/cli/auth --run TestIdentityKey` |
-| Mobile Android Keystore bridge | `internal/services/keystore/keystore_android.go`, `mobile/ztdmobile/keyring_bridge.go` | `./ztd test unit --pkg ./mobile/ztdmobile` |
+| Mobile Android Keystore bridge | `internal/services/keystore/keystore_android.go`, `integrations/mobile/ztdmobile/keyring_bridge.go` | `./ztd test unit --pkg ./integrations/mobile/ztdmobile` |
 
 ## Vault Encryption Architecture
 
@@ -190,7 +190,7 @@ The master key is stored using OS-native keyrings, failing closed if no protecte
 - **Linux ssh-agent seal**: Used when `.ztd/secrets/.master_key.ssh-agent` already exists, or when the Secret Service is unreachable or has no `default` collection. ztd uses the agent named by `SSH_AUTH_SOCK`; when it is unset (SSH logins without `-A`), ztd dials the user's systemd agent sockets under `XDG_RUNTIME_DIR` (default `/run/user/<uid>`) in order: `gcr/ssh` (`gcr-ssh-agent.socket`, GNOME and Ubuntu desktops), `ssh-agent.socket`, and `ztd-ssh-agent.sock` (falling back to `~/.ssh/ztd-ssh-agent.sock` when `XDG_RUNTIME_DIR` is unset). The agent signs `ztd-master-key-seal-v1:<salt>` with its first Ed25519 key (else RSA, using `rsa-sha2-512`). Those signatures are deterministic, so HKDF-SHA256 over the signature re-derives the same key-encryption key. The master key is sealed with AES-256-GCM, with the SSH public key as additional data, and the sealed blob holds no plaintext key. Unsealing requires the same SSH key in a reachable agent, either local or forwarded with `ssh -A`. The agent socket must be served by the service user or root (checked with `SO_PEERCRED`), because whoever serves it chooses the sealing key and sees every signature. ECDSA and security-key (`sk-`) keys are not used. Other Secret Service failures fail closed and never fall through to ssh-agent. Containers and headless hosts without a user agent run an ssh-agent with a loaded key (`eval "$(ssh-agent)" && ssh-add`, after `ssh-keygen -t ed25519` if the host has no key). Without an agent key, ztd fails closed.
 - **macOS**: Uses the user's default Keychain (`newKeychainKeyring()`) through Security.framework, called without cgo. The master key is a generic password item (service `ztd-platform`, account `master-encryption-key`) created by the ztd process itself, so its access list trusts only that ztd binary; other programs, including the `security` command, must pass a Keychain prompt to read it. Because macOS identifies the binary by its code signature (an unsigned binary by its exact bytes), the first run of a rebuilt or upgraded unsigned ztd asks once for access, and the read blocks until the user answers; without a GUI session that prompt cannot be shown and startup fails with `ErrKeyStoreLocked`. A read that blocks longer than `constants.KeyStoreApprovalNoticeDelay` logs `constants.KeyStoreAwaitingApprovalLog`; a background `gw start` that finds it in the child's log tells the user to approve the prompt and waits up to `constants.KeyStoreApprovalTimeout`. New keys never replace an existing item. Items created by earlier releases through the `security` command are not read.
 - **Windows**: Uses Windows DPAPI (`newDPAPIKeyring()`) through `CryptProtectData`/`CryptUnprotectData` in `golang.org/x/sys/windows`, scoped to the current user with entropy `ztd-platform/master-encryption-key`. The sealed blob is stored at `.ztd/secrets/.master_key.dpapi`; only the same user on the same machine can unseal it.
-- **Android**: `keystore_android.go` fails closed with `ErrAndroidKeyringRequired` unless the embedding Android host injects a `ztdmobile.KeyringBridge` (`mobile/ztdmobile/keyring_bridge.go`) backed by Android Keystore via `keystore.Options.Keyring`. Returned and stored master-key buffers are zeroed via `clear(...)` after handoff.
+- **Android**: `keystore_android.go` fails closed with `ErrAndroidKeyringRequired` unless the embedding Android host injects a `ztdmobile.KeyringBridge` (`integrations/mobile/ztdmobile/keyring_bridge.go`) backed by Android Keystore via `keystore.Options.Keyring`. Returned and stored master-key buffers are zeroed via `clear(...)` after handoff.
 
 The current code has no external file backend or `--master-key-file` flag, and the launch profile records no key source. A launch profile that still contains `master_key_file` fails closed with `ErrLaunchProfileCorrupted` (the decoder disallows unknown fields); see [Upgrading a v1.0.x Gateway](#upgrading-a-v10x-gateway). Outbound Operators select their key source on their own host.
 

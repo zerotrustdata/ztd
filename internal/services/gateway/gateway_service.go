@@ -7,7 +7,7 @@
 // including GatewayModeService (the top-level orchestrator) and CanonicalDBService
 // (shared with outbound mode for state root calculation).
 //
-// For more information on service modes, see docs/architecture/service_modes.md.
+// For more information on runtime modes, see docs/devs/codemap.md and docs/architecture/gateway.md.
 package gateway
 
 import (

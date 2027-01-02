@@ -124,7 +124,7 @@ A named L2 governance body defined by a `ConsensusPolicy` (`internal/models/auth
 
 ## Console
 
-The first-party browser frontend (`console/`), embedded in the `ztd` binary and served by the Gateway at `/console/`. It provides passkey authentication, approvals, Operator inventory and binding, account and API views while remaining outside the Policy Decision Point and Policy Execution Point boundaries. The browser authenticates directly to the Gateway with WebAuthn and a Gateway-issued HttpOnly session cookie. See [Console Architecture](../architecture/console.md).
+The first-party browser frontend (`web/console/`), embedded in the `ztd` binary and served by the Gateway at `/console/`. It provides passkey authentication, approvals, Operator inventory and binding, account and API views while remaining outside the Policy Decision Point and Policy Execution Point boundaries. The browser authenticates directly to the Gateway with WebAuthn and a Gateway-issued HttpOnly session cookie. See [Console Architecture](../architecture/console.md).
 
 ---
 
@@ -400,7 +400,7 @@ The single deterministic parser (`modelanswer.Contract.Parse`, `internal/service
 
 ## Model Roles (Primary, Assistant, Lite)
 
-The three typed model tiers used by governed inference requests (`internal/models/inference.go`, `InferenceModelRole`) and eval-campaign assignments (`internal/models/observe.go`, `ModelRole`). Governed inference carries the tier as the protobuf enum `ModelRole` (`MODEL_ROLE_PRIMARY`, `MODEL_ROLE_ASSISTANT`, `MODEL_ROLE_LITE`) and eval protobufs as `ModelCampaignRole`. Eval-campaign records, the eval CLI and public evaluation views use the lowercase wire values below, and user-facing copy uses the title-case display labels (`evaluation-explorer/src/content/roles.ts`):
+The three typed model tiers used by governed inference requests (`internal/models/inference.go`, `InferenceModelRole`) and eval-campaign assignments (`internal/models/observe.go`, `ModelRole`). Governed inference carries the tier as the protobuf enum `ModelRole` (`MODEL_ROLE_PRIMARY`, `MODEL_ROLE_ASSISTANT`, `MODEL_ROLE_LITE`) and eval protobufs as `ModelCampaignRole`. Eval-campaign records, the eval CLI and public evaluation views use the lowercase wire values below, and user-facing copy uses the title-case display labels (`web/evaluation-explorer/src/content/roles.ts`):
 
 | Wire value | Display label | Meaning |
 | :--- | :--- | :--- |
@@ -590,7 +590,7 @@ The local AES-256-GCM encryption service and key management hierarchy (`internal
 
 ## WebSession
 
-The browser-authenticated session that the Gateway issues after a passkey ceremony (`internal/models/auth.go`, `WebSession`). The browser user of the embedded console (`console/`) holds it. `PasskeyHandler.RegisterVerify` and `PasskeyHandler.AuthenticateVerify` (`internal/services/gateway/passkey_service_http.go`) call `WebSessionService.CreateWebSession` (`internal/services/gateway/web_session_service.go`), which persists the document in the `web_sessions` collection (`constants.CollectionWebSessions`) of the Gateway document store. The lifetime is `constants.WebSessionTTL` (24 hours). The Gateway sets the session ID as the value of the `ztd_web_session_cookie` cookie (`constants.WebSessionCookieName`; HttpOnly, Secure, SameSite=Lax, or SameSite=None for cross-origin). `ValidateWebSessionCookie` in `internal/services/gateway/gateway_auth.go` admits a request only when the cookie names an unexpired document whose user is active. The cookie value is the web session ID (`ContextKeyWebSessionID`), because the stored body does not carry its own ID. Logout deletes the document and clears the cookie. A WebSession does not authenticate a CLI or Operator; those use mTLS certificates (see **CLISession** and **OperatorSession**).
+The browser-authenticated session that the Gateway issues after a passkey ceremony (`internal/models/auth.go`, `WebSession`). The browser user of the embedded console (`web/console/`) holds it. `PasskeyHandler.RegisterVerify` and `PasskeyHandler.AuthenticateVerify` (`internal/services/gateway/passkey_service_http.go`) call `WebSessionService.CreateWebSession` (`internal/services/gateway/web_session_service.go`), which persists the document in the `web_sessions` collection (`constants.CollectionWebSessions`) of the Gateway document store. The lifetime is `constants.WebSessionTTL` (24 hours). The Gateway sets the session ID as the value of the `ztd_web_session_cookie` cookie (`constants.WebSessionCookieName`; HttpOnly, Secure, SameSite=Lax, or SameSite=None for cross-origin). `ValidateWebSessionCookie` in `internal/services/gateway/gateway_auth.go` admits a request only when the cookie names an unexpired document whose user is active. The cookie value is the web session ID (`ContextKeyWebSessionID`), because the stored body does not carry its own ID. Logout deletes the document and clears the cookie. A WebSession does not authenticate a CLI or Operator; those use mTLS certificates (see **CLISession** and **OperatorSession**).
 
 ---
 
@@ -610,7 +610,7 @@ The transport and authorization layers match these URI SANs against session reco
 
 ## WORKSPACE_ONLY
 
-The restricted Operator execution profile (`constants.OperatorExecutionProfileWorkspaceOnly`, `"workspace_only"`, resolved by `internal/services/operatorcapability/execution_profile.go` in contrast to the default `HOST` profile). A `WORKSPACE_ONLY` Data Operator (such as the embeddable Mobile Operator in `mobile/ztdmobile/`) permits workspace-scoped file and search tools (`fs_list`, `fs_grep`, governed file read/edit/restore) while denying host shell, process, network, and system actions at the capability boundary.
+The restricted Operator execution profile (`constants.OperatorExecutionProfileWorkspaceOnly`, `"workspace_only"`, resolved by `internal/services/operatorcapability/execution_profile.go` in contrast to the default `HOST` profile). A `WORKSPACE_ONLY` Data Operator (such as the embeddable Mobile Operator in `integrations/mobile/ztdmobile/`) permits workspace-scoped file and search tools (`fs_list`, `fs_grep`, governed file read/edit/restore) while denying host shell, process, network, and system actions at the capability boundary.
 
 ---
 

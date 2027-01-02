@@ -18,7 +18,7 @@ import (
 	gwexplorer "github.com/zerotrustdata/ztd/internal/services/gateway/explorer"
 )
 
-const evalExplorerRelativeRoot = "evaluation-explorer/dist"
+const evalExplorerRelativeRoot = "web/evaluation-explorer/dist"
 
 // NewEvalExplorerHandler serves the evaluation explorer SPA. The listener that
 // mounts it also serves the feed's read routes (combinePublicSpectatorHandler),

@@ -52,7 +52,7 @@ MAIN_PKG := ./cmd/ztd
 
 # Source provenance stamps use explicit non-Git values and an explicit source
 # manifest. Callers may override all three values with reviewed candidate data.
-PROVENANCE_SOURCE_PATHS := cmd internal protocol scripts test vendor Makefile VERSION go.mod go.sum buf.gen.yaml
+PROVENANCE_SOURCE_PATHS := cmd internal protocol scripts test vendor Makefile VERSION go.mod go.sum
 PROVENANCE_EXCLUDES := .git,.env,.ztd*,.local.dev,.venv,node_modules,__pycache__,*.egg-info,.pytest_cache,.ruff_cache,.mypy_cache,bin,build,dist,site,coverage,reports,test-results,auditor-out,*.out,*.test
 SOURCE_TREE_HASH ?= $(shell go run ./internal/tools/treehash -mode manifest -base . -exclude '$(PROVENANCE_EXCLUDES)' $(wildcard $(PROVENANCE_SOURCE_PATHS)) 2>/dev/null || echo "unknown")
 BUILD_ID ?= $(SOURCE_TREE_HASH)
@@ -187,10 +187,10 @@ _COV_GREP      := $(_COV_PKG_GREP) $(_FILE_GREP)
 # Packages passed to go test.
 TEST_PKGS = $$(go list ./... | grep -v /node_modules)
 
-# Filter coverage.out (the raw profile) to remove excluded paths, then report %.
+# Filter build/coverage/coverage.out (the raw profile) to remove excluded paths, then report %.
 # We operate on the profile data — not on the formatted output of go tool cover.
-FILTER_PROFILE = { head -1 coverage.out; tail -n +2 coverage.out $(_COV_GREP); } > coverage_filtered.out
-COVERAGE_PCT   = go tool cover -func=coverage_filtered.out | tail -1 | awk '{print $$3}' | sed 's/%//'
+FILTER_PROFILE = { head -1 build/coverage/coverage.out; tail -n +2 build/coverage/coverage.out $(_COV_GREP); } > build/coverage/coverage_filtered.out
+COVERAGE_PCT   = go tool cover -func=build/coverage/coverage_filtered.out | tail -1 | awk '{print $$3}' | sed 's/%//'
 
 # =============================================================================
 # TOOLS
@@ -207,7 +207,7 @@ GOLANGCI_LINT_VERSION := v2.14.0
 GOVULNCHECK_VERSION := v1.9.0
 SWAG_VERSION := v1.16.6
 
-# buf runs these as local plugins from PATH (see buf.gen.yaml); the committed
+# buf runs these as local plugins from PATH (see protocol/buf.gen.yaml); the committed
 # generated code is produced by exactly these versions.
 PROTO_PLUGIN_PKGS := \
 	google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION) \
@@ -274,8 +274,8 @@ help:
 		'  release                   Tag and push the release in VERSION' \
 		'' \
 		'Mobile Operator (Android)' \
-		'  mobile-android-aar        Build mobile/android/app/libs/ztdmobile.aar via gomobile bind' \
-		'  mobile-android-llamacpp   Cross-compile llama-server into mobile/android jniLibs (LLAMACPP_DIR=...)' \
+		'  mobile-android-aar        Build integrations/mobile/android/app/libs/ztdmobile.aar via gomobile bind' \
+		'  mobile-android-llamacpp   Cross-compile llama-server into integrations/mobile/android jniLibs (LLAMACPP_DIR=...)' \
 		'' \
 		'Full test suite' \
 		'  test                      Run every local test and quality gate (100-Operator smoke)' \
@@ -456,7 +456,7 @@ benchmark-suites-check:
 	@go run ./internal/tools/benchmarksuites -check
 
 # THIRD_PARTY_NOTICES.md is generated from vendor/modules.txt and the production
-# npm locks of console/ and evaluation-explorer/. Never hand-edit it. The check
+# npm locks of web/console/ and web/evaluation-explorer/. Never hand-edit it. The check
 # regenerates into a temp file and fails if the committed file is stale.
 .PHONY: third-party-notices third-party-notices-check
 third-party-notices:
@@ -477,18 +477,18 @@ build-llamacpp: ## Build and cache static llama.cpp archives for the single ztd 
 
 .PHONY: website-build
 website-build:
-	@echo "Building zerotrustdata.io from website/src, website/content and README.md..."
-	@cd website && npm run build
+	@echo "Building zerotrustdata.io from web/website/src, web/website/content and README.md..."
+	@cd web/website && npm run build
 
 .PHONY: website-test
 website-test:
 	@echo "Testing the zerotrustdata.io generator and Worker..."
-	@cd website && npm run check
+	@cd web/website && npm run check
 
 .PHONY: website-bundle-check
 website-bundle-check: website-build
 	@echo "Validating the Cloudflare Worker bundle..."
-	@cd website && npx wrangler deploy --dry-run
+	@cd web/website && npx wrangler deploy --dry-run
 
 # =============================================================================
 # PROTOCOL GENERATION
@@ -500,7 +500,7 @@ proto-generate: proto-go proto-node
 .PHONY: proto-go
 proto-go: buf-install proto-tools-install
 	@echo "Generating Go Protobuf code with Buf..."
-	@$(BUF) generate protocol/proto
+	@$(BUF) generate protocol/proto --template protocol/buf.gen.yaml
 	@echo "Go Protobuf generation complete."
 
 .PHONY: proto-node-install
@@ -529,7 +529,7 @@ buf-install:
 		go install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION); \
 	fi
 
-# Installs any missing protoc plugin that buf.gen.yaml invokes. Existing binaries
+# Installs any missing protoc plugin that protocol/buf.gen.yaml invokes. Existing binaries
 # are left alone; `make dev-tools` reinstalls them at the pinned versions.
 .PHONY: proto-tools-install
 proto-tools-install:
@@ -621,8 +621,8 @@ dev-tools-if-needed:
 
 .PHONY: dev-node
 dev-node:
-	@echo "Installing Node dependencies (protocol/node, console, evaluation-explorer, ztd-adapter, website)..."
-	@set -e; source scripts/lib/dev-setup-common.sh; for dir in protocol/node console evaluation-explorer ztd-adapter website; do \
+	@echo "Installing Node dependencies (protocol/node, web/console, web/evaluation-explorer, web/ztd-adapter, web/website)..."
+	@set -e; source scripts/lib/dev-setup-common.sh; for dir in protocol/node web/console web/evaluation-explorer web/ztd-adapter web/website; do \
 		if ! ztd_node_deps_current "$$dir"; then \
 			echo "  installing dependencies in $$dir..."; \
 			npm ci --prefix "$$dir"; \
@@ -630,7 +630,7 @@ dev-node:
 			echo "  $$dir dependencies: current — skipping"; \
 		fi; \
 	done
-	@npm run build --prefix ztd-adapter
+	@npm run build --prefix web/ztd-adapter
 
 # Preflight for `make ci`: reports every missing or mismatched tool at once.
 .PHONY: dev-check
@@ -678,12 +678,12 @@ BUILD_ONE = \
 	test -s "$$ZTD_BINARY" || { echo "ERROR: $$ZTD_BINARY missing or empty after build"; exit 1; }; \
 	$(WRITE_SHA256)
 
-EXPLORER_DIST := evaluation-explorer/dist
+EXPLORER_DIST := web/evaluation-explorer/dist
 EXPLORER_EMBED := internal/services/gateway/explorer/static
 
 # Frontend builds are incremental: each dist rebuilds only when its sources
 # change, and each embed refreshes only when its dist is newer. The explorer
-# bundle also compiles in VERSION and imports ztd-adapter/src. The Go source
+# bundle also compiles in VERSION and imports web/ztd-adapter/src. The Go source
 # lister avoids platform-specific find commands during Makefile parsing. It is
 # built once to a fixed path (go build skips the link when current) instead of
 # three `go run` temp builds per make invocation. Goals that only drive an
@@ -703,14 +703,14 @@ else
 source_files =
 endif
 
-EXPLORER_SOURCES := $(call source_files,-exclude node_modules$(comma)dist$(comma)tests$(comma)e2e evaluation-explorer) $(call source_files,ztd-adapter/src) VERSION
+EXPLORER_SOURCES := $(call source_files,-exclude node_modules$(comma)dist$(comma)tests$(comma)e2e web/evaluation-explorer) $(call source_files,web/ztd-adapter/src) VERSION
 
-evaluation-explorer/node_modules/.package-lock.json: evaluation-explorer/package-lock.json
-	@npm ci --prefix evaluation-explorer
+web/evaluation-explorer/node_modules/.package-lock.json: web/evaluation-explorer/package-lock.json
+	@npm ci --prefix web/evaluation-explorer
 
-$(EXPLORER_DIST)/index.html: evaluation-explorer/node_modules/.package-lock.json $(EXPLORER_SOURCES)
+$(EXPLORER_DIST)/index.html: web/evaluation-explorer/node_modules/.package-lock.json $(EXPLORER_SOURCES)
 	@echo "Building the evaluation explorer..."
-	@npm run build --prefix evaluation-explorer
+	@npm run build --prefix web/evaluation-explorer
 	@touch $@
 
 $(EXPLORER_EMBED)/index.html: $(EXPLORER_DIST)/index.html
@@ -722,21 +722,21 @@ explorer-embed: $(EXPLORER_EMBED)/index.html
 
 # Always rebuild: CI must compare the committed embed, never refresh it first.
 .PHONY: explorer-embed-check
-explorer-embed-check: evaluation-explorer/node_modules/.package-lock.json
-	@npm run build --prefix evaluation-explorer
+explorer-embed-check: web/evaluation-explorer/node_modules/.package-lock.json
+	@npm run build --prefix web/evaluation-explorer
 	@diff -r $(EXPLORER_DIST) $(EXPLORER_EMBED) >/dev/null || { echo "ERROR: $(EXPLORER_EMBED) is stale; run 'make explorer-embed' and commit the result"; exit 1; }
 	@echo "Embedded explorer is current."
 
-CONSOLE_DIST := console/dist
+CONSOLE_DIST := web/console/dist
 CONSOLE_EMBED := internal/services/gateway/console/static
-CONSOLE_SOURCES := $(call source_files,-exclude node_modules$(comma)dist$(comma)tests console)
+CONSOLE_SOURCES := $(call source_files,-exclude node_modules$(comma)dist$(comma)tests web/console)
 
-console/node_modules/.package-lock.json: console/package-lock.json
-	@npm ci --prefix console
+web/console/node_modules/.package-lock.json: web/console/package-lock.json
+	@npm ci --prefix web/console
 
-$(CONSOLE_DIST)/index.html: console/node_modules/.package-lock.json $(CONSOLE_SOURCES)
+$(CONSOLE_DIST)/index.html: web/console/node_modules/.package-lock.json $(CONSOLE_SOURCES)
 	@echo "Building the console SPA..."
-	@npm run build --prefix console
+	@npm run build --prefix web/console
 	@touch $@
 
 $(CONSOLE_EMBED)/index.html: $(CONSOLE_DIST)/index.html
@@ -1086,10 +1086,10 @@ test-go-import:
 	@bash scripts/smoke-test-go.sh
 
 # =============================================================================
-# CONSOLE — Gateway-embedded browser frontend (console/, served at /console/)
+# CONSOLE — Gateway-embedded browser frontend (web/console/, served at /console/)
 # =============================================================================
 # Requires node_modules installed first:
-#   cd console && npm ci
+#   cd web/console && npm ci
 
 .PHONY: console-build
 console-build: $(CONSOLE_DIST)/index.html
@@ -1097,16 +1097,16 @@ console-build: $(CONSOLE_DIST)/index.html
 .PHONY: console-lint
 console-lint:
 	@echo "Typechecking and linting the console..."
-	@cd console && npm run typecheck && npm run lint
+	@cd web/console && npm run typecheck && npm run lint
 
 .PHONY: console-test
 console-test:
 	@echo "Running the console vitest suite..."
-	@cd console && npm test
+	@cd web/console && npm test
 
 .PHONY: demos-test
 demos-test:
-	@python3 -B -m unittest discover -s demos/zero-trust-paper-company/tests -v
+	@python3 -B -m unittest discover -s examples/demos/zero-trust-paper-company/tests -v
 
 .PHONY: py-test
 py-test: demos-test
@@ -1119,10 +1119,10 @@ py-test: demos-test
 # Optional: MODEL=<Claude model alias or ID>; TITLE= sets an ad hoc title card.
 .PHONY: vhs
 vhs:
-	@test -n "$(SCENARIO)" -o -n "$(PROMPT)" || { echo 'usage: make vhs SCENARIO=<id from demos/vhs-scenarios.json>  or  make vhs PROMPT="I am Priya in finance. Which invoice is past due?" [TITLE="..."]  [MODEL=sonnet]'; exit 2; }
+	@test -n "$(SCENARIO)" -o -n "$(PROMPT)" || { echo 'usage: make vhs SCENARIO=<id from examples/demos/vhs-scenarios.json>  or  make vhs PROMPT="I am Priya in finance. Which invoice is past due?" [TITLE="..."]  [MODEL=sonnet]'; exit 2; }
 	@DEMO_SCENARIO="$(SCENARIO)" DEMO_MODEL="$(MODEL)" DEMO_TITLE="$(TITLE)" bash scripts/demo-record.sh "$(PROMPT)"
 
-# Record every persona scenario in demos/vhs-scenarios.json, one take each, with
+# Record every persona scenario in examples/demos/vhs-scenarios.json, one take each, with
 # an INDEX.md to review (build/demos/scenarios-<time>/). ONLY="id id" picks
 # some; MODEL= overrides every scenario's model. Local only: no CI workflow runs it.
 .PHONY: vhs-scenarios
@@ -1142,38 +1142,38 @@ demos-dry-run:
 	@python3 scripts/demo-pipeline.py --dry-run $(if $(ONLY),--only "$(ONLY)",)
 
 paper-ui:
-	@test -f demos/zero-trust-paper-company/.demo-state/company.sqlite3 || python3 demos/zero-trust-paper-company/paper.py init
+	@test -f examples/demos/zero-trust-paper-company/.demo-state/company.sqlite3 || python3 examples/demos/zero-trust-paper-company/paper.py init
 	@echo "Opening Zero Trust Paper Company Office Hub at http://127.0.0.1:9100/ui/"
-	@python3 demos/zero-trust-paper-company/paper.py serve
+	@python3 examples/demos/zero-trust-paper-company/paper.py serve
 
 paper-ztd-app:
-	@./ztd gw ui install paper-co demos/zero-trust-paper-company/ztd-app
+	@./ztd gw ui install paper-co examples/demos/zero-trust-paper-company/ztd-app
 
 .PHONY: explorer-lint
 explorer-lint:
 	@echo "Typechecking and linting the evaluation explorer..."
-	@cd evaluation-explorer && npm run typecheck && npm run lint
+	@cd web/evaluation-explorer && npm run typecheck && npm run lint
 
 .PHONY: explorer-test
 explorer-test:
 	@echo "Running the evaluation explorer vitest suite..."
-	@cd evaluation-explorer && npm test
+	@cd web/evaluation-explorer && npm test
 
 .PHONY: explorer-e2e explorer-e2e-production adapter-test adapter-lint adapter-contract-check protocol-test protocol-lint
 explorer-e2e:
-	@npm run test:e2e --prefix evaluation-explorer
+	@npm run test:e2e --prefix web/evaluation-explorer
 
 explorer-e2e-production:
-	@npm run test:e2e:production --prefix evaluation-explorer
+	@npm run test:e2e:production --prefix web/evaluation-explorer
 
 adapter-test:
-	@npm test --prefix ztd-adapter
+	@npm test --prefix web/ztd-adapter
 
 adapter-lint:
-	@npm run lint --prefix ztd-adapter
+	@npm run lint --prefix web/ztd-adapter
 
 adapter-contract-check:
-	@npm run gen:contract-pack:check --prefix ztd-adapter
+	@npm run gen:contract-pack:check --prefix web/ztd-adapter
 
 protocol-test:
 	@go test $(TEST_UNIT_COUNT) -timeout $(TEST_SHORT_TIMEOUT) -run TestHashParity ./internal/governance
@@ -1182,19 +1182,19 @@ protocol-test:
 protocol-lint:
 	@npm run typecheck --prefix protocol/node
 
-# The Claude Code plugin (claude-plugin/) and its marketplace (.claude-plugin/).
+# The Claude Code plugin (integrations/claude-plugin/) and its marketplace (.claude-plugin/).
 # Manifest validation needs the claude CLI and is skipped without it.
 .PHONY: claude-plugin-test
 claude-plugin-test:
 	@echo "Testing the Claude Code plugin..."
-	@sh claude-plugin/test/run.sh
+	@sh integrations/claude-plugin/test/run.sh
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck -s sh claude-plugin/hooks/*.sh claude-plugin/scripts/*.sh claude-plugin/test/*.sh; \
+		shellcheck -s sh integrations/claude-plugin/hooks/*.sh integrations/claude-plugin/scripts/*.sh integrations/claude-plugin/test/*.sh; \
 	else \
 		echo "shellcheck not found; skipping shell lint (install via 'choco install shellcheck' on Windows or 'apt install shellcheck' on Debian/Ubuntu)"; \
 	fi
 	@if command -v claude >/dev/null 2>&1; then \
-		claude plugin validate --strict claude-plugin && claude plugin validate --strict .; \
+		claude plugin validate --strict integrations/claude-plugin && claude plugin validate --strict .; \
 	else \
 		echo "claude CLI not found; skipping manifest validation"; \
 	fi
@@ -1209,8 +1209,9 @@ console-embed-check: console-build
 .PHONY: test-coverage
 test-coverage:
 	@echo "Running tests with coverage (threshold: $(COVERAGE_THRESHOLD)%)..."
+	@mkdir -p build/coverage
 	@go test $(if $(TEST_P),-p=$(TEST_P),) -tags=integration $(TEST_RACE) $(TEST_COUNT) -timeout $(TEST_TIMEOUT) \
-		-coverprofile=coverage.out -covermode=atomic \
+		-coverprofile=build/coverage/coverage.out -covermode=atomic \
 		$(if $(VERBOSE),-v,) \
 		$(if $(PKG),$(PKG),$(TEST_PKGS))
 	@$(FILTER_PROFILE)
@@ -1247,7 +1248,7 @@ doctrines-validate:
 swagger-generate:
 	@echo "Generating Swagger/OpenAPI documentation..."
 	@command -v swag &> /dev/null || go install github.com/swaggo/swag/cmd/swag@$(SWAG_VERSION)
-	@swag init --dir cmd/ztd,internal/services/gateway,internal/models,internal/constants --output internal/services/gateway/docs --outputTypes json,yaml --parseInternal --parseDependencyLevel 1 --packagePrefix github.com/zerotrustdata/ztd,github.com/go-webauthn,encoding/json --quiet
+	@swag init --dir cmd/ztd,internal/services/gateway,internal/models,internal/constants --overridesFile internal/services/gateway/docs/.swaggo --output internal/services/gateway/docs --outputTypes json,yaml --parseInternal --parseDependencyLevel 1 --packagePrefix github.com/zerotrustdata/ztd,github.com/go-webauthn,encoding/json --quiet
 	@echo "Swagger documentation generated successfully."
 
 
@@ -1260,8 +1261,8 @@ swagger-generate:
 # Use ./ztd gw clean explicitly to archive and reset the Gateway runtime.
 clean: harness-clean
 	@echo "Cleaning up build artifacts..."
-	@rm -rf .ztd-test-tmp/ bin/
-	@rm -f *.sha256 *.test coverage.out coverage_filtered.out
+	@rm -rf .ztd-test-tmp/ bin/ build/coverage/ build/test-results/
+	@rm -f *.sha256 *.test ztd-fips coverage.out coverage_filtered.out
 	@GOTOOLCHAIN=local go clean -cache
 	@echo "Clean complete."
 
@@ -1444,7 +1445,6 @@ _ci-swagger:
 
 .PHONY: _ci-test
 _ci-test: export CI := 1
-_ci-test: export ZTD_STRICT_CONSTANTS_LINT := 1
 _ci-test:
 	@echo "=== unit tests ==="
 	@$(MAKE) test-unit

@@ -101,13 +101,13 @@ type GatewayFixtureOptions struct {
 	OperatorLeafCertTTL time.Duration
 }
 
-// repoTestResultsDir returns <repo>/test-results, computed from this source
+// repoTestResultsDir returns <repo>/build/test-results, computed from this source
 // file's location so it is independent of the test's working directory. This
 // file lives at <repo>/test/fixtures/gateway_fixture.go.
 func repoTestResultsDir() string {
 	_, thisFile, _, _ := runtime.Caller(0)
 	repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..")
-	return filepath.Join(repoRoot, constants.TestResultsDirname)
+	return filepath.Join(repoRoot, "build", constants.TestResultsDirname)
 }
 
 // NewGatewayFixture creates a fully configured gateway fixture for testing.
@@ -132,7 +132,7 @@ func NewGatewayFixture(t *testing.T, opts GatewayFixtureOptions) *GatewayFixture
 	testPaths := testutil.NewTestPaths(testutil.OperatorDir(t))
 
 	// Integration runs leave their artifacts behind for inspection: each run
-	// writes a fresh, uniquely-named directory under <repo>/test-results/ and
+	// writes a fresh, uniquely-named directory under <repo>/build/test-results/ and
 	// nothing is deleted between or within runs. os.MkdirTemp gives a unique
 	// suffix so concurrent fixtures in the same test/second never collide, and
 	// (unlike t.TempDir) the directory is NOT auto-removed when the test ends.
@@ -371,7 +371,7 @@ func NewGatewayFixture(t *testing.T, opts GatewayFixtureOptions) *GatewayFixture
 		}
 		// Stop the gateway service to close all databases and release file locks.
 		// The data directory itself is intentionally left on disk: integration
-		// runs accumulate results under <repo>/test-results/ for later inspection.
+		// runs accumulate results under <repo>/build/test-results/ for later inspection.
 		if err := ls.Stop(context.Background()); err != nil {
 			t.Logf("gateway stop error: %v", err)
 		}

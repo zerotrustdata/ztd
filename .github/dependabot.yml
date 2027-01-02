@@ -11,7 +11,7 @@ updates:
       - "go"
 
   - package-ecosystem: "npm"
-    directory: "/console"
+    directory: "/web/console"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -21,7 +21,7 @@ updates:
       - "javascript"
 
   - package-ecosystem: "npm"
-    directory: "/website"
+    directory: "/web/website"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -31,7 +31,7 @@ updates:
       - "javascript"
 
   - package-ecosystem: "npm"
-    directory: "/ztd-adapter"
+    directory: "/web/ztd-adapter"
     schedule:
       interval: "weekly"
       day: "monday"
@@ -41,7 +41,7 @@ updates:
       - "javascript"
 
   - package-ecosystem: "npm"
-    directory: "/evaluation-explorer"
+    directory: "/web/evaluation-explorer"
     schedule:
       interval: "weekly"
       day: "monday"

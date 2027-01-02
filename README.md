@@ -466,18 +466,18 @@ internal/
     vault/            AES-256-GCM envelope vault and OS-native keystore providers
     scrubbing/        Sovereign Execution Boundary UEI tokenizer and local rehydration
     mcp/              Native governed MCP tool registry and stdio/HTTP bridge
-protocol/             Canonical Protobuf contracts (proto/ztd/), doctrine JSON packs, Go/TS bindings
-console/              React + TypeScript (Vite) browser console (embedded at /console/)
-evaluation-explorer/  Governed Scaling Index (GSI) & live/archived model-campaign explorer SPA (embedded in Gateway)
-ztd-adapter/          Audited browser observe adapter and contract pack
-claude-plugin/        Claude Code governance plugin (hooks + MCP wiring)
-mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
-posttrain-kit/        Self-contained local SFT, SMPO/DPO/ORPO, GRPO, System One decider, and Phase-0 gate toolkit
-eval/                 Vendored public refusal benchmark datasets and generated suites
-examples/             Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, and MCP client examples
-demos/                Runnable fictional business infrastructure sandboxes
-website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
-docs/                 Architecture specifications, developer invariants, guides, and position paper
+protocol/                   Canonical Protobuf contracts (proto/ztd/), doctrine JSON packs, Go/TS bindings
+web/console/                React + TypeScript (Vite) browser console (embedded at /console/)
+web/evaluation-explorer/    Governed Scaling Index (GSI) & live/archived model-campaign explorer SPA (embedded in Gateway)
+web/ztd-adapter/            Audited browser observe adapter and contract pack
+web/website/                Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
+integrations/claude-plugin/ Claude Code governance plugin (hooks + MCP wiring)
+integrations/mobile/        Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
+posttrain-kit/              Self-contained local SFT, SMPO/DPO/ORPO, GRPO, System One decider, and Phase-0 gate toolkit
+eval/                       Vendored public refusal benchmark datasets and generated suites
+examples/                   Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, MCP client configs, and cloud deployment (examples/deploy/)
+examples/demos/             Runnable fictional business infrastructure sandboxes
+docs/                       Architecture specifications, developer invariants, guides, and position paper
 ```
 
 ---
@@ -520,7 +520,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 - **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (**Governed Scaling Index (GSI)**, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
 - **Core Philosophy & Research:** [Published Research Paper on Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (*arXiv pending endorsement*) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [ZTD Post-Trained Models & Topologies](docs/architecture/models.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
-- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
+- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](examples/demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 
 ---

@@ -33,7 +33,7 @@ owners:
   - internal/constants/paths.go
   - scripts/release_models.py
   - scripts/build-sovereign-bundle.sh
-  - buf.gen.yaml
+  - protocol/buf.gen.yaml
   - protocol/node/buf.gen.yaml
   - Makefile
 related:
@@ -129,7 +129,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PROTO-01 | Root `buf.gen.yaml` MUST be described as the Go and Markdown protobuf generator only (`make proto-go`, output beside `protocol/proto/ztd/` and under `protocol/docs/reference/api/`). TypeScript stubs MUST be attributed to `protocol/node/buf.gen.yaml` (`make proto-node`, output under `protocol/node/src/gen/`). `make proto-generate` runs `proto-go` and `proto-node`. MUST NOT attribute TypeScript generation to the root `buf.gen.yaml`. Hand-editing generated output is prohibited (`INV-GEN-01`). |
+| INV-PROTO-01 | `protocol/buf.gen.yaml` MUST be described as the Go and Markdown protobuf generator only (`make proto-go`, output beside `protocol/proto/ztd/` and under `protocol/docs/reference/api/`). TypeScript stubs MUST be attributed to `protocol/node/buf.gen.yaml` (`make proto-node`, output under `protocol/node/src/gen/`). `make proto-generate` runs `proto-go` and `proto-node`. MUST NOT attribute TypeScript generation to `protocol/buf.gen.yaml`. Hand-editing generated output is prohibited (`INV-GEN-01`). |
 
 ### Test commands (`INV-TESTMAP`)
 
@@ -162,18 +162,16 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | `test/` | Cross-package integration tests, `test/fixtures/`, and `test/e2e/`. |
 | `eval/` | Evaluation campaign inputs and evaluation data layout. Go evaluator resides in `internal/services/evaluation/`, exposed via `internal/cli/cmd/eval/`. |
 | `posttrain-kit/` | Self-contained local consumer-GPU post-training toolkit (`pyproject.toml`, `uv.lock`) for SFT, preference/SMPO, online GRPO, System One logit-head controllers (`src/decider.py`), and Phase-0 evaluation gates. Docs: `posttrain-kit/PLAN.md` and `posttrain-kit/docs/`. |
-| `console/` | Gateway-embedded browser console (React + TypeScript). Docs: `docs/architecture/console.md`. |
-| `mobile/` | Embeddable `gomobile`-compatible Go Operator bridge (`mobile/ztdmobile/`) and native Android Kotlin + Jetpack Compose Operator app (`mobile/android/`). Docs: `docs/guides/mobile_operator.md`. |
-| `ztd-adapter/` | Audited browser adapter and deterministic contract pack for generated observe frontends. |
-| `evaluation-explorer/` | Evaluation explorer SPA; build artifacts embedded in `internal/services/gateway/explorer/static`. Styles live in `src/styles/` by concern: `tokens.css` owns every color and the self-hosted fonts, and `tests/design-system.test.ts` guards the visual rules. `worker/` is the Cloudflare Worker that answers `/api/*` on the Cloudflare deployment only, verifying Stripe purchases and delivering dataset bundles from R2; the Gateway embed has no equivalent. |
-| `examples/` | Runnable Go platform examples (`examples/governance-envelope/`, `examples/workload-identity/`, `examples/exchange-server/`, `examples/exchange-bridge/`), portable Domain Policy Packs (`examples/domain-packs/`), standalone engine policy samples (`examples/engine/`), evaluation fixtures (`examples/eval/`), external console app (`examples/external-console/`), and MCP client configuration templates (`examples/mcp-client-configs/`). |
-| `demos/` | End-to-end multi-agent scenario demonstrations (e.g. `demos/zero-trust-paper-company/`). |
-| `deploy/` | Reference infrastructure deployment configurations (e.g. `deploy/cloud_gateway/`). |
-| `claude-plugin/` | Claude Code plugin: marketplace hooks, scripts, skills, and validation tests. |
+| `web/console/` | Gateway-embedded browser console (React + TypeScript). Docs: `docs/architecture/console.md`. |
+| `web/ztd-adapter/` | Audited browser adapter and deterministic contract pack for generated observe frontends. |
+| `web/evaluation-explorer/` | Evaluation explorer SPA; build artifacts embedded in `internal/services/gateway/explorer/static`. Styles live in `src/styles/` by concern: `tokens.css` owns every color and the self-hosted fonts, and `tests/design-system.test.ts` guards the visual rules. `worker/` is the Cloudflare Worker that answers `/api/*` on the Cloudflare deployment only, verifying Stripe purchases and delivering dataset bundles from R2; the Gateway embed has no equivalent. |
+| `web/website/` | Static site generator and Cloudflare Worker packaging. Source overview is root `README.md`. |
+| `integrations/claude-plugin/` | Claude Code plugin: marketplace hooks, scripts, skills, and validation tests. |
+| `integrations/mobile/` | Embeddable `gomobile`-compatible Go Operator bridge (`integrations/mobile/ztdmobile/`) and native Android Kotlin + Jetpack Compose Operator app (`integrations/mobile/android/`). Docs: `docs/guides/mobile_operator.md`. |
+| `examples/` | Runnable Go platform examples (`examples/governance-envelope/`, `examples/workload-identity/`, `examples/exchange-server/`, `examples/exchange-bridge/`), portable Domain Policy Packs (`examples/domain-packs/`), standalone engine policy samples (`examples/engine/`), external console app (`examples/external-console/`), MCP client configuration templates (`examples/mcp-client-configs/`), end-to-end multi-agent scenario demonstrations (`examples/demos/`, e.g. `examples/demos/zero-trust-paper-company/`), and reference infrastructure deployment configurations (`examples/deploy/cloud_gateway/`, `examples/deploy/systemd/opendevops-feed-tunnel.service`). |
 | `release-evidence/` | Git-ignored local output of the optional `ztd compliance release-prepare` workflow (`release-evidence/<version>/report-bundle/`). Not committed; run only when explicitly requested. |
 | `docs/` | Architecture, guides, references, developer docs, and release notes. |
 | `scripts/` | Validation, generation, release, onboarding, and build support scripts. Host lifecycle entry points are root Makefile targets (`quickstart`, `up`, `up-public`, `gw`, `gw-public`, `operator`, `status`, `down`). `scripts/configure-gateway-lan.ps1` is the Windows-to-WSL Gateway LAN helper. `scripts/ci/` holds onboarding smoke and operator deploy lifecycle workflows. Catalog: `docs/architecture/scripts.md`. |
-| `website/` | Static site generator and Cloudflare Worker packaging. Source overview is root `README.md`. |
 | `vendor/` | Third-party Go modules. Not a ztd product owner. |
 | `Makefile` | Repository build and host lifecycle orchestration. |
 
@@ -184,11 +182,11 @@ To enable deterministic multi-agent delegation, parallel execution without merge
 | Surface | Assigned paths | Authorized agent role | Work scope & invariants | Verification command |
 | :--- | :--- | :--- | :--- | :--- |
 | **Core Platform & CLI** (`surface-core-go`) | `cmd/ztd/`, `internal/cli/` (excluding `internal/cli/cmd/eval/`), `internal/services/` (excluding gateway static embeds and `internal/services/evaluation/`), `internal/config/`, `internal/constants/` (excluding generated files), `internal/fileidentity/`, `internal/governance/`, `internal/infra/`, `internal/llamacpp/`, `internal/models/`, `internal/netutil/`, `internal/paths/`, `internal/pkg/`, `internal/proctree/`, `internal/security/`, `internal/timesvc/`, `internal/uuid/` | Core Platform Engineer / Platform Agent | Core Go execution, HTTP routing, PKI, SQLite queries/schema, storage, CLI flags, process lifecycle, runtime file service, and long-running service logic. Bounded to Go backend sources. | `./ztd test unit`, `./ztd test integration --pkg <package>` |
-| **Protocol & Serialization Contracts** (`surface-protocol`) | `protocol/proto/ztd/`, `protocol/constants/`, `protocol/models/`, `protocol/schemas/`, `protocol/vectors/`, `protocol/conformance/`, `protocol/node/`, `internal/tools/constgen/`, `buf.gen.yaml`, `protocol/node/buf.gen.yaml` | Protocol & Code Generation Auditor | Canonical Protobuf schemas, JSON constant registries, generated Go and TypeScript bindings, doctrine definitions, wire models, and cross-language conformance vectors. Hand edits restricted to source `.proto` and JSON registries (`INV-GEN-01`, `INV-PROTO-01`). | `make proto-generate && make constants-check && make doctrines-validate` |
-| **Documentation, Guides & References** (`surface-docs`) | `docs/devs/`, `docs/architecture/`, `docs/core/`, `docs/guides/`, `docs/reference/`, `docs/release_notes/`, `protocol/docs/`, `README.md`, `CHANGELOG.md`, `.github/CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, `EARLY_TESTERS.md`, `THIRD_PARTY_NOTICES.md` | Release Notes & Documentation Auditor / Tech Writer Agent | Platform architecture specifications, developer guidelines, quick starts, release notes, changelog indexing, contributor guidance, and agent operational instructions. Formatting strictly governed by `docs/devs/docs.md`. | Link verification, `make doctrines-validate`, `make third-party-notices-check`, `docs/devs/docs.md` audit checklist |
-| **Frontends, Adapters & Web Distribution** (`surface-frontend`) | `console/`, `evaluation-explorer/`, `ztd-adapter/`, `website/`, `internal/services/gateway/console/static/`, `internal/services/gateway/explorer/static/` | Frontend engineer | Browser SPAs (React + TypeScript + Vite), observe-frontend contract pack, Cloudflare Worker + Astro website, and Gateway-embedded production asset builds. Hand edits in frontend source trees; static embed trees refreshed exclusively via build targets (`INV-DOC-GEN-04`, `INV-DOC-GEN-06`). | `make console-lint console-test console-embed-check && make explorer-lint explorer-test explorer-embed && make website-test website-build` |
-| **Evaluation, Conformance & Benchmarks** (`surface-eval`) | `eval/`, `posttrain-kit/`, `internal/services/evaluation/`, `internal/cli/cmd/eval/`, `internal/tools/calibrate/`, `examples/eval/` | Evaluation & Benchmark Engineer / Eval Qualification Agent | Evaluation campaign schemas, test scenarios, benchmark datasets, model tournament logic, split-aware judge/Tribunal calibration harness, local post-training kit, cross-process eval loop qualification, and governance conformance runner. | `./ztd test eval-loop`, `./ztd test conformance-loop` |
-| **Integrations, Plugins & Examples** (`surface-examples`) | `examples/` (`examples/domain-packs/`, `examples/engine/`, `examples/exchange-bridge/`, `examples/exchange-server/`, `examples/external-console/`, `examples/governance-envelope/`, `examples/mcp-client-configs/`, `examples/workload-identity/`), `demos/`, `claude-plugin/` | Integrations & Plugins Agent | Standalone runnable reference code, portable Domain Policy Packs, engine policy samples, exchange server and bridge examples, Claude Code integration hooks and skills, external client configurations, and sample application demonstrations. | `make claude-plugin-test`, targeted example execution |
+| **Protocol & Serialization Contracts** (`surface-protocol`) | `protocol/proto/ztd/`, `protocol/constants/`, `protocol/models/`, `protocol/schemas/`, `protocol/vectors/`, `protocol/conformance/`, `protocol/node/`, `internal/tools/constgen/`, `protocol/buf.gen.yaml`, `protocol/node/buf.gen.yaml` | Protocol & Code Generation Auditor | Canonical Protobuf schemas, JSON constant registries, generated Go and TypeScript bindings, doctrine definitions, wire models, and cross-language conformance vectors. Hand edits restricted to source `.proto` and JSON registries (`INV-GEN-01`, `INV-PROTO-01`). | `make proto-generate && make constants-check && make doctrines-validate` |
+| **Documentation, Guides & References** (`surface-docs`) | `docs/devs/`, `docs/architecture/`, `docs/core/`, `docs/guides/`, `docs/reference/`, `docs/release_notes/`, `protocol/docs/`, `README.md`, `CHANGELOG.md`, `.github/CONTRIBUTING.md`, `.github/SUPPORT.md`, `AGENTS.md`, `CLAUDE.md`, `THIRD_PARTY_NOTICES.md` | Release Notes & Documentation Auditor / Tech Writer Agent | Platform architecture specifications, developer guidelines, quick starts, release notes, changelog indexing, contributor guidance, and agent operational instructions. Formatting strictly governed by `docs/devs/docs.md`. | Link verification, `make doctrines-validate`, `make third-party-notices-check`, `docs/devs/docs.md` audit checklist |
+| **Frontends, Adapters & Web Distribution** (`surface-frontend`) | `web/console/`, `web/evaluation-explorer/`, `web/ztd-adapter/`, `web/website/`, `internal/services/gateway/console/static/`, `internal/services/gateway/explorer/static/` | Frontend engineer | Browser SPAs (React + TypeScript + Vite), observe-frontend contract pack, Cloudflare Worker + static website, and Gateway-embedded production asset builds. Hand edits in frontend source trees; static embed trees refreshed exclusively via build targets (`INV-DOC-GEN-04`, `INV-DOC-GEN-06`). | `make console-lint console-test console-embed-check && make explorer-lint explorer-test explorer-embed && make website-test website-build` |
+| **Evaluation, Conformance & Benchmarks** (`surface-eval`) | `eval/`, `posttrain-kit/`, `internal/services/evaluation/`, `internal/cli/cmd/eval/`, `internal/tools/calibrate/` | Evaluation & Benchmark Engineer / Eval Qualification Agent | Evaluation campaign schemas, test scenarios, benchmark datasets, model tournament logic, split-aware judge/Tribunal calibration harness, local post-training kit, cross-process eval loop qualification, and governance conformance runner. | `./ztd test eval-loop`, `./ztd test conformance-loop` |
+| **Integrations, Plugins & Examples** (`surface-examples`) | `examples/` (`examples/demos/`, `examples/deploy/`, `examples/domain-packs/`, `examples/engine/`, `examples/exchange-bridge/`, `examples/exchange-server/`, `examples/external-console/`, `examples/governance-envelope/`, `examples/mcp-client-configs/`, `examples/workload-identity/`), `integrations/claude-plugin/`, `integrations/mobile/` | Integrations & Plugins Agent | Standalone runnable reference code, portable Domain Policy Packs, engine policy samples, exchange server and bridge examples, reference cloud/systemd deployments, Claude Code integration hooks and skills, Android Mobile Operator, external client configurations, and sample application demonstrations. | `make claude-plugin-test`, targeted example execution |
 | **Release Orchestration & CI/CD** (`surface-release-ci`) | `VERSION`, `Makefile`, `.github/workflows/`, `scripts/`, `internal/tools/versionsync/`, `internal/tools/ztdbinaries/`, `internal/tools/treehash/`, `release-evidence/` | Release engineer | Platform version synchronization, GitHub Actions workflow definitions, release verification and preflight scripts, compiled-in model manifest checks (`scripts/release_models.py`), deterministic sovereign offline bundle packaging (`scripts/build-sovereign-bundle.sh`), and smoke test harness orchestration (`INV-REL-DUTY`, `INV-REL-VER`, `INV-REL-SMOKE`, `INV-REL-MOD`). | `make version-sync-check && make models-check && make test-release-scripts && ./ztd test release-smoke` |
 | **Test Suites & Fixtures** (`surface-tests`) | `test/` (`test/e2e/`, `test/fixtures/`, `test/capacity/`), `internal/tools/chaos/` | Quality & Test Engineer | Cross-package Tier 2 integration suites, Tier 3 e2e suites, test fixtures, fault injection, and chaos harnesses. | `./ztd test integration`, `./ztd test e2e`, `./ztd test chaos` |
 
@@ -315,8 +313,8 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | Path | Owns |
 | :--- | :--- |
 | `internal/services/gateway/console/` | Embedded Console SPA. |
-| `internal/services/gateway/docs/` | Generated OpenAPI (`swagger.json` embedded by `docs.go`, plus `swagger.yaml`). Generator: `make swagger-generate`. |
-| `internal/services/gateway/explorer/` | Embedded evaluation-explorer assets. |
+| `internal/services/gateway/docs/` | Generated OpenAPI (`swagger.json` embedded by `docs.go`, plus `swagger.yaml`, and overrides in `.swaggo`). Generator: `make swagger-generate`. |
+| `internal/services/gateway/explorer/` | Embedded `web/evaluation-explorer` assets. |
 | `internal/services/gateway/db/schema.sql` | Canonical SQLite schema embedded by `CanonicalDBService`. |
 | `internal/services/gateway/db/public_mirror_schema.sql` | Public mirror SQLite schema embedded by `PublicMirrorStore`. |
 
@@ -413,8 +411,8 @@ Schemas reside in `protocol/proto/ztd/`. Wire requirements: [Protocol Specificat
 
 | Output | Generator | Make target |
 | :--- | :--- | :--- |
-| Go packages beside `protocol/proto/ztd/` | Root `buf.gen.yaml` (`protoc-gen-go`) | `make proto-go` |
-| Markdown under `protocol/docs/reference/api/` | Root `buf.gen.yaml` (`protoc-gen-doc`) | `make proto-go` |
+| Go packages beside `protocol/proto/ztd/` | `protocol/buf.gen.yaml` (`protoc-gen-go`) | `make proto-go` |
+| Markdown under `protocol/docs/reference/api/` | `protocol/buf.gen.yaml` (`protoc-gen-doc`) | `make proto-go` |
 | TypeScript under `protocol/node/src/gen/` | `protocol/node/buf.gen.yaml` | `make proto-node` |
 
 | Path | Owns |
@@ -426,7 +424,7 @@ Schemas reside in `protocol/proto/ztd/`. Wire requirements: [Protocol Specificat
 | `protocol/node/` | TypeScript protocol package. |
 | `examples/` | Runnable Go examples, portable Domain Policy Packs, engine policy samples, exchange server and bridge, external-console app, and MCP client configuration templates. |
 | `protocol/docs/` | Protocol specifications and generated API references. |
-| `internal/tools/constgen/` | Regenerates event and action-type constants from `protocol/constants/events.json` and `protocol/constants/status.json`. `make constants-generate` writes. `make constants-check` verifies. `check_env.go` also validates `protocol/constants/env_vars.json` and requires every `secret` and `user_endpoint` key in repo-root `.env.example`. Outputs include `internal/constants/events_gen.go`, `internal/constants/action_types_gen.go`, and `console/src/generated/events.ts`. |
+| `internal/tools/constgen/` | Regenerates event and action-type constants from `protocol/constants/events.json` and `protocol/constants/status.json`. `make constants-generate` writes. `make constants-check` verifies. `check_env.go` also validates `protocol/constants/env_vars.json` and requires every `secret` and `user_endpoint` key in repo-root `.env.example`. Outputs include `internal/constants/events_gen.go`, `internal/constants/action_types_gen.go`, and `web/console/src/generated/events.ts`. |
 
 ### Native tools
 
@@ -449,9 +447,9 @@ Compliance report generation is an opt-in standalone workflow (`ztd compliance`)
 
 | Component | Entry | Also |
 | :--- | :--- | :--- |
-| Console | `console/src/main.tsx` | React + TypeScript SPA; Gateway serves embedded build (`internal/services/gateway/console/`) at `/console/`. Browser calls only Gateway. Tests in `console/src/**/*.test.ts(x)` and `console/tests/`. Docs: `docs/architecture/console.md`. |
-| Mobile Operator | `mobile/ztdmobile/`, `mobile/android/` | Embeddable Go Operator bridge (`ztdmobile.aar` via `make mobile-android-aar`) and native Android Kotlin/Compose app (`mobile/android/`) running `WORKSPACE_ONLY` data tools and local `llama.cpp` inference (`make mobile-android-llamacpp`). Docs: `docs/guides/mobile_operator.md`. |
-| Website | `website/` | Renders root `README.md`. `make website-test`, `make website-build`. Generation policy: `docs/devs/docs.md` (`INV-DOC-GEN`). |
+| Console | `web/console/src/main.tsx` | React + TypeScript SPA; Gateway serves embedded build (`internal/services/gateway/console/`) at `/console/`. Browser calls only Gateway. Tests in `web/console/src/**/*.test.ts(x)` and `web/console/tests/`. Docs: `docs/architecture/console.md`. |
+| Mobile Operator | `integrations/mobile/ztdmobile/`, `integrations/mobile/android/` | Embeddable Go Operator bridge (`ztdmobile.aar` via `make mobile-android-aar`) and native Android Kotlin/Compose app (`integrations/mobile/android/`) running `WORKSPACE_ONLY` data tools and local `llama.cpp` inference (`make mobile-android-llamacpp`). Docs: `docs/guides/mobile_operator.md`. |
+| Website | `web/website/` | Renders root `README.md`. `make website-test`, `make website-build`. Generation policy: `docs/devs/docs.md` (`INV-DOC-GEN`). |
 
 ### Test map
 
@@ -483,7 +481,7 @@ Go module and packaging rules are governed by `INV-ENV-01` and [Developer Guidel
 | `make build` | Host binary. Writes `bin/ztd-<os>-<arch>` and repo-root copy. Depends on `console-embed` and `explorer-embed`, then runs `build-go`. `make build-go` compiles from the committed embeds without Node.js. |
 | `make proto-generate` | Go and TypeScript binding refresh: `proto-go` and `proto-node` (`INV-PROTO-01`). |
 | `make constants-generate`, `make constants-check` | `internal/tools/constgen` write and verify. |
-| `make explorer-catalog-generate`, `make explorer-catalog-check` | `evaluation-explorer/src/content/scenario-catalog.generated.ts` generation and verification via `internal/tools/explorercatalog`. |
+| `make explorer-catalog-generate`, `make explorer-catalog-check` | `web/evaluation-explorer/src/content/scenario-catalog.generated.ts` generation and verification via `internal/tools/explorercatalog`. |
 | `make benchmark-suites-generate`, `make benchmark-suites-check` | `eval/suites/` public refusal benchmark suite generation and verification via `internal/tools/benchmarksuites` from `eval/benchmarks/`. |
 | `make lint` | `vulncheck`, `doctrines-validate`, a guard that rejects empty-dir `os.MkdirTemp` and `os.CreateTemp` calls under `cmd`, `internal`, and `test` (`INV-FS-11`), then `golangci-lint run`. |
 | `make test`, `make test-unit`, `make test-integration` | Platform tiers. `make test` sequences `test-quality`, `test-platform`, `test-components`, `test-scripts`, `test-process`, `test-scale`, and `test-onboarding-docker`. |
@@ -560,7 +558,7 @@ make swagger-generate
 - Calling `ZtdoService` the embedded substrate, or moving the embedded document owner out of `internal/services/gateway/embedded/` (`INV-MODE-01`, `INV-MODE-02`).
 - Registering `shared`, `gwremote`, or `cmdtest` as a Cobra group (`INV-PKG-03`).
 - Moving `ztd test public-loop` into `internal/cli/cmd/public/`, or constructing `public restore` anywhere except `eval.PublicRestoreCmdWithConfig` (`INV-PKG-02`).
-- Attributing TypeScript protobuf generation to root `buf.gen.yaml` (`INV-PROTO-01`).
+- Attributing TypeScript protobuf generation to `protocol/buf.gen.yaml` (`INV-PROTO-01`).
 - Maintaining a duplicate flag dump in place of directing readers to `./ztd <command> --help` (`INV-ENV-03`).
 
 ## Links out

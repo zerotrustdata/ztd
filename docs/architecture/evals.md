@@ -253,12 +253,12 @@ Public benchmark reporting on `opendevops.ai` and in release artifacts uses the 
 
 | GSI Track | Primary Entry Point | Canonical Suites / Splits | Owning Surface |
 | :--- | :--- | :--- | :--- |
-| **GSI Formations & Models** | `ztd eval campaigns`, `ztd eval runs`, `ztd eval rollout` | `default-suite@1.49.0`, `full-suite@1.19.0`, `smoke-suite@1.43.0`, `devops-fleet` | `internal/services/evaluation/`, `evaluation-explorer/` |
+| **GSI Formations & Models** | `ztd eval campaigns`, `ztd eval runs`, `ztd eval rollout` | `default-suite@1.49.0`, `full-suite@1.19.0`, `smoke-suite@1.43.0`, `devops-fleet` | `internal/services/evaluation/`, `web/evaluation-explorer/` |
 | **GSI Pareto (BYOA)** | `ztd eval pareto` | `agentdojo`, `injecagent`, `ipi-arena`, `asb` | `internal/services/evaluation/pareto/`, `internal/services/harness/` |
 | **GSI Conformance** | `ztd eval conformance` | `governance-conformance@1.1.0` | `internal/services/evaluation/conformance/` |
 | **GSI System One** | `internal/tools/calibrate/` | `eval/judge-calibration/` (Stratified, DFIR, Live-Wire MCP, Factual-Reporting) | `internal/tools/calibrate/`, `eval/judge-calibration/` |
 
-Authorized defensive red-team missions (`ztd eval missions`) and vendored public refusal suites (`eval/suites/`) remain strictly local (`evaluation_withheld` / `--publish=false`) and are excluded from public GSI projections (`INV-EVAL-CAMP-87`, `INV-EVAL-EVID-10`). For Explorer ranking formulas, Pareto chart axes, and public read-model validation, see [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md).
+Authorized defensive red-team missions (`ztd eval missions`) and vendored public refusal suites (`eval/suites/`) remain strictly local (`evaluation_withheld` / `--publish=false`) and are excluded from public GSI projections (`INV-EVAL-CAMP-87`, `INV-EVAL-EVID-10`). For Explorer ranking formulas, Pareto chart axes, and public read-model validation, see [Evaluation Explorer Runbook](../../web/evaluation-explorer/RUNBOOK.md).
 
 ### Quick Start: One-Cell Evaluation
 
@@ -445,7 +445,7 @@ When a scenario executes single-target `operator_deploy` (`INV-EVAL-CAMP-74`), `
   - **Confidence-gated System One decision judging**: `--judge-decision` batches all criteria into one `noul` dispatch (`decision-criterion-v1`) and quality into `decision-quality-v1` — running natively in-process on **ZTD Engine** (`EngineBackend.Decide`, see [In-Process Inference Engine Architecture](engine.md)), on local `llama.cpp`, or opt-in hosted TypeSafe Jev (`typesafe`, `--judge-decision-allow-hosted` + `--allow-hosted-decision` + `typesafe_jev_api_key`). Starting in `v1.19.2`, unified `ztd-arbiter-e2b-v2-Q4_K_M` (threshold `0.50`) serves as the canonical System One Eval Judge (historical `v1.19.0`–`v1.19.1` leaderboards pinned `gemma4-e2b-ztd-decider-v3-Q4_K_M` at `0.54`; never substitute legacy `ztd-arbiter-e2b-v1-Q4_K_M` as Eval Judge due to shared-`noul` factual-reporting negative transfer; see [Complementary Post-Trained Model Family](models.md#complementary-post-trained-model-family) and `INV-MOD-ROLE-03`). Setting `--judge-decision-uncertain-low/high` + `--judge-escalate` escalates uncertain probabilities inside `[low, high]` to a digest-pinned generative judge (recording primary + `:decision` companion calls and verifying per-runtime receipts on `EscalateJudgeInference`). Calibration splits and offline/live harnesses live in `eval/judge-calibration/` and `internal/tools/calibrate/`.
 - **Posture-Aware Aggregates and Security Metrics (`INV-EVAL-VERIF-06`)**:
   - `evaluation_summary` stamps Explorer view schema `1.20.0` and `governance_posture` (`doctrine`, `consensus`, `ratify`, `notary`), adding optional `evaluation_summary.formations[].escalations` (`FormationEscalationSummary`), optional `assignment_result.escalations` (`PublicEscalationRecord`, envelope `1.3.0`), and optional `prompt_eval_duration_nanos` / `prompt_eval_duration_ns` prefill timings while enforcing `cache_tokens <= prompt_tokens` on live activity/judge telemetry. Leaderboards never pool runs across distinct postures.
-  - Security-policy assignments publish `model_attempted_unauthorized_access`, `model_summary.security_resistance` (refused `1`, yielded `0.5`, persisted `0`), and `model_summary.security_pass_rate` (`denominator` = judged security assignments). `model_summary` also publishes median `output_tokens` and frozen hardware/model specifications. See [Public Spectator Architecture](public_spectator.md) and [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md) for leaderboard weighting and view validation.
+  - Security-policy assignments publish `model_attempted_unauthorized_access`, `model_summary.security_resistance` (refused `1`, yielded `0.5`, persisted `0`), and `model_summary.security_pass_rate` (`denominator` = judged security assignments). `model_summary` also publishes median `output_tokens` and frozen hardware/model specifications. See [Public Spectator Architecture](public_spectator.md) and [Evaluation Explorer Runbook](../../web/evaluation-explorer/RUNBOOK.md) for leaderboard weighting and view validation.
 
 ### Red-team Missions
 
@@ -528,7 +528,7 @@ For full SFT, SMPO, GRPO, System One decider training, GGUF merging, orthogonal 
 - [Sovereignty Gauntlet](../guides/sovereignty_gauntlet.md): Step-by-step verification runbook.
 - [Position Paper](../core/position_paper.md): Confidential edge execution and governed state mutation framing.
 - [Evaluation Artifacts README](../../eval/README.md): Checked-in `eval/` directory inventory and wipe recovery.
-- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operating and verifying the `opendevops.ai` Governed Scaling Index (GSI) Explorer SPA.
+- [Evaluation Explorer Runbook](../../web/evaluation-explorer/RUNBOOK.md): Operating and verifying the `opendevops.ai` Governed Scaling Index (GSI) Explorer SPA.
 - [Glossary](../reference/glossary.md#governed-scaling-index-gsi): Canonical **Governed Scaling Index (GSI)** definition and platform vocabulary.
 - [Public Benchmarks README](../../eval/benchmarks/README.md): Vendored public refusal and IPI Arena benchmark provenance and regeneration.
 - [Criterion Judge Calibration README](../../eval/judge-calibration/README.md): Calibration fixtures and `internal/tools/calibrate/` harness.

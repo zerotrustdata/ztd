@@ -118,7 +118,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Public mirror async startup and mTLS feed routes | `internal/services/gateway/public_spectator_runtime.go`, `public_feed_controller.go`, `health_controller.go` | `TestPublicSpectatorRuntime_StartAsyncServes503UntilVerifiedThenSwapsToLive` |
 | Same-origin UI apps hosting | `internal/services/gateway/apps_handler.go` | `./ztd test unit --pkg ./internal/services/gateway --run TestAppsHandler` |
 | Eval management control plane | `internal/services/gateway/eval_manage_controller.go`, `eval_manage_service.go` | `./ztd test unit --pkg ./internal/services/gateway --run TestEvalManage` |
-| Embedded Console frontend | `internal/services/gateway/console/`, `console/` | `make console-embed-check` |
+| Embedded Console frontend | `internal/services/gateway/console/`, `web/console/` | `make console-embed-check` |
 | Session management | `internal/services/gateway/operator_session_service.go` | Session tests in `internal/services/gateway/` |
 | Incremental Merkle state service | `internal/services/gateway/state_root_service.go` | State root tests in `state_root_service_test.go` |
 

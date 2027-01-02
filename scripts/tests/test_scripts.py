@@ -254,7 +254,7 @@ class DemoPipelineTests(unittest.TestCase):
         cls.mod = _load_module("ztd_test_demo_pipeline", SCRIPTS_DIR / "demo-pipeline.py")
 
     def test_load_catalog_validates_all_eight_episodes(self) -> None:
-        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "demos" / "vhs-scenarios.json")
+        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "examples" / "demos" / "vhs-scenarios.json")
         self.assertGreaterEqual(len(scenarios), 8)
         self.assertEqual([s.episode for s in scenarios], list(range(1, len(scenarios) + 1)))
         self.assertGreaterEqual(pacing.typing_speed_ms, 20)
@@ -332,7 +332,7 @@ class DemoPipelineTests(unittest.TestCase):
                 self.assertEqual(missing, set(), f"{caller.name} passes unknown demo-pipeline.py flags: {missing}")
 
     def test_build_guided_tape_handles_apostrophes_and_pauses(self) -> None:
-        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "demos" / "vhs-scenarios.json")
+        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "examples" / "demos" / "vhs-scenarios.json")
         ep5 = next(s for s in scenarios if s.id == "drew-notary-dispatch")
         with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
             out_dir = Path(tmp)
@@ -442,7 +442,7 @@ class PythonHygieneTests(unittest.TestCase):
             )
 
     def test_all_demo_python_files_have_valid_ast(self) -> None:
-        for path in sorted((REPO_ROOT / "demos").rglob("*.py")):
+        for path in sorted((REPO_ROOT / "examples" / "demos").rglob("*.py")):
             src = path.read_text(encoding="utf-8")
             ast.parse(src, filename=str(path))
 

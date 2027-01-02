@@ -10,7 +10,7 @@ owners:
   - internal/constants/
   - internal/services/governance/
   - internal/tools/versionsync/
-  - buf.gen.yaml
+  - protocol/buf.gen.yaml
   - Makefile
 related:
   - docs/architecture/governance.md
@@ -61,7 +61,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-PROT-VER-01 | The root `VERSION` file is the sole source of truth for platform and protocol version numbers. The declarations that `internal/tools/versionsync` checks MUST remain in exact string synchronization with it: the protocol document headers (`protocol/docs/a2a.md`, `protocol/docs/constants.md`, `protocol/docs/mcp.md`, `protocol/docs/spec.md`), the `version` declarations in `package.json` and `package-lock.json` for first-party npm packages (`console`, `evaluation-explorer`, `ztd-adapter`, `protocol/node`, and `website`), the `README.md` version badge, the hero chip in `website/src/index.html`, `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` (Swagger `@version`). |
+| INV-PROT-VER-01 | The root `VERSION` file is the sole source of truth for platform and protocol version numbers. The declarations that `internal/tools/versionsync` checks MUST remain in exact string synchronization with it: the protocol document headers (`protocol/docs/a2a.md`, `protocol/docs/constants.md`, `protocol/docs/mcp.md`, `protocol/docs/spec.md`), the `version` declarations in `package.json` and `package-lock.json` for first-party npm packages (`web/console`, `web/evaluation-explorer`, `web/ztd-adapter`, `protocol/node`, and `web/website`), the `README.md` version badge, the hero chip in `web/website/src/index.html`, `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` (Swagger `@version`). |
 | INV-PROT-VER-02 | Go protocol packages are part of the root module `github.com/zerotrustdata/ztd` (`go.mod`) and are versioned exclusively through root git tags of the form `vX.Y.Z`. External consumers resolve them with `go get github.com/zerotrustdata/ztd@vX.Y.Z`. Release tooling creates no `protocol/v*` tags. |
 | INV-PROT-VER-03 | The release target `make release` MUST run from clean `main` at `origin/main`. It MUST fail closed if version synchronization leaves uncommitted changes, if the release notes document `docs/release_notes/v<MAJOR_MINOR>.x/v<VERSION>.md` is missing, or if the local tag `v<VERSION>` already exists. |
 | INV-PROT-VER-04 | The CI step `Verify Version Sync` in job `ci` of `.github/workflows/build-and-test.yml` MUST run `make version-sync-check` on pushes and pull requests to `main`, terminating the build if any version declaration diverges from `VERSION`. |
@@ -72,13 +72,13 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | --- | --- |
 | INV-PROT-SCHEMA-01 | Protobuf schemas in `protocol/proto/ztd/` are the canonical source of truth for wire structures. Generated Go code under `protocol/proto/ztd/` and generated TypeScript code under `protocol/node/src/gen/` MUST NOT be hand-edited and MUST only be updated through `make proto-generate`. |
 | INV-PROT-SCHEMA-02 | Client-facing surfaces that carry governed transactions (governed HTTP endpoints, WebSocket pub/sub, receipts, audit exports) MUST carry `GovernanceEnvelope` as canonical protojson. Raw binary protobuf is restricted to internal encodings. |
-| INV-PROT-SCHEMA-03 | Protobuf code generation MUST use Buf configured via `protocol/proto/buf.yaml`, the root `buf.gen.yaml` (Go), and `protocol/node/buf.gen.yaml` (TypeScript). The build MUST rely on `buf generate` rather than requiring a standalone `protoc` compiler binary. |
+| INV-PROT-SCHEMA-03 | Protobuf code generation MUST use Buf configured via `protocol/proto/buf.yaml`, `protocol/buf.gen.yaml` (Go), and `protocol/node/buf.gen.yaml` (TypeScript). The build MUST rely on `buf generate` rather than requiring a standalone `protoc` compiler binary. |
 
 ### Constants Registries and Schemas (`INV-PROT-CONST`)
 
 | ID | Rule |
 | --- | --- |
-| INV-PROT-CONST-01 | JSON files in `protocol/constants/` are the authoritative data for protocol constants. Go constants in `internal/constants/` (including generated `events_gen.go` and `action_types_gen.go`) and generated TypeScript event constants in `console/src/generated/events.ts` MUST mirror the JSON source of truth and be validated by `make constants-check`. |
+| INV-PROT-CONST-01 | JSON files in `protocol/constants/` are the authoritative data for protocol constants. Go constants in `internal/constants/` (including generated `events_gen.go` and `action_types_gen.go`) and generated TypeScript event constants in `web/console/src/generated/events.ts` MUST mirror the JSON source of truth and be validated by `make constants-check`. |
 | INV-PROT-CONST-03 | Every registered event family in `protocol/constants/events.json` MUST be classified in `protocol/constants/event_dashboard_classification.json` (`produced_to_sse`, `governed_record_only`, `mixed`, or `unsupported`), enforced by `internal/constants/event_dashboard_classification_test.go`. |
 
 ### Workload Identity (`INV-PROT-ID`)
@@ -102,9 +102,9 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | --- | --- | --- |
 | Go protocol package | `protocol/go_package.go`, `protocol/workload_identity.go` | `./ztd test unit --pkg ./protocol` |
 | Workload identity helpers | `protocol/workload_identity.go` | `./ztd test unit --pkg ./protocol --run TestWorkloadIdentity` |
-| Protobuf schemas and specs | `protocol/proto/ztd/`, `buf.gen.yaml`, `protocol/proto/buf.yaml` | `make proto-generate && git diff --exit-code` |
+| Protobuf schemas and specs | `protocol/proto/ztd/`, `protocol/buf.gen.yaml`, `protocol/proto/buf.yaml` | `make proto-generate && git diff --exit-code` |
 | TypeScript protobuf package | `protocol/node/` | `npm --prefix protocol/node run typecheck` and `npm --prefix protocol/node test` |
-| Observe contract generator | `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack:check` from `ztd-adapter/` |
+| Observe contract generator | `web/ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack:check` from `web/ztd-adapter/` |
 | Canonicalization vectors | `protocol/vectors/` | `./ztd test unit --pkg ./protocol` |
 | Hash parity vectors | `protocol/conformance/` | `./ztd test unit --pkg ./internal/governance --run TestHashParity` |
 | JSON constant registries | `protocol/constants/` | `make doctrines-validate && make constants-check` |
@@ -204,7 +204,7 @@ The `protocol/constants/` directory maintains the authoritative JSON registries 
 - `events.json`: Authoritative taxonomy of all platform event types.
 - `event_dashboard_classification.json`: Maps events to dashboard stream behaviors (`produced_to_sse`, `governed_record_only`, `mixed`, `unsupported`).
 - `internal/constants/action_types_gen.go` and `internal/constants/events_gen.go`: Code-generated Go constants mirroring the JSON registries via `make constants-generate`.
-- `console/src/generated/events.ts`: Code-generated TypeScript constants for browser clients.
+- `web/console/src/generated/events.ts`: Code-generated TypeScript constants for browser clients.
 - `protocol/constants/doctrine/`: L1 security heuristic registries (`blacklist_doctrine.json`, `whitelist_doctrine.json`, `gitleaks_doctrine.json`, `owasp_crs_doctrine.json`, `mcp_vectors_doctrine.json`, `halo_mitre_doctrine.json`) and the source index `doctrine_registry.json`.
 
 ## Workload Identity (SPIFFE)
@@ -219,7 +219,7 @@ Platform identities use the canonical SPIFFE trust domain `ztd.local` (`protocol
 
 All first-party components adhere strictly to the root `VERSION` file:
 
-1. **Check and Sync**: `internal/tools/versionsync` verifies that the `Version:` headers of `protocol/docs/a2a.md`, `constants.md`, `mcp.md`, and `spec.md`, the `package.json` and `package-lock.json` root versions of first-party npm packages, the `README.md` version badge, the website hero chip (`website/src/index.html`), `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` (Swagger `@version`) match `VERSION`. Verified with `make version-sync-check`.
+1. **Check and Sync**: `internal/tools/versionsync` verifies that the `Version:` headers of `protocol/docs/a2a.md`, `constants.md`, `mcp.md`, and `spec.md`, the `package.json` and `package-lock.json` root versions of first-party npm packages, the `README.md` version badge, the website hero chip (`web/website/src/index.html`), `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` (Swagger `@version`) match `VERSION`. Verified with `make version-sync-check`.
 2. **Release Target**: `make release` requires clean `main` at `origin/main`. It runs version sync, requires a clean working tree and release notes, then tags and pushes `v<VERSION>`. See [Release Process](../devs/release_process.md) for the full workflow.
 
 ## Anti-patterns

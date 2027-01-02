@@ -27,7 +27,7 @@ owners:
   - internal/services/inference/model_manifest.json
   - internal/tools/versionsync/
   - internal/cli/cmd/test/release_smoke.go
-  - website/worker.js
+  - web/website/worker.js
 related:
   - docs/devs/devs.md
   - docs/devs/docs.md
@@ -177,7 +177,7 @@ Release files go to the `ztd-releases` R2 bucket in a fixed order:
 2. **GitHub publish.** The draft release becomes public.
 3. **Promotion.** `latest.json` (`{"version": "<VERSION>"}`) is written last.
 
-`website/worker.js` serves `/v/<version>/<file>` as immutable for versions at or above `DOWNLOAD_FLOOR` in `website/src/releases.js` and returns `404` for older versions. Unversioned routes resolve through `latest.json` and are cached for 5 minutes.
+`web/website/worker.js` serves `/v/<version>/<file>` as immutable for versions at or above `DOWNLOAD_FLOOR` in `web/website/src/releases.js` and returns `404` for older versions. Unversioned routes resolve through `latest.json` and are cached for 5 minutes.
 
 **Recovery.** If any job in the tag run fails, fix the cause (for example, a secret) and run `gh run rerun <run-id> --failed`. Reruns pick up where the run stopped: a rerun after `build` reuses the already-signed set, and `publish` resumes partial GitHub and R2 uploads without overwriting anything. Do not move the tag or delete objects. Until promotion succeeds, unversioned downloads keep serving the previous version.
 
