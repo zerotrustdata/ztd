@@ -25,7 +25,7 @@ func TestDefaultModelManifest_ValidatesEmbeddedPinsAndProfiles(t *testing.T) {
 	require.Len(t, manifest.Artifacts, 5)
 	require.Len(t, manifest.Profiles, 4)
 
-	arbiter, err := manifest.ArtifactByID("ztd-arbiter-e2b-v3-Q4_K_M")
+	arbiter, err := manifest.ArtifactByID("ztd-arbiter-e2b-v4-Q4_K_M")
 	require.NoError(t, err)
 	assert.Equal(t, LocalModelRoleArbiter, arbiter.Role)
 	assert.Equal(t, "pplx-decider", arbiter.GGUF.DecisionType)
@@ -35,7 +35,7 @@ func TestDefaultModelManifest_ValidatesEmbeddedPinsAndProfiles(t *testing.T) {
 	artifacts16gHybrid, err := manifest.ArtifactsForProfile(HardwareProfileLocal16G, LocalStackModeHybrid)
 	require.NoError(t, err)
 	require.Len(t, artifacts16gHybrid, 2)
-	assert.Equal(t, "ztd-arbiter-e2b-v3-Q4_K_M", artifacts16gHybrid[0].ID)
+	assert.Equal(t, "ztd-arbiter-e2b-v4-Q4_K_M", artifacts16gHybrid[0].ID)
 	assert.Equal(t, "ztd-dash-k2-4b-v1-Q4_K_M", artifacts16gHybrid[1].ID)
 
 	artifacts16gSov, err := manifest.ArtifactsForProfile(HardwareProfileLocal16G, LocalStackModeSovereign)
@@ -54,7 +54,7 @@ func TestDefaultModelManifest_ValidatesEmbeddedPinsAndProfiles(t *testing.T) {
 	artifactsEdge, err := manifest.ArtifactsForProfile(HardwareProfileLocalEdge, LocalStackModeHybrid)
 	require.NoError(t, err)
 	require.Len(t, artifactsEdge, 2)
-	assert.Equal(t, "functiongemma-270m-ztd-v2-Q8_0", artifactsEdge[1].ID)
+	assert.Equal(t, "functiongemma-270m-zero-trust-dash-v3-Q8_0", artifactsEdge[1].ID)
 }
 
 func TestValidateModelManifest_RejectsInvalidPinsAndInsecureMirrors(t *testing.T) {

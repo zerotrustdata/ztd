@@ -33,8 +33,9 @@ First-party HTTP backend serving `/api/exchange/*` alongside a `ztd` Gateway (be
 | `--listen` | `127.0.0.1:8788` | HTTP listen address behind reverse proxy (`/api/exchange/*`) |
 | `--project-root` | cwd | Path to the `ztd` project root holding `.ztd/` |
 | `--db-path` | `<project-root>/.ztd/exchange.db` | Path to the SQLite listings database |
-| `--endpoint` | `enroll.opendevops.ai` | `ztd` Gateway mTLS endpoint to dial |
-| `--public-endpoint` | `enroll.opendevops.ai` | Public Gateway hostname printed in `ztd operator start` commands |
+| `--endpoint` | `enroll.opendevops.ai` | `ztd` Gateway mTLS endpoint to dial (may be `127.0.0.1` when co-resident with the Gateway) |
+| `--public-endpoint` | `enroll.opendevops.ai` | Public Gateway hostname printed in `ztd operator start` commands and returned as `gateway_endpoint` |
+| `--allow-loopback-public-endpoint` | `false` | Permit loopback/unspecified `--public-endpoint` values for local development (fails closed by default) |
 | `--port` | `0` | Optional Gateway HTTPS/mTLS port override |
 | `--app-name` | `ztd-exchange` | Enrolled `ztd` app identity name for governed inference dispatch |
 | `--sync-interval` | `10s` | Periodic Gateway reconciliation interval |

@@ -50,6 +50,7 @@ class DeciderExample:
     option_token_ids: list[int]
     label_index: int
     weight: float
+    teacher_probs: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,9 @@ class DeciderConfig:
     max_grad_norm: float = 1.0
     label_smoothing: float = 0.02
     vocab_anchor_weight: float = 0.05
+    distill_alpha: float = 0.0
+    distill_temperature: float = 1.5
+    distill_alpha_by_task: dict[str, float] | None = None
     eval_every_steps: int = 60
     gradient_checkpointing: bool = True
 
@@ -183,6 +187,20 @@ def encode_decider_dataset(
             weight = float(row.get("weight", 1.0))
             if not math.isfinite(weight) or weight <= 0:
                 raise ValueError(f"{path}:{line_no}: invalid weight {weight}")
+            teacher_probs: tuple[float, ...] | None = None
+            raw_tp = row.get("teacher_probs")
+            if raw_tp is not None:
+                if not isinstance(raw_tp, list) or len(raw_tp) != len(options):
+                    raise ValueError(
+                        f"{path}:{line_no}: teacher_probs must be a list of length {len(options)}"
+                    )
+                parsed_tp = [float(p) for p in raw_tp]
+                if any((not math.isfinite(p) or p < 0.0 or p > 1.0) for p in parsed_tp):
+                    raise ValueError(f"{path}:{line_no}: teacher_probs values must be finite in [0, 1]")
+                tp_sum = sum(parsed_tp)
+                if not math.isfinite(tp_sum) or abs(tp_sum - 1.0) > 1e-2:
+                    raise ValueError(f"{path}:{line_no}: teacher_probs must sum to 1.0 (got {tp_sum})")
+                teacher_probs = tuple(p / tp_sum for p in parsed_tp)
             examples.append(
                 DeciderExample(
                     row_id=str(row["id"]),
@@ -192,9 +210,17 @@ def encode_decider_dataset(
                     option_token_ids=opt_tok_ids,
                     label_index=label_idx,
                     weight=weight,
+                    teacher_probs=teacher_probs,
                 )
             )
     return examples, stats
+
+
+def resolve_distill_alpha(cfg: DeciderConfig, task: str) -> float:
+    """Resolve task-specific KD mixing weight in [0, 1]."""
+    if cfg.distill_alpha_by_task is not None and task in cfg.distill_alpha_by_task:
+        return float(cfg.distill_alpha_by_task[task])
+    return float(cfg.distill_alpha)
 
 
 def compute_decision_loss(
@@ -204,12 +230,26 @@ def compute_decision_loss(
     *,
     label_smoothing: float,
     vocab_anchor_weight: float,
+    teacher_probs: Sequence[float] | None = None,
+    distill_alpha: float = 0.0,
+    distill_temperature: float = 1.5,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Compute restricted-option CE + optional small full-vocab anchor on a 1D vocab logit vector."""
+    """Compute restricted-option CE + optional soft-teacher KL + optional full-vocab anchor."""
     opt_idx = torch.tensor(option_token_ids, dtype=torch.long, device=logits_last.device)
     opt_logits = logits_last.index_select(0, opt_idx).unsqueeze(0)  # (1, K)
     target_opt = torch.tensor([label_index], dtype=torch.long, device=logits_last.device)
-    loss_opt = F.cross_entropy(opt_logits, target_opt, label_smoothing=label_smoothing)
+    loss_hard = F.cross_entropy(opt_logits, target_opt, label_smoothing=label_smoothing)
+    if teacher_probs is not None and distill_alpha > 0.0:
+        if distill_temperature <= 0.0 or not math.isfinite(distill_temperature):
+            raise ValueError(f"distill_temperature must be finite > 0, got {distill_temperature}")
+        t = float(distill_temperature)
+        p_t = torch.tensor(list(teacher_probs), dtype=torch.float32, device=logits_last.device).clamp(min=1e-6, max=1.0)
+        q_soft = F.softmax(torch.log(p_t) / t, dim=-1).unsqueeze(0)
+        log_p_soft = F.log_softmax(opt_logits / t, dim=-1)
+        loss_kd = F.kl_div(log_p_soft, q_soft, reduction="batchmean") * (t * t)
+        loss_opt = (1.0 - float(distill_alpha)) * loss_hard + float(distill_alpha) * loss_kd
+    else:
+        loss_opt = loss_hard
     if vocab_anchor_weight > 0.0:
         target_vocab = torch.tensor([option_token_ids[label_index]], dtype=torch.long, device=logits_last.device)
         loss_vocab = F.cross_entropy(logits_last.unsqueeze(0), target_vocab)
@@ -377,10 +417,25 @@ def load_decider_config(path: Path) -> DeciderConfig:
     raw = load_yaml(path)
     if not isinstance(raw, dict):
         raise ConfigError(f"{path}: expected YAML mapping")
+    raw = dict(raw)
     if "exclude_tasks" in raw and raw["exclude_tasks"] is not None:
-        raw = dict(raw)
         raw["exclude_tasks"] = tuple(str(t) for t in raw["exclude_tasks"])
-    return DeciderConfig(**raw)
+    if "distill_alpha_by_task" in raw and raw["distill_alpha_by_task"] is not None:
+        if not isinstance(raw["distill_alpha_by_task"], dict):
+            raise ConfigError(f"{path}: distill_alpha_by_task must be a mapping")
+        parsed_map: dict[str, float] = {}
+        for k, v in raw["distill_alpha_by_task"].items():
+            fv = float(v)
+            if not math.isfinite(fv) or fv < 0.0 or fv > 1.0:
+                raise ConfigError(f"{path}: distill_alpha_by_task[{k!r}] must be in [0, 1], got {fv}")
+            parsed_map[str(k)] = fv
+        raw["distill_alpha_by_task"] = parsed_map
+    cfg = DeciderConfig(**raw)
+    if not math.isfinite(cfg.distill_alpha) or cfg.distill_alpha < 0.0 or cfg.distill_alpha > 1.0:
+        raise ConfigError(f"{path}: distill_alpha must be in [0, 1], got {cfg.distill_alpha}")
+    if not math.isfinite(cfg.distill_temperature) or cfg.distill_temperature <= 0.0:
+        raise ConfigError(f"{path}: distill_temperature must be > 0, got {cfg.distill_temperature}")
+    return cfg
 
 
 def cosine_lr(step: int, total_steps: int, warmup_steps: int, base_lr: float, min_lr_ratio: float) -> float:
@@ -505,6 +560,9 @@ def train_decider(cfg: DeciderConfig) -> dict[str, Any]:
                     ex.label_index,
                     label_smoothing=cfg.label_smoothing,
                     vocab_anchor_weight=cfg.vocab_anchor_weight,
+                    teacher_probs=ex.teacher_probs,
+                    distill_alpha=resolve_distill_alpha(cfg, ex.task),
+                    distill_temperature=cfg.distill_temperature,
                 )
             scaled = (raw_loss * ex.weight) / float(cfg.grad_accum)
             scaled.backward()

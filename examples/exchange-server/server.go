@@ -834,6 +834,29 @@ func formatCLIEndpointArg(gatewayEndpoint string) (string, error) {
 	return candidate, nil
 }
 
+func isLoopbackOrUnspecifiedEndpoint(endpoint string) bool {
+	host := strings.TrimSpace(endpoint)
+	if host == "" {
+		return false
+	}
+	if strings.Contains(host, "://") {
+		if parsed, err := url.Parse(host); err == nil && parsed.Hostname() != "" {
+			host = parsed.Hostname()
+		}
+	} else if splitHost, _, err := net.SplitHostPort(host); err == nil {
+		host = splitHost
+	} else {
+		host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.IsLoopback() || ip.IsUnspecified()
+	}
+	return false
+}
+
 func buildOperatorStartCommand(endpoint string, caps constants.OperatorCapabilities, linkKey, engine, modelsDir string) string {
 	parts := []string{
 		"ztd", "operator", "start",

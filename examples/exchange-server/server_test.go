@@ -288,6 +288,32 @@ func TestSafeModelsDirAndEndpointValidation(t *testing.T) {
 			assert.Error(t, err, "expected invalid endpoint: %q", bad)
 		}
 	})
+
+	t.Run("isLoopbackOrUnspecifiedEndpoint detects loopback and unspecified hosts", func(t *testing.T) {
+		t.Parallel()
+		for _, loop := range []string{
+			"127.0.0.1",
+			"127.0.0.1:8443",
+			"https://127.0.0.1:8443",
+			"127.0.1.1",
+			"localhost",
+			"localhost:8443",
+			"[::1]:8443",
+			"::1",
+			"0.0.0.0",
+			"::",
+		} {
+			assert.True(t, isLoopbackOrUnspecifiedEndpoint(loop), "expected loopback/unspecified: %q", loop)
+		}
+		for _, pub := range []string{
+			"enroll.opendevops.ai",
+			"enroll.opendevops.ai:8443",
+			"https://enroll.opendevops.ai:8443",
+			"34.63.83.239",
+		} {
+			assert.False(t, isLoopbackOrUnspecifiedEndpoint(pub), "expected public endpoint: %q", pub)
+		}
+	})
 }
 
 func TestExchangeServer_ContentTypeAndSecurityHeaders(t *testing.T) {

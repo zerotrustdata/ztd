@@ -108,3 +108,28 @@ func parseChatTemplateSampleWithOptions(tmplSrc, messagesJSON, toolsJSON, assist
 	}
 	return out, nil
 }
+
+type nemotronPayloadParts struct {
+	Prefix string `json:"prefix"`
+	Suffix string `json:"suffix"`
+}
+
+func formatNemotronPayload(stateJSON, instructionsJSON, optionsJSON string) (nemotronPayloadParts, error) {
+	cs := C.CString(stateJSON)
+	defer C.free(unsafe.Pointer(cs))
+	ci := C.CString(instructionsJSON)
+	defer C.free(unsafe.Pointer(ci))
+	co := C.CString(optionsJSON)
+	defer C.free(unsafe.Pointer(co))
+
+	var cerr *C.char
+	raw := C.ztde_nemotron_format_payload(cs, ci, co, &cerr)
+	if raw == nil {
+		return nemotronPayloadParts{}, takeErr(cerr)
+	}
+	var out nemotronPayloadParts
+	if err := json.Unmarshal([]byte(takeStr(raw)), &out); err != nil {
+		return nemotronPayloadParts{}, err
+	}
+	return out, nil
+}

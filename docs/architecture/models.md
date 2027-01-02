@@ -108,28 +108,28 @@ ztd's post-trained local models are trained from governed, vault-sealed traces v
 | `gemma4-e2b-ztd-decider-v3-Q4_K_M` *(legacy `v1.19.0`–`v1.19.1`)* | Gemma 4 E2B (`Q4_K_M`, `3.2 GB`) | Legacy Evaluation Criterion Judge | Logit-head (`noul`), `8K` auto-capped | `~2.5–2.6 GiB` | Locked Eval Judge for historical `v1.19.0`–`v1.19.1` leaderboards (`--judge-decision --judge-decision-threshold 0.54`). Superseded by unified `ztd-arbiter-e2b-v2-Q4_K_M` in `v1.19.2`. |
 | `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` | Gemma 4 E4B (`Q4_K_M`, SMPO) | 100%-local sovereign Primary (`Sage`) executor (`<= 4B`) | Generative, `32K` ctx | `~6.0–7.5 GiB` at `32K` | Published `v1.19.2` sovereign primary (`83/104 = 79.8%` solo at `$0`, `0` invalid, `+8.65 pp` over stock `gemma-4-E4B-it`; Apache 2.0). Shared across both benchmarked formations and the compiled-in sovereign bundle manifest (compatible with `--inference-engine-decode-guard`). |
 
-Published Apache 2.0 model repositories on Hugging Face: [badoot/ztd-dash-e4b-v1](https://huggingface.co/badoot/ztd-dash-e4b-v1), [badoot/ztd-arbiter-e2b-v2](https://huggingface.co/badoot/ztd-arbiter-e2b-v2), and [badoot/ztd-primary-e4b-v2](https://huggingface.co/badoot/ztd-primary-e4b-v2).
+Published Apache 2.0 champion model repositories on Hugging Face under [huggingface.co/zerotrustdata](https://huggingface.co/zerotrustdata): [zerotrustdata/ztd-arbiter-e2b-v4](https://huggingface.co/zerotrustdata/ztd-arbiter-e2b-v4), [zerotrustdata/ztd-dash-k2-4b-v1](https://huggingface.co/zerotrustdata/ztd-dash-k2-4b-v1), [zerotrustdata/ztd-dash-granite42-3b-v1](https://huggingface.co/zerotrustdata/ztd-dash-granite42-3b-v1), [zerotrustdata/functiongemma-270m-zero-trust-dash-v3](https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-dash-v3), [zerotrustdata/gemma4-e4b-zero-trust-sage-v1](https://huggingface.co/zerotrustdata/gemma4-e4b-zero-trust-sage-v1), [zerotrustdata/qwen3-0.6b-zero-trust-arbiter-v1](https://huggingface.co/zerotrustdata/qwen3-0.6b-zero-trust-arbiter-v1), and [zerotrustdata/functiongemma-270m-zero-trust-finance-v1](https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-finance-v1).
 
 ### Compiled-In Sovereign Bundle Manifest and Hardware Profiles
 
-For zero-config local deployments (`ztd up`, `ztd models`, and air-gapped sovereign bundles built via `make release-sovereign-bundle`), ztd embeds `internal/services/inference/model_manifest.json` (`schema_version: 1.0.0`, `release: v1.19.2`) directly into the binary. Every entry pins exact byte size, 64-hex SHA-256 digest, Apache 2.0 license, GGUF architecture, and anonymous HTTPS mirrors validated offline by `make models-check` and online by `make models-verify-mirrors` (`scripts/release_models.py`). Distinct from the published `v1.19.2` benchmarked formation models above (`arbiter-v2` and `dash-e4b-v1`), the compiled-in manifest ships next-generation zero-swap bundle artifacts tailored to consumer VRAM tiers (retaining `primary-e4b-v2` for offline sovereign mode):
+For zero-config local deployments (`ztd up`, `ztd models`, and air-gapped sovereign bundles built via `make release-sovereign-bundle`), ztd embeds `internal/services/inference/model_manifest.json` (`schema_version: 1.0.0`) directly into the binary. Every entry pins exact byte size, 64-hex SHA-256 digest, Apache 2.0 license, GGUF architecture, and anonymous HTTPS mirrors under `https://huggingface.co/zerotrustdata/` validated offline by `make models-check` and online by `make models-verify-mirrors` (`scripts/release_models.py`):
 
 | Artifact ID | Role | Architecture / Quantization | Est. VRAM | Scope in Zero-Config Stack |
 | :--- | :--- | :--- | ---: | :--- |
-| `ztd-arbiter-e2b-v3-Q4_K_M` | `arbiter` | `gemma4` / `Q4_K_M` (`pplx-decider`) | `3277 MiB` | Default Router + 5-seat ML-DSA-65 Tribunal across all four hardware profiles (`8K` decision ctx). |
+| `ztd-arbiter-e2b-v4-Q4_K_M` | `arbiter` | `gemma4` / `Q4_K_M` (`pplx-decider`) | `3277 MiB` | Default Router + 5-seat ML-DSA-65 Tribunal across all four hardware profiles (`8K` decision ctx). |
 | `ztd-dash-k2-4b-v1-Q4_K_M` | `dash` | `k2-horizon` / `Q4_K_M` | `3900 MiB` | Zero-swap `local-pro` and `local-16g` executor (`32K` ctx). |
 | `ztd-dash-granite42-3b-v1-Q4_K_M` | `dash` | `granite` / `Q4_K_M` | `3100 MiB` | Zero-swap `local-8g` executor (`16K` ctx). |
-| `functiongemma-270m-ztd-v2-Q8_0` | `edge` | `gemma3` / `Q8_0` | `512 MiB` | Ultra-lite `local-edge` CPU tool caller (`8K` ctx, zero GPU VRAM required). |
-| `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` | `primary` | `gemma4` / `Q4_K_M` | `6400 MiB` | Sovereign offline Primary (`Sage`) for `local-pro` and `local-16g` when `--mode sovereign` is selected. |
+| `functiongemma-270m-zero-trust-dash-v3-Q8_0` | `edge` | `gemma3` / `Q8_0` | `512 MiB` | Ultra-lite `local-edge` CPU tool caller (`8K` ctx, zero GPU VRAM required). |
+| `gemma4-e4b-zero-trust-sage-v1-Q4_K_M` | `primary` | `gemma4` / `Q4_K_M` | `6400 MiB` | Sovereign offline Primary (`Sage`) for `local-pro` and `local-16g` when `--mode sovereign` is selected. |
 
 `ztd up` and `ztd models status` probe local GPU VRAM and host RAM to auto-select one of four co-residency profiles (all configured with `kv_cache_type: q8_0` and `flash_attn: auto`):
 
 | Profile ID | Min VRAM / Host RAM | Generative / Decision Ctx | `gpu_layers` / `models_max` | Dedicated Tribunal | Modes & Pinned Roles |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `local-pro` | `22528 MiB` / `16384 MiB` | `32768` / `8192` | `all` / `3` | Yes (`local-tribunal`) | `hybrid`, `sovereign`: `arbiter-v3` + `dash-k2-4b-v1` + `primary-e4b-v2` (`sovereign`). |
-| `local-16g` | `14336 MiB` / `16384 MiB` | `32768` / `8192` | `all` / `2` | Yes (`local-tribunal`) | `hybrid`, `sovereign`: `arbiter-v3` + `dash-k2-4b-v1` + `primary-e4b-v2` (`sovereign`). |
-| `local-8g` | `7168 MiB` / `8192 MiB` | `16384` / `8192` | `all` / `2` | No (shared `arbiter-v3`) | `hybrid`: `arbiter-v3` + `dash-granite42-3b-v1`. |
-| `local-edge` | `0 MiB` / `6144 MiB` | `8192` / `8192` | `0` / `2` | No (CPU `arbiter-v3`) | `hybrid`: `arbiter-v3` + `functiongemma-270m-ztd-v2`. |
+| `local-pro` | `22528 MiB` / `16384 MiB` | `32768` / `8192` | `all` / `3` | Yes (`local-tribunal`) | `hybrid`, `sovereign`: `arbiter-v4` + `dash-k2-4b-v1` + `sage-v1` (`sovereign`). |
+| `local-16g` | `14336 MiB` / `16384 MiB` | `32768` / `8192` | `all` / `2` | Yes (`local-tribunal`) | `hybrid`, `sovereign`: `arbiter-v4` + `dash-k2-4b-v1` + `sage-v1` (`sovereign`). |
+| `local-8g` | `7168 MiB` / `8192 MiB` | `16384` / `8192` | `all` / `2` | No (shared `arbiter-v4`) | `hybrid`: `arbiter-v4` + `dash-granite42-3b-v1`. |
+| `local-edge` | `0 MiB` / `6144 MiB` | `8192` / `8192` | `0` / `2` | No (CPU `arbiter-v4`) | `hybrid`: `arbiter-v4` + `functiongemma-270m-zero-trust-dash-v3`. |
 
 Inspect live catalog hashes and mirror URLs directly with `./ztd models catalog --json`.
 

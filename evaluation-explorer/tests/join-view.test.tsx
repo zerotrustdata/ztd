@@ -9,7 +9,9 @@ import {
   isChatPayload,
   isJoinOperatorEntry,
   isLinkKeyCommandPayload,
+  isLoopbackOrUnspecifiedHost,
   isOperatorsPayload,
+  resolveGatewayEndpoint,
   type JoinOperatorEntry,
   type LinkKeyCommandPayload,
   type OperatorsPayload,
@@ -134,6 +136,9 @@ describe('JoinView', () => {
 
     // Defaults to the Join Gateway tab with Join-oriented verbiage
     expect(screen.getByRole('heading', { level: 1, name: 'Join This ztd Gateway' })).toBeInTheDocument();
+    expect(screen.getByText(/Connect a ztd Operator to/i)).toHaveTextContent(
+      /Connect a ztd Operator to enroll\.opendevops\.ai over outbound post-quantum mTLS/i,
+    );
     expect(screen.getByRole('tab', { name: 'Join Gateway' })).toHaveAttribute('aria-selected', 'true');
     const operatorsTab = await screen.findByRole('tab', { name: 'Operators & Playground (2 online)' });
 
@@ -747,5 +752,23 @@ describe('JoinView', () => {
       await vi.advanceTimersByTimeAsync(20_000);
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses loopback gateway endpoints on public origins while keeping custom and local-dev endpoints', () => {
+    expect(isLoopbackOrUnspecifiedHost('127.0.0.1')).toBe(true);
+    expect(isLoopbackOrUnspecifiedHost('127.0.0.1:8443')).toBe(true);
+    expect(isLoopbackOrUnspecifiedHost('https://127.0.0.1:8443')).toBe(true);
+    expect(isLoopbackOrUnspecifiedHost('localhost')).toBe(true);
+    expect(isLoopbackOrUnspecifiedHost('[::1]:8443')).toBe(true);
+    expect(isLoopbackOrUnspecifiedHost('0.0.0.0')).toBe(true);
+    expect(isLoopbackOrUnspecifiedHost('enroll.opendevops.ai')).toBe(false);
+
+    expect(resolveGatewayEndpoint('127.0.0.1', 'opendevops.ai')).toBe('enroll.opendevops.ai');
+    expect(resolveGatewayEndpoint('127.0.0.1:8443', 'next.opendevops.ai')).toBe('enroll.opendevops.ai');
+    expect(resolveGatewayEndpoint('localhost', 'opendevops.ai')).toBe('enroll.opendevops.ai');
+    expect(resolveGatewayEndpoint('[::1]:8443', 'opendevops.ai')).toBe('enroll.opendevops.ai');
+    expect(resolveGatewayEndpoint('', 'opendevops.ai')).toBe('enroll.opendevops.ai');
+    expect(resolveGatewayEndpoint('gw.example.com', 'opendevops.ai')).toBe('gw.example.com');
+    expect(resolveGatewayEndpoint('127.0.0.1', 'localhost')).toBe('127.0.0.1');
   });
 });

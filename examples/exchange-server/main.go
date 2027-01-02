@@ -51,9 +51,10 @@ func run() int {
 		listenAddr       string
 		projectRoot      string
 		dbPath           string
-		gatewayEndpoint  string
-		publicEndpoint   string
-		gatewayPort      int
+		gatewayEndpoint             string
+		publicEndpoint              string
+		allowLoopbackPublicEndpoint bool
+		gatewayPort                 int
 		appName          string
 		syncInterval     time.Duration
 		inferenceTimeout time.Duration
@@ -67,6 +68,7 @@ func run() int {
 	flag.StringVar(&dbPath, "db-path", "", "Path to SQLite listings database (defaults to <project-root>/.ztd/exchange.db)")
 	flag.StringVar(&gatewayEndpoint, "endpoint", "enroll.opendevops.ai", "ztd Gateway mTLS endpoint to dial")
 	flag.StringVar(&publicEndpoint, "public-endpoint", "enroll.opendevops.ai", "Public Gateway hostname printed in copy-paste operator start commands")
+	flag.BoolVar(&allowLoopbackPublicEndpoint, "allow-loopback-public-endpoint", false, "Allow loopback or unspecified --public-endpoint values (for local development only)")
 	flag.IntVar(&gatewayPort, "port", 0, "Optional ztd Gateway HTTPS/mTLS port override")
 	flag.StringVar(&appName, "app-name", DefaultAppName, "Enrolled ztd app identity name for governed inference dispatch")
 	flag.DurationVar(&syncInterval, "sync-interval", 10*time.Second, "Periodic Gateway reconciliation interval")
@@ -85,6 +87,11 @@ func run() int {
 	validatedPublicEndpoint, endpointErr := formatCLIEndpointArg(publicEndpoint)
 	if endpointErr != nil {
 		logger.Error("invalid --public-endpoint value", "endpoint", publicEndpoint, "error", endpointErr)
+		return 2
+	}
+	if isLoopbackOrUnspecifiedEndpoint(validatedPublicEndpoint) && !allowLoopbackPublicEndpoint {
+		logger.Error("refusing loopback or unspecified --public-endpoint without --allow-loopback-public-endpoint; pass the public Gateway hostname (e.g. enroll.opendevops.ai) while keeping --endpoint on loopback if desired",
+			"public_endpoint", validatedPublicEndpoint)
 		return 2
 	}
 

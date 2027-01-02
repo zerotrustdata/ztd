@@ -132,6 +132,7 @@ interface CopyStatus {
 type JoinTab = 'join' | 'operators';
 type OperatorsFetchOutcome = 'ok' | 'error' | 'unavailable' | 'aborted';
 
+const DEFAULT_GATEWAY_ENDPOINT = 'enroll.opendevops.ai';
 const JOIN_UNAVAILABLE_MESSAGE = 'Gateway join service not available on this host.';
 const OPERATORS_POLL_MS = 5000;
 const ENROLLMENT_POLL_MS = 3000;
@@ -306,6 +307,49 @@ export function isChatPayload(value: unknown): value is ChatPayload {
   );
 }
 
+function extractEndpointHostname(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('://')) {
+    try {
+      return new URL(trimmed).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    } catch {
+      return '';
+    }
+  }
+  if (trimmed.startsWith('[')) {
+    const end = trimmed.indexOf(']');
+    if (end > 1) return trimmed.slice(1, end).toLowerCase();
+  }
+  const firstColon = trimmed.indexOf(':');
+  const lastColon = trimmed.lastIndexOf(':');
+  if (firstColon !== -1 && firstColon === lastColon) {
+    return trimmed.slice(0, firstColon).toLowerCase();
+  }
+  return trimmed.toLowerCase();
+}
+
+export function isLoopbackOrUnspecifiedHost(raw: string): boolean {
+  const host = extractEndpointHostname(raw);
+  if (!host) return false;
+  if (host === 'localhost' || host === '::1' || host === '::' || host === '0.0.0.0') {
+    return true;
+  }
+  return /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+export function resolveGatewayEndpoint(
+  reported: string | undefined,
+  pageHostname: string = typeof window !== 'undefined' ? window.location.hostname : '',
+): string {
+  const trimmed = (reported ?? '').trim();
+  if (!trimmed) return DEFAULT_GATEWAY_ENDPOINT;
+  if (isLoopbackOrUnspecifiedHost(trimmed) && pageHostname && !isLoopbackOrUnspecifiedHost(pageHostname)) {
+    return DEFAULT_GATEWAY_ENDPOINT;
+  }
+  return trimmed;
+}
+
 export function isChatEligible(entry: JoinOperatorEntry): boolean {
   return entry.state === 'online' && entry.capabilities.includes('inference');
 }
@@ -389,7 +433,7 @@ async function readErrorMessage(res: Response): Promise<string> {
 export function JoinView() {
   const [tab, setTab] = useState<JoinTab>('join');
   const [operators, setOperators] = useState<JoinOperatorEntry[]>([]);
-  const [gatewayEndpoint, setGatewayEndpoint] = useState('enroll.opendevops.ai');
+  const [gatewayEndpoint, setGatewayEndpoint] = useState(DEFAULT_GATEWAY_ENDPOINT);
   const [passcodeRequired, setPasscodeRequired] = useState(false);
   const [syncedAt, setSyncedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -462,7 +506,7 @@ export function JoinView() {
         throw new Error('Gateway join API returned an unexpected operators payload.');
       }
       setOperators(data.listings);
-      if (data.gateway_endpoint) setGatewayEndpoint(data.gateway_endpoint);
+      setGatewayEndpoint(resolveGatewayEndpoint(data.gateway_endpoint));
       setPasscodeRequired(data.passcode_required);
       setSyncedAt(data.synced_at ?? null);
       setLoadError(null);
@@ -968,7 +1012,7 @@ export function JoinView() {
         title="Join This ztd Gateway"
       >
         <p>
-          Connect your machine to <code>{gatewayEndpoint}</code> as an outbound post-quantum mTLS Operator with one{' '}
+          Connect a ztd Operator to <code>{gatewayEndpoint}</code> over outbound post-quantum mTLS with one{' '}
           <code>--link-key</code> command—no inbound ports required—or test connected Operators with live ML-DSA-65 L5
           signed receipts.
         </p>

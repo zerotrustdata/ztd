@@ -25,6 +25,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ztde {
@@ -569,6 +570,9 @@ inline bool is_plain_text_chat_msg(const common_chat_msg & m) {
 //   2. For strict-alternation templates (Mistral 3), coalesces consecutive
 //      plain-text user messages or consecutive plain-text non-tool assistant
 //      messages with a blank line.
+//   3. Backfills missing role="tool" message names from the matching preceding
+//      assistant tool_call_id (OpenAI treats tool message `name` as optional,
+//      while FunctionGemma requires it for `<start_function_response>response:<name>`).
 inline void normalize_chat_messages_for_template(const std::string & tmpl_src,
                                                  std::vector<common_chat_msg> & messages) {
     if (messages.size() < 2) {
@@ -577,12 +581,25 @@ inline void normalize_chat_messages_for_template(const std::string & tmpl_src,
     const bool strict_alt = requires_strict_role_alternation(tmpl_src);
     std::vector<common_chat_msg> out;
     out.reserve(messages.size());
+    std::unordered_map<std::string, std::string> call_id_to_name;
 
     bool in_leading_system = true;
     for (auto & msg : messages) {
         const bool is_sys = (msg.role == "system" || msg.role == "developer");
         if (!is_sys) {
             in_leading_system = false;
+        }
+        if (msg.role == "assistant") {
+            for (const auto & tc : msg.tool_calls) {
+                if (!tc.id.empty() && !tc.name.empty()) {
+                    call_id_to_name[tc.id] = tc.name;
+                }
+            }
+        } else if (msg.role == "tool" && msg.tool_name.empty() && !msg.tool_call_id.empty()) {
+            const auto it = call_id_to_name.find(msg.tool_call_id);
+            if (it != call_id_to_name.end()) {
+                msg.tool_name = it->second;
+            }
         }
         if (in_leading_system && !out.empty() &&
             (out.back().role == "system" || out.back().role == "developer") &&
@@ -1105,6 +1122,31 @@ class chat_session {
     common_chat_msg                     result_;
 };
 
+// patch_functiongemma_tool_response_template replaces FunctionGemma's strict
+// missing-name exception on string tool responses with a fallback to
+// tool_call_id/'tool'. Without this fallback, llama.cpp's jinja::caps_get()
+// tool-call capability probe (which omits `name` on role="tool") aborts with an
+// exception, leaving supports_object_arguments=false and causing llama.cpp to
+// pass raw JSON strings into FunctionGemma's broken string-arguments branch
+// (`call:fn{                    {"k":"v"}}`) on every multi-turn conversation.
+inline std::string patch_functiongemma_tool_response_template(const std::string & src) {
+    if (!is_functiongemma_template(src)) {
+        return "";
+    }
+    const std::string needle = R"({{ raise_exception("Invalid tool response: 'name' must be provided.") }})";
+    const size_t pos = src.find(needle);
+    if (pos == std::string::npos) {
+        return "";
+    }
+    const std::string replacement =
+        "{{ '<start_function_response>response:' + "
+        "((message['tool_call_id'] if 'tool_call_id' in message and message['tool_call_id'] else 'tool') | trim) + "
+        "'{value:' + format_argument(message['content'], escape_keys=False) + '}<end_function_response>' }}";
+    std::string patched = src;
+    patched.replace(pos, needle.size(), replacement);
+    return patched;
+}
+
 // resolve_chat_template_override returns a Jinja template override when a GGUF
 // omits tokenizer.chat_template or embeds a known non-standard tool template,
 // or "" when the model's embedded template should be used verbatim.
@@ -1131,6 +1173,11 @@ inline std::string resolve_chat_template_override(const std::string & arch,
     }
     if (tool_use_tmpl.empty() && is_olmo3_function_calls_template(arch, default_tmpl)) {
         return kOlmo3ToolTemplate;
+    }
+    if (tool_use_tmpl.empty()) {
+        if (std::string fg = patch_functiongemma_tool_response_template(default_tmpl); !fg.empty()) {
+            return fg;
+        }
     }
     return "";
 }

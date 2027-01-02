@@ -45,7 +45,7 @@ func TestBuildLocalStackPlan_ProfilesAndPostures(t *testing.T) {
 		assert.Equal(t, "localhost", plan.CertMode)
 		assert.Equal(t, "127.0.0.1", plan.DialHost)
 		assert.True(t, plan.BindTribunal)
-		assert.Equal(t, "ztd-arbiter-e2b-v3-Q4_K_M", plan.ArbiterModelID)
+		assert.Equal(t, "ztd-arbiter-e2b-v4-Q4_K_M", plan.ArbiterModelID)
 		require.Len(t, plan.Operators, 3)
 		assert.Equal(t, localStackOperatorRoleData, plan.Operators[0].Role)
 		assert.Equal(t, localStackOperatorRoleEngine, plan.Operators[1].Role)
@@ -245,7 +245,7 @@ func TestUpAndDown_OrchestratesFullLifecycleAndPersistsState(t *testing.T) {
 			sawTribunal = true
 			assert.Contains(t, joined, "--json")
 			assert.Contains(t, joined, "--inference-operator op-tribunal-id")
-			assert.Contains(t, joined, "--model ztd-arbiter-e2b-v3-Q4_K_M")
+			assert.Contains(t, joined, "--model ztd-arbiter-e2b-v4-Q4_K_M")
 			assert.Contains(t, joined, "--vote-threshold 0.7")
 		}
 	}

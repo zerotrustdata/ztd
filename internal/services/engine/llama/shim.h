@@ -78,10 +78,13 @@ char *       ztde_model_info(ztde_model * m); // JSON
 void         ztde_model_cache_caps(ztde_model * m, int32_t * swa_window, int32_t * exact_only);
 
 // Native System One decision scoring (logit-head decision models such as
-// pplx-decider / tev1, openjev, lev, nimble, granite-switch).
+// pplx-decider / tev1, openjev, lev, nimble, granite-switch,
+// nvidia-nemotron-decision).
 // ztde_model_supports_decision returns 1 if m supports decision scoring, 0 otherwise.
 // ztde_model_decide evaluates request_json ({"model","state","questions"}) in-process
-// with shared-prefix KV reuse and sets *response_json (freed with ztde_str_free).
+// with shared-prefix KV reuse (for causal models) or single-ubatch bidirectional
+// scoring (for non-causal models such as Nemotron Decision) and sets *response_json
+// (freed with ztde_str_free).
 // Return codes: 0 = ok, -1 = unsupported model, -2 = invalid request / exceeds context,
 // -3 = runtime decode error.
 int32_t      ztde_model_supports_decision(ztde_model * m);
@@ -190,6 +193,13 @@ char * ztde_reasoning_budget_simulate(const int32_t * start_seq, int32_t n_start
                                       const int32_t * prefill_seq, int32_t n_prefill,
                                       const int32_t * gen_seq, int32_t n_gen,
                                       int32_t budget_tokens, char ** err);
+
+// Formats a Nemotron Decision state/question/options payload into its Python
+// json.dumps(..., separators=(", ", ": "), ensure_ascii=False) prefix and
+// suffix parts as JSON {"prefix": ..., "suffix": ...}. Used by unit tests to
+// verify wire-format parity with llama.cpp server-decision without loading a GGUF.
+char * ztde_nemotron_format_payload(const char * state_json, const char * instructions_json,
+                                    const char * options_json, char ** err);
 
 void ztde_str_free(char * s);
 
