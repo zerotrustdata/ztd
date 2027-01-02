@@ -1,6 +1,6 @@
 # ztd Exchange Server
 
-First-party HTTP backend serving `/api/exchange/*` alongside a `ztd` Gateway (behind a loopback reverse proxy such as Caddy). Connects to the Gateway over native post-quantum ML-DSA-65 TLS 1.3 mTLS:
+First-party HTTP backend serving `/api/exchange/*` alongside a `ztd` Gateway (behind a loopback reverse proxy such as Caddy) for the Evaluation Explorer `/join` workflow (see [Examples README](../README.md) and [Evaluation Explorer Runbook](../../web/evaluation-explorer/RUNBOOK.md)). Connects to the Gateway over native post-quantum ML-DSA-65 TLS 1.3 mTLS:
 
 - **Owner CLI mTLS:** Streams Gateway SSE events (`ztd.v1.platform.approvals.changed`, `ztd.v1.operator.heartbeat.received`, and `ztd.v1.operator.status.updated.*`) with periodic reconciliation and mints single-use, short-TTL Device Link Keys (`POST /api/v1/auth/device-link-keys`) scoped to `component_kind=operator` and `external_binding_id=<listing_id>`.
 - **Enrolled App mTLS (`ztd-exchange`):** Forwards rate-limited playground chat completions to Gateway `POST /api/v1/inference/dispatch` and returns verified L5 `EventReceipt` metadata.
@@ -33,8 +33,9 @@ First-party HTTP backend serving `/api/exchange/*` alongside a `ztd` Gateway (be
 | `--listen` | `127.0.0.1:8788` | HTTP listen address behind reverse proxy (`/api/exchange/*`) |
 | `--project-root` | cwd | Path to the `ztd` project root holding `.ztd/` |
 | `--db-path` | `<project-root>/.ztd/exchange.db` | Path to the SQLite listings database |
-| `--endpoint` | `enroll.opendevops.ai` | `ztd` Gateway mTLS endpoint to dial |
-| `--public-endpoint` | `enroll.opendevops.ai` | Public Gateway hostname printed in `ztd operator start` commands |
+| `--endpoint` | `enroll.opendevops.ai` | `ztd` Gateway mTLS endpoint to dial (may be `127.0.0.1` when co-resident with the Gateway) |
+| `--public-endpoint` | `enroll.opendevops.ai` | Public Gateway hostname printed in `ztd operator start` commands and returned as `gateway_endpoint` |
+| `--allow-loopback-public-endpoint` | `false` | Permit loopback/unspecified `--public-endpoint` values for local development (fails closed by default) |
 | `--port` | `0` | Optional Gateway HTTPS/mTLS port override |
 | `--app-name` | `ztd-exchange` | Enrolled `ztd` app identity name for governed inference dispatch |
 | `--sync-interval` | `10s` | Periodic Gateway reconciliation interval |

@@ -47,6 +47,12 @@ type ServerConfig struct {
 	// HoistVolatile is the default for hoist_volatile: move volatile system
 	// lines (timestamps, IDs) into the newest user message.
 	HoistVolatile bool
+	// ReasoningBudgetTokens is the default decode-time reasoning token cap
+	// for requests that do not specify reasoning_budget_tokens (nil or < 0 = unlimited).
+	ReasoningBudgetTokens *int
+	// ReasoningBudgetMessage is optional text prepended before the forced
+	// reasoning closing tag when ReasoningBudgetTokens is exhausted.
+	ReasoningBudgetMessage string
 	// AutoPrefetch loads the conversation that usually follows the one just
 	// served into a KV slot while the client is busy.
 	AutoPrefetch bool
@@ -54,16 +60,18 @@ type ServerConfig struct {
 
 // Server is the engine's OpenAI-compatible HTTP surface.
 type Server struct {
-	backend         Backend
-	guard           *Guard
-	logger          *slog.Logger
-	maxBodyBytes    int64
-	jumpForward     bool
-	promptCache     *PromptCache
-	appendOnly      bool
-	canonicalPrompt bool
-	hoistVolatile   bool
-	autoPrefetch    bool
+	backend                Backend
+	guard                  *Guard
+	logger                 *slog.Logger
+	maxBodyBytes           int64
+	jumpForward            bool
+	promptCache            *PromptCache
+	appendOnly             bool
+	canonicalPrompt        bool
+	hoistVolatile          bool
+	autoPrefetch           bool
+	reasoningBudgetTokens  *int
+	reasoningBudgetMessage string
 
 	transcripts *transcriptStore
 	prefetchSem chan struct{}
@@ -76,23 +84,33 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if cfg.Backend == nil || cfg.Guard == nil || cfg.Logger == nil {
 		return nil, fmt.Errorf("engine server: backend, guard, and logger are required: %w", constants.ErrMissingRequiredField)
 	}
+	var reasoningBudget *int
+	if cfg.ReasoningBudgetTokens != nil {
+		v := *cfg.ReasoningBudgetTokens
+		if v < -1 || v > math.MaxInt32 {
+			return nil, fmt.Errorf("engine server: reasoning_budget_tokens must be in [-1, %d]: %w", math.MaxInt32, constants.ErrEngineRequestInvalid)
+		}
+		reasoningBudget = &v
+	}
 	maxBody := cfg.MaxBodyBytes
 	if maxBody <= 0 {
 		maxBody = defaultMaxBodyBytes
 	}
 	return &Server{
-		backend:         cfg.Backend,
-		guard:           cfg.Guard,
-		logger:          cfg.Logger,
-		maxBodyBytes:    maxBody,
-		jumpForward:     cfg.JumpForward,
-		promptCache:     cfg.PromptCache,
-		appendOnly:      cfg.AppendOnly,
-		canonicalPrompt: cfg.CanonicalPrompt,
-		hoistVolatile:   cfg.HoistVolatile,
-		autoPrefetch:    cfg.AutoPrefetch,
-		transcripts:     newTranscriptStore(defaultTranscriptCap),
-		prefetchSem:     make(chan struct{}, 1),
+		backend:                cfg.Backend,
+		guard:                  cfg.Guard,
+		logger:                 cfg.Logger,
+		maxBodyBytes:           maxBody,
+		jumpForward:            cfg.JumpForward,
+		promptCache:            cfg.PromptCache,
+		appendOnly:             cfg.AppendOnly,
+		canonicalPrompt:        cfg.CanonicalPrompt,
+		hoistVolatile:          cfg.HoistVolatile,
+		autoPrefetch:           cfg.AutoPrefetch,
+		reasoningBudgetTokens:  reasoningBudget,
+		reasoningBudgetMessage: cfg.ReasoningBudgetMessage,
+		transcripts:            newTranscriptStore(defaultTranscriptCap),
+		prefetchSem:            make(chan struct{}, 1),
 	}, nil
 }
 
@@ -151,6 +169,7 @@ func ValidateListenAddr(addr string, allowNonLoopback bool) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("POST /v1/systemone", s.systemOne)
 	mux.HandleFunc("POST /v1/cache/prefetch", s.prefetch)
 	mux.HandleFunc("GET /v1/cache/stats", s.cacheStats)
 	mux.HandleFunc("GET /v1/models", s.models)
@@ -165,6 +184,13 @@ func (s *Server) Handler() http.Handler {
 // HealthResponse is the typed payload for GET /health.
 type HealthResponse struct {
 	Status string `json:"status"`
+}
+
+// SystemOneRequestEnvelope extracts the optional target model name from a
+// POST /v1/systemone payload before forwarding the raw body to Decider
+// (INV-TYPE-05).
+type SystemOneRequestEnvelope struct {
+	Model string `json:"model"`
 }
 
 // PrefetchResponse is the typed payload for POST /v1/cache/prefetch.
@@ -213,23 +239,25 @@ type ChatTemplateKwargs struct {
 // ChatCompletionRequest is the typed request payload for
 // POST /v1/chat/completions and POST /v1/cache/prefetch.
 type ChatCompletionRequest struct {
-	Model               string              `json:"model"`
-	Messages            json.RawMessage     `json:"messages"`
-	Tools               []OpenAITool        `json:"tools,omitempty"`
-	ToolChoice          json.RawMessage     `json:"tool_choice,omitempty"`
-	ParallelToolCalls   *bool               `json:"parallel_tool_calls,omitempty"`
-	Stream              bool                `json:"stream,omitempty"`
-	StreamOptions       *StreamOptions      `json:"stream_options,omitempty"`
-	MaxTokens           *int                `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int                `json:"max_completion_tokens,omitempty"`
-	Temperature         *float32            `json:"temperature,omitempty"`
-	TopP                *float32            `json:"top_p,omitempty"`
-	TopK                *int                `json:"top_k,omitempty"`
-	MinP                *float32            `json:"min_p,omitempty"`
-	Seed                *uint32             `json:"seed,omitempty"`
-	EnableThinking      *bool               `json:"enable_thinking,omitempty"`
-	ChatTemplateKwargs  *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
-	LogitBias           map[string]float32  `json:"logit_bias,omitempty"`
+	Model                  string              `json:"model"`
+	Messages               json.RawMessage     `json:"messages"`
+	Tools                  []OpenAITool        `json:"tools,omitempty"`
+	ToolChoice             json.RawMessage     `json:"tool_choice,omitempty"`
+	ParallelToolCalls      *bool               `json:"parallel_tool_calls,omitempty"`
+	Stream                 bool                `json:"stream,omitempty"`
+	StreamOptions          *StreamOptions      `json:"stream_options,omitempty"`
+	MaxTokens              *int                `json:"max_tokens,omitempty"`
+	MaxCompletionTokens    *int                `json:"max_completion_tokens,omitempty"`
+	Temperature            *float32            `json:"temperature,omitempty"`
+	TopP                   *float32            `json:"top_p,omitempty"`
+	TopK                   *int                `json:"top_k,omitempty"`
+	MinP                   *float32            `json:"min_p,omitempty"`
+	Seed                   *uint32             `json:"seed,omitempty"`
+	EnableThinking         *bool               `json:"enable_thinking,omitempty"`
+	ReasoningBudgetTokens  *int                `json:"reasoning_budget_tokens,omitempty"`
+	ReasoningBudgetMessage string              `json:"reasoning_budget_message,omitempty"`
+	ChatTemplateKwargs     *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
+	LogitBias              map[string]float32  `json:"logit_bias,omitempty"`
 	// JumpForward overrides the server default for this request.
 	JumpForward *bool `json:"jump_forward,omitempty"`
 	// CanonicalGrammar overrides whether the tool-call grammar is pinned to
@@ -291,14 +319,15 @@ type Timings struct {
 
 // ZTDInfo is the typed governance evidence attached to every engine response.
 type ZTDInfo struct {
-	PolicyDigest  string            `json:"policy_digest"`
-	GrammarSHA256 string            `json:"grammar_sha256,omitempty"`
-	ChatFormat    string            `json:"chat_format,omitempty"`
-	GrammarLazy   bool              `json:"grammar_lazy,omitempty"`
-	Tainted       bool              `json:"tainted,omitempty"`
-	RemovedTools  map[string]string `json:"removed_tools,omitempty"`
-	Decisions     []DecisionRef     `json:"decisions,omitempty"`
-	CacheHints    []string          `json:"cache_hints,omitempty"`
+	PolicyDigest          string            `json:"policy_digest"`
+	GrammarSHA256         string            `json:"grammar_sha256,omitempty"`
+	ChatFormat            string            `json:"chat_format,omitempty"`
+	GrammarLazy           bool              `json:"grammar_lazy,omitempty"`
+	ReasoningBudgetForced bool              `json:"reasoning_budget_forced,omitempty"`
+	Tainted               bool              `json:"tainted,omitempty"`
+	RemovedTools          map[string]string `json:"removed_tools,omitempty"`
+	Decisions             []DecisionRef     `json:"decisions,omitempty"`
+	CacheHints            []string          `json:"cache_hints,omitempty"`
 }
 
 // DecisionRef summarizes one signed, logged policy decision in a response.
@@ -409,6 +438,51 @@ func (s *Server) cacheStats(w http.ResponseWriter, _ *http.Request) {
 	}
 	st := s.promptCache.Stats()
 	writeJSON(w, http.StatusOK, CacheStatsResponse{Enabled: true, Cache: &st})
+}
+
+// systemOne serves single-forward-pass System One decision requests (noul,
+// choice, score) when the loaded GGUF backend implements Decider and carries
+// decision metadata (<arch>.decision.type + tokenizer.chat_template.systemone).
+func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
+	decider, ok := s.backend.(Decider)
+	if !ok {
+		writeError(w, http.StatusUnprocessableEntity, "decision_unsupported", "loaded model backend does not support /v1/systemone", nil)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxBodyBytes))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "failed to read request body", nil)
+		return
+	}
+	var env SystemOneRequestEnvelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", nil)
+		return
+	}
+	if env.Model != "" && env.Model != s.backend.ModelName() {
+		writeError(w, http.StatusNotFound, "model_not_found", fmt.Sprintf("model %q is not loaded", env.Model), nil)
+		return
+	}
+	raw, err := decider.Decide(r.Context(), s.backend.ModelName(), body)
+	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
+		switch {
+		case errors.Is(err, constants.ErrInferenceDecisionUnsupported):
+			writeError(w, http.StatusUnprocessableEntity, "decision_unsupported", err.Error(), nil)
+		case errors.Is(err, constants.ErrInferenceDecisionRequestInvalid):
+			writeError(w, http.StatusBadRequest, "invalid_request_error", err.Error(), nil)
+		case errors.Is(err, constants.ErrInferenceContextOverflow):
+			writeError(w, http.StatusBadRequest, "context_length_exceeded", err.Error(), nil)
+		default:
+			writeError(w, http.StatusInternalServerError, "server_error", err.Error(), nil)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(raw, '\n'))
 }
 
 func (s *Server) decodeRequest(w http.ResponseWriter, r *http.Request) (*ChatCompletionRequest, *httpError) {
@@ -772,6 +846,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	stats := st.Stats()
 	info.ChatFormat = stats.ChatFormat
 	info.GrammarLazy = stats.GrammarLazy
+	info.ReasoningBudgetForced = stats.ReasoningBudgetForced
 
 	// Emission gate: every tool call is decided, signed, and fsynced to the
 	// ledger before any call leaves the process. A single denial or ledger
@@ -916,20 +991,31 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 	if enableThinking == nil && req.ChatTemplateKwargs != nil {
 		enableThinking = req.ChatTemplateKwargs.EnableThinking
 	}
+	reasoningBudget := req.ReasoningBudgetTokens
+	if reasoningBudget == nil && s.reasoningBudgetTokens != nil {
+		v := *s.reasoningBudgetTokens
+		reasoningBudget = &v
+	}
+	reasoningBudgetMsg := req.ReasoningBudgetMessage
+	if reasoningBudgetMsg == "" {
+		reasoningBudgetMsg = s.reasoningBudgetMessage
+	}
 	gp := GenParams{
-		Messages:          shapedMessages,
-		Tools:             toolsJSON,
-		ToolChoice:        toolChoice,
-		ParallelToolCalls: genOpts.parallelToolCalls,
-		MaxTokens:         genOpts.maxTokens,
-		Temperature:       req.Temperature,
-		TopP:              req.TopP,
-		TopK:              req.TopK,
-		MinP:              req.MinP,
-		Seed:              req.Seed,
-		EnableThinking:    enableThinking,
-		LogitBias:         genOpts.logitBias,
-		JumpForward:       jump,
+		Messages:               shapedMessages,
+		Tools:                  toolsJSON,
+		ToolChoice:             toolChoice,
+		ParallelToolCalls:      genOpts.parallelToolCalls,
+		MaxTokens:              genOpts.maxTokens,
+		Temperature:            req.Temperature,
+		TopP:                   req.TopP,
+		TopK:                   req.TopK,
+		MinP:                   req.MinP,
+		Seed:                   req.Seed,
+		EnableThinking:         enableThinking,
+		ReasoningBudgetTokens:  reasoningBudget,
+		ReasoningBudgetMessage: reasoningBudgetMsg,
+		LogitBias:              genOpts.logitBias,
+		JumpForward:            jump,
 	}
 	if pickBool(req.PromptCache, true) {
 		gp.Cache = s.cacheScope()
@@ -952,13 +1038,13 @@ func (s *Server) buildGenParams(req ChatCompletionRequest, genOpts validatedSamp
 func validateSamplingOptions(req ChatCompletionRequest) (validatedSampling, error) {
 	var out validatedSampling
 	if req.MaxCompletionTokens != nil {
-		if *req.MaxCompletionTokens < 0 {
-			return out, fmt.Errorf("%w: max_completion_tokens must be non-negative", constants.ErrEngineRequestInvalid)
+		if *req.MaxCompletionTokens < 0 || *req.MaxCompletionTokens > math.MaxInt32 {
+			return out, fmt.Errorf("%w: max_completion_tokens must be in [0, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 		}
 		out.maxTokens = *req.MaxCompletionTokens
 	} else if req.MaxTokens != nil {
-		if *req.MaxTokens < 0 {
-			return out, fmt.Errorf("%w: max_tokens must be non-negative", constants.ErrEngineRequestInvalid)
+		if *req.MaxTokens < 0 || *req.MaxTokens > math.MaxInt32 {
+			return out, fmt.Errorf("%w: max_tokens must be in [0, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 		}
 		out.maxTokens = *req.MaxTokens
 	}
@@ -971,8 +1057,11 @@ func validateSamplingOptions(req ChatCompletionRequest) (validatedSampling, erro
 	if req.TopP != nil && (math.IsNaN(float64(*req.TopP)) || math.IsInf(float64(*req.TopP), 0) || *req.TopP < 0 || *req.TopP > 1) {
 		return out, fmt.Errorf("%w: top_p must be in [0, 1]", constants.ErrEngineRequestInvalid)
 	}
-	if req.TopK != nil && *req.TopK < 1 {
-		return out, fmt.Errorf("%w: top_k must be >= 1", constants.ErrEngineRequestInvalid)
+	if req.TopK != nil && (*req.TopK < 1 || *req.TopK > math.MaxInt32) {
+		return out, fmt.Errorf("%w: top_k must be in [1, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
+	}
+	if req.ReasoningBudgetTokens != nil && (*req.ReasoningBudgetTokens < -1 || *req.ReasoningBudgetTokens > math.MaxInt32) {
+		return out, fmt.Errorf("%w: reasoning_budget_tokens must be in [-1, %d]", constants.ErrEngineRequestInvalid, math.MaxInt32)
 	}
 	if req.MinP != nil && (math.IsNaN(float64(*req.MinP)) || math.IsInf(float64(*req.MinP), 0) || *req.MinP < 0 || *req.MinP > 1) {
 		return out, fmt.Errorf("%w: min_p must be in [0, 1]", constants.ErrEngineRequestInvalid)

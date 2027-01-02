@@ -747,3 +747,65 @@ func TestInferenceDispatchController_GovernanceRejectionCarriesNoFailedReceipt(t
 	assert.Equal(t, operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_GOVERNANCE_REJECTED, failure.GetCode())
 	assert.Nil(t, failure.GetReceipt(), "governance rejection without execution must carry no FAILED receipt")
 }
+
+func TestInferenceDispatchController_EscalationContextCommittedAndValidated(t *testing.T) {
+	lister := &stubInferenceOperatorLister{ops: []*operatorv1.OperatorDocument{inferenceCapableOperator("sess-inf-1")}}
+
+	// 1. Valid escalation context is committed into the governed InferenceRequested envelope.
+	prob := 0.87
+	validReq := &operatorv1.InferenceDispatchRequest{
+		Role:              operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+		Model:             "sage-v1",
+		Messages:          inferenceTextMessages("continue task"),
+		ProviderAttemptId: "attempt-esc-1",
+		Escalation: &operatorv1.InferenceEscalationContext{
+			FromRole:             operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+			ToRole:               operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			Reason:               operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+			Turn:                 1,
+			Probability:          &prob,
+			TriggerTransactionId: "tx-arbiter-1",
+		},
+	}
+	dispatcher := &stubInferenceCommandDispatcher{result: successDispatchResultForRequest(t, validReq)}
+	ctrl := newInferenceDispatchControllerForTest(t, dispatcher, lister, 8192)
+	validBody := marshalInferenceDispatchRequest(t, validReq)
+	rr := httptest.NewRecorder()
+	ctrl.HandleDispatch(rr, inferenceDispatchHTTPRequest(t, validBody, "test-app", "user-001"))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.True(t, dispatcher.called)
+
+	envPayload := &operatorv1.InferenceRequested{}
+	require.NoError(t, proto.Unmarshal(dispatcher.lastReq.Payload, envPayload))
+	require.NotNil(t, envPayload.GetEscalation())
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_ASSISTANT, envPayload.GetEscalation().GetFromRole())
+	assert.Equal(t, operatorv1.ModelRole_MODEL_ROLE_PRIMARY, envPayload.GetEscalation().GetToRole())
+	assert.Equal(t, operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER, envPayload.GetEscalation().GetReason())
+	assert.Equal(t, uint32(1), envPayload.GetEscalation().GetTurn())
+	assert.Equal(t, "tx-arbiter-1", envPayload.GetEscalation().GetTriggerTransactionId())
+	require.NotNil(t, envPayload.GetEscalation().Probability)
+	assert.InDelta(t, 0.87, envPayload.GetEscalation().GetProbability(), 1e-6)
+
+	// 2. Malformed escalation context (to_role disagrees with request role) fails closed with HTTP 400.
+	badDisp := &stubInferenceCommandDispatcher{}
+	badCtrl := newInferenceDispatchControllerForTest(t, badDisp, lister, 8192)
+	badBody := marshalInferenceDispatchRequest(t, &operatorv1.InferenceDispatchRequest{
+		Role:              operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+		Model:             "dash-270m",
+		Messages:          inferenceTextMessages("continue task"),
+		ProviderAttemptId: "attempt-esc-bad",
+		Escalation: &operatorv1.InferenceEscalationContext{
+			FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+			ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+			Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION,
+			Turn:     1,
+		},
+	})
+	rrBad := httptest.NewRecorder()
+	badCtrl.HandleDispatch(rrBad, inferenceDispatchHTTPRequest(t, badBody, "test-app", "user-001"))
+	assert.Equal(t, http.StatusBadRequest, rrBad.Code)
+	assert.False(t, badDisp.called)
+	failure := &operatorv1.InferenceDispatchFailure{}
+	require.NoError(t, protojson.Unmarshal(rrBad.Body.Bytes(), failure))
+	assert.Equal(t, operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_ESCALATION_INVALID, failure.GetCode())
+}

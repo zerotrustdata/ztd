@@ -41,11 +41,37 @@ func NewDataFlowPolicyGuardForProfile(profile string) (*DataFlowPolicyGuard, err
 	if err != nil {
 		return nil, err
 	}
+	return NewDataFlowPolicyGuardFromBundle(bundle)
+}
+
+// NewDataFlowPolicyGuardFromBundle constructs a DataFlowPolicyGuard for an
+// explicit PolicyBundle, compiling its CEL rules fail-closed.
+func NewDataFlowPolicyGuardFromBundle(bundle PolicyBundle) (*DataFlowPolicyGuard, error) {
 	engine, err := NewPolicyEngine(bundle)
 	if err != nil {
 		return nil, err
 	}
 	return NewDataFlowPolicyGuard(NewTaintTracker(), NewScopeRegistry(), engine, NewSecretHandleVault())
+}
+
+// NewDataFlowPolicyGuardFromFile loads and validates a JSON PolicyBundle file
+// and constructs a DataFlowPolicyGuard for it.
+func NewDataFlowPolicyGuardFromFile(path string) (*DataFlowPolicyGuard, error) {
+	bundle, err := LoadPolicyBundle(path)
+	if err != nil {
+		return nil, err
+	}
+	return NewDataFlowPolicyGuardFromBundle(bundle)
+}
+
+// NewDataFlowPolicyGuardForConfig resolves either a file-backed bundle or a
+// built-in profile, failing closed if both are provided or invalid.
+func NewDataFlowPolicyGuardForConfig(profile, bundlePath string) (*DataFlowPolicyGuard, error) {
+	bundle, err := ResolvePolicyBundle(profile, bundlePath)
+	if err != nil {
+		return nil, err
+	}
+	return NewDataFlowPolicyGuardFromBundle(bundle)
 }
 
 // NewDataFlowPolicyGuard constructs a DataFlowPolicyGuard from explicit collaborators.

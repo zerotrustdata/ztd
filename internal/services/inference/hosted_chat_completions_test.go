@@ -58,6 +58,8 @@ func newTestHostedChatBackend(t *testing.T, providerClass string, handler http.H
 		backend, err = NewOpenRouterBackend(origin, hostedChatTestKey, logger)
 	case constants.InferenceProviderMistral:
 		backend, err = NewMistralBackend(origin, hostedChatTestKey, logger)
+	case constants.InferenceProviderXAI:
+		backend, err = NewXAIBackend(origin, hostedChatTestKey, logger)
 	default:
 		t.Fatalf("unexpected provider class %q", providerClass)
 	}
@@ -79,6 +81,7 @@ func TestNewBasetenAndNebiusBackends_Validation(t *testing.T) {
 		{constants.InferenceProviderNebius, constants.EnvVar.NebiusAPIKey, NewNebiusBackend},
 		{constants.InferenceProviderOpenRouter, constants.EnvVar.OpenRouterAPIKey, NewOpenRouterBackend},
 		{constants.InferenceProviderMistral, constants.EnvVar.MistralAPIKey, NewMistralBackend},
+		{constants.InferenceProviderXAI, constants.EnvVar.GrokAPIKey, NewXAIBackend},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			origin, ok := constants.HostedInferenceProviderOrigin(tc.class)
@@ -425,7 +428,7 @@ func TestHostedChatBackend_ThinkingControlAndStatusErrors(t *testing.T) {
 		}
 	}
 
-	for _, class := range []string{constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderBaseten} {
+	for _, class := range []string{constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderBaseten, constants.InferenceProviderXAI} {
 		t.Run(class+" maps thinking enabled and disabled to reasoning_effort", func(t *testing.T) {
 			t.Parallel()
 			backend := newTestHostedChatBackend(t, class, http.NewServeMux())
@@ -521,4 +524,160 @@ func TestHostedChatBackend_ThinkingControlAndStatusErrors(t *testing.T) {
 		err = mistralBackend.statusError(http.StatusBadRequest, []byte(`{"object":"error","message":"reasoning_effort none is not supported for this model"}`), "mistral-large-4", "attempt-2")
 		require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
 	})
+}
+
+func TestHostedChatBackend_XAIAdditiveReasoningTokenUsage(t *testing.T) {
+	t.Parallel()
+	backend := newTestHostedChatBackend(t, constants.InferenceProviderXAI, http.NewServeMux())
+
+	int64Ptr := func(v int64) *int64 { return &v }
+
+	t.Run("normalizes xAI additive reasoning_tokens when total matches exact sum", func(t *testing.T) {
+		t.Parallel()
+		usage := &hostedChatUsage{
+			PromptTokens:     int64Ptr(269),
+			CompletionTokens: int64Ptr(9),
+			TotalTokens:      int64Ptr(407),
+			CompletionTokensDetails: &struct {
+				ReasoningTokens *int64 `json:"reasoning_tokens"`
+			}{ReasoningTokens: int64Ptr(129)},
+		}
+		counts, err := backend.usageCounts(usage)
+		require.NoError(t, err)
+		assert.True(t, counts.reported)
+		assert.Equal(t, int32(269), counts.prompt)
+		assert.Equal(t, int32(138), counts.completion)
+		assert.Equal(t, int32(407), counts.total)
+		require.NotNil(t, counts.thinking)
+		assert.Equal(t, int32(129), *counts.thinking)
+	})
+
+	t.Run("rejects mismatched totals fail-closed", func(t *testing.T) {
+		t.Parallel()
+		usage := &hostedChatUsage{
+			PromptTokens:     int64Ptr(269),
+			CompletionTokens: int64Ptr(9),
+			TotalTokens:      int64Ptr(999),
+			CompletionTokensDetails: &struct {
+				ReasoningTokens *int64 `json:"reasoning_tokens"`
+			}{ReasoningTokens: int64Ptr(129)},
+		}
+		_, err := backend.usageCounts(usage)
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+	})
+}
+
+func TestHostedChatBackend_XAIInventoryGenerateAndThinking(t *testing.T) {
+	t.Parallel()
+
+	const (
+		chatModel    = "grok-4-0709"
+		imagineModel = "grok-imagine-v1"
+		imageModel   = "grok-2-image-1212"
+		videoModel   = "grok-video-preview"
+	)
+	origin, ok := constants.HostedInferenceProviderOrigin(constants.InferenceProviderXAI)
+	require.True(t, ok)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer "+hostedChatTestKey, r.Header.Get(constants.HeaderAuthorization))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": chatModel, "object": "model", "created": 1796582562, "owned_by": "xai"},
+				{"id": imagineModel, "object": "model", "created": 1796582563, "owned_by": "xai"},
+				{"id": imageModel, "object": "model", "created": 1796582564, "owned_by": "xai"},
+				{"id": videoModel, "object": "model", "created": 1796582565, "owned_by": "xai"},
+			},
+		})
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer "+hostedChatTestKey, r.Header.Get(constants.HeaderAuthorization))
+		var reqBody hostedChatRequest
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&reqBody))
+		assert.Equal(t, chatModel, reqBody.Model)
+		assert.True(t, reqBody.Stream)
+		assert.True(t, reqBody.StreamOptions.IncludeUsage)
+		assert.Equal(t, "medium", reqBody.ReasoningEffort)
+		assert.Nil(t, reqBody.Reasoning)
+		assert.Equal(t, "auto", reqBody.ToolChoice)
+		assert.Len(t, reqBody.Tools, 1)
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		frames := []string{
+			`{"id":"xai-1","model":"grok-4-0709","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Checking tool."}}]}`,
+			`{"id":"xai-1","model":"grok-4-0709","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_xai_1","type":"function","function":{"name":"probe_echo","arguments":"{\"msg\":\"hi\"}"}}]}}]}`,
+			`{"id":"xai-1","model":"grok-4-0709","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			`{"id":"xai-1","model":"grok-4-0709","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20,"total_tokens":150,"prompt_tokens_details":{"cached_tokens":40},"completion_tokens_details":{"reasoning_tokens":30}}}`,
+		}
+		for _, frame := range frames {
+			_, _ = io.WriteString(w, "data: "+frame+"\n\n")
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	})
+
+	backend := newTestHostedChatBackend(t, constants.InferenceProviderXAI, mux)
+
+	entries, err := backend.ListProviderModelInventory(context.Background())
+	require.NoError(t, err)
+	require.Len(t, entries, 4)
+
+	byTag := make(map[string]ProviderModelInventoryEntry, len(entries))
+	for _, entry := range entries {
+		assert.Equal(t, constants.InferenceProviderXAI, entry.ProviderClass)
+		assert.Equal(t, "grok", entry.ModelFamily)
+		byTag[entry.ServedModelTag] = entry
+	}
+
+	assert.Equal(t, []string{"completion", "tools"}, byTag[chatModel].AdvertisedCapabilities)
+	assert.Equal(t, []string{"completion"}, byTag[imagineModel].AdvertisedCapabilities)
+	assert.Equal(t, []string{"completion"}, byTag[imageModel].AdvertisedCapabilities)
+	assert.Equal(t, []string{"completion"}, byTag[videoModel].AdvertisedCapabilities)
+
+	wantDigest, err := models.ComputeHostedModelIdentityDigest(constants.InferenceProviderXAI, origin, chatModel, chatModel)
+	require.NoError(t, err)
+	assert.Equal(t, wantDigest, byTag[chatModel].ModelDigest, "xAI modelVersion must pin model ID")
+
+	resp, err := backend.Generate(context.Background(), models.GenerateRequest{
+		ProviderClass: constants.InferenceProviderXAI,
+		Model:         chatModel,
+		ModelDigest:   wantDigest,
+		Thinking:      &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true}},
+		Messages: []*operatorv1.InferenceMessage{{
+			Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Echo hi"}}},
+		}},
+		Tools: []*operatorv1.InferenceToolDeclaration{{
+			Name:       "probe_echo",
+			JsonSchema: `{"properties":{"msg":{"type":"string"}},"required":["msg"],"type":"object"}`,
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "stop", resp.FinishReason)
+	assert.Equal(t, int32(100), resp.PromptTokens)
+	assert.Equal(t, int32(50), resp.CompletionTokens)
+	assert.Equal(t, int32(150), resp.TotalTokens)
+	require.NotNil(t, resp.CacheTokens)
+	assert.Equal(t, int32(40), *resp.CacheTokens)
+	require.NotNil(t, resp.ThinkingTokens)
+	assert.Equal(t, int32(30), *resp.ThinkingTokens)
+	require.Len(t, resp.Parts, 2)
+	assert.Equal(t, "Checking tool.", resp.Parts[0].GetThinking())
+	assert.Equal(t, "probe_echo", resp.Parts[1].GetToolCall().GetName())
+	assert.JSONEq(t, `{"msg":"hi"}`, resp.Parts[1].GetToolCall().GetArgumentsJson())
+	require.NoError(t, models.ValidateHostedEgress(constants.InferenceProviderXAI, chatModel, wantDigest, resp.ToProtoInferenceResult()))
+
+	// Verify xAI thinkingControl rejection paths.
+	_, _, err = backend.thinkingControl(chatModel, &operatorv1.InferenceThinkingControl{
+		Mode:            &operatorv1.InferenceThinkingControl_Enabled{Enabled: false},
+		IncludeThoughts: true,
+	})
+	require.ErrorIs(t, err, constants.ErrInferenceGenerationOptionsInvalid)
+
+	_, _, err = backend.thinkingControl(chatModel, &operatorv1.InferenceThinkingControl{
+		Mode: &operatorv1.InferenceThinkingControl_Level{Level: "high"},
+	})
+	require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
 }

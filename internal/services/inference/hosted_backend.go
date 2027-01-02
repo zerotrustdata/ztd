@@ -73,6 +73,8 @@ func NewHostedBackend(class string, logger *slog.Logger) (HostedBackend, error) 
 		return NewMistralBackend(origin, key, logger)
 	case constants.InferenceProviderMeta:
 		return NewMetaBackend(origin, key, logger)
+	case constants.InferenceProviderXAI:
+		return NewXAIBackend(origin, key, logger)
 	default:
 		return nil, fmt.Errorf("inference: hosted provider %q: %w", class, constants.ErrInferenceHostedProviderNoClient)
 	}

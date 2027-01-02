@@ -25,6 +25,7 @@ import (
 	complianceevidence "github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -54,11 +55,14 @@ Examples:
 		jobsRunCmd(deps, false),
 		jobsRunCmd(deps, true),
 		jobsCheckCmd(deps),
+		jobsPipelineCmd(deps),
 	)
 	return cmd
 }
 
 type jobsCreateFlags struct {
+	backend               string
+	domainPack            string
 	dataDirs              []string
 	outputDir             string
 	trialPrefix           string
@@ -107,6 +111,7 @@ type jobsCreateFlags struct {
 
 func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	flags := jobsCreateFlags{
+		backend:          evaluation.TrainingBackendLegacy,
 		epochs:           []int{1, 2},
 		ranks:            []int{8, 16},
 		learningRate:     2e-4,
@@ -166,6 +171,24 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			if _, _, err := evaluation.NewStore(files).LoadSuiteCatalog(cmd.Context(), flags.suiteID); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --suite: %w", err)
+			}
+			if err := evaluation.ValidateTrainingBackend(strings.TrimSpace(flags.backend)); err != nil {
+				return fmt.Errorf("evaluation: jobs create: --backend: %w", err)
+			}
+			domainPack := strings.TrimSpace(flags.domainPack)
+			if domainPack != "" {
+				packPath := domainPack
+				if !filepath.IsAbs(packPath) {
+					if _, statErr := os.Stat(packPath); statErr != nil && strings.TrimSpace(cfg.ProjectRoot) != "" {
+						candidate := filepath.Join(cfg.ProjectRoot, packPath)
+						if _, cErr := os.Stat(candidate); cErr == nil {
+							packPath = candidate
+						}
+					}
+				}
+				if _, err := governance.LoadDomainPack(packPath); err != nil {
+					return fmt.Errorf("evaluation: jobs create: --domain-pack: %w", err)
+				}
 			}
 			if err := evaluation.ValidateLoraTargets(strings.TrimSpace(flags.loraTargets)); err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
@@ -265,6 +288,8 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			job := &evaluation.TrainingJob{
 				TrainingJobDefinition: evaluation.TrainingJobDefinition{
 					Name:                         name,
+					Backend:                      strings.TrimSpace(flags.backend),
+					DomainPack:                   strings.TrimSpace(flags.domainPack),
 					BaseModel:                    baseVariant.GetServedModelTag(),
 					TrialPrefix:                  evaluation.SanitizeModelTag(trialPrefix),
 					DataDirs:                     absDataDirs,
@@ -325,6 +350,8 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			return writeTrainingJob(cmd, job)
 		},
 	}
+	cmd.Flags().StringVar(&flags.backend, "backend", flags.backend, "Training backend: legacy (scripts/lora.py) or posttrain-kit (posttrain-kit SFT/GRPO/SMPO/Decider)")
+	cmd.Flags().StringVar(&flags.domainPack, "domain-pack", "", "Optional ztd-domain-pack-v1 manifest path for policy-compiled posttrain-kit rewards")
 	cmd.Flags().StringArrayVar(&flags.dataDirs, trainDataFlag, nil, "Query bundle (from 'ztd eval query --output-dir') to train on; repeat to blend")
 	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Base directory for per-cell training outputs (default ./datasets/lora/<job>)")
 	cmd.Flags().StringVar(&flags.trialPrefix, "trial-prefix", "", "Prefix for merged trial model IDs (default <base>-<job>)")
@@ -799,6 +826,10 @@ func runTrainingCampaignStep(
 }
 
 func runTrainingTrainStep(cmd *cobra.Command, deps nativeEvalDeps, files fs.RuntimeFileService, projectRoot string, job *evaluation.TrainingJob, execution *evaluation.TrainingJobExecution, step *evaluation.TrainingJobStep) error {
+	if strings.TrimSpace(job.Backend) == evaluation.TrainingBackendPosttrainKit {
+		return fmt.Errorf("%w: training job %q uses backend %q; run declarative posttrain-kit pipelines via 'ztd eval jobs pipelines run <pipeline.yaml>'",
+			constants.ErrEvaluationTrainingPipelineInvalid, job.Name, evaluation.TrainingBackendPosttrainKit)
+	}
 	variants, err := newModelInventories(files, projectRoot).variants(cmd.Context(), modelScopeRegistry)
 	if err != nil {
 		return fmt.Errorf("read registry: %w", err)

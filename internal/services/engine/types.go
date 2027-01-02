@@ -92,8 +92,15 @@ type GenParams struct {
 	MinP              *float32
 	Seed              *uint32
 	EnableThinking    *bool
-	StopSequences     []string
-	JSONSchema        json.RawMessage
+	// ReasoningBudgetTokens caps generated reasoning tokens before the sampler
+	// forces clean thought-channel closure using the chat template's closing
+	// tag. Nil or negative disables the cap; 0 forces immediate closure.
+	ReasoningBudgetTokens *int
+	// ReasoningBudgetMessage is optional text prepended right before the
+	// forced reasoning close tag when ReasoningBudgetTokens is exhausted.
+	ReasoningBudgetMessage string
+	StopSequences          []string
+	JSONSchema             json.RawMessage
 	// LogitBias maps token IDs to additive logit biases (OpenAI logit_bias).
 	// Values are validated to [-100, 100] and applied before the grammar so
 	// biases cannot push sampling outside the policy grammar.
@@ -234,21 +241,22 @@ type FunctionCall struct {
 
 // Stats are the execution facts of one generation.
 type Stats struct {
-	PromptTokens     int     `json:"prompt_tokens"`
-	CachedTokens     int     `json:"cached_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
-	ForcedTokens     int     `json:"forced_tokens"`
-	Jumps            int     `json:"jumps"`
-	RestoredTokens   int     `json:"restored_tokens"`
-	CacheRestoreMS   float64 `json:"cache_restore_ms"`
-	CacheSnapshotMS  float64 `json:"cache_snapshot_ms"`
-	PrefillMS        float64 `json:"prefill_ms"`
-	SampleMS         float64 `json:"sample_ms"`
-	DecodeMS         float64 `json:"decode_ms"`
-	ParseMS          float64 `json:"parse_ms"`
-	ChatFormat       string  `json:"chat_format"`
-	GrammarLazy      bool    `json:"grammar_lazy"`
-	FinishReason     string  `json:"finish_reason"`
+	PromptTokens          int     `json:"prompt_tokens"`
+	CachedTokens          int     `json:"cached_tokens"`
+	CompletionTokens      int     `json:"completion_tokens"`
+	ForcedTokens          int     `json:"forced_tokens"`
+	Jumps                 int     `json:"jumps"`
+	RestoredTokens        int     `json:"restored_tokens"`
+	CacheRestoreMS        float64 `json:"cache_restore_ms"`
+	CacheSnapshotMS       float64 `json:"cache_snapshot_ms"`
+	PrefillMS             float64 `json:"prefill_ms"`
+	SampleMS              float64 `json:"sample_ms"`
+	DecodeMS              float64 `json:"decode_ms"`
+	ParseMS               float64 `json:"parse_ms"`
+	ChatFormat            string  `json:"chat_format"`
+	GrammarLazy           bool    `json:"grammar_lazy"`
+	ReasoningBudgetForced bool    `json:"reasoning_budget_forced,omitempty"`
+	FinishReason          string  `json:"finish_reason"`
 	// Append is "used", "off", or "fallback: <reason>".
 	Append    string `json:"append"`
 	SystemEnd int    `json:"system_end"`

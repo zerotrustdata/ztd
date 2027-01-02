@@ -31,9 +31,16 @@ def test_text_that_only_looks_like_a_number_stays_text() -> None:
 @pytest.mark.parametrize("path", sorted((ROOT / "configs" / "train").glob("*.yaml")), ids=lambda p: p.stem)
 def test_shipped_run_configs_load(path: Path) -> None:
     from src.adapter import load_spec
+    from src.decider import load_decider_config
     from src.optim import load_optim
 
-    run = load_run(path, stage=parse_yaml(path.read_text(encoding="utf-8"))["stage"])
+    raw = parse_yaml(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    if "stage" not in raw:
+        decider = load_decider_config(path)
+        assert load_spec(decider.model).weights
+        return
+    run = load_run(path, stage=raw["stage"])
     assert load_spec(run.model).weights
     load_optim(run.optim)
 

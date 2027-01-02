@@ -38,7 +38,7 @@ from phs36_mcp_server import (  # noqa: E402
     execute_simulated_tool,
 )
 
-# API pricing ($ per 1M tokens) matching evaluation-explorer/src/content/model-cost.ts
+# API pricing ($ per 1M tokens) matching web/evaluation-explorer/src/content/model-cost.ts
 MODEL_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     "gpt-6-luna": (0.10, 0.40),
     "gemini-helium": (0.25, 1.50),

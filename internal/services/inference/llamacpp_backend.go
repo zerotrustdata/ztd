@@ -813,7 +813,7 @@ func llamaCppUsageCounts(result llamaCppStreamResult) (llamaCppTokenCounts, erro
 	if usage.PromptTokensDetails != nil && usage.PromptTokensDetails.CachedTokens != nil {
 		cacheTokens = usage.PromptTokensDetails.CachedTokens
 	}
-	if cacheTokens != nil && *cacheTokens < 0 {
+	if cacheTokens != nil && (*cacheTokens < 0 || *cacheTokens > *usage.PromptTokens) {
 		return llamaCppTokenCounts{}, invalid
 	}
 	if result.thinkingTokens != nil && *result.thinkingTokens > *usage.CompletionTokens {

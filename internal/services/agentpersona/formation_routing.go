@@ -8,6 +8,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 // FormationEscalationReason names why Assistant (Dash) handed a live
@@ -16,7 +17,46 @@ const (
 	FormationEscalationReasonAssistantDeferred   = "assistant_deferred"
 	FormationEscalationReasonGovernanceRejection = "governance_rejection"
 	FormationEscalationReasonAssistantRoundLimit = "assistant_round_limit"
+	FormationEscalationReasonControllerFallback  = "controller_fallback"
 )
+
+// FormationEscalationReasonToProto maps a canonical formation escalation reason
+// string to its protocol enum value.
+func FormationEscalationReasonToProto(code string) operatorv1.InferenceEscalationReason {
+	switch strings.TrimSpace(strings.ToLower(code)) {
+	case FormationEscalationReasonAssistantDeferred:
+		return operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED
+	case FormationEscalationReasonGovernanceRejection:
+		return operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION
+	case FormationEscalationReasonAssistantRoundLimit:
+		return operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT
+	case FormationEscalationReasonSystemOneController:
+		return operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER
+	case FormationEscalationReasonControllerFallback:
+		return operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK
+	default:
+		return operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED
+	}
+}
+
+// FormationEscalationReasonCode returns the canonical snake_case string for a
+// protocol escalation reason enum, or "" for UNSPECIFIED/unknown values.
+func FormationEscalationReasonCode(reason operatorv1.InferenceEscalationReason) string {
+	switch reason {
+	case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED:
+		return FormationEscalationReasonAssistantDeferred
+	case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION:
+		return FormationEscalationReasonGovernanceRejection
+	case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT:
+		return FormationEscalationReasonAssistantRoundLimit
+	case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER:
+		return FormationEscalationReasonSystemOneController
+	case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK:
+		return FormationEscalationReasonControllerFallback
+	default:
+		return ""
+	}
+}
 
 // FormationAssistantMaxToolRounds is the bounded number of tool rounds
 // Assistant (Dash) executes before escalating the live conversation to Primary

@@ -1,14 +1,14 @@
 {
   "schema_version": "1.0.0",
-  "release": "v1.19.2",
+  "release": "v1.20.0",
   "artifacts": [
     {
-      "id": "ztd-arbiter-e2b-v3-Q4_K_M",
+      "id": "ztd-arbiter-e2b-v4-Q4_K_M",
       "role": "arbiter",
-      "display_name": "ZTD Arbiter E2B v3 (Router + 5-Seat Tribunal)",
-      "filename": "ztd-arbiter-e2b-v3-Q4_K_M.gguf",
+      "display_name": "ZTD Arbiter E2B v4 (Router + 5-Seat Tribunal)",
+      "filename": "ztd-arbiter-e2b-v4-Q4_K_M.gguf",
       "size_bytes": 3426660224,
-      "sha256": "ead973e8eb6a018f390b2c9eef7eadca20f799e0c10e0282b073d6e0a9d52cd7",
+      "sha256": "926658f07471a2c37c638caa3a7fd905ab165a0ee3826de537bfa97321e46810",
       "license": "Apache-2.0",
       "est_vram_mib": 3277,
       "gguf": {
@@ -19,7 +19,7 @@
       "mirrors": [
         {
           "name": "huggingface",
-          "url": "https://huggingface.co/badoot/ztd-arbiter-e2b-v3/resolve/main/ztd-arbiter-e2b-v3-Q4_K_M.gguf"
+          "url": "https://huggingface.co/zerotrustdata/ztd-arbiter-e2b-v4/resolve/main/ztd-arbiter-e2b-v4-Q4_K_M.gguf"
         }
       ]
     },
@@ -39,7 +39,7 @@
       "mirrors": [
         {
           "name": "huggingface",
-          "url": "https://huggingface.co/badoot/ztd-dash-k2-4b-v1/resolve/main/ztd-dash-k2-4b-v1-Q4_K_M.gguf"
+          "url": "https://huggingface.co/zerotrustdata/ztd-dash-k2-4b-v1/resolve/main/ztd-dash-k2-4b-v1-Q4_K_M.gguf"
         }
       ]
     },
@@ -59,17 +59,17 @@
       "mirrors": [
         {
           "name": "huggingface",
-          "url": "https://huggingface.co/badoot/ztd-dash-granite42-3b-v1/resolve/main/ztd-dash-granite42-3b-v1-Q4_K_M.gguf"
+          "url": "https://huggingface.co/zerotrustdata/ztd-dash-granite42-3b-v1/resolve/main/ztd-dash-granite42-3b-v1-Q4_K_M.gguf"
         }
       ]
     },
     {
-      "id": "functiongemma-270m-ztd-v2-Q8_0",
+      "id": "functiongemma-270m-zero-trust-dash-v3-Q8_0",
       "role": "edge",
-      "display_name": "FunctionGemma 270M ZTD v2 (local-edge Ultra-Lite Executor)",
-      "filename": "functiongemma-270m-ztd-v2-Q8_0.gguf",
-      "size_bytes": 291557792,
-      "sha256": "a0b0769d34901407b2f305026e006f2707263c545cfe83a60162155c85e8fdd1",
+      "display_name": "FunctionGemma 270M Zero-Trust Dash v3 (local-edge Ultra-Lite Executor)",
+      "filename": "functiongemma-270m-zero-trust-dash-v3-Q8_0.gguf",
+      "size_bytes": 291558208,
+      "sha256": "14983df9350522810bcc90a7fe6bfc79c00e2f00106aa525d961f695ec294386",
       "license": "Apache-2.0",
       "est_vram_mib": 512,
       "gguf": {
@@ -79,17 +79,17 @@
       "mirrors": [
         {
           "name": "huggingface",
-          "url": "https://huggingface.co/badoot/functiongemma-270m-ztd-v2/resolve/main/functiongemma-270m-ztd-v2-Q8_0.gguf"
+          "url": "https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-dash-v3/resolve/main/functiongemma-270m-zero-trust-dash-v3-Q8_0.gguf"
         }
       ]
     },
     {
-      "id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M",
+      "id": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M",
       "role": "primary",
-      "display_name": "ZTD Primary Gemma 4 E4B v2 (Sovereign Offline Primary)",
-      "filename": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M.gguf",
+      "display_name": "Gemma 4 E4B Zero-Trust Sage v1 (Sovereign Offline Sage)",
+      "filename": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M.gguf",
       "size_bytes": 5479241152,
-      "sha256": "0448c3ab5b527a4e3cf8196c67e4a33e2496b8dab4adce2eb2794e546e0eef26",
+      "sha256": "76f08ea9789a21486d250f272068be37953d56e4825414ed18a9c43f75223861",
       "license": "Apache-2.0",
       "est_vram_mib": 6400,
       "gguf": {
@@ -99,7 +99,7 @@
       "mirrors": [
         {
           "name": "huggingface",
-          "url": "https://huggingface.co/badoot/ztd-primary-e4b-v2/resolve/main/gemma4-e4b-ztd-primary-v2-w050-Q4_K_M.gguf"
+          "url": "https://huggingface.co/zerotrustdata/gemma4-e4b-zero-trust-sage-v1/resolve/main/gemma4-e4b-zero-trust-sage-v1-Q4_K_M.gguf"
         }
       ]
     }
@@ -108,7 +108,7 @@
     {
       "id": "local-pro",
       "display_name": "Workstation Pro (24 GB+ GPU / 48 GB+ Apple Silicon)",
-      "description": "Full 3-tier sovereign stack (Primary + Dash + Arbiter Router + isolated 5-seat Tribunal) with zero VRAM evictions.",
+      "description": "Full 3-tier sovereign stack (Sage + Dash + Arbiter Router + isolated 5-seat Tribunal) with zero VRAM evictions.",
       "min_vram_mib": 22528,
       "min_host_ram_mib": 16384,
       "ctx_size": 32768,
@@ -120,15 +120,15 @@
       "dedicated_tribunal": true,
       "supported_modes": ["hybrid", "sovereign"],
       "roles": [
-        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid", "sovereign"] },
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v4-Q4_K_M", "modes": ["hybrid", "sovereign"] },
         { "role": "dash", "artifact_id": "ztd-dash-k2-4b-v1-Q4_K_M", "modes": ["hybrid", "sovereign"] },
-        { "role": "primary", "artifact_id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", "modes": ["sovereign"] }
+        { "role": "primary", "artifact_id": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M", "modes": ["sovereign"] }
       ]
     },
     {
       "id": "local-16g",
       "display_name": "Flagship Desktop (16 GB GPU / 24-32 GB Apple Silicon)",
-      "description": "Zero-swap co-resident Dash K2-4B + Arbiter-v3 Router + isolated 5-seat Tribunal in ~14 GiB VRAM; optional Sovereign Primary.",
+      "description": "Zero-swap co-resident Dash K2-4B + Arbiter-v4 Router + isolated 5-seat Tribunal in ~14 GiB VRAM; optional Sovereign Sage.",
       "min_vram_mib": 14336,
       "min_host_ram_mib": 16384,
       "ctx_size": 32768,
@@ -140,15 +140,15 @@
       "dedicated_tribunal": true,
       "supported_modes": ["hybrid", "sovereign"],
       "roles": [
-        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid", "sovereign"] },
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v4-Q4_K_M", "modes": ["hybrid", "sovereign"] },
         { "role": "dash", "artifact_id": "ztd-dash-k2-4b-v1-Q4_K_M", "modes": ["hybrid", "sovereign"] },
-        { "role": "primary", "artifact_id": "gemma4-e4b-ztd-primary-v2-w050-Q4_K_M", "modes": ["sovereign"] }
+        { "role": "primary", "artifact_id": "gemma4-e4b-zero-trust-sage-v1-Q4_K_M", "modes": ["sovereign"] }
       ]
     },
     {
       "id": "local-8g",
       "display_name": "Mainstream GPU / Laptop (8-12 GB GPU / 16 GB Apple Silicon)",
-      "description": "Zero-swap Dash Granite-3B (16K ctx) + shared Arbiter-v3 decision engine under 7.4 GiB VRAM.",
+      "description": "Zero-swap Dash Granite-3B (16K ctx) + shared Arbiter-v4 decision engine under 7.4 GiB VRAM.",
       "min_vram_mib": 7168,
       "min_host_ram_mib": 8192,
       "ctx_size": 16384,
@@ -160,14 +160,14 @@
       "dedicated_tribunal": false,
       "supported_modes": ["hybrid"],
       "roles": [
-        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid"] },
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v4-Q4_K_M", "modes": ["hybrid"] },
         { "role": "dash", "artifact_id": "ztd-dash-granite42-3b-v1-Q4_K_M", "modes": ["hybrid"] }
       ]
     },
     {
       "id": "local-edge",
       "display_name": "Edge / CPU-Only (8 GB+ Host RAM)",
-      "description": "Ultra-lite FunctionGemma-270M tool caller + CPU Arbiter-v3 decision engine with zero GPU VRAM required.",
+      "description": "Ultra-lite FunctionGemma-270M Dash v3 tool caller + CPU Arbiter-v4 decision engine with zero GPU VRAM required.",
       "min_vram_mib": 0,
       "min_host_ram_mib": 6144,
       "ctx_size": 8192,
@@ -179,8 +179,8 @@
       "dedicated_tribunal": false,
       "supported_modes": ["hybrid"],
       "roles": [
-        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v3-Q4_K_M", "modes": ["hybrid"] },
-        { "role": "edge", "artifact_id": "functiongemma-270m-ztd-v2-Q8_0", "modes": ["hybrid"] }
+        { "role": "arbiter", "artifact_id": "ztd-arbiter-e2b-v4-Q4_K_M", "modes": ["hybrid"] },
+        { "role": "edge", "artifact_id": "functiongemma-270m-zero-trust-dash-v3-Q8_0", "modes": ["hybrid"] }
       ]
     }
   ]

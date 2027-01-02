@@ -3,8 +3,8 @@ doc_id: about
 title: About ztd
 audience: developers, operators, security architects, researchers, and coding agents
 status: current
-version: v1.18.2
-last_updated: 2026-12-28
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - cmd/ztd/
   - internal/services/gateway/
@@ -51,17 +51,17 @@ Zoomed all the way in, **ztd is a post-quantum cryptographic events protocol for
 
 It governs **actions rather than actors**, and it treats every layer—from starting an Operator process to executing a single tool call—as explicit, revocable intent:
 
-- **Layer 0 — Process & Scope Intent (Start to Grant, Stop to Revoke):** Nothing is installed into the host OS. No root daemon, no kernel module, and zero inbound network ports exist. Execution authority begins only when you start an Operator process (`ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`) and approve its SPIFFE-bound post-quantum mTLS enrollment. Stopping the process or revoking its certificate immediately dissolves that execution surface.
+- **Layer 0 — Process & Scope Intent (Start to Grant, Stop to Revoke):** Nothing is installed into the host OS. No root daemon, no kernel module, and zero inbound network ports exist. Execution authority begins only when you start an Operator process (`ztd operator start`) with explicit capabilities (`data`, `inference`, `observer`, `provenance`, `web`) and approve its SPIFFE-bound post-quantum mTLS enrollment. Stopping the process or revoking its certificate immediately dissolves that execution surface.
 - **Typed Event Contracts:** Every governed mutation is encapsulated as a canonical protobuf `GovernanceEnvelope` bound by SHA-256 transaction hash, durable replay nonce, expiration timestamp, and incremental state Merkle root.
 - **Strict PDP/PEP Separation:** The Gateway decides; the host Operator independently re-verifies and executes. Neither trusts the other blindly.
 
 | Component | Architecture Role | Responsibilities |
 | :--- | :--- | :--- |
-| **`ztd Protocol`** | Cryptographic Events Contract | Canonical Protobuf contracts (`GovernanceEnvelope`, `EventReceipt`, `CommitmentAttestation`), deterministic hashing, SPIFFE identity bindings, replay defenses, and post-quantum proof schemas. See [protocol/docs/spec.md](../../protocol/docs/spec.md). |
+| **`ztd Protocol`** | Cryptographic Events Contract | Canonical Protobuf contracts (`GovernanceEnvelope`, `EventReceipt`, `CommitmentAttestation`), deterministic hashing, SPIFFE identity bindings, replay defenses, and post-quantum proof schemas (defined in `protocol/docs/spec.md`). |
 | **`Governance Gateway (ztdg)`** | Policy Decision Point (PDP) | Workload authentication over post-quantum mTLS (ML-KEM + ML-DSA-65), PKI CA management, envelope construction, L1 Doctrine and Data-Flow PolicyGuard, L2 Consensus coordination, L3 Notary ceremonies, routing, embedded Browser Console, and Evaluation Explorer. Hosts an in-process Operator substrate strictly for Gateway-local actions. |
 | **`Governed Operator (ztdo)`** | Policy Execution Point (PEP) | Host-side runtime on macOS, Linux, Windows, or mobile/edge targets. Connects strictly outbound over post-quantum mTLS with zero inbound listening ports. Re-verifies envelopes at L4 Warden, executes inside unprivileged OS kernel confinement at L5 Actuator, and retains the authoritative local events store and encrypted git file ledger. |
 | **`Consensus`** | Quorum Decision Body | Collects and verifies $K$-of-$N$ ML-DSA-65 (FIPS 204) votes over `<transaction_hash>\|<decision>` from an enrolled consensus application or the Gateway-hosted 5-seat Tribunal panel (default 3-of-5 quorum, including a single `3.2 GB` local System One logit-head controller running in-process via `ztd-engine`). |
-| **`Clients & Harnesses`** | Untrusted Proposers & Observers | AI models (local open-weights or hosted APIs), coding agents (Claude Code, Codex, Gemini CLI, Goose, Devin CLI), MCP/A2A callers, OpenAI/Anthropic SDK agents behind `ztd harness proxy`, CLI sessions, and the browser console. All operate outside the execution boundary. |
+| **`Clients & Harnesses`** | Untrusted Proposers & Observers | AI models (local open-weights or hosted APIs), all 11 supported coding agents (Claude Code, Cline, Codex, Cursor, Devin CLI, Gemini CLI, Goose, Hermes Agent, OpenClaw, OpenCode, VS Code), MCP/A2A callers, OpenAI/Anthropic SDK agents behind `ztd harness proxy`, CLI sessions, and the browser console. All operate outside the execution boundary. |
 
 The operating thesis and full empirical proofs across `v1.15.0`–`v1.18.2` are documented in the [Position Paper](position_paper.md).
 
@@ -95,7 +95,7 @@ ztd is designed so security, sovereignty, and modern AI governance are accessibl
 - **Model-Agnostic with a Small-Model Focus**: Run fully offline with built-in in-process **ZTD Engine** (`ztd-engine`) — or optional external local providers (`llama-server`, Ollama) — on a single consumer GPU or CPU, or connect hosted APIs strictly as untrusted proposers. When deterministic L1–L5 enforcement carries the security invariant, compact local models (`3B–8B` executors plus a `3.2 GB` 4-task System One controller) and hybrid Ultra-Lite stacks match or outperform frontier monoliths at a fraction of the cost—detailed with statistical proofs in the [Position Paper](position_paper.md).
 - **Reversible UEI Token Scrubbing**: Sensitive values matching scrubbing patterns are replaced with runtime-owned placeholders (`{{UEI_<owner>_<N>}}`) encrypted in the local vault with a 24-hour TTL before leaving the host. Rehydration happens strictly inside L5 Actuator memory on the minting host immediately before execution; foreign or unresolvable placeholders fail closed.
 - **Local-First Events Architecture (LFEA)**: Each Operator is strictly authoritative for its own SQLite events database, commitment ledger, git file ledger, and incremental 16-ary Merkle state root under `.ztd/`. Gateway-mirrored receipts are best-effort projections only.
-- **Open Evaluation, Local Post-Training & Apache 2.0 Datasets**: Every governed run can feed reproducible local `$0` consumer-GPU post-training (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training; see [Post-Training Guide](../guides/post-training.md)). Live witness-verified evaluations stream publicly at [opendevops.ai](https://opendevops.ai/), Sigstore-signed Apache 2.0 benchmarks, proofs, and corpora publish at [opendevops.ai/datasets](https://opendevops.ai/datasets) (`badoot/ztd-datasets`), and platform documentation, demos, and the interactive 3D Attack Visualizer live at [zerotrustdata.io](https://zerotrustdata.io/).
+- **Governed Scaling Index (GSI), Local Post-Training & Apache 2.0 Datasets**: Every governed run can feed reproducible local `$0` consumer-GPU post-training (`posttrain-kit`: SFT, SMPO, Online GRPO, and logit-head System One training; see [Post-Training Guide](../guides/post-training.md)). Live witness-verified **Governed Scaling Index (GSI)** evaluations ([Evaluation Programs](../architecture/evals.md#governed-scaling-index-gsi-tracks)) stream publicly at [opendevops.ai](https://opendevops.ai/), Sigstore-signed Apache 2.0 benchmarks, proofs, and corpora publish at [opendevops.ai/datasets](https://opendevops.ai/datasets) (`badoot/ztd-datasets`), and platform documentation, demos, and the interactive 3D Attack Visualizer live at [zerotrustdata.io](https://zerotrustdata.io/).
 - **Explicit Limits of the Claim**: Cryptographic receipts attest strictly to operations traversing the governed pipeline. ztd does not govern unmanaged host shells, client-native tools not disabled by the harness, external side channels, or a root-compromised host kernel. Software signatures and hash chains detect SQLite or export tampering within the host boundary and are not hardware enclave attestations.
 
 ## Reference Implementation
@@ -106,7 +106,7 @@ The reference implementation ships in one Apache 2.0 static Go binary (`ztd`) an
 - **End-to-End Post-Quantum Cryptography**: TLS 1.3 minimum with post-quantum-only ML-KEM key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768` in `internal/certs/embed.go`), SPIFFE workload identity, pure ML-DSA-65 PKI and signatures (`internal/pqcrypto/`), and AES-256-GCM at-rest vault encryption. Linux AMD64 FIPS builds (`make fips-build`) link Go Cryptographic Module `v1.26.0` (see [fips140-3.md](../reference/fips140-3.md) for exact scope and external-boundary exceptions).
 - **In-Process Inference & System One Engine (`ztd-engine`)**: Native `llama.cpp` runtime (`--inference-engine`) supporting local generative models, single-forward-pass `logits_to_keep=1` System One classification (L2 Tribunal, Criterion Judge, Triage, Pre-Turn Escalation), and opt-in decode-time tool/secret governance (`--inference-engine-decode-guard`). See [engine.md](../architecture/engine.md).
 - **Native Tools**: Governed native tools are registered explicitly in `RegisterNativeTools` (`internal/services/mcp/native_tool_registry.go`).
-- **Embedded Web Frontends & Streaming**: An embedded React + TypeScript Browser Console (`/console/`) for WebAuthn passkeys, approvals, Operator inventory, and evaluations management ([console.md](../architecture/console.md)), an embedded Evaluation Explorer (`evaluation-explorer/`), and Server-Sent Events (SSE) with `Last-Event-ID` replay (`internal/services/gateway/sse_controller.go`).
+- **Embedded Web Frontends & Streaming**: An embedded React + TypeScript Browser Console (`/console/`) for WebAuthn passkeys, approvals, Operator inventory, and evaluations management ([console.md](../architecture/console.md)), an embedded Evaluation Explorer (`web/evaluation-explorer/`), and Server-Sent Events (SSE) with `Last-Event-ID` replay (`internal/services/gateway/sse_controller.go`).
 
 ## Related Documentation
 
@@ -125,4 +125,4 @@ The reference implementation ships in one Apache 2.0 static Go binary (`ztd`) an
 - [Storage Architecture](../architecture/storage.md): SQLite audit persistence, incremental state Merkle trees, and git file ledgers.
 - [Protocol Specification](../../protocol/docs/spec.md): Wire format definitions, message schemas, and transaction hashing.
 - [Glossary](../reference/glossary.md): Authoritative platform terminology, acronyms, and concept definitions.
-- **Public Surfaces**: [zerotrustdata.io](https://zerotrustdata.io/) (Platform & [3D Attack Visualizer](https://zerotrustdata.io/visualizer/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer & [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
+- **Public Surfaces**: [zerotrustdata.io](https://zerotrustdata.io/) (Platform & [3D Attack Visualizer](https://zerotrustdata.io/visualizer/)) · [opendevops.ai](https://opendevops.ai/) (**Governed Scaling Index (GSI)** & [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))

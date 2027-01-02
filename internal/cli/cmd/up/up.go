@@ -25,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 )
@@ -166,19 +167,27 @@ func upCmdWithDeps(deps upDeps) *cobra.Command {
 		keepOnError         bool
 		tribunalQuorum      int
 		tribunalThreshold   float64
+		policyGuardProfile  string
+		policyBundlePath    string
 	)
 
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Start a zero-config local-first ZTD Gateway, Engine, 5-seat Tribunal, and Data Operator",
+		Short: "Start a zero-config local ZTD control plane (Hybrid BYO-Sage default, or --mode sovereign)",
 		Long: `Bootstrap and start a co-resident local zero-trust stack in one command.
 
+By default (--mode hybrid), ztd up runs the local zero-trust control plane —
+fast-path Dash executor, System One Arbiter Router, and a 5-seat ML-DSA-65
+Tribunal — while leaving general multi-hop reasoning to Bring-Your-Own Frontier
+or Ultra-Lite Sage (or pass --mode sovereign for air-gapped local Sage).
+
 ztd up probes local GPU VRAM and host RAM, selects a zero-swap hardware profile
-(local-pro, local-16g, local-8g, or local-edge), verifies or stages SHA-256-pinned
-GGUF weights into .ztd/models/, starts the loopback Gateway, connects isolated
-outbound local Operators (data, ztd-engine, and an isolated 5-seat Tribunal
-Operator when VRAM permits) over mTLS with zero inbound Operator ports, freezes
-local model provenance, and binds 5-seat ML-DSA-65 consensus automatically.
+(local-pro, local-16g, local-8g, or local-edge CPU-only), verifies or stages
+SHA-256-pinned GGUF weights into .ztd/models/, starts the loopback Gateway,
+connects isolated outbound local Operators (data, ztd-engine, and an isolated
+5-seat Tribunal Operator when VRAM permits) over mTLS with zero inbound
+Operator ports, freezes local model provenance, and binds 5-seat ML-DSA-65
+consensus automatically.
 
 Stop everything cleanly with:
   ztd down`,
@@ -196,6 +205,14 @@ Stop everything cleanly with:
 			if err != nil {
 				return fmt.Errorf("ztd up: %w", err)
 			}
+			trimmedPolicyBundle := strings.TrimSpace(policyBundlePath)
+			if trimmedPolicyBundle != "" {
+				absBundle, absErr := filepath.Abs(trimmedPolicyBundle)
+				if absErr != nil {
+					return fmt.Errorf("ztd up: resolve --policy-bundle %q: %w", trimmedPolicyBundle, absErr)
+				}
+				trimmedPolicyBundle = absBundle
+			}
 			opts := LocalStackOptions{
 				Mode:                mode,
 				Posture:             constants.Posture(strings.ToLower(strings.TrimSpace(postureFlag))),
@@ -212,6 +229,8 @@ Stop everything cleanly with:
 				KeepOnError:         keepOnError,
 				TribunalQuorum:      tribunalQuorum,
 				TribunalThreshold:   tribunalThreshold,
+				PolicyGuardProfile:  strings.TrimSpace(policyGuardProfile),
+				PolicyBundlePath:    trimmedPolicyBundle,
 			}
 			return executeUp(cmd, fileSvc, deps, opts)
 		},
@@ -219,7 +238,7 @@ Stop everything cleanly with:
 
 	shared.DeclareNoLaunchProfile(cmd)
 	f := cmd.Flags()
-	f.StringVar(&modeFlag, "mode", string(inference.LocalStackModeHybrid), "Local stack mode: hybrid or sovereign")
+	f.StringVar(&modeFlag, "mode", string(inference.LocalStackModeHybrid), "Local stack mode: hybrid (default: local control plane + BYO frontier/ultra-lite Sage) or sovereign (air-gapped local Sage)")
 	f.StringVar(&postureFlag, "posture", string(constants.PostureConsensus), "Governance posture: doctrine, consensus, ratify, or notary")
 	f.StringVar(&profileFlag, "profile", string(inference.HardwareProfileAuto), "Hardware profile: auto, local-pro, local-16g, local-8g, or local-edge")
 	f.StringVar(&listenHost, "listen-host", defaultLocalStackListenHost, "Gateway listen host (default 127.0.0.1; set 0.0.0.0 for LAN Operators)")
@@ -234,6 +253,8 @@ Stop everything cleanly with:
 	f.BoolVar(&keepOnError, "keep-on-error", false, "Leave started processes running for inspection if a later bootstrap step fails")
 	f.IntVar(&tribunalQuorum, "tribunal-quorum", defaultTribunalQuorum, "Required 5-seat ML-DSA-65 Tribunal quorum (3-5)")
 	f.Float64Var(&tribunalThreshold, "tribunal-threshold", defaultTribunalDecisionThresh, "Per-seat System One Tribunal approval threshold")
+	f.StringVar(&policyGuardProfile, "policy-guard-profile", "", "Enable DataFlowPolicyGuard on the Gateway with a built-in profile: strict or devops")
+	f.StringVar(&policyBundlePath, "policy-bundle", "", "Enable DataFlowPolicyGuard on the Gateway with a file-backed JSON PolicyBundle (mutually exclusive with --policy-guard-profile)")
 	return cmd
 }
 
@@ -281,6 +302,11 @@ func executeUp(cmd *cobra.Command, fileSvc fs.RuntimeFileService, deps upDeps, o
 	plan, err := BuildLocalStackPlan(opts, resolved, modelsRoot, operatorsRoot)
 	if err != nil {
 		return fmt.Errorf("ztd up: %w", err)
+	}
+	if strings.TrimSpace(opts.PolicyGuardProfile) != "" || strings.TrimSpace(opts.PolicyBundlePath) != "" {
+		if _, err := governance.ResolvePolicyBundle(opts.PolicyGuardProfile, opts.PolicyBundlePath); err != nil {
+			return fmt.Errorf("ztd up: validate policy guard: %w", err)
+		}
 	}
 
 	workDir := resolveWorkingDir(opts.WorkingDir, fileSvc)
@@ -737,6 +763,11 @@ func renderUpBanner(cmd *cobra.Command, state LocalStackState) {
 		_, _ = fmt.Fprintf(out, "  Tribunal:  5-seat ML-DSA-65 active (%s on %s)\n", state.TribunalModelID, state.TribunalOperator)
 	} else if state.TribunalSuspended {
 		_, _ = fmt.Fprintf(out, "  Tribunal:  pending L3 human approval (%s on %s)\n", state.TribunalModelID, state.TribunalOperator)
+	}
+	if state.Mode == inference.LocalStackModeSovereign {
+		_, _ = fmt.Fprintln(out, "  Sage:      local air-gapped Sovereign Sage ($0.00/100, zero cloud APIs)")
+	} else {
+		_, _ = fmt.Fprintln(out, "  Sage:      BYO Frontier or Ultra-Lite Primary (connect your API provider in Console or via `ztd harness serve`; pass `--mode sovereign` for air-gapped local Sage)")
 	}
 	if len(state.StagedModels) > 0 {
 		_, _ = fmt.Fprintln(out, "  Verified Models:")

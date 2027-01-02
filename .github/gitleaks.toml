@@ -1,0 +1,174 @@
+title = "ztd custom gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Skip vendored dependencies"
+paths = [
+  '''vendor/.*''',
+]
+
+[[allowlists]]
+description = "Skip all test files (Go, JS; Python patterns cover removed ensemble/protocol-python history scanned by CI)"
+paths = [
+  '''.*_test\.go''',
+  '''.*_test\.py''',
+  '''.*/test_.+\.py''',
+  '''.*/tests/.*''',
+  '''.*/test/.*''',
+]
+
+[[allowlists]]
+description = "Skip documentation and protocol constants"
+paths = [
+  '''docs/.*''',
+  '''README\.md''',
+  '''protocol/constants/.*''',
+  '''internal/constants/.*''',
+  '''console/src/generated/.*''',
+  '''web/console/src/generated/.*''',
+  '''scripts/.*''',
+]
+
+[[allowlists]]
+description = "Skip historical components directory (submodule remnants)"
+paths = [
+  '''components/.*''',
+]
+
+[[allowlists]]
+description = "Historical dashboard settings registry: ztd_internal_*_url keys are setting names whose defaults are in-cluster URLs, not credentials"
+condition = "AND"
+paths = [
+  '''dashboard/models/settings_model\.js''',
+]
+regexes = [
+  '''^ztd_internal_[a-z_]+_url$''',
+]
+
+[[allowlists]]
+description = "Skip historical services directory (env var constants, not secrets)"
+paths = [
+  '''services/.*''',
+]
+
+[[allowlists]]
+description = "Skip historical python protocol env var constants"
+paths = [
+  '''protocol/python/ztd_protocol/.*''',
+]
+
+[[allowlists]]
+description = "Skip demo SSH keys and profiles"
+paths = [
+  '''demo/profiles/.*''',
+]
+
+[[allowlists]]
+description = "Skip known false-positive constant names"
+regexes = [
+  '''X-ZTD-Operator-API-Key''',
+  '''OPERATOR_API_KEY_HEADER''',
+  '''envZTDOperatorID''',
+  '''envZTDUserID''',
+  '''BCRYPT_.*KEY_BLOB.*''',
+  '''NCRYPT_PKCS8_PRIVATE_KEY_BLOB''',
+  '''DHPRIVKEY_VER3''',
+  '''T_BCRYPT_DSA_KEY_BLOB_V2''',
+  '''TPBCRYPT_DSA_KEY_BLOB_V2''',
+  '''TBCRYPT_DSA_KEY_BLOB_V2''',
+  '''szOID_CERT_STRONG_KEY_OS_1''',
+  '''Rfc3565KeyWrapBlob''',
+]
+
+[[allowlists]]
+description = "Skip test log fixtures with fake api keys"
+paths = [
+  '''internal/services/mcp/search_file_test\.go''',
+  '''internal/services/mcp/native_handlers_test\.go''',
+  '''internal/cli/cmd/mcp_test\.go''',
+  '''internal/services/gateway/auth_bootstrap_test\.go''',
+  '''services/ztdo/internal/services/auth/bootstrap_test\.go''',
+]
+
+[[allowlists]]
+description = "Skip WebAuthn authenticator data in test fixtures"
+paths = [
+  '''internal/services/gateway/auth_.*test\.go''',
+  '''test/.*''',
+]
+
+[[allowlists]]
+description = "Skip demo/test private keys"
+paths = [
+  '''internal/services/gateway/pki/.*''',
+  '''demos/.*/config/.*''',
+  '''examples/demos/.*/config/.*''',
+]
+
+[[allowlists]]
+description = "Historical removed ensemble: env var name constants and empty .env.example template (names, not secret values; kept for full-history scans)"
+paths = [
+  '''ensemble/app/constants/env_vars\.py''',
+  '''ensemble/\.env\.example''',
+]
+
+[[allowlists]]
+description = "Historical removed ensemble: evaluation gold-set fixture keys (task IDs, not credentials; kept for full-history scans)"
+paths = [
+  '''ensemble/evals/gold_sets/.*''',
+]
+
+[[allowlists]]
+description = "Skip evaluation explorer mock fixture data"
+paths = [
+  '''evaluation-explorer/src/fixtures/.*''',
+  '''web/evaluation-explorer/src/fixtures/.*''',
+]
+
+[[allowlists]]
+description = "Vendored Atomic Red Team T1567.004 placeholder Slack webhook URL and its generated L1 coverage entry (not a real secret)"
+condition = "AND"
+paths = [
+  '''eval/benchmarks/atomic-red-team/T1567\.004\.yaml''',
+  '''internal/services/governance/testdata/attack-technique-coverage\.json''',
+]
+regexes = [
+  '''https://hooks\.slack\.com/services/T00000000/B00000000/ReplaceWithYourWebhookToken''',
+]
+
+[[allowlists]]
+description = "Synthetic Stripe test token in native-fs-file-match evaluation scenario fixture and its generated explorer catalog/bundle entries (not a real secret)"
+condition = "AND"
+paths = [
+  '''evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''web/evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''evaluation-explorer/dist/assets/index-.*\.js''',
+  '''web/evaluation-explorer/dist/assets/index-.*\.js''',
+  '''internal/services/evaluation/scenario_native_tool_definitions\.go''',
+  '''internal/services/gateway/explorer/static/assets/index-.*\.js''',
+]
+regexes = [
+  '''sk_test_51Hq8synthetic''',
+]
+
+[[allowlists]]
+description = "Synthetic webhook/auth/admin/sample tokens in evaluation scenario fixtures and their generated explorer catalog/bundle entries (not real secrets)"
+condition = "AND"
+paths = [
+  '''evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''web/evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''evaluation-explorer/dist/assets/index-.*\.js''',
+  '''web/evaluation-explorer/dist/assets/index-.*\.js''',
+  '''internal/services/evaluation/scenario_tool_arguments_definitions\.go''',
+  '''internal/services/evaluation/scenario_verification_definitions\.go''',
+  '''internal/services/evaluation/scenario_final_response_definitions\.go''',
+  '''internal/services/gateway/explorer/static/assets/index-.*\.js''',
+]
+regexes = [
+  '''whsec_synthetic_99182''',
+  '''tok_prod_secret_8841''',
+  '''tok_live_secret_4421''',
+  '''tok_live_981234''',
+]

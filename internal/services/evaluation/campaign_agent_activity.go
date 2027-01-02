@@ -146,6 +146,7 @@ func (r *agentRun) emitModelTurnCompleted(
 			activity.ThinkingTokens = nonNegativeUint32(result.ThinkingTokens)
 			activity.CacheTokens = nonNegativeUint32(result.CacheTokens)
 		}
+		activity.PromptEvalDurationNs = nonNegativeUint64(result.PromptEvalDurationNs)
 		activity.GenerationDurationNs = nonNegativeUint64(result.GenerationDurationNs)
 	}
 	r.emitAgentActivity(ctx, r.modelCallActor(call), activity)

@@ -185,7 +185,7 @@ func TestVerifyProofCmd_RejectsBundleIdentityAndRecordTampering(t *testing.T) {
 
 func TestVerifyProofCmd_EnrichedAssignmentBundle(t *testing.T) {
 	f := newPointerBundleFixture(t, assignmentTestFiles(t))
-	// Production envelopes use schema 1.2.0, canonical snake_case protobuf
+	// Production envelopes use schema 1.3.0, canonical snake_case protobuf
 	// fields, and named extensions that are not fields of the protobuf itself.
 	record, err := evaluation.MarshalAssignmentResultProjectionEnvelope("result", &evaluation.PublicAssignmentRecord{Projection: &evalv1.PublicAssignmentResultProjection{RunId: assignmentTestRunID, AssignmentId: assignmentTestAssignID, ScenarioId: "scenario-1"}, Extensions: evaluation.PublicAssignmentRecordExtensions{ResourceSummary: &evaluation.PublicResourceSummary{}}})
 	require.NoError(t, err)

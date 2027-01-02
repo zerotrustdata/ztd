@@ -427,7 +427,7 @@ func runAgentSetupWithConfig(
 	if integration.IsEphemeralConfig() {
 		cmd.Printf("Ready %s (%s tool lockdown)\n", integration.ID, integration.ToolLockdown)
 		cmd.Printf("  Config: ephemeral per-launch (--mcp-config); launch with: ztd mcp agent run %s\n", integration.ID)
-		cmd.Println("  IDE/external shell: install the Claude Code plugin (claude-plugin/)")
+		cmd.Println("  IDE/external shell: install the Claude Code plugin (integrations/claude-plugin/)")
 	} else {
 		cmd.Printf("Configured %s (%s tool lockdown)\n", integration.ID, integration.ToolLockdown)
 		cmd.Printf("  Config written: %s\n", configPath)

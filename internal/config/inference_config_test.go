@@ -77,7 +77,7 @@ func TestNewProvenanceOperatorConfig_ModelStorageFormat(t *testing.T) {
 }
 
 func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
-	setKeys := func(t *testing.T, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, muse string) {
+	setKeys := func(t *testing.T, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, muse, grok string) {
 		t.Helper()
 		t.Setenv(string(constants.EnvVar.GeminiAPIKey), gemini)
 		t.Setenv(string(constants.EnvVar.AnthropicAPIKey), anthropic)
@@ -87,10 +87,11 @@ func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
 		t.Setenv(string(constants.EnvVar.OpenRouterAPIKey), openrouter)
 		t.Setenv(string(constants.EnvVar.MistralAPIKey), mistral)
 		t.Setenv(string(constants.EnvVar.MuseAPIKey), muse)
+		t.Setenv(string(constants.EnvVar.GrokAPIKey), grok)
 	}
 
 	t.Run("each class with a key is served, in canonical order", func(t *testing.T) {
-		setKeys(t, "g-key", "", " o-key ", "b-key", "n-key", "or-key", "mi-key", "mu-key")
+		setKeys(t, "g-key", "", " o-key ", "b-key", "n-key", "or-key", "mi-key", "mu-key", "x-key")
 		got, err := newInferenceConfig(true, LoadOptions{})
 		require.NoError(t, err)
 		assert.Equal(t, []string{
@@ -101,16 +102,17 @@ func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
 			constants.InferenceProviderOpenRouter,
 			constants.InferenceProviderMistral,
 			constants.InferenceProviderMeta,
+			constants.InferenceProviderXAI,
 		}, got.HostedProviders)
 	})
 	t.Run("no key serves no hosted class", func(t *testing.T) {
-		setKeys(t, "", "", "", "", "", "", "", "")
+		setKeys(t, "", "", "", "", "", "", "", "", "")
 		got, err := newInferenceConfig(true, LoadOptions{})
 		require.NoError(t, err)
 		assert.Empty(t, got.HostedProviders)
 	})
 	t.Run("without the inference capability keys are ignored", func(t *testing.T) {
-		setKeys(t, "g-key", "a-key", "\n", "b-key", "n-key", "or-key", "mi-key", "mu-key")
+		setKeys(t, "g-key", "a-key", "\n", "b-key", "n-key", "or-key", "mi-key", "mu-key", "x-key")
 		got, err := newInferenceConfig(false, LoadOptions{})
 		require.NoError(t, err)
 		assert.Empty(t, got.HostedProviders)
@@ -121,7 +123,7 @@ func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
 		"a key ending in CR":    "abc\r",
 	} {
 		t.Run(name+" fails startup", func(t *testing.T) {
-			setKeys(t, "", key, "", "", "", "", "", "")
+			setKeys(t, "", key, "", "", "", "", "", "", "")
 			_, err := newInferenceConfig(true, LoadOptions{})
 			require.ErrorIs(t, err, constants.ErrInferenceHostedProviderKeyInvalid)
 			assert.Contains(t, err.Error(), string(constants.EnvVar.AnthropicAPIKey), "the error names the variable")
@@ -143,5 +145,78 @@ func TestHostedProviderAPIKey(t *testing.T) {
 	for _, class := range []string{constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp, constants.InferenceProviderZTDEngine, "acme", ""} {
 		_, err = HostedProviderAPIKey(class)
 		require.ErrorIs(t, err, constants.ErrInferenceHostedProviderInvalid, class)
+	}
+}
+
+func TestLoadGateway_PolicyGuardFailClosed(t *testing.T) {
+	cases := []struct {
+		name        string
+		enabled     bool
+		profile     string
+		bundlePath  string
+		wantErr     error
+		wantProfile string
+		wantBundle  string
+	}{
+		{
+			name:    "disabled with empty profile and bundle succeeds",
+			enabled: false,
+		},
+		{
+			name:    "disabled with profile fails closed",
+			enabled: false,
+			profile: "devops",
+			wantErr: constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:       "disabled with bundle path fails closed",
+			enabled:    false,
+			bundlePath: "/etc/ztd/bundle.json",
+			wantErr:    constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:       "enabled with both profile and bundle path fails closed",
+			enabled:    true,
+			profile:    "devops",
+			bundlePath: "/etc/ztd/bundle.json",
+			wantErr:    constants.ErrPolicyBundleInvalid,
+		},
+		{
+			name:    "enabled with default strict succeeds",
+			enabled: true,
+		},
+		{
+			name:        "enabled with trimmed profile succeeds",
+			enabled:     true,
+			profile:     "  devops  ",
+			wantProfile: "devops",
+		},
+		{
+			name:       "enabled with trimmed bundle path succeeds",
+			enabled:    true,
+			bundlePath: "  /etc/ztd/bundle.json  ",
+			wantBundle: "/etc/ztd/bundle.json",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := LoadGateway(GatewayOptions{
+				Posture:               constants.PostureDoctrine,
+				AllowTestPortZero:     true,
+				PolicyGuardEnabled:    tc.enabled,
+				PolicyGuardProfile:    tc.profile,
+				PolicyGuardBundlePath: tc.bundlePath,
+			})
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, cfg)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.enabled, cfg.Gateway.PolicyGuardEnabled)
+			assert.Equal(t, tc.wantProfile, cfg.Gateway.PolicyGuardProfile)
+			assert.Equal(t, tc.wantBundle, cfg.Gateway.PolicyGuardBundlePath)
+		})
 	}
 }

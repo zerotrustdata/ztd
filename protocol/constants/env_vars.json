@@ -25,6 +25,30 @@
       "category": "test",
       "description": "Selects the test-binary behavior when re-executed as a Gateway child by process-lifecycle integration tests"
     },
+    "TestNemotronDecisionGGUF": {
+      "_go_const": "EnvVar.TestNemotronDecisionGGUF",
+      "value": "ZTD_TEST_NEMOTRON_DECISION_GGUF",
+      "category": "test",
+      "description": "Path to a local NVIDIA Nemotron Decision GGUF file enabling the opt-in live GGUF parity test in internal/services/engine/llama"
+    },
+    "TestCPUGGUF": {
+      "_go_const": "EnvVar.TestCPUGGUF",
+      "value": "ZTD_TEST_CPU_GGUF",
+      "category": "test",
+      "description": "Path to a local GGUF file enabling the opt-in live CPU reasoning-budget generation test in internal/services/engine/llama"
+    },
+    "TestGGUFProbeModels": {
+      "_go_const": "EnvVar.TestGGUFProbeModels",
+      "value": "ZTD_TEST_GGUF_PROBE_MODELS",
+      "category": "test",
+      "description": "Comma-separated local GGUF model paths enabling the opt-in live chat-template probe test in internal/services/engine/llama"
+    },
+    "ZTDBin": {
+      "_go_const": "EnvVar.ZTDBin",
+      "value": "ZTD_BIN",
+      "category": "host",
+      "description": "Path to the ztd binary passed by Go training pipeline runners to posttrain-kit child processes (Policy Oracle and drill synthesis)"
+    },
     "E2ERuntimeRoot": {
       "_go_const": "EnvVar.E2ERuntimeRoot",
       "value": "ZTD_E2E_RUNTIME_ROOT",
@@ -276,6 +300,12 @@
       "value": "MUSE_API_KEY",
       "category": "secret",
       "description": "Meta Muse API key for the hosted meta inference provider an Inference Operator serves when this key is set at its start"
+    },
+    "GrokAPIKey": {
+      "_go_const": "EnvVar.GrokAPIKey",
+      "value": "GROK_API_KEY",
+      "category": "secret",
+      "description": "xAI Grok API key for the hosted xai inference provider an Inference Operator serves when this key is set at its start"
     }
   }
 }

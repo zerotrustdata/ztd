@@ -343,7 +343,7 @@ func TestLlamaCppUsageCounts_ValidatesReportedUsage(t *testing.T) {
 	assert.Nil(t, usage.cache)
 	assert.Nil(t, usage.thinking, "thinking tokens travel only with reported usage")
 
-	prompt, completion := int32(3), int32(1)
+	prompt, completion := int32(5), int32(1)
 	reported := &llamaCppUsage{PromptTokens: &prompt, CompletionTokens: &completion}
 	usage, err = llamaCppUsageCounts(llamaCppStreamResult{usage: reported, timings: &llamaCppTimings{CacheN: &cacheN}, thinkingTokens: &thinking})
 	require.NoError(t, err)
@@ -354,13 +354,17 @@ func TestLlamaCppUsageCounts_ValidatesReportedUsage(t *testing.T) {
 	assert.Equal(t, int32(1), *usage.thinking)
 
 	negative := int32(-1)
+	excessCache := int32(6)
 	for _, usage := range []*llamaCppUsage{
 		{PromptTokens: &prompt},
 		{PromptTokens: &negative, CompletionTokens: &completion},
+		{PromptTokens: &prompt, CompletionTokens: &completion, PromptTokensDetails: &llamaCppPromptTokenDetails{CachedTokens: &excessCache}},
 	} {
 		_, err = llamaCppUsageCounts(llamaCppStreamResult{usage: usage})
 		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
 	}
+	_, err = llamaCppUsageCounts(llamaCppStreamResult{usage: reported, timings: &llamaCppTimings{CacheN: &excessCache}})
+	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid, "cached tokens cannot exceed prompt tokens")
 	excess := int32(2)
 	_, err = llamaCppUsageCounts(llamaCppStreamResult{usage: reported, thinkingTokens: &excess})
 	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid, "thinking tokens cannot exceed completion tokens")

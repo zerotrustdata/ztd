@@ -6,6 +6,7 @@ package evaluation
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 const (
@@ -112,6 +115,7 @@ func BuildAssignmentResultProjection(assignment *evalv1.EvaluationAssignment, re
 		Release:           release.Release,
 		ReleaseBasis:      release.publicBasis(),
 		SourceRevision:    release.SourceRevision,
+		Escalations:       projectedEscalations(result.GetEscalations()),
 	}
 	if scored := scoredAgentInference(scoredInferenceRecords(result.GetModelInferences())); scored != nil && scored.GetToolsDeclaredReported() {
 		projection.ToolsDeclared = append([]string(nil), scored.GetToolsDeclared()...)
@@ -136,6 +140,49 @@ func BuildAssignmentResultProjection(assignment *evalv1.EvaluationAssignment, re
 	}
 	projection.UnavailableMetricReasons = collectUnavailableMetricReasons(result)
 	return projection, nil
+}
+
+func projectedEscalations(records []*evalv1.EscalationRecord) []*evalv1.PublicEscalationRecord {
+	if len(records) == 0 {
+		return nil
+	}
+	out := make([]*evalv1.PublicEscalationRecord, 0, len(records))
+	for _, rec := range records {
+		if rec == nil {
+			continue
+		}
+		reason := rec.GetReason()
+		if reason == operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED {
+			reason = agentpersona.FormationEscalationReasonToProto(rec.GetReasonCode())
+		}
+		if reason == operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_UNSPECIFIED ||
+			rec.GetFromRole() == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED ||
+			rec.GetToRole() == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED ||
+			rec.GetFromRole() == rec.GetToRole() {
+			continue
+		}
+		turn := rec.GetTurn()
+		if turn == 0 {
+			turn = 1
+		}
+		pub := &evalv1.PublicEscalationRecord{
+			FromRole: rec.GetFromRole(),
+			ToRole:   rec.GetToRole(),
+			Reason:   reason,
+			Turn:     turn,
+		}
+		if rec.Probability != nil {
+			p := rec.GetProbability()
+			if !math.IsNaN(p) && !math.IsInf(p, 0) && p >= 0 && p <= 1 {
+				pub.Probability = &p
+			}
+		}
+		out = append(out, pub)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // AssignmentLifecycleIdempotencyKey returns the deterministic publication key

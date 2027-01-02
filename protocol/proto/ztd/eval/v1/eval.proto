@@ -1194,6 +1194,8 @@ message ModelInferenceRecord {
   // Which chain the call belongs to, stated by the producer at the call site.
   // Aggregators select scored calls by this field, never by persona or span.
   EvaluationCallClassification classification = 35;
+  // Provider-reported prompt evaluation (prefill) duration in nanoseconds.
+  optional uint64 prompt_eval_duration_nanos = 36;
 }
 
 message ToolDecisionRecord {
@@ -1229,6 +1231,10 @@ message EscalationRecord {
   ModelCampaignRole to_role = 4;
   bool justified = 5;
   string reason_code = 6;
+  ztd.operator.v1.InferenceEscalationReason reason = 7;
+  uint32 turn = 8;
+  optional double probability = 9;
+  string trigger_transaction_id = 10;
 }
 
 message HandoffRecord {
@@ -1560,6 +1566,7 @@ message PublicModelActivityRecord {
   optional uint32 retry_count = 11;
   PublicFinishState finish_state = 12;
   EvaluationLoadState load_state = 13;
+  optional uint64 prompt_eval_duration_nanos = 14;
 }
 
 message PublicToolDecisionActivityRecord {
@@ -1648,6 +1655,16 @@ message PublicVerificationMetadata {
   string population_digest = 6;
 }
 
+// PublicEscalationRecord is the disclosure-safe projection of one mid-flight
+// role escalation inside a formation assignment.
+message PublicEscalationRecord {
+  ModelCampaignRole from_role = 1;
+  ModelCampaignRole to_role = 2;
+  ztd.operator.v1.InferenceEscalationReason reason = 3;
+  uint32 turn = 4;
+  optional double probability = 5;
+}
+
 message PublicAssignmentResultProjection {
   string assignment_id = 1;
   string run_id = 2;
@@ -1675,6 +1692,7 @@ message PublicAssignmentResultProjection {
   string release = 24;
   PublicReleaseBasis release_basis = 25;
   string source_revision = 26;
+  repeated PublicEscalationRecord escalations = 27;
 }
 
 // One scalar in a live event's metric_delta. value is presence-tracked so a
@@ -1795,6 +1813,8 @@ message PublicLiveAgentActivity {
   optional uint64 elapsed_ms = 24;
   // Retry ordinal (>0 when retrying a transient provider failure).
   optional uint32 retry_count = 25;
+  // Provider-reported prompt evaluation (prefill) duration in nanoseconds.
+  optional uint64 prompt_eval_duration_ns = 26;
 }
 
 // One deterministic grade of the assignment the event names, carrying what the

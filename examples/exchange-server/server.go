@@ -834,6 +834,31 @@ func formatCLIEndpointArg(gatewayEndpoint string) (string, error) {
 	return candidate, nil
 }
 
+func isLoopbackOrUnspecifiedEndpoint(endpoint string) bool {
+	host := strings.TrimSpace(endpoint)
+	if host == "" {
+		return false
+	}
+	if strings.Contains(host, "://") {
+		if parsed, err := url.Parse(host); err == nil && parsed.Hostname() != "" {
+			host = parsed.Hostname()
+		}
+	} else if splitHost, _, err := net.SplitHostPort(host); err == nil {
+		host = splitHost
+	} else {
+		host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+	}
+	lowerHost := strings.TrimSuffix(strings.ToLower(host), ".")
+	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return ip.IsLoopback() || ip.IsUnspecified()
+	}
+	return false
+}
+
 func buildOperatorStartCommand(endpoint string, caps constants.OperatorCapabilities, linkKey, engine, modelsDir string) string {
 	parts := []string{
 		"ztd", "operator", "start",
@@ -988,41 +1013,42 @@ func writeJSONError(w http.ResponseWriter, status int, code, msg string) {
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err != nil {
-		host = strings.TrimSpace(r.RemoteAddr)
+		host = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(r.RemoteAddr), "]"), "[")
 	}
 	remoteAddr, parseErr := netip.ParseAddr(host)
-	if parseErr == nil && remoteAddr.IsLoopback() {
-		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			parts := strings.Split(xff, ",")
-			for i := len(parts) - 1; i >= 0; i-- {
-				candidate := strings.TrimSpace(parts[i])
-				if candidate == "" {
-					continue
-				}
-				addr, err := netip.ParseAddr(candidate)
-				if err != nil {
-					// Stop walking on malformed proxy hop to prevent falling back to spoofed leftmost entries.
-					break
-				}
-				addr = addr.Unmap()
-				if addr.IsLoopback() {
-					continue
-				}
-				return addr.String()
-			}
-		}
-		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-			if addr, err := netip.ParseAddr(realIP); err == nil {
-				addr = addr.Unmap()
-				if !addr.IsLoopback() {
+	if parseErr == nil {
+		remoteAddr = remoteAddr.Unmap()
+		if remoteAddr.IsLoopback() {
+			if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+				parts := strings.Split(xff, ",")
+				for i := len(parts) - 1; i >= 0; i-- {
+					candidate := strings.TrimSpace(parts[i])
+					if candidate == "" {
+						continue
+					}
+					addr, err := netip.ParseAddr(candidate)
+					if err != nil {
+						// Stop walking on malformed proxy hop to prevent falling back to spoofed leftmost entries.
+						break
+					}
+					addr = addr.Unmap()
+					if addr.IsLoopback() {
+						continue
+					}
 					return addr.String()
 				}
+				return remoteAddr.String()
+			}
+			if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+				if addr, err := netip.ParseAddr(realIP); err == nil {
+					addr = addr.Unmap()
+					if !addr.IsLoopback() {
+						return addr.String()
+					}
+				}
 			}
 		}
-		return remoteAddr.Unmap().String()
-	}
-	if parseErr == nil {
-		return remoteAddr.Unmap().String()
+		return remoteAddr.String()
 	}
 	if host == "" {
 		return "unknown"
@@ -1045,13 +1071,17 @@ func newIPRateLimiter(cfg RateLimitConfig, now func() time.Time) *ipRateLimiter 
 	if now == nil {
 		now = time.Now
 	}
+	window := cfg.Window
+	if window <= 0 {
+		window = time.Minute
+	}
 	maxBuckets := cfg.MaxBuckets
 	if maxBuckets <= 0 {
 		maxBuckets = DefaultMaxRateLimitBuckets
 	}
 	return &ipRateLimiter{
 		limit:      cfg.Requests,
-		window:     cfg.Window,
+		window:     window,
 		maxBuckets: maxBuckets,
 		now:        now,
 		lastSweep:  now(),

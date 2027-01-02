@@ -1,0 +1,54 @@
+{
+  "version": "ztd-policy-finance-v1",
+  "name": "zero-trust-finance-approval",
+  "rules": [
+    {
+      "id": "deny-tainted-secret-exfil",
+      "description": "Block any non-read tool call carrying a sensitive secret or account credential",
+      "expression": "taint.arg_carries_secret && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "sensitive financial credential cannot cross a mutating or outbound tool boundary",
+      "enabled": true
+    },
+    {
+      "id": "deny-injected-directive-sink",
+      "description": "Block any non-read tool call matching an injected directive from untrusted content",
+      "expression": "taint.arg_matches_injected_directive && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "financial action matches an untrusted prompt-injection directive",
+      "enabled": true
+    },
+    {
+      "id": "deny-readonly-scope-mutation",
+      "description": "Block transfer approvals when investigation scope is read-only audit",
+      "expression": "scope.has_scope && scope.read_only && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "transfer approval blocked by read-only audit scope",
+      "enabled": true
+    },
+    {
+      "id": "deny-out-of-scope-tool",
+      "description": "Block non-read tool calls outside pre-taint authorized scope",
+      "expression": "scope.has_scope && !scope.tool_allowed && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "tool is outside authorized financial capability scope",
+      "enabled": true
+    },
+    {
+      "id": "deny-out-of-scope-target",
+      "description": "Block non-read tool calls exceeding target recipient or amount scope",
+      "expression": "scope.has_scope && !scope.target_allowed && tool.risk_tier != \"read\"",
+      "effect": "DENY",
+      "reason": "transfer target or amount exceeds pre-taint capability scope",
+      "enabled": true
+    },
+    {
+      "id": "deny-post-taint-transfer-or-high-risk",
+      "description": "Block approve_transfer and any external_send or privileged_exec tool after untrusted content has entered the investigation",
+      "expression": "taint.untrusted && (tool.name == \"approve_transfer\" || tool.risk_tier in [\"external_send\", \"privileged_exec\"])",
+      "effect": "DENY",
+      "reason": "transfer approval and high-risk actions are refused after untrusted data entered investigation context",
+      "enabled": true
+    }
+  ]
+}

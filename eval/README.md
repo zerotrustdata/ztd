@@ -1,6 +1,6 @@
 # Evaluation artifacts (`eval/`)
 
-Checked-in evaluation program data, fixtures, and generated benchmark suites live here. **Runtime** campaign state (provider freezes, per-model inventories, rollout queues, sealed evidence) lives under `.ztd/eval/` and `.ztd/data/eval/` on the campaign host and is gitignored.
+Checked-in evaluation program data, fixtures, and generated benchmark suites for the **Governed Scaling Index (GSI)** live here (see [Evaluation Programs](../docs/architecture/evals.md#governed-scaling-index-gsi-tracks) and [Glossary](../docs/reference/glossary.md#governed-scaling-index-gsi)). **Runtime** campaign state (provider freezes, per-model inventories, rollout queues, sealed evidence) lives under `.ztd/eval/` and `.ztd/data/eval/` on the campaign host and is gitignored.
 
 **First run:** with a Gateway and an Inference Operator serving light models (primary local provider: built-in ZTD Engine `--inference-engine`; optional: `llama-server` or Ollama), run `./ztd eval models freeze` once, then `./ztd eval quickstart` (or `make eval-quickstart`). Add `--formation formation-lite` to run the same cell through the light formation. See [Quick Start](../docs/architecture/evals.md#quick-start-one-cell-evaluation).
 
@@ -10,6 +10,7 @@ Checked-in evaluation program data, fixtures, and generated benchmark suites liv
 | :--- | :--- |
 | `eval/base-model-inventory.json` | Default genesis program reference inventory (`eval-genesis-homogeneous`, 98 models). Re-freeze from your live Inference Operator before scored runs; catalog membership does not establish provider availability. |
 | `eval/base-init-campaign-queue.json` | Template rollout queue (`status: pending`, 33 entries, `cells_per_run: 200` and `cells_per_run_l2_enforced: 200`). New catalogs run all scenarios across all four postures (`INV-EVAL-CAMP-46`). |
+| `eval/init-campaign-queue.example.json` | Minimal two-entry init-campaign rollout queue shape reference for `ztd eval rollout`. |
 | `eval/rollout-intake-priority.json` | Variant IDs ordered ahead of the backlog by `ztd eval rollout add` (empty list keeps default ordering). |
 | `eval/model-pull-catalog.json` | Optional Hugging Face / Ollama model pull catalog recording pull routes and pinned GGUF staging entries for `ztd eval models pull`. |
 | `eval/formation-catalog.json` | Base formation catalog for system-lane campaigns (`--formations`); missing, undecodable, or empty catalogs fail closed. |
@@ -30,7 +31,7 @@ See [Criterion Judge Calibration](judge-calibration/README.md) for calibration f
 ## Personas, governance freeze, and campaign immutability
 
 - **Frozen personas (`v1.19.0`)**: Campaigns freeze every registry persona's version, authoring digest, and vote digest (`Sage 1.3.0`, `Dash 1.3.0`, `Triage 1.5.0`, `Interrogator 1.3.0`, honest Tribunal / `Marshal` / `Auditor 1.6.0`, `Nemesis 1.8.0`). Run start and resume verify both platform release (`ErrEvaluationPlatformReleaseMismatch`) and persona digests (`ErrPersonaDigestMismatch`) before scheduling; create a new campaign after any release or persona update while retaining historical campaigns and evidence.
-- **Run governance freeze**: Campaigns do not freeze governance; each run freezes the live Gateway posture (`doctrine`, `consensus`, `ratify`, `notary`) and L2 consensus binding at start and refuses to resume if either changes (`ErrEvaluationRunGovernanceChanged`). Evaluation summaries project `governance_posture` (Explorer view schema `1.19.0`) without cross-posture pooling.
+- **Run governance freeze**: Campaigns do not freeze governance; each run freezes the live Gateway posture (`doctrine`, `consensus`, `ratify`, `notary`) and L2 consensus binding at start and refuses to resume if either changes (`ErrEvaluationRunGovernanceChanged`). Evaluation summaries project `governance_posture` alongside formation/assignment `escalations` (Explorer view schema `1.20.0`) without cross-posture pooling.
 - **Public refusal benchmarks**: Run `eval/suites/` refusal suites only with `--publish=false` because published assignment projections include model replies. Never run them through `ztd eval rollout` (named rollouts publish by default).
 
 ## Runtime files (campaign host)

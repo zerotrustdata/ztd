@@ -7,7 +7,7 @@
 // including GatewayModeService (the top-level orchestrator) and CanonicalDBService
 // (shared with outbound mode for state root calculation).
 //
-// For more information on service modes, see docs/architecture/service_modes.md.
+// For more information on runtime modes, see docs/devs/codemap.md and docs/architecture/gateway.md.
 package gateway
 
 import (
@@ -150,21 +150,23 @@ func (b *gatewayServiceBuilder) withDeliberator(delib mcp.L2ConsensusDeliberator
 	return b
 }
 
-// loadDoctrine constructs the Gateway L1 doctrine and attaches the default
-// DataFlowPolicyGuard when --policy-guard is enabled.
+// loadDoctrine constructs the Gateway L1 doctrine and attaches
+// DataFlowPolicyGuard when --policy-guard is enabled, selecting the configured
+// --policy-guard-profile (strict default, or devops) or file-backed --policy-bundle.
 func (b *gatewayServiceBuilder) loadDoctrine() (*governance.L1Doctrine, error) {
 	doctrine, err := governance.NewL1DoctrineFromDir(b.cfg.Gateway.DoctrineDir)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: load doctrine: %w", err)
 	}
 	if b.cfg.Gateway.PolicyGuardEnabled {
-		policyGuard, err := governance.NewDataFlowPolicyGuardForProfile(b.cfg.Gateway.PolicyGuardProfile)
+		policyGuard, err := governance.NewDataFlowPolicyGuardForConfig(b.cfg.Gateway.PolicyGuardProfile, b.cfg.Gateway.PolicyGuardBundlePath)
 		if err != nil {
 			return nil, fmt.Errorf("gateway: initialize policy guard: %w", err)
 		}
 		doctrine.AttachPolicyGuard(policyGuard)
 		b.logger.Info("Data-flow policy guard attached",
 			"profile", b.cfg.Gateway.PolicyGuardProfile,
+			"bundle_path", b.cfg.Gateway.PolicyGuardBundlePath,
 			"bundle_version", doctrine.DoctrineBundleVersion(),
 			"bundle_digest", policyGuard.PolicyBundleDigest())
 	}

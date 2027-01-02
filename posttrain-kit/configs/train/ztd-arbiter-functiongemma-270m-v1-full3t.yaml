@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+# Phase 3.1a (v1.20.0): FunctionGemma-270M System One Arbiter — Arm 3 (Full-Param BF16, 3-Task Runtime-Only)
+# Drops offline criterion_noul so 100% of 270M capacity serves live control-plane heads:
+#   1. L2 Tribunal (tribunal_noul)
+#   2. Initial Triage Router (triage_choice)
+#   3. Pre-Turn Escalation Controller (escalation_choice)
+model: functiongemma-270m
+systemone_template: configs/templates/gemma3-systemone.jinja
+train_data: data/decider/ztd-arbiter-v3-train.jsonl
+val_data: data/decider/ztd-arbiter-v3-val.jsonl
+output_dir: runs/ztd-arbiter-functiongemma-270m-v1-full3t
+exclude_tasks: [criterion_noul]
+seed: 42
+load_in_4bit: false
+cuda_mem_fraction: 0.85
+max_length: 6144
+lora_r: 0
+epochs: 2
+grad_accum: 16
+learning_rate: 2.0e-5
+min_lr_ratio: 0.05
+warmup_ratio: 0.10
+weight_decay: 0.01
+max_grad_norm: 1.0
+label_smoothing: 0.05
+vocab_anchor_weight: 0.05
+eval_every_steps: 100
+gradient_checkpointing: true

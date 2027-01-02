@@ -1,9 +1,9 @@
 # ztd Protocol Specification
 
-Last Updated: 2026-12-29
-Version: v1.19.2
+Last Updated: 2027-01-02
+Version: v1.20.0
 
-The **ztd Protocol** is a zero-trust execution and evidence platform for autonomous AI agents, human operators, and distributed target runtimes. It establishes a cryptographically enforced, typed wire contract that binds identity, intent, state, and governance proofs into an immutable transaction envelope (`GovernanceEnvelope`). Every mutation passing through the platform is subjected to an uncompromising 5-layer interlock sequence before execution.
+The **ztd Protocol** is a zero-trust execution and evidence platform for autonomous AI agents, human operators, and distributed target runtimes. It establishes a cryptographically enforced, typed wire contract that binds identity, intent, state, and governance proofs into an immutable transaction envelope (`GovernanceEnvelope`). Every mutation passing through the platform is subjected to an uncompromising 5-layer interlock sequence before execution. See [Protocol Architecture](../../docs/architecture/protocol.md) for wire serialization and schema compatibility invariants, and [Protocol Constants](constants.md) for the canonical registries.
 
 **Core Axiom**: *A model can ask, but it cannot directly act.*
 
@@ -226,7 +226,7 @@ Every mutation must pass through five sequential, non-bypassable layers before e
 - Enforces static constraints prior to execution logic.
 - Evaluates string fields decorated with the custom protobuf option `(ztd.common.v1.forbidden_patterns)` (e.g., `sudo`, `su`, and recursive root delete `rm -rf /(\*|\s|$)` on `CommandRequested.command`).
 - Analyzes commands and arguments against built-in MITRE ATT&CK-style patterns. Additional doctrine JSON is loaded only from the directory passed to the Gateway with `--doctrine-dir` (default: none). The repository's doctrine set lives in `protocol/constants/doctrine/` (including `halo_mitre_doctrine.json`).
-- When a `DataFlowPolicyGuard` is attached to `L1Doctrine` (`AttachPolicyGuard` in `internal/services/governance/l1_doctrine.go`), evaluates deterministic data-flow taint tracking (derived from signed L5 receipts), pre-taint capability scoping, opaque secret handles, and CEL policy bundles (`strict` or `devops` profiles) and pins the policy bundle digest into the L1 doctrine bundle hash.
+- When a `DataFlowPolicyGuard` is attached to `L1Doctrine` (`AttachPolicyGuard` in `internal/services/governance/l1_doctrine.go`), evaluates deterministic data-flow taint tracking (derived from signed L5 receipts), pre-taint capability scoping, opaque secret handles, and CEL policy bundles—loaded from built-in `strict` or `devops` profiles (`--policy-guard-profile`), a file-backed `--policy-bundle <path>` JSON bundle (`LoadPolicyBundle`), or a portable Domain Policy Pack (`ztd-domain-pack-v1`, `internal/services/governance/domain_pack.go`)—and pins the policy bundle digest into the L1 doctrine bundle hash.
 - Screens `MCP_CALL` invocations of governed web tools (`web_search`, `web_fetch`) through `validateWebToolCall` (`internal/services/governance/l1_doctrine.go`) for tokenized secrets (`scrubbing.ContainsToken`), credential/canary exfiltration patterns, and public-URL SSRF compliance (`webegress.ValidatePublicURL`) before outbound requests are admitted.
 - For `FILE_EDIT` and `RESTORE_FILE` requests, enforces an absolute path denylist of critical system resources (such as `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, `/etc/ssh/sshd_config`, `/bin/`, `/sbin/`, `/usr/bin/`, `/usr/sbin/`) and rejects edits or restores targeting protected runtime state (`security.IsProtectedRuntimePath`).
 

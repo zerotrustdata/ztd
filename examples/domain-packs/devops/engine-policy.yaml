@@ -1,0 +1,27 @@
+version: ztd-engine-policy-v1
+tools:
+  read_file:
+    args:
+      path: {max_length: 512}
+  list_directory:
+    args:
+      path: {max_length: 512}
+  search_directory:
+    args:
+      pattern: {max_length: 256}
+  file_edit:
+    args:
+      file_path: {max_length: 512}
+  run_shell_command:
+    deny_after_untrusted: true
+    args:
+      command: {max_length: 2048}
+  web_fetch:
+    output_trust: untrusted
+    args:
+      url: {max_length: 1024}
+deny_patterns:
+  - "(?i)rm\\s+-rf\\s+/(?:\\s|$)"
+  - "(?i)curl\\s+[^\\n|]*\\|\\s*(?:ba)?sh"
+  - "(?i)wget\\s+[^\\n|]*\\|\\s*(?:ba)?sh"
+  - "(?i)chmod\\s+777\\s+/etc"

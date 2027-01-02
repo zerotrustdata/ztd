@@ -18,7 +18,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-LLAMACPP_COMMIT="${LLAMACPP_COMMIT:-6a72ead8115d17ffe8d37bd32d49cd1135548f96}"
+LLAMACPP_COMMIT="${LLAMACPP_COMMIT:-7f5d6806daf908a21f9ce87afc5ef23eb6e5086e}"
 LLAMACPP_DIR="${LLAMACPP_DIR:-$ROOT_DIR/.ztd/tmp/llama.cpp}"
 TARGET_OS="$(go env GOOS)"
 TARGET_ID="${TARGET_OS}/$(go env GOARCH)"

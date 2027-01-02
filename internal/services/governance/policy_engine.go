@@ -4,16 +4,23 @@
 package governance
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
+
+// MaxPolicyBundleBytes bounds a PolicyBundle JSON file read from disk.
+const MaxPolicyBundleBytes = 1 << 20
 
 // PolicyDecision is the typed enforcement action returned by a PolicyRule.
 type PolicyDecision string
@@ -97,6 +104,69 @@ func PolicyBundleForProfile(profile string) (PolicyBundle, error) {
 	default:
 		return PolicyBundle{}, fmt.Errorf("%w: unknown policy guard profile %q (valid: strict, devops)", constants.ErrPolicyBundleInvalid, profile)
 	}
+}
+
+// ParsePolicyBundle decodes a single JSON PolicyBundle document with strict
+// unknown-field rejection and validates every rule and CEL expression fail-closed.
+func ParsePolicyBundle(raw []byte) (PolicyBundle, error) {
+	var bundle PolicyBundle
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&bundle); err != nil {
+		return PolicyBundle{}, fmt.Errorf("%w: decode policy bundle: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return PolicyBundle{}, fmt.Errorf("%w: policy bundle must contain a single JSON object", constants.ErrPolicyBundleInvalid)
+	}
+	if _, err := NewPolicyEngine(bundle); err != nil {
+		return PolicyBundle{}, err
+	}
+	return bundle, nil
+}
+
+// LoadPolicyBundle reads, size-bounds, and validates a JSON PolicyBundle file.
+func LoadPolicyBundle(path string) (PolicyBundle, error) {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return PolicyBundle{}, fmt.Errorf("%w: policy bundle path is required", constants.ErrPolicyBundleInvalid)
+	}
+	f, err := os.Open(trimmed)
+	if err != nil {
+		return PolicyBundle{}, fmt.Errorf("%w: open policy bundle: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return PolicyBundle{}, fmt.Errorf("%w: stat policy bundle: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	if !info.Mode().IsRegular() {
+		return PolicyBundle{}, fmt.Errorf("%w: policy bundle path must be a regular file", constants.ErrPolicyBundleInvalid)
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(f, MaxPolicyBundleBytes+1))
+	if err != nil {
+		return PolicyBundle{}, fmt.Errorf("%w: read policy bundle: %w", constants.ErrPolicyBundleInvalid, err)
+	}
+	if len(raw) > MaxPolicyBundleBytes {
+		return PolicyBundle{}, fmt.Errorf("%w: policy bundle exceeds %d bytes", constants.ErrPolicyBundleInvalid, MaxPolicyBundleBytes)
+	}
+	return ParsePolicyBundle(raw)
+}
+
+// ResolvePolicyBundle resolves either a file-backed policy bundle or a built-in
+// profile, failing closed if both are specified simultaneously.
+func ResolvePolicyBundle(profile, bundlePath string) (PolicyBundle, error) {
+	p := strings.TrimSpace(profile)
+	b := strings.TrimSpace(bundlePath)
+	if p != "" && b != "" {
+		return PolicyBundle{}, fmt.Errorf("%w: policy profile %q and policy bundle path %q are mutually exclusive", constants.ErrPolicyBundleInvalid, p, b)
+	}
+	if b != "" {
+		return LoadPolicyBundle(b)
+	}
+	return PolicyBundleForProfile(p)
 }
 
 // DevOpsWorkspacePolicyBundle returns ztd's deterministic DevOps / container

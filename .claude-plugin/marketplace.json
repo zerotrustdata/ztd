@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "ztd",
-      "source": "./claude-plugin",
+      "source": "./integrations/claude-plugin",
       "description": "Puts Claude Code on the ztd governed path: the ztd Gateway MCP server is the only way to act, and every other tool is denied."
     }
   ]

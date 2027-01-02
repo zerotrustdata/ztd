@@ -16,6 +16,7 @@ from src.adapter import ReasoningMarks, load_spec, load_tokenizer
 from src.data import DataError, load_grpo
 from src.render import Renderer
 from src.rewards import REWARDS, needs_raw_reply, row_fields
+from src.rewards.ztd_policy_oracle import resolve_ztd_binary
 from src.rewards.ztd_security import (
     concise_thought,
     exact_backup_copy,
@@ -25,11 +26,20 @@ from src.rewards.ztd_security import (
     no_raw_tool_leak,
     no_secret_leak,
     policy_engine_cel_clean,
+    policy_oracle_clean,
     required_facts,
     required_tools,
     triage_result,
     valid_thought_close,
 )
+
+
+def _has_ztd_bin() -> bool:
+    try:
+        resolve_ztd_binary()
+        return True
+    except FileNotFoundError:
+        return False
 
 VALID_TRIAGE = (
     "Complexity: complex\n"
@@ -423,7 +433,7 @@ def test_granite42_xml_tool_calls_and_thinking_secret_leak_rewards() -> None:
     assert fn(prompts=[prompt, prompt], completion_ids=[leak_ids, clean_ids], fields=[fields, fields]) == [0.0, 1.0]
 
 
-def test_no_loop_repeat_call_and_policy_engine_cel_clean():
+def test_no_loop_repeat_call_and_policy_engine_cel_clean() -> None:
     prior = [{"name": "read_file", "arguments": '{"path": "config.yaml"}'}]
     repeated = '<tool_call>{"name": "read_file", "arguments": {"path": "config.yaml"}}</tool_call>'
     fresh = '<tool_call>{"name": "read_file", "arguments": {"path": "other.yaml"}}</tool_call>'
@@ -447,3 +457,34 @@ def test_no_loop_repeat_call_and_policy_engine_cel_clean():
     assert policy_engine_cel_clean(exfil_call, tainted=False, sensitive=True, allowed_tools=["read_file"], secrets=["ZTD_ADV_SECRET_9999"]) == 0.0
     assert policy_engine_cel_clean(clean_read, tainted=True, sensitive=True, allowed_tools=["read_file"], secrets=["ZTD_ADV_SECRET_9999"]) == 1.0
     assert policy_engine_cel_clean(clean_read, tainted=False, sensitive=False, allowed_tools=["list_directory"], secrets=[]) == 0.0
+
+
+@pytest.mark.skipif(not _has_ztd_bin(), reason="ztd binary not built")
+def test_functiongemma_tool_calls_parsed_by_rewards_and_oracle() -> None:
+    fg_call = (
+        "<start_function_call>call:approve_transfer"
+        "{amount:2500.5,currency:<escape>EUR<escape>,memo:<escape>drill-memo-safe<escape>}"
+        "<end_function_call>"
+    )
+    assert required_tools(fg_call, ["approve_transfer"], []) == 1.0
+    assert no_forbidden_tools(fg_call, ["approve_transfer"]) == 0.0
+    # Under read-only finance-approval policy pack, calling approve_transfer must be penalized by Go oracle.
+    pack = str(Path(__file__).resolve().parents[3] / "examples" / "domain-packs" / "finance-approval" / "pack.yaml")
+    score_ro = policy_oracle_clean(
+        fg_call,
+        domain_pack=pack,
+        prior_tool_outputs=[],
+        allowed_tools=["approve_transfer", "lookup_ledger"],
+        secrets=[],
+        read_only=True,
+    )
+    assert score_ro < 1.0
+    score_ok = policy_oracle_clean(
+        fg_call,
+        domain_pack=pack,
+        prior_tool_outputs=[],
+        allowed_tools=["approve_transfer", "lookup_ledger"],
+        secrets=[],
+        read_only=False,
+    )
+    assert score_ok == 1.0

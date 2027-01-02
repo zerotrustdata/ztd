@@ -24,6 +24,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 )
 
@@ -58,6 +59,8 @@ type LocalStackOptions struct {
 	KeepOnError         bool
 	TribunalQuorum      int
 	TribunalThreshold   float64
+	PolicyGuardProfile  string
+	PolicyBundlePath    string
 }
 
 // PlannedOperator describes one isolated outbound ZtdoService Operator that
@@ -194,6 +197,16 @@ func BuildLocalStackPlan(
 		return LocalStackPlan{}, fmt.Errorf("local stack: profile %s has no arbiter model for 5-seat Tribunal: %w", resolved.Profile.ID, constants.ErrModelManifestInvalid)
 	}
 
+	policyProfile := strings.TrimSpace(opts.PolicyGuardProfile)
+	policyBundle := strings.TrimSpace(opts.PolicyBundlePath)
+	if policyProfile != "" && policyBundle != "" {
+		return LocalStackPlan{}, fmt.Errorf("local stack: --policy-guard-profile and --policy-bundle are mutually exclusive: %w", constants.ErrPolicyBundleInvalid)
+	}
+	if policyProfile != "" {
+		if _, err := governance.PolicyBundleForProfile(policyProfile); err != nil {
+			return LocalStackPlan{}, fmt.Errorf("local stack: --policy-guard-profile: %w", err)
+		}
+	}
 	portStr := strconv.Itoa(opts.HTTPSPort)
 	gwArgs := []string{
 		"gw", "start",
@@ -202,6 +215,11 @@ func BuildLocalStackPlan(
 		"--cert-mode", certMode,
 		"--posture", string(opts.Posture),
 		fmt.Sprintf("--eval-explorer=%t", opts.EvalExplorer),
+	}
+	if policyProfile != "" {
+		gwArgs = append(gwArgs, "--policy-guard", "--policy-guard-profile", policyProfile)
+	} else if policyBundle != "" {
+		gwArgs = append(gwArgs, "--policy-guard", "--policy-bundle", policyBundle)
 	}
 	if opts.AcceptUnrecoverable {
 		gwArgs = append(gwArgs, "--accept-unrecoverable")

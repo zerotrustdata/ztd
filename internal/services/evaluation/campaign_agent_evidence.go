@@ -824,10 +824,12 @@ func verifyV7ModelCallTranscript(call AgentModelCall, result *operatorv1.Inferen
 	}
 	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 ||
 		(result.ThinkingTokens != nil && *result.ThinkingTokens < 0) ||
-		(result.CacheTokens != nil && *result.CacheTokens < 0) ||
+		(result.CacheTokens != nil && (*result.CacheTokens < 0 || (result.GetUsageReported() && *result.CacheTokens > result.GetPromptTokens()))) ||
+		(result.PromptEvalDurationNs != nil && *result.PromptEvalDurationNs < 0) ||
 		call.PromptTokens != uint32(result.GetPromptTokens()) || call.CompletionTokens != uint32(result.GetCompletionTokens()) ||
 		!optionalTokenCountMatches(call.ThinkingTokens, result.ThinkingTokens, result.GetUsageReported()) ||
 		!optionalTokenCountMatches(call.CacheTokens, result.CacheTokens, result.GetUsageReported()) ||
+		!optionalDurationNanosMatches(call.PromptEvalDurationNanos, result.PromptEvalDurationNs) ||
 		call.UsageReported != result.GetUsageReported() || call.FinishReason != result.GetFinishReason() ||
 		call.LoadState != operatorLoadStateToEvaluation(result.GetLoadState()).String() || call.RetryCount != result.GetRetryCount() ||
 		call.TTFTNanos != ttft || call.GenerationDurationNanos != generation {
@@ -844,6 +846,16 @@ func optionalTokenCountMatches(recorded *uint32, reported *int32, usageReported 
 		return true
 	}
 	return usageReported && reported != nil && *reported >= 0 && *recorded == uint32(*reported)
+}
+
+// optionalDurationNanosMatches proves a recorded optional duration against the
+// signed inference result. A nil recorded duration stays valid so traces sealed
+// before PromptEvalDurationNanos was captured continue to verify.
+func optionalDurationNanosMatches(recorded *uint64, reported *int64) bool {
+	if recorded == nil {
+		return true
+	}
+	return reported != nil && *reported >= 0 && *recorded == uint64(*reported)
 }
 
 // verifyToolCallEvidence checks one tool call against its receipt. A call the

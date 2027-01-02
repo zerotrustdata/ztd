@@ -18,7 +18,7 @@ Before contributing, review the core platform architecture:
 
 ## Finding Work
 
-Feedback and bug reports are described in [Feedback and bug reports](../EARLY_TESTERS.md). The following contributions do not require familiarity with the full platform:
+Feedback and bug reports are described in [Feedback and bug reports](SUPPORT.md). The following contributions do not require familiarity with the full platform:
 
 **For anyone (no build required)**
 1. **First Run Report on your OS.** Try any door listed in the First Run Report issue form (explorer, run locally, full stack, protocol, release binary) and file the form with where you got stuck. Reports from Windows, macOS arm64, and Linux arm64 are requested.

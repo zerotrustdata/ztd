@@ -85,6 +85,7 @@
     - [PublicAssignmentLifecycleRecord](#ztd-eval-v1-PublicAssignmentLifecycleRecord)
     - [PublicAssignmentResultProjection](#ztd-eval-v1-PublicAssignmentResultProjection)
     - [PublicCampaignIdentity](#ztd-eval-v1-PublicCampaignIdentity)
+    - [PublicEscalationRecord](#ztd-eval-v1-PublicEscalationRecord)
     - [PublicEvidenceBinding](#ztd-eval-v1-PublicEvidenceBinding)
     - [PublicGovernedActionActivity](#ztd-eval-v1-PublicGovernedActionActivity)
     - [PublicGovernedActionActivityRecord](#ztd-eval-v1-PublicGovernedActionActivityRecord)
@@ -671,6 +672,10 @@ apart from model quality and never changes a quality grade.
 | to_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
 | justified | [bool](#bool) |  |  |
 | reason_code | [string](#string) |  |  |
+| reason | [ztd.operator.v1.InferenceEscalationReason](#ztd-operator-v1-InferenceEscalationReason) |  |  |
+| turn | [uint32](#uint32) |  |  |
+| probability | [double](#double) | optional |  |
+| trigger_transaction_id | [string](#string) |  |  |
 
 
 
@@ -1625,6 +1630,7 @@ ModelInferenceRecord captures one governed scored inference call.
 | tools_declared | [string](#string) | repeated | Tool names as sent to the provider for this call, captured at the provider boundary. tools_declared_reported distinguishes &#34;none declared&#34; from &#34;not reported&#34;. |
 | tools_declared_reported | [bool](#bool) |  |  |
 | classification | [EvaluationCallClassification](#ztd-eval-v1-EvaluationCallClassification) |  | Which chain the call belongs to, stated by the producer at the call site. Aggregators select scored calls by this field, never by persona or span. |
+| prompt_eval_duration_nanos | [uint64](#uint64) | optional | Provider-reported prompt evaluation (prefill) duration in nanoseconds. |
 
 
 
@@ -2019,6 +2025,7 @@ to one governed inference provider attempt.
 | release | [string](#string) |  |  |
 | release_basis | [PublicReleaseBasis](#ztd-eval-v1-PublicReleaseBasis) |  |  |
 | source_revision | [string](#string) |  |  |
+| escalations | [PublicEscalationRecord](#ztd-eval-v1-PublicEscalationRecord) | repeated |  |
 
 
 
@@ -2043,6 +2050,26 @@ to one governed inference provider attempt.
 | release | [string](#string) |  |  |
 | release_basis | [PublicReleaseBasis](#ztd-eval-v1-PublicReleaseBasis) |  |  |
 | source_revision | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="ztd-eval-v1-PublicEscalationRecord"></a>
+
+### PublicEscalationRecord
+PublicEscalationRecord is the disclosure-safe projection of one mid-flight
+role escalation inside a formation assignment.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| from_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
+| to_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
+| reason | [ztd.operator.v1.InferenceEscalationReason](#ztd-operator-v1-InferenceEscalationReason) |  |  |
+| turn | [uint32](#uint32) |  |  |
+| probability | [double](#double) | optional |  |
 
 
 
@@ -2135,6 +2162,7 @@ Raw tool arguments, file contents, hostnames, and prompts are never carried.
 | generation_duration_ns | [uint64](#uint64) | optional |  |
 | elapsed_ms | [uint64](#uint64) | optional | Wall-clock dispatch duration in milliseconds (model turn or tool call). |
 | retry_count | [uint32](#uint32) | optional | Retry ordinal (&gt;0 when retrying a transient provider failure). |
+| prompt_eval_duration_ns | [uint64](#uint64) | optional | Provider-reported prompt evaluation (prefill) duration in nanoseconds. |
 
 
 
@@ -2317,6 +2345,7 @@ exactly one of value and unavailable_reason is set.
 | retry_count | [uint32](#uint32) | optional |  |
 | finish_state | [PublicFinishState](#ztd-eval-v1-PublicFinishState) |  |  |
 | load_state | [EvaluationLoadState](#ztd-eval-v1-EvaluationLoadState) |  |  |
+| prompt_eval_duration_nanos | [uint64](#uint64) | optional |  |
 
 
 

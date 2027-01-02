@@ -28,6 +28,7 @@ const (
 	// failure_reason, tools_declared, and the per-tool-call guidance fields.
 	enrichedVersion   = "1.1.0"
 	trajectoryVersion = "1.2.0"
+	escalationVersion = "1.3.0"
 	maxRecordBytes    = constants.PublicFeedRecordMaxBytes
 	maxStringBytes    = 512
 )
@@ -85,7 +86,7 @@ func ValidateAssignmentRecord(envelopeVersion string, recordBytes []byte) error 
 		}
 		return validateStrings(envelope.Record)
 	}
-	if envelope.SchemaVersion != historicalVersion && envelope.SchemaVersion != enrichedVersion && envelope.SchemaVersion != trajectoryVersion {
+	if envelope.SchemaVersion != historicalVersion && envelope.SchemaVersion != enrichedVersion && envelope.SchemaVersion != trajectoryVersion && envelope.SchemaVersion != escalationVersion {
 		return schemaError("unsupported assignment version")
 	}
 	return validateResult(envelope.SchemaVersion, envelope.Record)
@@ -129,8 +130,14 @@ func validateResult(version string, raw json.RawMessage) error {
 	if version == historicalVersion && len(extensions) > 0 {
 		return schemaError("enriched fields in historical envelope")
 	}
-	if version != trajectoryVersion && hasTrajectoryFields(&record) {
+	if version != trajectoryVersion && version != escalationVersion && hasTrajectoryFields(&record) {
 		return schemaError("trajectory fields require envelope " + trajectoryVersion)
+	}
+	if version != escalationVersion && len(record.GetEscalations()) > 0 {
+		return schemaError("escalations require envelope " + escalationVersion)
+	}
+	if err := validatePublicEscalations(record.GetEscalations()); err != nil {
+		return err
 	}
 	if value, ok := extensions["benchmark_observations"]; ok {
 		if err := validateBenchmark(value); err != nil {
@@ -162,6 +169,50 @@ func hasTrajectoryFields(record *evalv1.PublicAssignmentResultProjection) bool {
 		}
 	}
 	return false
+}
+
+func validatePublicEscalations(records []*evalv1.PublicEscalationRecord) error {
+	for _, rec := range records {
+		if rec == nil {
+			return schemaError("null escalation record")
+		}
+		switch rec.GetFromRole() {
+		case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+			evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+			evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE:
+		default:
+			return schemaError("invalid escalation from_role")
+		}
+		switch rec.GetToRole() {
+		case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+			evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+			evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE:
+		default:
+			return schemaError("invalid escalation to_role")
+		}
+		if rec.GetFromRole() == rec.GetToRole() {
+			return schemaError("escalation from_role equals to_role")
+		}
+		switch rec.GetReason() {
+		case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED,
+			operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION,
+			operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT,
+			operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+			operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK:
+		default:
+			return schemaError("invalid escalation reason")
+		}
+		if rec.GetTurn() == 0 {
+			return schemaError("escalation turn must be >= 1")
+		}
+		if rec.Probability != nil {
+			p := rec.GetProbability()
+			if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+				return schemaError("escalation probability out of [0, 1]")
+			}
+		}
+	}
+	return nil
 }
 
 func validateBindings(bindings []*evalv1.PublicEvidenceBinding) error {
@@ -763,6 +814,9 @@ func validateLiveAgentActivityBounds(activity *evalv1.PublicLiveAgentActivity) e
 	if !activity.GetUsageReported() && agentActivityHasTokens(activity) {
 		return publicFeedSchemaError("agent_activity tokens require usage_reported")
 	}
+	if activity.CacheTokens != nil && activity.GetCacheTokens() > activity.GetPromptTokens() {
+		return publicFeedSchemaError("agent_activity cache_tokens exceeds prompt_tokens")
+	}
 	return nil
 }
 
@@ -790,8 +844,8 @@ func agentActivityHasTokens(activity *evalv1.PublicLiveAgentActivity) bool {
 }
 
 func agentActivityHasModelUsage(activity *evalv1.PublicLiveAgentActivity) bool {
-	return activity.GetUsageReported() || agentActivityHasTokens(activity) || activity.GenerationDurationNs != nil ||
-		activity.GetHasThinking() || activity.GetFinishReason() != ""
+	return activity.GetUsageReported() || agentActivityHasTokens(activity) || activity.PromptEvalDurationNs != nil ||
+		activity.GenerationDurationNs != nil || activity.GetHasThinking() || activity.GetFinishReason() != ""
 }
 
 func agentActivityHasTribunalTally(activity *evalv1.PublicLiveAgentActivity) bool {
@@ -990,6 +1044,9 @@ func validateLiveJudgeActivity(judge *evalv1.PublicLiveJudgeActivity, completed 
 	if !judge.GetUsageReported() && (judge.PromptTokens != nil || judge.CompletionTokens != nil || judge.ThinkingTokens != nil || judge.CacheTokens != nil) {
 		return publicFeedSchemaError("judge tokens require usage_reported")
 	}
+	if judge.CacheTokens != nil && judge.GetCacheTokens() > judge.GetPromptTokens() {
+		return publicFeedSchemaError("judge cache_tokens exceeds prompt_tokens")
+	}
 	return nil
 }
 
@@ -1110,7 +1167,7 @@ func validatePublicFeedKeyRevocation(recordBytes []byte) error {
 
 var publicFeedViewSchemaOrder = []string{
 	"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0",
-	"1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0",
+	"1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", "1.18.0", "1.19.0",
 	constants.ExplorerViewSchemaVersion,
 }
 

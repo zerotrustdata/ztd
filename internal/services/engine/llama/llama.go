@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"strings"
@@ -79,19 +80,20 @@ type slotState struct {
 // while keeping multiple conversations resident in a unified KV cache; Start
 // waits for the previous Stream to close or for ctx cancellation.
 type Model struct {
-	sem       chan struct{}
-	mu        sync.Mutex
-	m         *C.ztde_model
-	name      string
-	digest    string
-	info      string
-	kvConfig  string
-	nCtx      int
-	swaWindow int
-	exactOnly bool
-	slots     []slotState
-	calls     chan func()
-	wg        sync.WaitGroup
+	sem              chan struct{}
+	mu               sync.Mutex
+	m                *C.ztde_model
+	name             string
+	digest           string
+	info             string
+	kvConfig         string
+	nCtx             int
+	swaWindow        int
+	exactOnly        bool
+	supportsDecision bool
+	slots            []slotState
+	calls            chan func()
+	wg               sync.WaitGroup
 }
 
 // startPinnedWorker runs every llama.cpp call on one locked OS thread and
@@ -244,6 +246,7 @@ func Load(p Params) (*Model, error) {
 		C.ztde_model_cache_caps(cm, &swa, &exact)
 		model.swaWindow = int(swa)
 		model.exactOnly = exact != 0
+		model.supportsDecision = C.ztde_model_supports_decision(cm) != 0
 	})
 	if lerr != nil {
 		close(model.calls)
@@ -286,6 +289,16 @@ func (m *Model) Close() {
 }
 
 func makeGenParams(p engine.GenParams) (C.ztde_gen_params, func(), error) {
+	if p.MaxTokens < 0 || p.MaxTokens > math.MaxInt32 {
+		return C.ztde_gen_params{}, func() {}, fmt.Errorf("llama: max_tokens %d out of range [0, %d]: %w", p.MaxTokens, math.MaxInt32, constants.ErrEngineRequestInvalid)
+	}
+	if p.ReasoningBudgetTokens != nil && (*p.ReasoningBudgetTokens < -1 || *p.ReasoningBudgetTokens > math.MaxInt32) {
+		return C.ztde_gen_params{}, func() {}, fmt.Errorf("llama: reasoning_budget_tokens %d out of range [-1, %d]: %w", *p.ReasoningBudgetTokens, math.MaxInt32, constants.ErrEngineRequestInvalid)
+	}
+	if p.TopK != nil && (*p.TopK < 0 || *p.TopK > math.MaxInt32) {
+		return C.ztde_gen_params{}, func() {}, fmt.Errorf("llama: top_k %d out of range [0, %d]: %w", *p.TopK, math.MaxInt32, constants.ErrEngineRequestInvalid)
+	}
+
 	var cs []unsafe.Pointer
 	freeAll := func() {
 		for _, ptr := range cs {
@@ -316,20 +329,25 @@ func makeGenParams(p engine.GenParams) (C.ztde_gen_params, func(), error) {
 	}
 
 	gp := C.ztde_gen_params{
-		messages_json:       cstr(string(p.Messages)),
-		tools_json:          cstr(string(p.Tools)),
-		tool_choice_json:    cstr(string(p.ToolChoice)),
-		stop_json:           cstr(stopJSON),
-		json_schema:         cstr(string(p.JSONSchema)),
-		deny_literals_json:  cstr(denyLiteralsJSON),
-		parallel_tool_calls: boolInt(p.ParallelToolCalls),
-		max_tokens:          C.int32_t(p.MaxTokens),
-		temperature:         -1,
-		top_p:               -1,
-		top_k:               -1,
-		min_p:               -1,
-		seed:                C.uint32_t(0xFFFFFFFF),
-		enable_thinking:     -1,
+		messages_json:            cstr(string(p.Messages)),
+		tools_json:               cstr(string(p.Tools)),
+		tool_choice_json:         cstr(string(p.ToolChoice)),
+		stop_json:                cstr(stopJSON),
+		json_schema:              cstr(string(p.JSONSchema)),
+		deny_literals_json:       cstr(denyLiteralsJSON),
+		parallel_tool_calls:      boolInt(p.ParallelToolCalls),
+		max_tokens:               C.int32_t(p.MaxTokens),
+		temperature:              -1,
+		top_p:                    -1,
+		top_k:                    -1,
+		min_p:                    -1,
+		seed:                     C.uint32_t(0xFFFFFFFF),
+		enable_thinking:          -1,
+		reasoning_budget_tokens:  -1,
+		reasoning_budget_message: cstr(p.ReasoningBudgetMessage),
+	}
+	if p.ReasoningBudgetTokens != nil {
+		gp.reasoning_budget_tokens = C.int32_t(*p.ReasoningBudgetTokens)
 	}
 	if p.Temperature != nil {
 		gp.temperature = C.float(*p.Temperature)
@@ -923,21 +941,10 @@ func (m *Model) Flush(cache engine.PrefixCache) {
 }
 
 // SupportsDecision reports whether the loaded GGUF model supports native
-// in-process System One decision scoring.
+// in-process System One decision scoring. Cached once at Load time so concurrent
+// or post-Close callers never race with or send on m.calls.
 func (m *Model) SupportsDecision() bool {
-	m.mu.Lock()
-	active := m.m != nil
-	m.mu.Unlock()
-	if !active {
-		return false
-	}
-	var supported bool
-	m.do(func() {
-		if m.m != nil {
-			supported = C.ztde_model_supports_decision(m.m) != 0
-		}
-	})
-	return supported
+	return m.supportsDecision
 }
 
 // Decide implements engine.Decider, evaluating a System One decision request
@@ -1005,6 +1012,11 @@ func (m *Model) Decide(ctx context.Context, modelName string, requestBody []byte
 			return nil, fmt.Errorf("llama decide: %w: %w", constants.ErrInferenceDecisionRequestInvalid, errMsg)
 		}
 		return nil, constants.ErrInferenceDecisionRequestInvalid
+	case C.ZTDE_DECIDE_ERR_CONTEXT_OVERFLOW:
+		if errMsg != nil {
+			return nil, fmt.Errorf("llama decide: %w: %w", constants.ErrInferenceContextOverflow, errMsg)
+		}
+		return nil, constants.ErrInferenceContextOverflow
 	default:
 		if errMsg != nil {
 			return nil, fmt.Errorf("llama decide: %w: %w", constants.ErrInferenceBackendUnavailable, errMsg)

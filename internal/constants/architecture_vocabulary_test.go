@@ -220,7 +220,7 @@ func TestArchitecture_NoBannedVocabularyInProductionCode(t *testing.T) {
 		violations = append(violations, found...)
 	}
 
-	jsFiles, err := walkProductionConsoleFiles(filepath.Join(root, "console", "src"))
+	jsFiles, err := walkProductionConsoleFiles(filepath.Join(root, "web", "console", "src"))
 	require.NoError(t, err)
 	for _, path := range jsFiles {
 		found, err := scanFileSubstrings(path, bannedVocabularyNeedles)

@@ -6,6 +6,7 @@ package gw
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 // markGatewayRunning points the Gateway PID file at the live test process so
@@ -144,5 +147,153 @@ func TestGatewayStart_RunningWithDifferentLlamaCppTuningFails(t *testing.T) {
 		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning, flag[0])
 		assert.Contains(t, out, flag[0])
 		assert.Contains(t, out, "proposed: "+flag[1])
+	}
+}
+
+func writeTestPolicyBundle(t *testing.T, dir, name string, bundle governance.PolicyBundle) string {
+	t.Helper()
+	raw, err := json.Marshal(bundle)
+	require.NoError(t, err)
+	p := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(p, raw, constants.PermFilePrivate))
+	return p
+}
+
+func TestGatewayStart_RunningWithDoctrineAndPolicyGuardSettings(t *testing.T) {
+	bundleDir := testutil.TempDir(t)
+	bundleA := writeTestPolicyBundle(t, bundleDir, "bundle-a.json", governance.DefaultZeroTrustIPIPolicyBundle())
+	bundleB := writeTestPolicyBundle(t, bundleDir, "bundle-b.json", governance.DevOpsWorkspacePolicyBundle())
+
+	t.Run("doctrine-dir matching reuses and mismatch fails closed", func(t *testing.T) {
+		fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+		markGatewayRunning(t, fileSvc)
+		require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
+			OperatorCapabilities: constants.OperatorCapabilities{constants.OperatorCapabilityData},
+			Posture:              constants.PostureDoctrine,
+			HTTPSPort:            constants.Ports.OperatorHttps,
+			ListenHost:           constants.LocalhostIP,
+			LogLevel:             "info",
+			DoctrineDir:          "/etc/ztd/doctrine-a",
+		}))
+
+		out, err := runGatewayStart(t, fileSvc, cfg, "--doctrine-dir", "/etc/ztd/doctrine-a")
+		require.NoError(t, err)
+		assert.Contains(t, out, "already running")
+
+		out, err = runGatewayStart(t, fileSvc, cfg, "--doctrine-dir", "/etc/ztd/doctrine-b")
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--doctrine-dir")
+	})
+
+	t.Run("policy-guard default strict profile normalizes cleanly and detects mismatches", func(t *testing.T) {
+		fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+		markGatewayRunning(t, fileSvc)
+		require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
+			OperatorCapabilities: constants.OperatorCapabilities{constants.OperatorCapabilityData},
+			Posture:              constants.PostureDoctrine,
+			HTTPSPort:            constants.Ports.OperatorHttps,
+			ListenHost:           constants.LocalhostIP,
+			LogLevel:             "info",
+			PolicyGuardEnabled:   true,
+			PolicyGuardProfile:   "", // implicit strict default
+		}))
+
+		// Implicit default matches explicit strict profile.
+		out, err := runGatewayStart(t, fileSvc, cfg, "--policy-guard", "--policy-guard-profile", "strict")
+		require.NoError(t, err)
+		assert.Contains(t, out, "already running")
+
+		// Switching profile to devops fails closed.
+		out, err = runGatewayStart(t, fileSvc, cfg, "--policy-guard", "--policy-guard-profile", "devops")
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--policy-guard-profile")
+		assert.Contains(t, out, "current:  strict")
+		assert.Contains(t, out, "proposed: devops")
+
+		// Switching from profile to file-backed bundle fails closed.
+		out, err = runGatewayStart(t, fileSvc, cfg, "--policy-guard", "--policy-bundle", bundleA)
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--policy-bundle")
+
+		// Disabling policy-guard fails closed.
+		out, err = runGatewayStart(t, fileSvc, cfg, "--policy-guard=false")
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--policy-guard")
+	})
+
+	t.Run("policy-guard disabled running rejects enabling policy-guard", func(t *testing.T) {
+		fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+		markGatewayRunning(t, fileSvc)
+		writeRunningProfile(t, fileSvc, constants.OperatorCapabilities{constants.OperatorCapabilityData})
+
+		out, err := runGatewayStart(t, fileSvc, cfg, "--policy-guard")
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--policy-guard")
+	})
+
+	t.Run("policy-bundle matching reuses and different bundle or profile fails closed", func(t *testing.T) {
+		fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+		markGatewayRunning(t, fileSvc)
+		require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
+			OperatorCapabilities:  constants.OperatorCapabilities{constants.OperatorCapabilityData},
+			Posture:               constants.PostureDoctrine,
+			HTTPSPort:             constants.Ports.OperatorHttps,
+			ListenHost:            constants.LocalhostIP,
+			LogLevel:              "info",
+			PolicyGuardEnabled:    true,
+			PolicyGuardBundlePath: bundleA,
+		}))
+
+		out, err := runGatewayStart(t, fileSvc, cfg, "--policy-guard", "--policy-bundle", bundleA)
+		require.NoError(t, err)
+		assert.Contains(t, out, "already running")
+
+		out, err = runGatewayStart(t, fileSvc, cfg, "--policy-guard", "--policy-bundle", bundleB)
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--policy-bundle")
+
+		// Running with a file-backed bundle must NOT falsely match --policy-guard-profile strict.
+		out, err = runGatewayStart(t, fileSvc, cfg, "--policy-guard", "--policy-guard-profile", "strict")
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning)
+		assert.Contains(t, out, "--policy-guard-profile")
+	})
+}
+
+func TestGatewayStart_PolicyGuardValidationFailsClosed(t *testing.T) {
+	bundleDir := testutil.TempDir(t)
+	validBundle := writeTestPolicyBundle(t, bundleDir, "valid.json", governance.DevOpsWorkspacePolicyBundle())
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "profile without policy-guard fails closed",
+			args: []string{"--policy-guard-profile", "devops"},
+		},
+		{
+			name: "bundle without policy-guard fails closed",
+			args: []string{"--policy-bundle", validBundle},
+		},
+		{
+			name: "both profile and bundle fail closed",
+			args: []string{"--policy-guard", "--policy-guard-profile", "devops", "--policy-bundle", validBundle},
+		},
+		{
+			name: "unknown profile fails closed",
+			args: []string{"--policy-guard", "--policy-guard-profile", "nonexistent"},
+		},
+		{
+			name: "missing bundle file fails closed",
+			args: []string{"--policy-guard", "--policy-bundle", filepath.Join(bundleDir, "missing.json")},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+			_, err := runGatewayStart(t, fileSvc, cfg, tc.args...)
+			require.ErrorIs(t, err, constants.ErrPolicyBundleInvalid)
+		})
 	}
 }

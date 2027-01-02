@@ -25,7 +25,7 @@ const (
 
 	eventsGoRel      = "internal/constants/events_gen.go"
 	actionTypesGoRel = "internal/constants/action_types_gen.go"
-	consoleTSRel     = "console/src/generated/events.ts"
+	consoleTSRel     = "web/console/src/generated/events.ts"
 )
 
 // governanceBlock is the anonymous governance struct embedded in eventEntry.
@@ -202,7 +202,7 @@ func TestWriteGenerated_WritesEveryTarget(t *testing.T) {
 
 func TestWriteGenerated_FailsWhenTargetDirectoryIsMissing(t *testing.T) {
 	root := newConstgenRoot(t)
-	require.NoError(t, os.RemoveAll(filepath.Join(root, "console")))
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "web", "console")))
 
 	err := writeGenerated(root, sampleOutputs())
 
@@ -233,5 +233,5 @@ func TestVerifyGenerated_ReportsEachStaleOrMissingTargetInSortedOrder(t *testing
 	assert.Contains(t, err.Error(), filepath.Join(root, eventsGoRel)+": generated output differs from committed file (run make constants-generate)")
 	assert.Contains(t, err.Error(), filepath.Join(root, consoleTSRel)+": ")
 	assert.NotContains(t, err.Error(), filepath.Join(root, actionTypesGoRel), "an up-to-date file must not be reported")
-	assert.Less(t, strings.Index(err.Error(), filepath.Join(root, consoleTSRel)), strings.Index(err.Error(), filepath.Join(root, eventsGoRel)), "diagnostics are sorted")
+	assert.Less(t, strings.Index(err.Error(), filepath.Join(root, eventsGoRel)), strings.Index(err.Error(), filepath.Join(root, consoleTSRel)), "diagnostics are sorted")
 }

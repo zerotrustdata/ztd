@@ -30,6 +30,7 @@ const (
 	nebiusComponent     = "nebius_backend"
 	openrouterComponent = "openrouter_backend"
 	mistralComponent    = "mistral_backend"
+	xaiComponent        = "xai_backend"
 	hostedChatAPIVer    = "v1"
 	hostedChatMaxIDLen  = 128
 	hostedChatMaxSchema = "response"
@@ -37,10 +38,10 @@ const (
 
 // HostedChatBackend is the hosted client for OpenAI-compatible Chat
 // Completions providers (Baseten Model API, Nebius Token Factory, OpenRouter,
-// and Mistral). It streams chat completions over server-sent events with usage
-// reporting enabled, sends the API key only in the Authorization Bearer
-// header, and re-reads the models catalog before every generation so the frozen
-// hosted model identity digest fails closed if the provider changes or
+// Mistral, and xAI Grok). It streams chat completions over server-sent events
+// with usage reporting enabled, sends the API key only in the Authorization
+// Bearer header, and re-reads the models catalog before every generation so the
+// frozen hosted model identity digest fails closed if the provider changes or
 // reroutes the model behind the name.
 type HostedChatBackend struct {
 	providerHTTP
@@ -74,6 +75,12 @@ func NewOpenRouterBackend(origin, key string, logger *slog.Logger) (*HostedChatB
 // mistral class's fixed API origin.
 func NewMistralBackend(origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
 	return newHostedChatBackend(constants.InferenceProviderMistral, mistralComponent, []string{hostedChatAPIVer}, origin, key, logger)
+}
+
+// NewXAIBackend builds an xAI Grok API client only against the
+// xai class's fixed API origin.
+func NewXAIBackend(origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
+	return newHostedChatBackend(constants.InferenceProviderXAI, xaiComponent, []string{hostedChatAPIVer}, origin, key, logger)
 }
 
 func newHostedChatBackend(providerClass, component string, apiPath []string, origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
@@ -195,12 +202,12 @@ func (b *HostedChatBackend) validateModel(m hostedChatModel) error {
 
 // modelVersion returns the stable provider-advertised version string bound into
 // the hosted model identity digest. Baseten publishes a static model creation
-// timestamp per catalog entry; Nebius Token Factory and Mistral refresh created
-// to wall-clock time, so the versioned model ID is the stable version token
-// there; OpenRouter publishes a dated canonical_slug when available.
+// timestamp per catalog entry; Nebius Token Factory, Mistral, and xAI Grok
+// use the versioned model ID as the stable version token; OpenRouter publishes
+// a dated canonical_slug when available.
 func (b *HostedChatBackend) modelVersion(m hostedChatModel) string {
 	switch b.providerClass {
-	case constants.InferenceProviderNebius, constants.InferenceProviderMistral:
+	case constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderXAI:
 		return m.ID
 	case constants.InferenceProviderOpenRouter:
 		if m.CanonicalSlug != "" {
@@ -425,7 +432,7 @@ func (b *HostedChatBackend) ListProviderModelInventory(ctx context.Context) ([]P
 		}
 		family, _, _ := strings.Cut(strings.ToLower(baseName), "-")
 		capabilities := []string{"completion"}
-		if model.supportsTools() {
+		if model.supportsTools() || (b.providerClass == constants.InferenceProviderXAI && xaiModelSupportsTools(model.ID)) {
 			capabilities = append(capabilities, "tools")
 		}
 		entries = append(entries, ProviderModelInventoryEntry{
@@ -536,7 +543,7 @@ func (b *HostedChatBackend) thinkingControl(model string, control *operatorv1.In
 			return "none", nil, nil
 		}
 		return "medium", nil, nil
-	case constants.InferenceProviderNebius, constants.InferenceProviderBaseten:
+	case constants.InferenceProviderNebius, constants.InferenceProviderBaseten, constants.InferenceProviderXAI:
 		if !mode.Enabled {
 			return "none", nil, nil
 		}
@@ -548,6 +555,13 @@ func (b *HostedChatBackend) thinkingControl(model string, control *operatorv1.In
 
 func isMistral5Model(model string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "mistral-5-")
+}
+
+func xaiModelSupportsTools(modelID string) bool {
+	lower := strings.ToLower(modelID)
+	return !strings.Contains(lower, "imagine") &&
+		!strings.Contains(lower, "image") &&
+		!strings.Contains(lower, "video")
 }
 
 // Generate re-reads model metadata before streaming one Chat Completions call.
@@ -920,7 +934,27 @@ func (b *HostedChatBackend) usageCounts(usage *hostedChatUsage) (openaiTokenCoun
 	invalid := fmt.Errorf("%s: generate: token usage: %w", b.component, constants.ErrInferenceProviderResponseInvalid)
 	input := *usage.PromptTokens
 	output := *usage.CompletionTokens
-	if input < 0 || input > math.MaxInt32 || output < 0 || output > math.MaxInt32 || input+output > math.MaxInt32 {
+	if input < 0 || input > math.MaxInt32 || output < 0 || output > math.MaxInt32 {
+		return openaiTokenCounts{}, invalid
+	}
+	var reasoningPtr *int64
+	if usage.CompletionTokensDetails != nil && usage.CompletionTokensDetails.ReasoningTokens != nil {
+		r := *usage.CompletionTokensDetails.ReasoningTokens
+		if r < 0 || r > math.MaxInt32 {
+			return openaiTokenCounts{}, invalid
+		}
+		reasoningPtr = &r
+	}
+	// xAI Grok reports reasoning_tokens separately from completion_tokens, so
+	// total_tokens == prompt_tokens + completion_tokens + reasoning_tokens.
+	// Normalize effective completion tokens to include reasoning tokens when
+	// that exact additive invariant holds, while remaining fail-closed on any
+	// arithmetic discrepancy.
+	if b.providerClass == constants.InferenceProviderXAI && reasoningPtr != nil && usage.TotalTokens != nil &&
+		*reasoningPtr > 0 && input+output+*reasoningPtr == *usage.TotalTokens {
+		output += *reasoningPtr
+	}
+	if output > math.MaxInt32 || input+output > math.MaxInt32 {
 		return openaiTokenCounts{}, invalid
 	}
 	total := input + output
@@ -941,9 +975,9 @@ func (b *HostedChatBackend) usageCounts(usage *hostedChatUsage) (openaiTokenCoun
 		n := int32(cached)
 		counts.cached = &n
 	}
-	if usage.CompletionTokensDetails != nil && usage.CompletionTokensDetails.ReasoningTokens != nil {
-		reasoning := *usage.CompletionTokensDetails.ReasoningTokens
-		if reasoning < 0 || reasoning > output {
+	if reasoningPtr != nil {
+		reasoning := *reasoningPtr
+		if reasoning > output {
 			return openaiTokenCounts{}, invalid
 		}
 		n := int32(reasoning)

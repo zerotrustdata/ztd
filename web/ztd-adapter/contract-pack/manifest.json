@@ -1,0 +1,135 @@
+{
+  "files": [
+    {
+      "path": "builder-prompt.md",
+      "sha256": "af1964ed4f04b1387a5cfc8c2c4aa212ee49d08ec9b66197758d85f6aa8b776d"
+    },
+    {
+      "path": "event-schemas.json",
+      "sha256": "e34c0f64538cd7151f91cfffa306be9832ca89f1df361c0900198f01f1f18283"
+    },
+    {
+      "path": "fixtures/bootstrap.json",
+      "sha256": "fe0b59f4b9cc95229505af27c26b79a544a291d5a46f5d4d0318822db9b10f8b"
+    },
+    {
+      "path": "fixtures/download-availability.json",
+      "sha256": "7b14de0f2c4e8091d688a609a84b15b410b500a22e4905104aa33e17e11381a5"
+    },
+    {
+      "path": "fixtures/empty-evals.json",
+      "sha256": "0d0d74fea2345afe25601e2d9b0c9c4712dcdef05e07e2f2300e5b06ed07bb62"
+    },
+    {
+      "path": "fixtures/live-stream.json",
+      "sha256": "5dc471c43e5f348d8fc559caff8c266ba5478403cb7c0c09d9f3d56c8ce8775a"
+    },
+    {
+      "path": "fixtures/partial-verification.json",
+      "sha256": "755b1bf08416412b6e2733542de49d292981f78b99d2e09d8b6edf7e2f517ab4"
+    },
+    {
+      "path": "fixtures/reconnect.json",
+      "sha256": "377f021d25156a4f12b13d33519cab1d2236984a09a9033e24eadbb4e4e4219f"
+    },
+    {
+      "path": "fixtures/replay-gap.json",
+      "sha256": "c66653e90201397979c177fb16e0f3f24030ba75ba49eb1f16a75c03a51c8766"
+    },
+    {
+      "path": "fixtures/stale-telemetry.json",
+      "sha256": "37ec587ae4b6d2073fd89b614d22fc145f7e25f0ec28618b2b9722a76d88e67f"
+    },
+    {
+      "path": "fixtures/unauthenticated.json",
+      "sha256": "24329be9031f0fb5183ff3cbf45a02ca9f359156f2c92212a1abeffaa04354e4"
+    },
+    {
+      "path": "fixtures/unavailable-metrics.json",
+      "sha256": "02fbcf982dfdf90821d93ff53082227aeb7b588dda35abd73a888b0315d4dcc8"
+    },
+    {
+      "path": "fixtures/wrong-user-rejection.json",
+      "sha256": "b4f6bc7358cfc3e12c62ed341bd268b371471484e9bf9e0823527acd9866d186"
+    },
+    {
+      "path": "models.ts",
+      "sha256": "386ef6864e43c0eced05e040e7ef45e67ccdb0b274ab0f85eb9d2fc85da5caa2"
+    },
+    {
+      "path": "observe.openapi.json",
+      "sha256": "1a529e9109b899b2add61d27242100e5c94f15e6c31c82f9cfd0de6229bdf796"
+    },
+    {
+      "path": "public/disclosure-matrix.json",
+      "sha256": "81a9a82312bd0d0ee438be8426635c37bd74637fa9eb35a0144c5f4f7e862f43"
+    },
+    {
+      "path": "public/event-schemas.json",
+      "sha256": "087726213677740a9642c9da637cd1f71183cac51ccc54703715db55764e0a46"
+    },
+    {
+      "path": "public/fixtures/active.json",
+      "sha256": "5a8edee8287bce08aa93e58175d59f756aebf18c6437833fcd8e08524ce663f7"
+    },
+    {
+      "path": "public/fixtures/delayed.json",
+      "sha256": "08ee0a167792400aac8798c95729fa693940579645192ff906f29c433f1c3c23"
+    },
+    {
+      "path": "public/fixtures/intentionally-stopped.json",
+      "sha256": "79218e2e5848dd3193ea69428b84ec490a2b1eb918bd89c7081cd154abab9702"
+    },
+    {
+      "path": "public/fixtures/safety-stopped.json",
+      "sha256": "26069e36f9ae2235fe0c3e452b9ce8613f45fd71837ac6e9149c6098dc48c167"
+    },
+    {
+      "path": "public/fixtures/source-offline.json",
+      "sha256": "83358f3f52f876cce35608203a2c51fa6551981ffe5dcacb6010483099674850"
+    },
+    {
+      "path": "public/fixtures/stale.json",
+      "sha256": "d22f03682ab5ff260320516bc55b1857e457cb937d9f0c4201a3f34520906efa"
+    },
+    {
+      "path": "public/manifest.json",
+      "sha256": "db188332f7119b3a6c267b4e9383ffc1bc314ec3820735c85e991efbd78c12f0"
+    },
+    {
+      "path": "public/models.ts",
+      "sha256": "5e374a2d726e64206272369610254802d5d5e358a277579787483460db5a8fa5"
+    },
+    {
+      "path": "public/offline-verifier.md",
+      "sha256": "3de14322ecd4f3be7a732c4322a9b9df3c2cacaf115b4b1d7821d3d49d73cb22"
+    },
+    {
+      "path": "public/proof-schemas.json",
+      "sha256": "fc0c59671a3dcf2ac04f545e386ba4b432f0609a2d004492c1ef3a411d483a9d"
+    },
+    {
+      "path": "public/public-read.openapi.json",
+      "sha256": "f7f8c6863a08b61b4d4fc138dc3d6ede6c685c5b05e3696edf60e66380fd5be3"
+    },
+    {
+      "path": "public/README.md",
+      "sha256": "1db8d7ea1a88b2c6efcf8f8f65e9d73cbd4e21005f5b9dea48f289adc89d8ce6"
+    },
+    {
+      "path": "public/runtime-config.schema.json",
+      "sha256": "5280af337996f9b2b19365276179a7a6ff3ed818fe325e16c8d5ad0505e423a3"
+    },
+    {
+      "path": "README.md",
+      "sha256": "69b0bcae7c8b7dfaba75038704cf03e7420c7bd2f5ee67aaa29bc8ce809c82c5"
+    },
+    {
+      "path": "runtime-config.schema.json",
+      "sha256": "1df6a885ca7c47b5edd1352c6daac0a923115f791652b4312995d9115fe8d49f"
+    }
+  ],
+  "generated_at": "deterministic",
+  "generator": "web/ztd-adapter/generator/gen-contract-pack.mjs",
+  "schema_version": "1.0.0"
+}

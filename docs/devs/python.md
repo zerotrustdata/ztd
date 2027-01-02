@@ -17,7 +17,7 @@ owners:
   - scripts/demo-pipeline.py
   - scripts/benchmarks/
   - scripts/tests/
-  - demos/zero-trust-paper-company/
+  - examples/demos/zero-trust-paper-company/
   - posttrain-kit/
   - Makefile
 related:
@@ -29,7 +29,7 @@ related:
   - docs/architecture/lora-training-workflow.md
   - docs/guides/post-training.md
   - docs/guides/redteam_flywheel_training.md
-when_to_read: Authoring, modifying, reviewing, or testing Python scripts under scripts/ or demos/ (training, GGUF merging, adversarial search, benchmark bridges, transcript filters, or demo services).
+when_to_read: Authoring, modifying, reviewing, or testing Python scripts under scripts/ or examples/demos/ (training, GGUF merging, adversarial search, benchmark bridges, transcript filters, or demo services).
 do_not_use_for:
   - Go platform coding invariants and runtime file rules (docs/devs/devs.md)
   - Package and runtime ownership maps (docs/devs/codemap.md)
@@ -42,7 +42,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines coding invariants, dependency packaging rules, network and filesystem security controls, typed contract conventions, CLI ergonomics, and testing standards for all first-party Python code in ztd (`scripts/` and `demos/`). Mirrors the core zero-trust discipline of [Developer Guidelines](devs.md) — fail closed, keep wire contracts typed, protect runtime state and secrets, and verify behavior deterministically without mocks of local boundaries.
+Defines coding invariants, dependency packaging rules, network and filesystem security controls, typed contract conventions, CLI ergonomics, and testing standards for all first-party Python code in ztd (`scripts/` and `examples/demos/`). Mirrors the core zero-trust discipline of [Developer Guidelines](devs.md) — fail closed, keep wire contracts typed, protect runtime state and secrets, and verify behavior deterministically without mocks of local boundaries.
 
 ## Quick index
 
@@ -73,7 +73,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/release_models.py`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/agentdojo_live_bench.py`, `scripts/benchmarks/byoa_external_sut.py`, `scripts/benchmarks/byoa_mcp_bridge.py`, `scripts/benchmarks/byoa_sdk_agent.py`, `scripts/benchmarks/phs36_byoa_bench.py`, `scripts/benchmarks/phs36_mcp_server.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
+| INV-PY-ENV-01 | Stdlib-only Python scripts (`examples/demos/zero-trust-paper-company/`, `scripts/release_models.py`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/agentdojo_live_bench.py`, `scripts/benchmarks/byoa_external_sut.py`, `scripts/benchmarks/byoa_mcp_bridge.py`, `scripts/benchmarks/byoa_sdk_agent.py`, `scripts/benchmarks/phs36_byoa_bench.py`, `scripts/benchmarks/phs36_mcp_server.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
 | INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/daytona_operator.py`, `scripts/release_datasets.py`, `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/gguf_decision_meta.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. The standalone `posttrain-kit/` package manages its pinned ML dependencies via `posttrain-kit/pyproject.toml` and `posttrain-kit/uv.lock` instead of per-file PEP 723 blocks. |
 | INV-PY-ENV-03 | Python scripts MUST NOT rely on global `pip install` or ambient virtual environments. Sibling script imports (for example `scripts/lora.py` importing `gcg`) MUST work regardless of working directory and MUST NOT depend on undocumented `PYTHONPATH` overrides. |
 | INV-PY-ENV-04 | Scripts MUST NOT execute arbitrary shell code or `source` `.env` files. Any configuration MUST be accepted through explicit CLI flags, secret files (`--*-file`), or documented environment variables matching `protocol/constants/env_vars.json` where applicable (`INV-ENV-04`). |
@@ -82,7 +82,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-LIC-01 | Every first-party `.py` file under `scripts/` and `demos/` MUST carry the Lateralus Labs Apache 2.0 SPDX license header (`INV-CONTRIB-03`) immediately after any shebang line and PEP 723 `# /// script` metadata block. |
+| INV-PY-LIC-01 | Every first-party `.py` file under `scripts/` and `examples/demos/` MUST carry the Lateralus Labs Apache 2.0 SPDX license header (`INV-CONTRIB-03`) immediately after any shebang line and PEP 723 `# /// script` metadata block. |
 
 ### Security and network (`INV-PY-SEC`)
 
@@ -100,7 +100,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | ID | Rule |
 | :--- | :--- |
 | INV-PY-FS-01 | Python scripts invoked by `ztd` MUST NOT stage runtime scratch in `/tmp` or OS temp directories (`INV-FS-11`); they MUST accept an explicit `--work-dir` or `--output` path placed under `.ztd/tmp/` by the caller. Test fixtures MUST create temporary directories under a repo-local test directory or `unittest` `addCleanup`-managed directory and clean them up unconditionally. |
-| INV-PY-FS-02 | Non-platform demos (`demos/zero-trust-paper-company/`) MUST refuse any state path whose segments include `.ztd` (`database.py`) so demo state never collides with a ztd runtime root. |
+| INV-PY-FS-02 | Non-platform demos (`examples/demos/zero-trust-paper-company/`) MUST refuse any state path whose segments include `.ztd` (`database.py`) so demo state never collides with a ztd runtime root. |
 | INV-PY-FS-03 | Before calling `shutil.rmtree` on a caller-supplied directory (for example `--work-dir` or `--save-merged-hf`), a script MUST resolve the path and refuse filesystem roots, the user's home directory, the current working directory, and any ancestor or descendant of input paths (`--base-weights`, `--adapter`, `--soup`). Scratch directories MUST be cleaned up in `try`/`finally` blocks, and final output files MUST be moved into place atomically (`os.replace`) when on the same filesystem. |
 | INV-PY-FS-04 | Every file handle, SQLite connection, HTTP response, and `urllib.error.HTTPError` stream MUST be managed with a context manager (`with`, `contextlib.ExitStack`, or `contextlib.closing`) and UTF-8 encoding (`encoding="utf-8"`) MUST be specified explicitly on text I/O. |
 
@@ -134,7 +134,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-TEST-01 | Pure logic, input parsers, URL/path validators, and CLI argument contracts for scripts under `scripts/` and `demos/` MUST have deterministic stdlib `unittest` coverage that runs without GPU, network, or third-party ML packages. |
+| INV-PY-TEST-01 | Pure logic, input parsers, URL/path validators, and CLI argument contracts for scripts under `scripts/` and `examples/demos/` MUST have deterministic stdlib `unittest` coverage that runs without GPU, network, or third-party ML packages. |
 | INV-PY-TEST-02 | Cross-language CLI invocations (Go or shell callers invoking Python scripts, such as `internal/cli/cmd/eval/jobs.go` and `scripts/nebius-gpu-flywheel.sh` invoking `scripts/lora.py` and `scripts/lora_merge.py`) MUST be covered by automated flag-contract tests against the target script's `argparse` definitions so renamed or removed flags fail immediately in CI. |
 | INV-PY-TEST-03 | Every `.py` file in the repository MUST compile cleanly under `python3 -B -m py_compile` and pass `make py-test` (which runs `demos-test` and `scripts/tests/`). |
 
@@ -155,7 +155,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | BYOA & PHS-36 benchmark drivers and MCP bridges | `scripts/benchmarks/byoa_sdk_agent.py`, `scripts/benchmarks/byoa_external_sut.py`, `scripts/benchmarks/byoa_mcp_bridge.py`, `scripts/benchmarks/phs36_byoa_bench.py`, `scripts/benchmarks/phs36_mcp_server.py` | `make py-test` (`test_byoa_adapters.py`, `test_phs36_byoa_bench.py`) |
 | Scripts unit and flag-contract tests | `scripts/tests/test_scripts.py`, `scripts/tests/test_lora_smpo.py` | `make py-test` |
 | Standalone post-training toolkit | `posttrain-kit/` (`pyproject.toml`, `uv.lock`, `src/`, `eval/`, `scripts/`, `tests/`) | `make py-test` (`py_compile` over all checked-in `.py` files); `make -C posttrain-kit test` for `pytest` suites |
-| Zero Trust Paper Company demo | `demos/zero-trust-paper-company/` | `make demos-test` |
+| Zero Trust Paper Company demo | `examples/demos/zero-trust-paper-company/` | `make demos-test` |
 | Makefile Python test targets | `Makefile` (`py-test`, `demos-test`) | `make py-test` |
 
 ## Procedures
@@ -185,7 +185,7 @@ make py-test
 make demos-test
 ```
 
-`make py-test` compiles every checked-in `.py` file with `python3 -B -m py_compile` and runs the stdlib `unittest` suites under `scripts/tests/` and `demos/zero-trust-paper-company/tests/`.
+`make py-test` compiles every checked-in `.py` file with `python3 -B -m py_compile` and runs the stdlib `unittest` suites under `scripts/tests/` and `examples/demos/zero-trust-paper-company/tests/`.
 
 ## Anti-patterns
 
@@ -205,4 +205,4 @@ make demos-test
 - [Automation Scripts](../architecture/scripts.md): administrative and automation scripts architecture.
 - [Post-Training Guide](../guides/post-training.md): local-first LoRA/SMPO post-training workflow.
 - [Red-Team Flywheel Data and Training Pipeline](../guides/redteam_flywheel_training.md): end-to-end red-team mission and training pipeline.
-- [Zero Trust Paper Company](../../demos/zero-trust-paper-company/README.md): stdlib Python business simulation demo.
+- [Zero Trust Paper Company](../../examples/demos/zero-trust-paper-company/README.md): stdlib Python business simulation demo.

@@ -189,7 +189,7 @@ func verifyBundleRecords(body []byte, runID string, high int64) ([]verifiedBundl
 		if err := json.Unmarshal([]byte(line.RecordBytes), &envelope); err != nil {
 			return nil, fmt.Errorf("%w: envelope: %w", constants.ErrPublicRunBundleInvalid, err)
 		}
-		if (envelope.SchemaVersion != "1.0.0" && envelope.SchemaVersion != "1.1.0" && envelope.SchemaVersion != "1.2.0") || envelope.MessageType != "PublicAssignmentResultProjection" {
+		if (envelope.SchemaVersion != "1.0.0" && envelope.SchemaVersion != "1.1.0" && envelope.SchemaVersion != "1.2.0" && envelope.SchemaVersion != "1.3.0") || envelope.MessageType != "PublicAssignmentResultProjection" {
 			return nil, constants.ErrPublicRunBundleInvalid
 		}
 		var assignment verifiedBundleAssignment

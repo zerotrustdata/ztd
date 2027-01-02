@@ -522,6 +522,21 @@ func (v *CampaignAssignmentVerifier) verifyHomogeneousAssignment(req CampaignAss
 			}
 		}
 	}
+	// Pre-v1.20.0 assignment results were sealed before Escalations was added to
+	// EvaluationAssignmentResult. Verify escalation parity whenever the stored
+	// result carries escalation records so historical results remain verifiable.
+	if len(req.Result.GetEscalations()) > 0 {
+		expectedEscalations := escalationRecordsFromAgentTrace(req.Assignment.GetAssignmentId(), trace)
+		if len(expectedEscalations) != len(req.Result.GetEscalations()) {
+			failures = append(failures, "result escalation count does not match agent trace")
+		} else {
+			for i, rec := range req.Result.GetEscalations() {
+				if rec == nil || !proto.Equal(rec, expectedEscalations[i]) {
+					failures = append(failures, fmt.Sprintf("result escalation %d does not match agent trace", i))
+				}
+			}
+		}
+	}
 	// The lifecycle is recomputed from the evidence rules and grader verdict the
 	// live import applies, so a stored INVALID_EVIDENCE from any of them is
 	// recomputed and accepted here, and a trace that fails them under any other

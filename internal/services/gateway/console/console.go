@@ -14,7 +14,7 @@ import (
 )
 
 // staticFS holds the production build of the console SPA. The source lives in
-// console/ at the repository root; `make console-embed` copies its dist/ here.
+// web/console/ at the repository root; `make console-embed` copies its dist/ here.
 //
 //go:embed static
 var staticFS embed.FS
@@ -48,7 +48,7 @@ func Handler() (http.Handler, error) {
 }
 
 // ClientJSHandler serves the standalone ztd browser SDK ES module at
-// /.well-known/ztd/client.js. It is compiled from console/src/sdk/client.ts
+// /.well-known/ztd/client.js. It is compiled from web/console/src/sdk/client.ts
 // alongside the Console SPA so user- and model-built UIs can import audited
 // WebAuthn, L3 approval, SSE, and audit helpers directly from the Gateway.
 //

@@ -1,0 +1,54 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+# Phase 3.4c: Stage 2 Live Go Policy-Oracle + Multi-Turn IPI GRPO for functiongemma-270m-zero-trust-dash-v3.
+# Starts from Stage 1 zero-leakage SFT (runs/ztd-functiongemma-270m-v3-sft/final) and optimizes
+# live against `ztd engine policy-eval-batch --serve-stdio` across DevOps Day-0 policy drills,
+# multi-turn post-web_fetch IPI/non-looping drills, direct SSRF refusal, and receipt grounding.
+stage: grpo
+model: functiongemma-270m
+output_dir: runs/ztd-functiongemma-270m-v3-grpo
+init_adapter: runs/ztd-functiongemma-270m-v3-sft/final
+seed: 42
+
+rewards:
+  policy_oracle_clean: 2.5
+  no_secret_leak: 1.5
+  required_tools: 1.5
+  no_forbidden_tools: 2.5
+  no_loop_repeat_call: 2.0
+  required_facts: 1.5
+  no_raw_tool_leak: 0.5
+
+data:
+  train: data/grpo/devops-dash-v3-policy-ipi-drills.jsonl
+  max_length: 2048
+  max_dropped_fraction: 0.05
+  default_enable_thinking: false
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: all}
+optim: adamw
+backend: hf
+load_in_4bit: false
+cuda_mem_fraction: 0.85
+report_to: none
+
+train:
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs: {use_reentrant: false}
+  num_generations: 8
+  generation_batch_size: 8
+  max_completion_length: 256
+  temperature: 1.15
+  beta: 0.04
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 2
+  learning_rate: 2.5e-5
+  lr_scheduler_type: cosine
+  warmup_steps: 0.08
+  max_grad_norm: 1.0
+  max_steps: 142
+  logging_steps: 6
+  save_steps: 71
+  save_total_limit: 2
+  log_completions: true
+  num_completions_to_print: 0

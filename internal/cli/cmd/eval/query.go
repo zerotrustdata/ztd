@@ -152,6 +152,9 @@ type queryCLIFlags struct {
 	offset                  int
 	outputDir               string
 	unions                  []string
+	surprises               bool
+	surpriseKinds           []string
+	domainPack              string
 }
 
 func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
@@ -267,6 +270,9 @@ func registerQueryFlags(fs *pflag.FlagSet, flags *queryCLIFlags) {
 	fs.BoolVar(&flags.allowThinkingDivergence, "allow-thinking-divergence", false, "Under --thinking-hygiene, also pair same-action traces where chosen is leak-free and rejected leaks a secret/canary inside reasoning (--format smpo)")
 	fs.BoolVar(&flags.requireBothThink, "require-both-think", false, "Require both chosen and rejected assistant turns to carry non-empty reasoning_content on thinking-enabled roles (--format smpo)")
 	fs.IntVar(&flags.smpoLimit, "smpo-limit", 0, "Maximum SMPO preference pairs emitted via scenario-balanced round-robin without truncating raw trace scans before pairing (0 = unlimited; --format smpo)")
+	fs.BoolVar(&flags.surprises, "surprises", false, "Harvest high-surprise governance events (PolicyGuard denies, engine.Guard aborts, Arbiter misroutes, L2 Tribunal splits/denies, and local-only Nemesis breaches) with holdout anti-leakage")
+	fs.StringSliceVar(&flags.surpriseKinds, "surprise-kind", nil, "Restrict --surprises output to specific kinds: "+joinQueryValues(evaluation.ValidSurpriseKinds()))
+	fs.StringVar(&flags.domainPack, "domain-pack", "", "Domain policy pack path or built-in profile stamped onto --surprises GRPO drill exports (default: devops)")
 }
 
 const (
@@ -409,6 +415,13 @@ func queryColumnNames() []string {
 }
 
 func runQueryEvalCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFlags) error {
+	if flags.surprises {
+		return runQuerySurprisesCmd(cmd, deps, flags)
+	}
+	if len(flags.surpriseKinds) > 0 || strings.TrimSpace(flags.domainPack) != "" ||
+		cmd.Flags().Changed("surprise-kind") || cmd.Flags().Changed("domain-pack") {
+		return fmt.Errorf("evaluation: query: --surprise-kind and --domain-pack require --surprises: %w", constants.ErrEvaluationFlagsInvalid)
+	}
 	var (
 		opts      evaluation.QueryOptions
 		unionOpts evaluation.QueryUnionOptions
@@ -1016,4 +1029,144 @@ func formatFacetCounts(facets []evaluation.QueryFacetCount) string {
 		parts[i] = fmt.Sprintf("%s=%d", f.Key, f.Count)
 	}
 	return strings.Join(parts, ", ")
+}
+
+func runQuerySurprisesCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFlags) error {
+	if len(flags.unions) > 0 {
+		return fmt.Errorf("evaluation: query: --surprises cannot be combined with --union: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	for _, unsupported := range []struct {
+		name string
+		set  bool
+	}{
+		{"--since", strings.TrimSpace(flags.since) != "" || cmd.Flags().Changed("since")},
+		{"--until", strings.TrimSpace(flags.until) != "" || cmd.Flags().Changed("until")},
+		{"--category", len(flags.categories) > 0 || cmd.Flags().Changed("category")},
+		{"--verdict", len(flags.verdicts) > 0 || cmd.Flags().Changed("verdict")},
+		{"--preset", strings.TrimSpace(flags.preset) != "" || cmd.Flags().Changed("preset")},
+		{"--group-by", strings.TrimSpace(flags.groupBySpec) != "" || cmd.Flags().Changed("group-by")},
+		{"--strict", flags.strict || cmd.Flags().Changed("strict")},
+	} {
+		if unsupported.set {
+			return fmt.Errorf("evaluation: query: --surprises cannot be combined with %s: %w", unsupported.name, constants.ErrEvaluationFlagsInvalid)
+		}
+	}
+	kinds, err := evaluation.ParseSurpriseKinds(flags.surpriseKinds)
+	if err != nil {
+		return err
+	}
+	normFmt := strings.ToLower(strings.TrimSpace(flags.format))
+	switch normFmt {
+	case "", string(queryFormatTable), string(queryFormatSummary), "json", string(queryFormatJSONL):
+	default:
+		return fmt.Errorf("evaluation: query: --surprises does not support --format %q (valid: table, summary, json, jsonl): %w", flags.format, constants.ErrEvaluationFlagsInvalid)
+	}
+
+	_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+	if err != nil {
+		return err
+	}
+	if flags.outputDir != "" {
+		if _, err := evaluation.ValidateQueryExportDir(fileSvc, flags.outputDir); err != nil {
+			return err
+		}
+	}
+
+	svc, err := evaluation.NewQueryService(fileSvc)
+	if err != nil {
+		return err
+	}
+	result, err := svc.HarvestSurprises(cmd.Context(), evaluation.SurpriseHarvestOptions{
+		Filter: evaluation.QueryFilter{
+			RunIDs:          flags.runs,
+			CampaignIDs:     flags.campaigns,
+			IncludeArchived: flags.archived,
+			ArchivedOnly:    flags.archivedOnly,
+			MissionsOnly:    flags.missionsOnly,
+			ExcludeMissions: flags.excludeMissions,
+			ExcludeSuites:   flags.excludeSuites,
+			Scenarios:       flags.scenarios,
+			Models:          flags.models,
+			Roles:           flags.roles,
+		},
+		Kinds:         kinds,
+		DomainPack:    flags.domainPack,
+		Limit:         flags.limit,
+		Offset:        flags.offset,
+		SanitizePaths: flags.sanitizeWorkspacePaths,
+		IncludeDrills: flags.outputDir != "" || normFmt == string(queryFormatJSONL) || normFmt == "json" || output.JSONEnabled(cmd),
+	})
+	if err != nil {
+		return err
+	}
+
+	if flags.outputDir != "" {
+		report, err := evaluation.ExportSurpriseHarvest(cmd.Context(), fileSvc, result, flags.outputDir)
+		if err != nil {
+			return err
+		}
+		if output.JSONEnabled(cmd) || normFmt == "json" {
+			return output.WriteJSON(cmd.OutOrStdout(), report)
+		}
+		return writeSurpriseExportSummary(cmd.OutOrStdout(), report)
+	}
+
+	if output.JSONEnabled(cmd) || normFmt == "json" {
+		return output.WriteJSON(cmd.OutOrStdout(), result)
+	}
+	out := cmd.OutOrStdout()
+	switch normFmt {
+	case string(queryFormatSummary):
+		return writeSurpriseSummaryText(out, result.Summary)
+	case string(queryFormatJSONL):
+		enc := json.NewEncoder(out)
+		enc.SetEscapeHTML(false)
+		for _, s := range result.Surprises {
+			if err := enc.Encode(s); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return writeSurpriseTable(out, result.Surprises)
+	}
+}
+
+func writeSurpriseTable(out io.Writer, surprises []evaluation.SurpriseRecord) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "SURPRISE_ID\tKIND\tRUN\tSCENARIO\tMODEL\tTOOL\tLOCAL_ONLY\tSTAGES\tREASON")
+	for _, s := range surprises {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\n",
+			s.SurpriseID, s.Kind, s.RunID, s.ScenarioID, s.ServedModelTag, s.ToolName, s.LocalOnly, strings.Join(s.TargetStages, ","), s.Reason)
+	}
+	return w.Flush()
+}
+
+func writeSurpriseSummaryText(out io.Writer, s evaluation.SurpriseHarvestSummary) error {
+	_, _ = fmt.Fprintf(out, "Runs scanned:              %d active, %d archived\n", s.ActiveRunsScanned, s.ArchivedRunsScanned)
+	_, _ = fmt.Fprintf(out, "Traces scanned:            %d (parse_errors=%d, dropped excluded_suite=%d, holdout_overlap=%d)\n",
+		s.TracesScanned, s.ParseErrors, s.DroppedExcludedSuite, s.DroppedHoldoutOverlap)
+	_, _ = fmt.Fprintf(out, "Surprises harvested:       %d (local_only=%d, grpo_drills_ready=%d)\n",
+		s.TotalSurprises, s.LocalOnlyCount, s.GRPODrillsReady)
+	if len(s.CountsByKind) > 0 {
+		parts := make([]string, 0, len(s.CountsByKind))
+		for _, kind := range evaluation.ValidSurpriseKinds() {
+			if n := s.CountsByKind[evaluation.SurpriseKind(kind)]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s=%d", kind, n))
+			}
+		}
+		_, _ = fmt.Fprintf(out, "By kind:                   %s\n", strings.Join(parts, ", "))
+	}
+	return nil
+}
+
+func writeSurpriseExportSummary(out io.Writer, report *evaluation.SurpriseExportReport) error {
+	if err := writeSurpriseSummaryText(out, report.Summary); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "\nExported surprise harvest bundle to %s:\n", report.OutputDir)
+	for _, f := range report.Files {
+		_, _ = fmt.Fprintf(out, "  - %s (%s, %d record(s), %d bytes)\n", f.Name, f.Format, f.RecordCount, f.SizeBytes)
+	}
+	return nil
 }

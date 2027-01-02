@@ -93,7 +93,7 @@ type manageCommandContract struct {
 }
 
 // The console builds its evaluation requests by hand
-// (console/src/lib/eval/queries.ts and actions.ts) and checks them against this
+// (web/console/src/lib/eval/queries.ts and actions.ts) and checks them against this
 // fixture, so a renamed command or flag must update both.
 func TestBuildManageCatalogMatchesConsoleContractFixture(t *testing.T) {
 	contract := make(map[string]manageCommandContract)

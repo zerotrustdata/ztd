@@ -85,10 +85,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
 
       - name: Install wrangler
-        run: npm ci --prefix website
+        run: npm ci --prefix web/website
 
       # Repository-level secrets, the same ones publish reads: the release
       # environment admits only v* tags, so an environment-scoped copy would be
@@ -120,6 +120,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            web/console/package-lock.json
+            web/evaluation-explorer/package-lock.json
 
       - name: Verify install package path
         run: |
@@ -192,10 +201,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
 
       - name: Install wrangler
-        run: npm ci --prefix website
+        run: npm ci --prefix web/website
 
       - name: Test the publication procedure without publishing
         env:
@@ -239,10 +248,10 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
 
       - name: Install wrangler
-        run: npm ci --prefix website
+        run: npm ci --prefix web/website
 
       - name: Publish and verify the release
         env:

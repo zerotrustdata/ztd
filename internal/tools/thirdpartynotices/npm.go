@@ -20,8 +20,8 @@ type npmApp struct {
 }
 
 var npmApps = []npmApp{
-	{Name: "console", Dir: "console"},
-	{Name: "evaluation-explorer", Dir: "evaluation-explorer"},
+	{Name: "console", Dir: "web/console"},
+	{Name: "evaluation-explorer", Dir: "web/evaluation-explorer"},
 }
 
 // NPMPackage is one production npm package, merged across apps when the same

@@ -4,7 +4,7 @@
 #
 # Cloudflare R2 publication used by .github/workflows/release-binary.yml.
 # Writes to the ztd-releases bucket that the website Worker binds as RELEASES
-# (website/wrangler.jsonc), through the website's pinned wrangler.
+# (web/website/wrangler.jsonc), through the website's pinned wrangler.
 #
 #   upload <release-dir> <version>   Resume the verified set under v<version>/.
 #                                    Existing objects must match byte for byte;
@@ -37,7 +37,7 @@ die() {
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=lib/scratch.sh
 . "$ROOT/scripts/lib/scratch.sh"
-[ -x "$ROOT/website/node_modules/.bin/wrangler" ] || die "wrangler not installed; run npm ci in website/"
+[ -x "$ROOT/web/website/node_modules/.bin/wrangler" ] || die "wrangler not installed; run npm ci in web/website/"
 SCRATCH=$(ztd_scratch_dir "$ROOT" ztd-release-r2) || die "cannot create scratch directory"
 PREFIX=""
 PROBE_KEY=""
@@ -61,7 +61,7 @@ else
 fi
 
 r2() {
-	(cd "$ROOT/website" && node_modules/.bin/wrangler r2 object "$@" "${STORAGE[@]}")
+	(cd "$ROOT/web/website" && node_modules/.bin/wrangler r2 object "$@" "${STORAGE[@]}")
 }
 
 remote_digest() {

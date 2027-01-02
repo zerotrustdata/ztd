@@ -22,7 +22,7 @@ import (
 func TestPublicContractPackFixturesMLDSA65Signatures(t *testing.T) {
 	t.Parallel()
 
-	fixturesDir := filepath.Join("..", "..", "..", "ztd-adapter", "contract-pack", "public", "fixtures")
+	fixturesDir := filepath.Join("..", "..", "..", "web", "ztd-adapter", "contract-pack", "public", "fixtures")
 	entries, err := os.ReadDir(fixturesDir)
 	require.NoError(t, err)
 	require.NotEmpty(t, entries)

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -181,6 +182,7 @@ type InferenceRequestPayload struct {
 	ModelRegistryDigest  string
 	Stream               bool
 	RetryCount           uint32
+	Escalation           *operatorv1.InferenceEscalationContext
 }
 
 // FromProtoInferenceRequested decodes a protobuf InferenceRequested message into an isolated typed payload.
@@ -266,7 +268,56 @@ func FromProtoInferenceRequested(req *operatorv1.InferenceRequested) InferenceRe
 		ModelRegistryDigest:  req.GetModelRegistryDigest(),
 		Stream:               req.GetStream(),
 		RetryCount:           req.GetRetryCount(),
+		Escalation:           cloneEscalationContext(req.GetEscalation()),
 	}
+}
+
+func cloneEscalationContext(src *operatorv1.InferenceEscalationContext) *operatorv1.InferenceEscalationContext {
+	if src == nil {
+		return nil
+	}
+	return proto.Clone(src).(*operatorv1.InferenceEscalationContext)
+}
+
+// ValidateInferenceEscalation enforces the closed protocol contract for
+// mid-flight chat escalations attached to an inference dispatch or governed
+// envelope. A nil escalation context is valid (non-escalated turn).
+func ValidateInferenceEscalation(targetRole operatorv1.ModelRole, esc *operatorv1.InferenceEscalationContext) error {
+	if esc == nil {
+		return nil
+	}
+	fromRole := esc.GetFromRole()
+	toRole := esc.GetToRole()
+	if InferenceModelRoleFromProto(fromRole) == InferenceModelRoleUnspecified ||
+		InferenceModelRoleFromProto(toRole) == InferenceModelRoleUnspecified ||
+		fromRole == toRole {
+		return constants.ErrInferenceEscalationInvalid
+	}
+	if targetRole != operatorv1.ModelRole_MODEL_ROLE_UNSPECIFIED && toRole != targetRole {
+		return constants.ErrInferenceEscalationInvalid
+	}
+	switch esc.GetReason() {
+	case operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_DEFERRED,
+		operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_GOVERNANCE_REJECTION,
+		operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_ASSISTANT_ROUND_LIMIT,
+		operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+		operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_CONTROLLER_FALLBACK:
+	default:
+		return constants.ErrInferenceEscalationInvalid
+	}
+	if esc.GetTurn() == 0 {
+		return constants.ErrInferenceEscalationInvalid
+	}
+	if esc.Probability != nil {
+		p := esc.GetProbability()
+		if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+			return constants.ErrInferenceEscalationInvalid
+		}
+	}
+	if txID := esc.GetTriggerTransactionId(); len(txID) > 256 || strings.ContainsAny(txID, "\r\n") {
+		return constants.ErrInferenceEscalationInvalid
+	}
+	return nil
 }
 
 // ToGenerateRequest converts an InferenceRequestPayload to a GenerateRequest
@@ -459,7 +510,7 @@ func ReconcileInferenceProgress(events []*operatorv1.InferenceProgressEvent, res
 	}
 	gotHash, err := ComputeInferenceOutputHash(parts, result.GetFinishReason())
 	if err != nil {
-		return fmt.Errorf("%w: %v", constants.ErrInferenceProgressHashMismatch, err)
+		return fmt.Errorf("%w: %w", constants.ErrInferenceProgressHashMismatch, err)
 	}
 	if gotHash != result.GetOutputHash() {
 		return fmt.Errorf("%w: concatenated progress hash mismatch", constants.ErrInferenceProgressHashMismatch)

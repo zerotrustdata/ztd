@@ -24,7 +24,6 @@ var ProvenanceManifestEntries = []string{
 	"VERSION",
 	"go.mod",
 	"go.sum",
-	"buf.gen.yaml",
 }
 
 // ProvenanceManifestExcludes lists path-component patterns skipped while hashing

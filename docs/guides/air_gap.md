@@ -3,8 +3,8 @@ doc_id: air_gap
 title: Air-Gapped Deployment
 audience: platform operators and infrastructure teams
 status: current
-version: v1.19.2
-last_updated: 2026-12-31
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - docs/guides/air_gap.md
   - Makefile
@@ -176,13 +176,13 @@ make release-sovereign-bundle PROFILE=local-16g MODE=sovereign
 Transfer the bundle archive and `.sha256` sidecar across the air gap, verify the archive checksum, and either import verified models into `.ztd/models/` or bootstrap the entire local stack strictly offline (never opening outbound download sockets):
 
 ```bash
-sha256sum -c ztd-sovereign-v1.19.2-linux-amd64-local-16g-sovereign.tar.gz.sha256
+sha256sum -c ztd-sovereign-v1.20.0-linux-amd64-local-16g-sovereign.tar.gz.sha256
 
 # Option 1: Import and SHA-256-verify models offline into .ztd/models/
-./ztd models import ./ztd-sovereign-v1.19.2-linux-amd64-local-16g-sovereign.tar.gz
+./ztd models import --bundle ./ztd-sovereign-v1.20.0-linux-amd64-local-16g-sovereign.tar.gz
 
 # Option 2: Import and start the co-resident local stack strictly offline in one command
-./ztd up --offline --bundle ./ztd-sovereign-v1.19.2-linux-amd64-local-16g-sovereign.tar.gz --mode sovereign
+./ztd up --offline --bundle ./ztd-sovereign-v1.20.0-linux-amd64-local-16g-sovereign.tar.gz --mode sovereign
 ```
 
 Run `./ztd models import --help` and `./ztd up --help` for authoritative flags (`INV-DOC-STYLE-07`).
@@ -220,7 +220,7 @@ On the air-gapped target host:
 - Block outbound internet traffic at host firewall and network perimeter.
 - Do not configure any endpoint outside the air gap (INV-AIR-ISO-02).
 - Point consensus application endpoints at internal `https://` hosts. `ValidateConsensusEndpoint` (`internal/models/consensus_endpoint.go`) rejects any other scheme, empty host, userinfo, or fragment.
-- For Tribunal consensus (`./ztd consensus enroll tribunal --model <tag>`), bind a local registry model tag. A hosted registry model sends scrubbed vote prompts to its provider, so an air-gapped Gateway binds a local model. Hosted Jev access is disabled by default, so leave it off; the bind command rejects hosted Jev use unless `--allow-hosted` is given. With no hosted API key set (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY`) on any Inference Operator, no hosted class is available; `./ztd gw status` then shows no `hosted-providers` row.
+- For Tribunal consensus (`./ztd consensus enroll tribunal --model <tag>`), bind a local registry model tag. A hosted registry model sends scrubbed vote prompts to its provider, so an air-gapped Gateway binds a local model. Hosted Jev access is disabled by default, so leave it off; the bind command rejects hosted Jev use unless `--allow-hosted` is given. With no hosted API key set (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY`, or `GROK_API_KEY`) on any Inference Operator, no hosted class is available; `./ztd gw status` then shows no `hosted-providers` row.
 - Restrict permissions on `.ztd/` (directory mode 0700, sensitive files 0600).
 
 ## Anti-patterns

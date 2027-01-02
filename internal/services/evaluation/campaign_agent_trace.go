@@ -136,6 +136,7 @@ type AgentModelCall struct {
 	ThinkingTokens          *uint32             `json:"thinking_tokens,omitempty"`
 	CacheTokens             *uint32             `json:"cache_tokens,omitempty"`
 	TTFTNanos               uint64              `json:"ttft_nanos,omitempty"`
+	PromptEvalDurationNanos *uint64             `json:"prompt_eval_duration_nanos,omitempty"`
 	GenerationDurationNanos uint64              `json:"generation_duration_nanos,omitempty"`
 	FinishReason            string              `json:"finish_reason,omitempty"`
 	LoadState               string              `json:"load_state,omitempty"`
@@ -309,6 +310,7 @@ type AgentFormationRouting struct {
 	EscalationReason      string   `json:"escalation_reason,omitempty"`
 	EscalationProbability *float64 `json:"escalation_probability,omitempty"`
 	EscalatedAtTurn       int      `json:"escalated_at_turn,omitempty"`
+	EscalationTriggerTxID string   `json:"escalation_trigger_tx_id,omitempty"`
 }
 
 // AgentTrace is the canonical persisted evidence for one homogeneous

@@ -6,7 +6,7 @@
 //
 //   - protocol/docs: "Version: v<VERSION>" spec headers
 //   - first-party package.json files and their package-lock.json root versions
-//   - README.md version badge, website homepage hero chip, and internal/services/inference/model_manifest.json release
+//   - README.md version badge, website homepage hero chip, internal/services/inference/model_manifest.json release, and cmd/ztd/main.go Swagger @version
 //
 // Usage:
 //
@@ -27,13 +27,14 @@ import (
 )
 
 var (
-	npmPackages  = []string{"console", "evaluation-explorer", "ztd-adapter", "protocol/node", "website"}
+	npmPackages  = []string{"web/console", "web/evaluation-explorer", "web/ztd-adapter", "protocol/node", "web/website"}
 	protocolDocs = []string{"a2a.md", "constants.md", "mcp.md", "spec.md"}
 	// pages are the user-facing version strings outside the protocol and npm manifests.
 	pages = []declaration{
 		newDeclaration("README.md version badge", "README.md", `badge/version-v(?P<v>[0-9.]+)-`),
-		newDeclaration("website/src/index.html hero chip", "website/src/index.html", `ztd <b>v(?P<v>[^<]+)</b>`),
+		newDeclaration("web/website/src/index.html hero chip", "web/website/src/index.html", `ztd <b>v(?P<v>[^<]+)</b>`),
 		newDeclaration("internal/services/inference/model_manifest.json release", "internal/services/inference/model_manifest.json", `(?m)^  "release": "v(?P<v>[0-9.]+)"`),
+		newDeclaration("cmd/ztd/main.go Swagger @version", "cmd/ztd/main.go", `(?m)^// @version\s+(?P<v>[0-9.]+)`),
 	}
 
 	semverPattern = regexp.MustCompile(`^\d+\.\d+\.\d+$`)

@@ -6,17 +6,17 @@ on:
     paths:
       - VERSION
       - README.md
-      - demos/vhs-scenarios.json
+      - examples/demos/vhs-scenarios.json
       - docs/release_notes/**
-      - website/**
+      - web/website/**
       - .github/workflows/deploy-website.yml
   pull_request:
     paths:
       - VERSION
       - README.md
-      - demos/vhs-scenarios.json
+      - examples/demos/vhs-scenarios.json
       - docs/release_notes/**
-      - website/**
+      - web/website/**
       - .github/workflows/deploy-website.yml
   workflow_dispatch:
 
@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: website
+        working-directory: web/website
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Test and build
@@ -58,7 +58,7 @@ jobs:
       url: https://zerotrustdata.io
     defaults:
       run:
-        working-directory: website
+        working-directory: web/website
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +67,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
       - name: Install dependencies
         run: npm ci
       - name: Build

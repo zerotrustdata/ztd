@@ -141,6 +141,12 @@ catalog_path, profile_id, mode, models_dir, bundle_root, version, host_os, host_
 with open(catalog_path, "r", encoding="utf-8") as fh:
     manifest = json.load(fh)
 
+manifest_release = manifest.get("release")
+if manifest_release != version:
+    raise SystemExit(
+        f"binary model catalog release {manifest_release!r} does not match VERSION {version!r}"
+    )
+
 profiles = {p["id"]: p for p in manifest["profiles"]}
 if profile_id not in profiles:
     raise SystemExit(f"unknown profile {profile_id!r}; expected one of {sorted(profiles)}")

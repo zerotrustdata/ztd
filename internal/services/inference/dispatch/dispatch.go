@@ -234,9 +234,9 @@ type DispatchInferenceRequest struct {
 	Model string
 
 	// ProviderClass names the hosted provider class (e.g. gemini, anthropic,
-	// openai, baseten, nebius, openrouter, mistral, meta) serving Model. Empty
-	// selects the Inference Operator's local provider. A hosted class routes
-	// only to an Operator whose enrolled runtime config lists it
+	// openai, baseten, nebius, openrouter, mistral, meta, xai) serving Model.
+	// Empty selects the Inference Operator's local provider. A hosted class
+	// routes only to an Operator whose enrolled runtime config lists it
 	// (inference_hosted_providers).
 	ProviderClass string
 
@@ -305,6 +305,10 @@ type DispatchInferenceRequest struct {
 
 	// RetryCount is the zero-based retry ordinal for this provider attempt.
 	RetryCount uint32
+
+	// Escalation binds optional mid-flight chat escalation provenance into
+	// the governed InferenceRequested envelope and Operator audit trail.
+	Escalation *operatorv1.InferenceEscalationContext
 }
 
 // hasCampaignAuthority reports whether the request carries campaign binding.
@@ -366,6 +370,9 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 	if err := validateHostedRequest(req); err != nil {
 		return nil, fmt.Errorf("inference dispatch: %w", err)
 	}
+	if err := models.ValidateInferenceEscalation(req.Role.ToProto(), req.Escalation); err != nil {
+		return nil, fmt.Errorf("inference dispatch: %w", err)
+	}
 
 	// Resolve the Inference Operator's session from the requestor's
 	// enrolled operators. The Inference Operator advertises the inference
@@ -408,6 +415,7 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 		ModelRegistryDigest:  req.ModelRegistryDigest,
 		Stream:               req.Stream,
 		RetryCount:           req.RetryCount,
+		Escalation:           req.Escalation,
 	}
 	if err := inference.ValidateDecisionInference(infReq); err != nil {
 		return nil, fmt.Errorf("inference dispatch: %w", err)
@@ -846,7 +854,7 @@ func validateInferenceResult(result *operatorv1.InferenceResult, req DispatchInf
 	if result.ThinkingTokens != nil && result.GetThinkingTokens() < 0 {
 		return constants.ErrInferenceProviderResponseInvalid
 	}
-	if result.CacheTokens != nil && result.GetCacheTokens() < 0 {
+	if result.CacheTokens != nil && (result.GetCacheTokens() < 0 || result.GetCacheTokens() > result.GetPromptTokens()) {
 		return constants.ErrInferenceProviderResponseInvalid
 	}
 	durations := []*int64{

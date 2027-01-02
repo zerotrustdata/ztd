@@ -3,14 +3,14 @@ doc_id: protocol
 title: Protocol Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - protocol/
   - internal/constants/
   - internal/services/governance/
   - internal/tools/versionsync/
-  - buf.gen.yaml
+  - protocol/buf.gen.yaml
   - Makefile
 related:
   - docs/architecture/governance.md
@@ -61,7 +61,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-PROT-VER-01 | The root `VERSION` file is the sole source of truth for platform and protocol version numbers. The declarations that `internal/tools/versionsync` checks MUST remain in exact string synchronization with it: the protocol document headers (`protocol/docs/a2a.md`, `protocol/docs/constants.md`, `protocol/docs/mcp.md`, `protocol/docs/spec.md`), the `version` declarations in `package.json` and `package-lock.json` for first-party npm packages (`console`, `evaluation-explorer`, `ztd-adapter`, `protocol/node`, and `website`), the `README.md` version badge, and the hero chip in `website/src/index.html`. |
+| INV-PROT-VER-01 | The root `VERSION` file is the sole source of truth for platform and protocol version numbers. The declarations that `internal/tools/versionsync` checks MUST remain in exact string synchronization with it: the protocol document headers (`protocol/docs/a2a.md`, `protocol/docs/constants.md`, `protocol/docs/mcp.md`, `protocol/docs/spec.md`), the `version` declarations in `package.json` and `package-lock.json` for first-party npm packages (`web/console`, `web/evaluation-explorer`, `web/ztd-adapter`, `protocol/node`, and `web/website`), the `README.md` version badge, the hero chip in `web/website/src/index.html`, `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` (Swagger `@version`). |
 | INV-PROT-VER-02 | Go protocol packages are part of the root module `github.com/zerotrustdata/ztd` (`go.mod`) and are versioned exclusively through root git tags of the form `vX.Y.Z`. External consumers resolve them with `go get github.com/zerotrustdata/ztd@vX.Y.Z`. Release tooling creates no `protocol/v*` tags. |
 | INV-PROT-VER-03 | The release target `make release` MUST run from clean `main` at `origin/main`. It MUST fail closed if version synchronization leaves uncommitted changes, if the release notes document `docs/release_notes/v<MAJOR_MINOR>.x/v<VERSION>.md` is missing, or if the local tag `v<VERSION>` already exists. |
 | INV-PROT-VER-04 | The CI step `Verify Version Sync` in job `ci` of `.github/workflows/build-and-test.yml` MUST run `make version-sync-check` on pushes and pull requests to `main`, terminating the build if any version declaration diverges from `VERSION`. |
@@ -72,13 +72,13 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | --- | --- |
 | INV-PROT-SCHEMA-01 | Protobuf schemas in `protocol/proto/ztd/` are the canonical source of truth for wire structures. Generated Go code under `protocol/proto/ztd/` and generated TypeScript code under `protocol/node/src/gen/` MUST NOT be hand-edited and MUST only be updated through `make proto-generate`. |
 | INV-PROT-SCHEMA-02 | Client-facing surfaces that carry governed transactions (governed HTTP endpoints, WebSocket pub/sub, receipts, audit exports) MUST carry `GovernanceEnvelope` as canonical protojson. Raw binary protobuf is restricted to internal encodings. |
-| INV-PROT-SCHEMA-03 | Protobuf code generation MUST use Buf configured via `protocol/proto/buf.yaml`, the root `buf.gen.yaml` (Go), and `protocol/node/buf.gen.yaml` (TypeScript). The build MUST rely on `buf generate` rather than requiring a standalone `protoc` compiler binary. |
+| INV-PROT-SCHEMA-03 | Protobuf code generation MUST use Buf configured via `protocol/proto/buf.yaml`, `protocol/buf.gen.yaml` (Go), and `protocol/node/buf.gen.yaml` (TypeScript). The build MUST rely on `buf generate` rather than requiring a standalone `protoc` compiler binary. |
 
 ### Constants Registries and Schemas (`INV-PROT-CONST`)
 
 | ID | Rule |
 | --- | --- |
-| INV-PROT-CONST-01 | JSON files in `protocol/constants/` are the authoritative data for protocol constants. Go constants in `internal/constants/` (including generated `events_gen.go` and `action_types_gen.go`) and generated TypeScript event constants in `console/src/generated/events.ts` MUST mirror the JSON source of truth and be validated by `make constants-check`. |
+| INV-PROT-CONST-01 | JSON files in `protocol/constants/` are the authoritative data for protocol constants. Go constants in `internal/constants/` (including generated `events_gen.go` and `action_types_gen.go`) and generated TypeScript event constants in `web/console/src/generated/events.ts` MUST mirror the JSON source of truth and be validated by `make constants-check`. |
 | INV-PROT-CONST-03 | Every registered event family in `protocol/constants/events.json` MUST be classified in `protocol/constants/event_dashboard_classification.json` (`produced_to_sse`, `governed_record_only`, `mixed`, or `unsupported`), enforced by `internal/constants/event_dashboard_classification_test.go`. |
 
 ### Workload Identity (`INV-PROT-ID`)
@@ -102,9 +102,9 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | --- | --- | --- |
 | Go protocol package | `protocol/go_package.go`, `protocol/workload_identity.go` | `./ztd test unit --pkg ./protocol` |
 | Workload identity helpers | `protocol/workload_identity.go` | `./ztd test unit --pkg ./protocol --run TestWorkloadIdentity` |
-| Protobuf schemas and specs | `protocol/proto/ztd/`, `buf.gen.yaml`, `protocol/proto/buf.yaml` | `make proto-generate && git diff --exit-code` |
+| Protobuf schemas and specs | `protocol/proto/ztd/`, `protocol/buf.gen.yaml`, `protocol/proto/buf.yaml` | `make proto-generate && git diff --exit-code` |
 | TypeScript protobuf package | `protocol/node/` | `npm --prefix protocol/node run typecheck` and `npm --prefix protocol/node test` |
-| Observe contract generator | `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack:check` from `ztd-adapter/` |
+| Observe contract generator | `web/ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack:check` from `web/ztd-adapter/` |
 | Canonicalization vectors | `protocol/vectors/` | `./ztd test unit --pkg ./protocol` |
 | Hash parity vectors | `protocol/conformance/` | `./ztd test unit --pkg ./internal/governance --run TestHashParity` |
 | JSON constant registries | `protocol/constants/` | `make doctrines-validate && make constants-check` |
@@ -132,6 +132,7 @@ Incoming Ingress (MCP / A2A / governed HTTP dispatch / direct envelope submissio
 
 - **Wire Format**: Client-facing endpoints that carry governed transactions (governed HTTP endpoints, WebSocket pub/sub, receipt logs) transmit `GovernanceEnvelope` as canonical protojson (`INV-PROT-SCHEMA-02`). Raw binary protobuf is restricted to internal encodings (`INV-PROT-SCHEMA-02`).
 - **Hosted Provider and Retry Fields**: `InferenceRequested.provider_class` (field 31) and `InferenceDispatchRequest.provider_class` (field 38) name the hosted provider class (`constants.HostedInferenceProviders`) that serves a request; empty selects the Operator's local provider. `OperatorRuntimeConfig.inference_hosted_providers` (field 27) lists the hosted classes an Operator serves, and `OllamaModelInventoryRequested.provider_classes` (field 2) filters an inventory listing by class. `PlatformEnrollmentGovernancePayload.consensus_model_provider_class` (field 31) and `EvaluationConsensusIdentity.model_provider_class` (field 10) carry the hosted class of a Tribunal model. `InferenceProviderReasoning` (`provider_class`, `item_json`) is one opaque reasoning item a hosted provider returned; it sits in `InferenceMessagePart.provider_reasoning` and `InferenceResponsePart.provider_reasoning` (field 4) and returns to the same class verbatim. `InferenceToolCall.provider_signature` (field 4) is the continuation token a provider attached to a tool call. A provider-requested retry carries `RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT` (`ReceiptFailureCode`, value 28) on its signed `FAILED` receipt, or `INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT` (`InferenceDispatchFailureCode`, value 51) on dispatch. The retry ordinal is `retry_count`, and the attempt it supersedes is `retry_of` (`TribunalMemberCall`, field 11) or `superseded_attempts` (`ConsensusVoteInference`, field 11). The campaign executor's retry rule is `INV-EVAL-CAMP-63` in [Evaluation Programs](evals.md).
+- **Formation Escalation Provenance and Prefill Timing (`1.20.0`)**: `InferenceEscalationReason` (`assistant_deferred`, `governance_rejection`, `assistant_round_limit`, `system_one_controller`, `controller_fallback`) and `InferenceEscalationContext` (`from_role`, `to_role`, `reason`, `turn`, optional `probability`, `trigger_transaction_id`) attach mid-flight chat escalations directly to `InferenceDispatchRequest.escalation` (field 40) and `InferenceRequested.escalation` (field 32), committing escalation telemetry into the signed `GovernanceEnvelope` and Operator audit ledger; invalid contexts fail closed with `INFERENCE_DISPATCH_FAILURE_CODE_ESCALATION_INVALID` (value 53). In evaluations, `EvaluationAssignmentResult.escalations` (`EscalationRecord`, field 11, fields 7–10 carrying `reason`, `turn`, `probability`, `trigger_transaction_id`) records verified mid-flight escalations, `PublicAssignmentResultProjection.escalations` (`PublicEscalationRecord`, field 27, campaign result envelope `1.3.0`) projects disclosure-safe records, and `evaluation_summary.formations[].escalations` (Explorer view schema `1.20.0`) aggregates formation escalation rate, rescue passes, local-only Assistant closure, Direct Primary routing, and reason counts. Provider-reported prompt evaluation (prefill) durations travel alongside generation timings as optional `prompt_eval_duration_nanos` (`ModelInferenceRecord` field 36, `PublicModelActivityRecord` field 14) and `prompt_eval_duration_ns` (`InferenceResult` field 13, `PublicLiveJudgeActivity` field 21, `PublicLiveAgentActivity` field 26).
 - **Operator Runtime & Deploy Messages**: `OperatorRuntimeConfig` (`operator.proto`) carries `execution_profile` (`OPERATOR_EXECUTION_PROFILE_HOST` / `OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY`, field 30) and `inference_engine` (`bool`, field 31, indicating built-in in-process ZTD Engine); removed plain-HTTP `http_port` (field 6) and `OperatorDocument.port` (field 27) are reserved. `OperatorDeployRequested` (`execution_id`, `hostnames`) and `OperatorDeployResult` (`execution_id`, `status`, `deployments`) carry Operator deployment requests and per-host outcomes (`OperatorDeployedHost`).
 - **Code Generation via Buf**: Managed entirely through Buf CLI (`protocol/proto/buf.yaml` defines module `buf.build/ztd/platform`):
   - `make proto-go`: Emits Go structs to `protocol/proto/ztd/` using `protoc-gen-go` and generates API documentation to `protocol/docs/reference/api/` using `protoc-gen-doc`.
@@ -203,7 +204,7 @@ The `protocol/constants/` directory maintains the authoritative JSON registries 
 - `events.json`: Authoritative taxonomy of all platform event types.
 - `event_dashboard_classification.json`: Maps events to dashboard stream behaviors (`produced_to_sse`, `governed_record_only`, `mixed`, `unsupported`).
 - `internal/constants/action_types_gen.go` and `internal/constants/events_gen.go`: Code-generated Go constants mirroring the JSON registries via `make constants-generate`.
-- `console/src/generated/events.ts`: Code-generated TypeScript constants for browser clients.
+- `web/console/src/generated/events.ts`: Code-generated TypeScript constants for browser clients.
 - `protocol/constants/doctrine/`: L1 security heuristic registries (`blacklist_doctrine.json`, `whitelist_doctrine.json`, `gitleaks_doctrine.json`, `owasp_crs_doctrine.json`, `mcp_vectors_doctrine.json`, `halo_mitre_doctrine.json`) and the source index `doctrine_registry.json`.
 
 ## Workload Identity (SPIFFE)
@@ -218,7 +219,7 @@ Platform identities use the canonical SPIFFE trust domain `ztd.local` (`protocol
 
 All first-party components adhere strictly to the root `VERSION` file:
 
-1. **Check and Sync**: `internal/tools/versionsync` verifies that the `Version:` headers of `protocol/docs/a2a.md`, `constants.md`, `mcp.md`, and `spec.md`, the `package.json` and `package-lock.json` root versions of first-party npm packages, the `README.md` version badge, and the website hero chip match `VERSION`. Verified with `make version-sync-check`.
+1. **Check and Sync**: `internal/tools/versionsync` verifies that the `Version:` headers of `protocol/docs/a2a.md`, `constants.md`, `mcp.md`, and `spec.md`, the `package.json` and `package-lock.json` root versions of first-party npm packages, the `README.md` version badge, the website hero chip (`web/website/src/index.html`), `internal/services/inference/model_manifest.json` (`release`), and `cmd/ztd/main.go` (Swagger `@version`) match `VERSION`. Verified with `make version-sync-check`.
 2. **Release Target**: `make release` requires clean `main` at `origin/main`. It runs version sync, requires a clean working tree and release notes, then tags and pushes `v<VERSION>`. See [Release Process](../devs/release_process.md) for the full workflow.
 
 ## Anti-patterns

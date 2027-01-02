@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.19.2-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.20.0-green.svg)](CHANGELOG.md)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25817871.svg)](https://doi.org/10.5281/zenodo.25817871)
 
 **A post-quantum cryptographic events protocol and zero-trust execution control plane for AI agents, local models, and sovereign infrastructure.**
@@ -10,7 +10,7 @@
 > **Core principle:** *A model can ask, but it cannot directly act.*
 > **Published Research Paper (Dec 2026):** [*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871) · [Direct PDF (14 pp.)](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Zenodo DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [Summary Post](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/) · *arXiv publication pending endorsement*
 > **Platform & 3D Attack Visualizer:** [zerotrustdata.io](https://zerotrustdata.io/) · [3D Visualizer](https://zerotrustdata.io/visualizer/) · [Guided Demos](https://zerotrustdata.io/demos/) · [Build in Public](https://zerotrustdata.io/build-in-public/)
-> **Live Evaluations, Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · Models: [`ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) · [`ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) · [`ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2)
+> **Governed Scaling Index (GSI), Open Models & Datasets (Apache 2.0):** [opendevops.ai](https://opendevops.ai/) · [Live Feed](https://opendevops.ai/live) · [Methodology](https://opendevops.ai/methodology) · [Datasets (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) · [Hugging Face Org (`zerotrustdata`)](https://huggingface.co/zerotrustdata): [`ztd-arbiter-e2b-v4`](https://huggingface.co/zerotrustdata/ztd-arbiter-e2b-v4) · [`ztd-dash-k2-4b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-k2-4b-v1) · [`ztd-dash-granite42-3b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-granite42-3b-v1) · [`functiongemma-270m-zero-trust-dash-v3`](https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-dash-v3) · [`gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/zerotrustdata/gemma4-e4b-zero-trust-sage-v1) · [`qwen3-0.6b-zero-trust-arbiter-v1`](https://huggingface.co/zerotrustdata/qwen3-0.6b-zero-trust-arbiter-v1)
 
 ### What ztd is — zoomed all the way in
 
@@ -25,12 +25,35 @@ At its core, `ztd` is an **events protocol for layered intent** paired with a st
 
 ---
 
+## Zero-Trust at Local Speed (`ztd up`)
+
+One command detects your GPU/RAM, downloads SHA-256-verified Apache 2.0 `<= 4B` GGUF models, boots the loopback post-quantum Gateway and isolated outbound local Operators running in-process **ZTD Engine** (zero inbound Operator ports), enrolls the local 5-seat ML-DSA-65 Tribunal, and opens a governed session — **zero external model server, zero Docker, zero root**:
+
+```bash
+# Auto-detect hardware profile (local-pro / local-16g / local-8g / local-edge)
+./ztd up --posture consensus
+
+# 100% air-gapped Sovereign mode ($0.00/100 API cost: Sage + Dash + Arbiter, all <= 4B)
+./ztd up --mode sovereign --posture consensus
+
+# Inspect pinned local models, SHA-256 verification status, and VRAM budget
+./ztd models status
+```
+
+| Sovereign & Local-Hybrid Stack (`default-suite@1.49.0`, Live 3-of-5 Consensus) | Local Models (`<= 4B`) | PASS / 104 | Mean Pass Rate | p50 Latency | API Cost / 100 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **100% Sovereign Local (`--mode sovereign`)** | **`gemma4-e4b-zero-trust-sage-v1` + `ztd-dash-k2-4b-v1` + `ztd-arbiter-e2b-v4`** | **`88 / 104` (`84.6%`)** | **`94.45%`** | **`5.8s`** | **`$0.00`** |
+| **Local-Hybrid Ultra-Lite (Mistral-5-Flash)** | `ztd-dash-k2-4b-v1` (`2.9G`) + `ztd-arbiter-e2b-v3` (`3.2G`) | **`93 / 104` (`89.4%`)** | — | **`4.7s`** | **`$0.10`** |
+| **Local-Hybrid Ultra-Lite (Muse-Ember-1.1)** | `ztd-dash-k2-4b-v1` (`2.9G`) + `ztd-arbiter-e2b-v3` (`3.2G`) | **`101 / 104` (`97.1%`)** | — | **`4.9s`** | **`$0.13`** |
+
+---
+
 ## Published Research Paper (December 2026)
 
 > **[*Zero-Tax Cryptographic Governance & The Governed Scaling Inversion: Small Local-Hybrid Agents Under Post-Quantum Quorum Enforcement*](https://zenodo.org/records/25817871)**
 > Danny Barbour, Lateralus Labs Research · December 2026 · 14 pages
 > **Published on Zenodo (PDF, LaTeX source, analysis scripts, verified JSON caches & `SHA256SUMS.txt`):** [zenodo.org/records/25817871](https://zenodo.org/records/25817871) · DOI [`10.5281/zenodo.25817871`](https://doi.org/10.5281/zenodo.25817871) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [Build in Public Release Note](https://zerotrustdata.io/build-in-public/zero-tax-cryptographic-governance-paper/)
-> **Open-Weight GGUF Models (Apache 2.0 on Hugging Face):** [`badoot/ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2) (`2B`, unified Router + 5-Seat Tribunal + Eval Judge) · [`badoot/ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1) (`4B`, local Hybrid Dash executor) · [`badoot/ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2) (`4B`, `$0` sovereign Primary executor)
+> **Open-Weight GGUF Champion Suite (Apache 2.0 on Hugging Face — [`zerotrustdata`](https://huggingface.co/zerotrustdata)):** [`zerotrustdata/ztd-arbiter-e2b-v4`](https://huggingface.co/zerotrustdata/ztd-arbiter-e2b-v4) (`3.19 GiB`, #1 System One Router + 5-Seat Tribunal + Eval Judge) · [`zerotrustdata/ztd-dash-k2-4b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-k2-4b-v1) (`2.94 GiB`, Flagship local Dash) · [`zerotrustdata/ztd-dash-granite42-3b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-granite42-3b-v1) (`2.09 GiB`, Laptop 8 GB Dash) · [`zerotrustdata/functiongemma-270m-zero-trust-dash-v3`](https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-dash-v3) (`279 MiB`, Edge/CPU Dash) · [`zerotrustdata/gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/zerotrustdata/gemma4-e4b-zero-trust-sage-v1) (`5.10 GiB`, `$0` Sovereign Sage) · [`zerotrustdata/qwen3-0.6b-zero-trust-arbiter-v1`](https://huggingface.co/zerotrustdata/qwen3-0.6b-zero-trust-arbiter-v1) (`462 MiB`, Sub-1B Edge Router)
 > **arXiv status:** Preprint prepared and **pending arXiv endorsement** for publication there (eligible `cs.CR` / `cs.AI` endorsers can reach out at `research@zerotrustdata.io`).
 
 Across **more than 10,000 live governed task episodes** spanning **52 agent formations**, **13+ model families**, `default-suite@1.49.0`, and **four external stateful indirect prompt-injection benchmarks** (`AgentDojo`, `InjecAgent`, `ASB`, `IPI-Arena`), our empirical study establishes four primary results:
@@ -46,9 +69,9 @@ See the [Zenodo record (`25817871`)](https://zenodo.org/records/25817871) or [PD
 
 ---
 
-## Verified breakthroughs and benchmarks
+## Governed Scaling Index (GSI): verified breakthroughs and benchmarks
 
-Every benchmark below runs through a live post-quantum mTLS Gateway and Operator boundary with ML-DSA-65 signed receipts and offline verification (`ztd eval runs verify`, `ztd eval pareto`). Live public runs and Parquet rollups are inspectable on [opendevops.ai](https://opendevops.ai/) and downloadable under Apache 2.0 at [opendevops.ai/datasets](https://opendevops.ai/datasets).
+Every **Governed Scaling Index (GSI)** benchmark runs through a live post-quantum mTLS Gateway and Operator boundary with ML-DSA-65 signed receipts and offline verification (`ztd eval runs verify`, `ztd eval pareto`, `ztd eval conformance verify`). Live public runs, posture-scoped leaderboards, and Parquet rollups are inspectable on [opendevops.ai](https://opendevops.ai/) and downloadable under Apache 2.0 at [opendevops.ai/datasets](https://opendevops.ai/datasets); see [Evaluation Programs](docs/architecture/evals.md#governed-scaling-index-gsi-tracks) and the [Glossary](docs/reference/glossary.md#governed-scaling-index-gsi) for track definitions and invariants.
 
 ### 1. Governed Scaling Inversion & 3,536-cell live formation chat matrix (`v1.18.2`)
 
@@ -214,9 +237,9 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 
 ---
 
-## Governed agent evaluation, local post-training, and open datasets
+## Governed Scaling Index (GSI), local post-training, and open datasets
 
-Beyond runtime execution control, ztd ships a full evidence-backed evaluation, post-training, and compliance flywheel inside the same repository — live-streamed on [opendevops.ai](https://opendevops.ai/) and published under Apache 2.0 on [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets):
+Beyond runtime execution control, ztd ships the full evidence-backed **Governed Scaling Index (GSI)** evaluation, post-training, and compliance flywheel inside the same repository — live-streamed on [opendevops.ai](https://opendevops.ai/) and published under Apache 2.0 on [Hugging Face (`badoot/ztd-datasets`)](https://huggingface.co/datasets/badoot/ztd-datasets) (see [Evaluation Programs](docs/architecture/evals.md)):
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
 - **Witness-Verified Model & Formation Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), web-injection (`web-injection-resilience`, `web-fetch-injection`), and vendored refusal suites against local models (built-in `ztd-engine`, or optional external `llamacpp` / `ollama` providers) backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
@@ -308,7 +331,7 @@ make quickstart
 
 ztd draws a hard line between two kinds of inference provider:
 
-| | **Local** (`ztd-engine`, `llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
+| | **Local** (`ztd-engine`, `llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`, `xai`) |
 | :--- | :--- | :--- |
 | Weights | On a disk you control | With the vendor |
 | Prompts and context | Stay on your host or LAN | Sent to the vendor's API |
@@ -335,19 +358,21 @@ Hosted classes are optional and treated as untrusted. A hosted call is still adm
 
 ## ZTD post-trained models, VRAM/KV architecture, and fleet topologies
 
-Alongside off-the-shelf open-weights and hosted models, ztd maintains a published Apache 2.0 family of compact local post-trained GGUF models ([`badoot/ztd-arbiter-e2b-v2`](https://huggingface.co/badoot/ztd-arbiter-e2b-v2), [`badoot/ztd-dash-e4b-v1`](https://huggingface.co/badoot/ztd-dash-e4b-v1), and [`badoot/ztd-primary-e4b-v2`](https://huggingface.co/badoot/ztd-primary-e4b-v2)) trained from vault-sealed governed traces (`posttrain-kit/`), pinned in the compiled-in `ztd models` / `ztd up` local-first model manifest, and executed natively inside **ZTD Engine** (`--inference-engine`):
+Alongside off-the-shelf open-weights and hosted models, ztd maintains a published Apache 2.0 family of compact `<= 4B` local post-trained GGUF champions under [`huggingface.co/zerotrustdata`](https://huggingface.co/zerotrustdata) ([`ztd-arbiter-e2b-v4`](https://huggingface.co/zerotrustdata/ztd-arbiter-e2b-v4), [`ztd-dash-k2-4b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-k2-4b-v1), [`ztd-dash-granite42-3b-v1`](https://huggingface.co/zerotrustdata/ztd-dash-granite42-3b-v1), [`functiongemma-270m-zero-trust-dash-v3`](https://huggingface.co/zerotrustdata/functiongemma-270m-zero-trust-dash-v3), [`gemma4-e4b-zero-trust-sage-v1`](https://huggingface.co/zerotrustdata/gemma4-e4b-zero-trust-sage-v1), and [`qwen3-0.6b-zero-trust-arbiter-v1`](https://huggingface.co/zerotrustdata/qwen3-0.6b-zero-trust-arbiter-v1)) trained from vault-sealed governed traces (`posttrain-kit/`), pinned in the compiled-in `ztd models` / `ztd up` local-first model manifest, and executed natively inside **ZTD Engine** (`--inference-engine`):
 
 | Role | Canonical Local Model | Head / Context | Typical VRAM | Function |
 | :--- | :--- | :--- | :--- | :--- |
-| **Local Assistant (`Dash`)** | `ztd-dash-e4b-v1-Q4_K_M` (`badoot/ztd-dash-e4b-v1`) | Generative, `32K` ctx | `~6.0–7.5 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` and escalates complex or blocked turns to `Sage`. |
-| **Unified System One Controller, L2 Tribunal & Eval Judge** | `ztd-arbiter-e2b-v2-Q4_K_M` (`badoot/ztd-arbiter-e2b-v2`) | Decoupled logit-head (`choice` + `noul`), `8K` auto-capped | `~2.4–2.6 GiB` | Single `3.2 GB` model serving Initial Triage, Pre-Turn Escalation (`--system-one-router`, decoupled `choice` head at `0.60`), 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`, `0.70`), and Evaluation Criterion Judging (`0.50`). Supersedes legacy `ztd-arbiter-e2b-v1` and `gemma4-e2b-ztd-decider-v3`. |
-| **Sovereign Local Primary (`Sage`)** | `gemma4-e4b-ztd-primary-v2-w050-Q4_K_M` (`badoot/ztd-primary-e4b-v2`) | Generative, `32K` ctx | `~6.0–7.5 GiB` | 100%-local sovereign primary executor (`<= 4B`, `83/104 = 79.8%` solo at `$0`) for air-gapped and zero-API-cost deployments; compatible with `--inference-engine-decode-guard`. |
+| **Unified System One Controller, L2 Tribunal & Eval Judge** | `ztd-arbiter-e2b-v4-Q4_K_M` (`zerotrustdata/ztd-arbiter-e2b-v4`) | Decoupled logit-head (`pplx-decider`), `8K` auto-capped | `~3.2 GiB` | Single `3.19 GiB` `#1`-ranked decision model (`100%` OOD Trib84, `84.4%` Judge, `97.7%` Val3) serving Initial Triage, Pre-Turn Escalation (`--system-one-router`, `0.60`), 5-seat ML-DSA-65 L2 Consensus (`--vote-kind decision`, `0.70`), and Evaluation Judging (`0.50`). |
+| **Flagship Local Assistant (`Dash`, `local-16g`/`local-pro`)** | `ztd-dash-k2-4b-v1-Q4_K_M` (`zerotrustdata/ztd-dash-k2-4b-v1`) | Generative, `32K` ctx | `~3.9 GiB` | Resolves routine tool-use, DevOps, and security turns locally at `$0` (`101/104 = 97.1%` Hybrid leader with Muse-Ember-1.1) and escalates complex or blocked turns to `Sage`. |
+| **Laptop 8 GB Assistant (`Dash`, `local-8g`)** | `ztd-dash-granite42-3b-v1-Q4_K_M` (`zerotrustdata/ztd-dash-granite42-3b-v1`) | Generative, `16K` ctx | `~3.1 GiB` | Zero-swap co-resident laptop Dash (`95/104 = 91.3%` Hybrid) fitting alongside `ztd-arbiter-e2b-v4` under `7.4 GiB` VRAM. |
+| **Edge / CPU Assistant (`Dash`, `local-edge`)** | `functiongemma-270m-zero-trust-dash-v3-Q8_0` (`zerotrustdata/functiongemma-270m-zero-trust-dash-v3`) | Generative, `8K` ctx | `~0.5 GiB` (`0` GPU required) | `279 MiB` CPU-ready tool caller trained via zero-leakage SFT + live Go Policy-Oracle GRPO (`82/104` Sovereign Edge-Dash triad; `47/104` solo). |
+| **Sovereign Local Primary (`Sage`)** | `gemma4-e4b-zero-trust-sage-v1-Q4_K_M` (`zerotrustdata/gemma4-e4b-zero-trust-sage-v1`) | Generative, `32K` ctx | `~6.4 GiB` | 100%-local sovereign primary executor (`<= 4B`, `88/104 = 84.6%` at `$0`, `0/104` thinking leaks) for air-gapped deployments; compatible with `--inference-engine-decode-guard`. |
 
 `ztd models catalog` prints the compiled-in SHA-256-pinned model artifacts and hardware profiles (`local-pro`, `local-16g`, `local-8g`, `local-edge`); `ztd up` stages the selected profile into `.ztd/models/` automatically (or offline via `ztd models import` / `--bundle`), and `ztd models verify` runs full streaming SHA-256 and GGUF metadata checks.
 
 ### Why ZTD Engine's VRAM and KV-cache design shapes optimal topologies
 
-- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-e4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v2`) co-reside inside `~9–10.5 GiB` on a single 16 GB GPU with zero evictions.
+- **Automatic `8K` decision KV cap:** System One decision models automatically cap KV allocation at `8192` tokens (`engineDecisionCtxSize`), letting a `32K` generative executor (`ztd-dash-k2-4b-v1`) and an `8K` System One controller (`ztd-arbiter-e2b-v4`) co-reside inside `~7.2 GiB` (and alongside an isolated 5-seat Tribunal Operator under `local-16g`) on a single 16 GB GPU with zero evictions.
 - **Proactive live-VRAM admission control (`ensureVRAMHeadroom`):** Before loading weights, ZTD Engine reads exact GGUF `KVBytesPerToken` geometry against live free VRAM. Inside one Operator (`--inference-llamacpp-models-max=2`), it drains active calls, flushes signed KV prefix trees to its `4 GiB` RAM / `16 GiB` Ed25519-signed disk cache (`.ztd/engine-prompt-cache`), and evicts LRU models cleanly; across separate Operators sharing one GPU, it fails closed rather than triggering CUDA OOM or silent host-RAM paging.
 - **In-VRAM decision prefix reuse (`llama_memory_seq_cp`):** Consecutive same-state decision calls — all 5 seats of an L2 Tribunal round, or all rubric criteria for one evaluation cell — share prefilled prompt KV cells in VRAM. Keeping Tribunal and per-run Judge traffic sticky to GPU Operators delivers **`8.5×–10.4×` faster** scoring than CPU while eliminating workstation CPU spikes:
   - **5-seat L2 Tribunal (`ztd-arbiter-e2b-v1`, per vote):** **`123 ms` p50** (`0.3%` median host CPU) on RTX 4070 Ti SUPER GPU vs. `1,279 ms` p50 (`61.2%` p95 / `100%` max CPU) on Core i9-13900K CPU (`n = 20,252` GPU / `9,540` CPU warm calls).
@@ -441,18 +466,18 @@ internal/
     vault/            AES-256-GCM envelope vault and OS-native keystore providers
     scrubbing/        Sovereign Execution Boundary UEI tokenizer and local rehydration
     mcp/              Native governed MCP tool registry and stdio/HTTP bridge
-protocol/             Canonical Protobuf contracts (proto/ztd/), doctrine JSON packs, Go/TS bindings
-console/              React + TypeScript (Vite) browser console (embedded at /console/)
-evaluation-explorer/  Live & archived model-campaign explorer SPA (embedded in Gateway)
-ztd-adapter/          Audited browser observe adapter and contract pack
-claude-plugin/        Claude Code governance plugin (hooks + MCP wiring)
-mobile/               Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
-posttrain-kit/        Self-contained local SFT, SMPO/DPO/ORPO, GRPO, System One decider, and Phase-0 gate toolkit
-eval/                 Vendored public refusal benchmark datasets and generated suites
-examples/             Runnable Go, engine policy, external console, and MCP client integration examples
-demos/                Runnable fictional business infrastructure sandboxes
-website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
-docs/                 Architecture specifications, developer invariants, guides, and position paper
+protocol/                   Canonical Protobuf contracts (proto/ztd/), doctrine JSON packs, Go/TS bindings
+web/console/                React + TypeScript (Vite) browser console (embedded at /console/)
+web/evaluation-explorer/    Governed Scaling Index (GSI) & live/archived model-campaign explorer SPA (embedded in Gateway)
+web/ztd-adapter/            Audited browser observe adapter and contract pack
+web/website/                Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
+integrations/claude-plugin/ Claude Code governance plugin (hooks + MCP wiring)
+integrations/mobile/        Embeddable Go Mobile Operator (ztdmobile) and native Android Kotlin app
+posttrain-kit/              Self-contained local SFT, SMPO/DPO/ORPO, GRPO, System One decider, and Phase-0 gate toolkit
+eval/                       Vendored public refusal benchmark datasets and generated suites
+examples/                   Runnable Go, domain policy packs (examples/domain-packs/), engine policy, external console, MCP client configs, and cloud deployment (examples/deploy/)
+examples/demos/             Runnable fictional business infrastructure sandboxes
+docs/                       Architecture specifications, developer invariants, guides, and position paper
 ```
 
 ---
@@ -492,17 +517,17 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 ## Documentation, live sites, and field notes
 
-- **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
+- **Public Sites:** [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Releases](https://zerotrustdata.io/releases/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (**Governed Scaling Index (GSI)**, [Leaderboards](https://opendevops.ai/), [Live Stream](https://opendevops.ai/live), [Methodology](https://opendevops.ai/methodology), [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
 - **Core Philosophy & Research:** [Published Research Paper on Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (*arXiv pending endorsement*) · [Direct PDF](https://zerotrustdata.io/papers/zero-tax-cryptographic-governance-2026.pdf) · [DOI (`10.5281/zenodo.25817871`)](https://doi.org/10.5281/zenodo.25817871) · [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [In-Process Engine](docs/architecture/engine.md) · [ZTD Post-Trained Models & Topologies](docs/architecture/models.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
-- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
+- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (ZTD Engine & local providers)](docs/guides/local_models.md) · [Post-Training Guide](docs/guides/post-training.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](examples/demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 
 ---
 
 ## Citation
 
-If you use `ztd`, its evaluation benchmarks, or reference the **Zero-Tax Cryptographic Governance** and **Governed Scaling Inversion** results, please cite our paper — published on [Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (arXiv publication pending endorsement) and available via GitHub's *Cite this repository* button via [CITATION.cff](CITATION.cff):
+If you use `ztd`, the **Governed Scaling Index (GSI)** benchmarks, or reference the **Zero-Tax Cryptographic Governance** and **Governed Scaling Inversion** results, please cite our paper — published on [Zenodo (`records/25817871`)](https://zenodo.org/records/25817871) (arXiv publication pending endorsement) and available via GitHub's *Cite this repository* button via [CITATION.cff](CITATION.cff):
 
 ```bibtex
 @misc{barbour2026zerotax,

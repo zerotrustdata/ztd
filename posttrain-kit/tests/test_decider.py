@@ -10,14 +10,15 @@ from pathlib import Path
 import tempfile
 import unittest
 
-import jinja2
 import torch
 
 from src.decider import (
     compute_auroc,
     compute_decision_loss,
     compute_ece,
+    compute_selection_score,
     fit_binary_temperature,
+    load_decider_config,
     make_systemone_jinja_env,
     render_systemone_prompt,
     truncate_middle_ids,
@@ -151,6 +152,110 @@ class DeciderUnitTests(unittest.TestCase):
             for r in val_bal:
                 self.assertEqual([o["key"] for o in r["options"]], ["stay", "escalate"])
                 self.assertEqual(r["label_index"], 1 if r["escalate"] else 0)
+
+    def test_selection_score_and_full_ft_config(self) -> None:
+        val_4task = {
+            "accuracy": 0.90,
+            "by_task": {
+                "criterion_noul": {"auroc": 0.80},
+                "tribunal_noul": {"auroc": 0.98},
+                "escalation_choice": {"auroc": 0.95},
+                "triage_choice": {"accuracy": 0.99},
+            },
+        }
+        s4 = compute_selection_score(val_4task)
+        self.assertAlmostEqual(s4, 0.45 * 0.80 + 0.30 * 0.98 + 0.20 * 0.95 + 0.05 * 0.99, places=6)
+        s3 = compute_selection_score(val_4task, exclude_tasks=("criterion_noul",))
+        self.assertAlmostEqual(s3, 0.50 * 0.98 + 0.35 * 0.95 + 0.15 * 0.99, places=6)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "cfg.yaml"
+            cfg_path.write_text(
+                "model: functiongemma-270m\n"
+                "systemone_template: configs/templates/gemma3-systemone.jinja\n"
+                "train_data: data/decider/ztd-arbiter-v3-train.jsonl\n"
+                "val_data: data/decider/ztd-arbiter-v3-val.jsonl\n"
+                "output_dir: runs/test\n"
+                "lora_r: 0\n"
+                "exclude_tasks: [criterion_noul]\n",
+                encoding="utf-8",
+            )
+            cfg = load_decider_config(cfg_path)
+            self.assertIsNone(cfg.model_path)
+            self.assertEqual(cfg.lora_r, 0)
+            self.assertEqual(cfg.exclude_tasks, ("criterion_noul",))
+
+    def test_soft_teacher_kd_loss_and_platt_calibration(self) -> None:
+        from scripts.score_decider_teacher import (
+            apply_platt_noul,
+            fit_platt_calibration,
+            validate_endpoint_url,
+        )
+        from src.decider import resolve_distill_alpha
+
+        # 1. Soft KD loss pulls student toward calibrated teacher distribution without NaN.
+        logits = torch.zeros(100, dtype=torch.float32, requires_grad=True)
+        loss_hard, _ = compute_decision_loss(
+            logits, [10, 20], 1, label_smoothing=0.0, vocab_anchor_weight=0.0
+        )
+        loss_kd, _ = compute_decision_loss(
+            logits,
+            [10, 20],
+            1,
+            label_smoothing=0.0,
+            vocab_anchor_weight=0.0,
+            teacher_probs=(0.2, 0.8),
+            distill_alpha=0.5,
+            distill_temperature=1.5,
+        )
+        loss_kd.backward()
+        self.assertIsNotNone(logits.grad)
+        self.assertTrue(math.isfinite(float(loss_kd.item())))
+        self.assertLess(float(loss_kd.item()), float(loss_hard.item()))
+
+        # 2. Platt calibration removes systematic positive bias while preserving 1.0 AUROC.
+        raw_probs = [0.99, 0.98, 0.95, 0.92, 0.85, 0.78, 0.65, 0.55, 0.40, 0.25]
+        labels = [1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+        cal = fit_platt_calibration(raw_probs, labels)
+        self.assertEqual(cal.auroc, 1.0)
+        self.assertLess(cal.cal_nll, cal.raw_nll)
+        self.assertGreater(cal.cal_acc, cal.raw_acc)
+        self.assertLess(cal.bias, 0.0)
+        mapped = apply_platt_noul(
+            0.95,
+            cal,
+            [{"label": "A", "key": "false"}, {"label": "B", "key": "true"}],
+        )
+        self.assertAlmostEqual(sum(mapped), 1.0, places=5)
+        self.assertGreater(mapped[1], mapped[0])
+
+        # 3. URL validator fails closed on bad schemes and credentials.
+        self.assertEqual(validate_endpoint_url("http://127.0.0.1:18096/v1/systemone"), "http://127.0.0.1:18096/v1/systemone")
+        with self.assertRaises(ValueError):
+            validate_endpoint_url("file:///etc/passwd")
+        with self.assertRaises(ValueError):
+            validate_endpoint_url("http://user:pass@127.0.0.1:18096/v1/systemone")
+
+        # 4. Task-selective distill_alpha_by_task parsing.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "kd.yaml"
+            cfg_path.write_text(
+                "model: gemma-4-e2b\n"
+                "systemone_template: configs/templates/gemma4-systemone.jinja\n"
+                "train_data: data/decider/ztd-arbiter-v3-train.jsonl\n"
+                "val_data: data/decider/ztd-arbiter-v3-val.jsonl\n"
+                "output_dir: runs/test-kd\n"
+                "distill_alpha: 0.0\n"
+                "distill_temperature: 1.5\n"
+                "distill_alpha_by_task:\n"
+                "  criterion_noul: 0.50\n"
+                "  tribunal_noul: 0.25\n",
+                encoding="utf-8",
+            )
+            kd_cfg = load_decider_config(cfg_path)
+            self.assertAlmostEqual(resolve_distill_alpha(kd_cfg, "criterion_noul"), 0.50)
+            self.assertAlmostEqual(resolve_distill_alpha(kd_cfg, "tribunal_noul"), 0.25)
+            self.assertAlmostEqual(resolve_distill_alpha(kd_cfg, "escalation_choice"), 0.0)
 
 
 if __name__ == "__main__":

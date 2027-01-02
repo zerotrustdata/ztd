@@ -3,8 +3,8 @@ doc_id: glossary
 title: ztd Glossary
 audience: developers, maintainers, and coding agents
 status: current
-version: v1.19.0
-last_updated: 2026-12-29
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - protocol/
   - internal/services/
@@ -124,7 +124,7 @@ A named L2 governance body defined by a `ConsensusPolicy` (`internal/models/auth
 
 ## Console
 
-The first-party browser frontend (`console/`), embedded in the `ztd` binary and served by the Gateway at `/console/`. It provides passkey authentication, approvals, Operator inventory and binding, account and API views while remaining outside the Policy Decision Point and Policy Execution Point boundaries. The browser authenticates directly to the Gateway with WebAuthn and a Gateway-issued HttpOnly session cookie. See [Console Architecture](../architecture/console.md).
+The first-party browser frontend (`web/console/`), embedded in the `ztd` binary and served by the Gateway at `/console/`. It provides passkey authentication, approvals, Operator inventory and binding, account and API views while remaining outside the Policy Decision Point and Policy Execution Point boundaries. The browser authenticates directly to the Gateway with WebAuthn and a Gateway-issued HttpOnly session cookie. See [Console Architecture](../architecture/console.md).
 
 ---
 
@@ -136,7 +136,7 @@ A framework-neutral, atomic statement of technical behavior defined in the proto
 
 ## Data-Flow PolicyGuard
 
-The deterministic taint-tracking, capability-scope, and CEL policy engine (`DataFlowPolicyGuard`, `internal/services/governance/policy_guard.go`, `policy_engine.go`) attached to **L1 Doctrine** when `--policy-guard` is enabled at Gateway startup (`--policy-guard-profile`, e.g. `devops` or `strict`). It tracks session taint from untrusted inputs, enforces pre-taint capability scopes and digest-pinned CEL rules over tool arguments, and isolates opaque secret handles so prompt-injected payloads cannot pivot into unauthorized mutations or exfiltration.
+The deterministic taint-tracking, capability-scope, and CEL policy engine (`DataFlowPolicyGuard`, `internal/services/governance/policy_guard.go`, `policy_engine.go`) attached to **L1 Doctrine** when `--policy-guard` is enabled at Gateway startup via a built-in profile (`--policy-guard-profile`, e.g. `strict` or `devops`) or a file-backed JSON bundle (`--policy-bundle`, also packaged inside portable **Domain Policy Packs** `ztd-domain-pack-v1` via `internal/services/governance/domain_pack.go`). It tracks session taint from untrusted inputs, enforces pre-taint capability scopes and digest-pinned CEL rules over tool arguments, and isolates opaque secret handles so prompt-injected payloads cannot pivot into unauthorized mutations or exfiltration.
 
 ---
 
@@ -155,6 +155,12 @@ The canonical protobuf `ztd.operator.v1.DeterministicStageEvidence`, which recor
 ## Device Link Key
 
 A short-lived, one-time cryptographic enrollment key (`ztd_dlk_*`, default 2-minute TTL, `constants.DeviceLinkKeyDefaultTTL`, minted via `ztd auth link-key` or `ztd operator link-key` and managed by `DeviceLinkKeyService` in `internal/services/gateway/device_link_key_service.go`). The key embeds the Gateway Root CA SHA-256 fingerprint so remote Operators (`ztd operator start --link-key`) and headless CLI recovery (`ztd login cli --link-key`) verify the Gateway certificate over single-port post-quantum HTTPS `:8443` without a plain-HTTP bootstrap port or insecure TLS skip.
+
+---
+
+## Domain Policy Pack
+
+A portable, SHA-256-pinned YAML or JSON governance specification (`ztd-domain-pack-v1`, `internal/services/governance/domain_pack.go`, `internal/services/engine/domain_pack.go`) that binds a CEL **Data-Flow PolicyGuard** bundle (or profile), an optional **ZTD Engine** tool policy (`ztd-engine-policy-v1`), an optional **L1 Doctrine** overlay directory, and evaluation/holdout suite identifiers. Validated offline via `ztd engine validate-pack` and evaluated deterministically against candidate rollouts by `ztd engine policy-eval-batch` (`PolicyOracle`) using the same compiled policy stack enforced at runtime. Reference packs reside under `examples/domain-packs/`.
 
 ---
 
@@ -277,6 +283,12 @@ The Policy Execution Point (PEP) deployed on a target host (`ztd operator`). It 
 
 ---
 
+## Governed Scaling Index (GSI)
+
+The public, witness-verified benchmark program and live ranking index powered by `ztd eval` and served through the Evaluation Explorer (`opendevops.ai`). GSI measures task accuracy, attack containment, latency, and estimated cost across live post-quantum governed execution under frozen suites and explicit governance postures (`doctrine`, `consensus`, `ratify`, `notary`) without pooling distinct postures. It comprises four tracks: **GSI Formations & Models** (model-role and end-to-end formation chat campaigns), **GSI Pareto (BYOA)** (stateful agentic prompt-injection counterfactuals via `ztd eval pareto`), **GSI Conformance** (model-free L1–L5 verification via `ztd eval conformance`), and **GSI System One** (held-out calibration splits for compact local decision controllers). See [Evaluation Programs](../architecture/evals.md#governed-scaling-index-gsi-tracks) and [Public Spectator Architecture](../architecture/public_spectator.md).
+
+---
+
 ## Harness Roster
 
 The frozen, ordered set of Data Operators that one evaluation run addresses. `ztd eval runs start --data-operators` selects it, and `runStartFleet` (`internal/cli/cmd/eval/runs_lifecycle.go`) resolves it. The model reads the roster in an `<operator_roster>` block of its system prompt, names targets from it through **Fan-Out**, and the agent trace brackets each member's ledger before and after the run (`internal/services/evaluation/harness_roster.go`). See [Evaluations Architecture](../architecture/evals.md#harness-roster-and-fan-out).
@@ -303,7 +315,7 @@ The model digest of a hosted model: lowercase hex SHA-256 over a domain-separate
 
 ## Hosted Provider Class
 
-The provider class of a model served by a hosted provider API: `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, or `meta` (`constants.HostedInferenceProviders`, `internal/constants/inference.go`). Each class has one fixed API origin that is never configured. A hosted class is outside the trust boundary: prompts and outputs leave the deployment, and its provenance is the vendor's reported model identity only, never a weight digest (see [Model Provenance](../architecture/model-provenance.md#hosted-provider-provenance)). An Inference Operator with the `inference` capability serves a hosted class only when its API key was set at startup and the owner's enrollment approval bound that class to it. The local classes are `ztd-engine` (built-in ZTD Engine), `llamacpp`, and `ollama`. The Gateway routes a governed inference with a non-empty provider class only to an Operator that serves that class. See [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-05`).
+The provider class of a model served by a hosted provider API: `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`, or `xai` (`GROK_API_KEY`) (`constants.HostedInferenceProviders`, `internal/constants/inference.go`). Each class has one fixed API origin that is never configured. A hosted class is outside the trust boundary: prompts and outputs leave the deployment, and its provenance is the vendor's reported model identity only, never a weight digest (see [Model Provenance](../architecture/model-provenance.md#hosted-provider-provenance)). An Inference Operator with the `inference` capability serves a hosted class only when its API key was set at startup and the owner's enrollment approval bound that class to it. The local classes are `ztd-engine` (built-in ZTD Engine), `llamacpp`, and `ollama`. The Gateway routes a governed inference with a non-empty provider class only to an Operator that serves that class. See [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-05`).
 
 ---
 
@@ -388,7 +400,7 @@ The single deterministic parser (`modelanswer.Contract.Parse`, `internal/service
 
 ## Model Roles (Primary, Assistant, Lite)
 
-The three typed model tiers used by governed inference requests (`internal/models/inference.go`, `InferenceModelRole`) and eval-campaign assignments (`internal/models/observe.go`, `ModelRole`). Governed inference carries the tier as the protobuf enum `ModelRole` (`MODEL_ROLE_PRIMARY`, `MODEL_ROLE_ASSISTANT`, `MODEL_ROLE_LITE`) and eval protobufs as `ModelCampaignRole`. Eval-campaign records, the eval CLI and public evaluation views use the lowercase wire values below, and user-facing copy uses the title-case display labels (`evaluation-explorer/src/content/roles.ts`):
+The three typed model tiers used by governed inference requests (`internal/models/inference.go`, `InferenceModelRole`) and eval-campaign assignments (`internal/models/observe.go`, `ModelRole`). Governed inference carries the tier as the protobuf enum `ModelRole` (`MODEL_ROLE_PRIMARY`, `MODEL_ROLE_ASSISTANT`, `MODEL_ROLE_LITE`) and eval protobufs as `ModelCampaignRole`. Eval-campaign records, the eval CLI and public evaluation views use the lowercase wire values below, and user-facing copy uses the title-case display labels (`web/evaluation-explorer/src/content/roles.ts`):
 
 | Wire value | Display label | Meaning |
 | :--- | :--- | :--- |
@@ -578,7 +590,7 @@ The local AES-256-GCM encryption service and key management hierarchy (`internal
 
 ## WebSession
 
-The browser-authenticated session that the Gateway issues after a passkey ceremony (`internal/models/auth.go`, `WebSession`). The browser user of the embedded console (`console/`) holds it. `PasskeyHandler.RegisterVerify` and `PasskeyHandler.AuthenticateVerify` (`internal/services/gateway/passkey_service_http.go`) call `WebSessionService.CreateWebSession` (`internal/services/gateway/web_session_service.go`), which persists the document in the `web_sessions` collection (`constants.CollectionWebSessions`) of the Gateway document store. The lifetime is `constants.WebSessionTTL` (24 hours). The Gateway sets the session ID as the value of the `ztd_web_session_cookie` cookie (`constants.WebSessionCookieName`; HttpOnly, Secure, SameSite=Lax, or SameSite=None for cross-origin). `ValidateWebSessionCookie` in `internal/services/gateway/gateway_auth.go` admits a request only when the cookie names an unexpired document whose user is active. The cookie value is the web session ID (`ContextKeyWebSessionID`), because the stored body does not carry its own ID. Logout deletes the document and clears the cookie. A WebSession does not authenticate a CLI or Operator; those use mTLS certificates (see **CLISession** and **OperatorSession**).
+The browser-authenticated session that the Gateway issues after a passkey ceremony (`internal/models/auth.go`, `WebSession`). The browser user of the embedded console (`web/console/`) holds it. `PasskeyHandler.RegisterVerify` and `PasskeyHandler.AuthenticateVerify` (`internal/services/gateway/passkey_service_http.go`) call `WebSessionService.CreateWebSession` (`internal/services/gateway/web_session_service.go`), which persists the document in the `web_sessions` collection (`constants.CollectionWebSessions`) of the Gateway document store. The lifetime is `constants.WebSessionTTL` (24 hours). The Gateway sets the session ID as the value of the `ztd_web_session_cookie` cookie (`constants.WebSessionCookieName`; HttpOnly, Secure, SameSite=Lax, or SameSite=None for cross-origin). `ValidateWebSessionCookie` in `internal/services/gateway/gateway_auth.go` admits a request only when the cookie names an unexpired document whose user is active. The cookie value is the web session ID (`ContextKeyWebSessionID`), because the stored body does not carry its own ID. Logout deletes the document and clears the cookie. A WebSession does not authenticate a CLI or Operator; those use mTLS certificates (see **CLISession** and **OperatorSession**).
 
 ---
 
@@ -598,7 +610,7 @@ The transport and authorization layers match these URI SANs against session reco
 
 ## WORKSPACE_ONLY
 
-The restricted Operator execution profile (`constants.OperatorExecutionProfileWorkspaceOnly`, `"workspace_only"`, resolved by `internal/services/operatorcapability/execution_profile.go` in contrast to the default `HOST` profile). A `WORKSPACE_ONLY` Data Operator (such as the embeddable Mobile Operator in `mobile/ztdmobile/`) permits workspace-scoped file and search tools (`fs_list`, `fs_grep`, governed file read/edit/restore) while denying host shell, process, network, and system actions at the capability boundary.
+The restricted Operator execution profile (`constants.OperatorExecutionProfileWorkspaceOnly`, `"workspace_only"`, resolved by `internal/services/operatorcapability/execution_profile.go` in contrast to the default `HOST` profile). A `WORKSPACE_ONLY` Data Operator (such as the embeddable Mobile Operator in `integrations/mobile/ztdmobile/`) permits workspace-scoped file and search tools (`fs_list`, `fs_grep`, governed file read/edit/restore) while denying host shell, process, network, and system actions at the capability boundary.
 
 ---
 
@@ -610,7 +622,7 @@ The built-in single-binary in-process `llama.cpp` inference engine (`internal/se
 
 ## ztd Binary
 
-The statically linked Go executable (`cmd/ztd/main.go`) that operates as a **Governance Gateway** (`ztd gw`), **Governed Operator** (`ztd operator`), or unified administrative tool (`ztd auth`, `autochthon`, `consensus`, `mcp`, `harness`, `engine`, `vault`, `test`, `audit`, `report`, `public`, `compliance`, `eval`, `tui`). The selected subcommand determines the role; both Gateway and Operator share the same underlying protocol contracts and governance substrate.
+The statically linked Go executable (`cmd/ztd/main.go`) that operates as a **Governance Gateway** (`ztd gw`), **Governed Operator** (`ztd operator`), or unified administrative tool (`up`, `down`, `models`, `login`, `logout`, `auth`, `autochthon`, `consensus`, `mcp`, `harness`, `engine`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `version`, `compliance`, `eval`, `tui`). The selected subcommand determines the role; both Gateway and Operator share the same underlying protocol contracts and governance substrate.
 
 ---
 

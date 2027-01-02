@@ -7,7 +7,7 @@ import "github.com/zerotrustdata/ztd/internal/services/publicdisclosure"
 
 const (
 	campaignProjectionEnvelopeHistoricalVersion = "1.0.0"
-	campaignProjectionEnvelopeEnrichedVersion   = "1.2.0"
+	campaignProjectionEnvelopeEnrichedVersion   = "1.3.0"
 )
 
 // ValidatePublicAssignmentRecord exposes the shared disclosure validator to

@@ -378,6 +378,9 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.PolicyGuardProfile != "" {
 		args = append(args, "--policy-guard-profile", opts.PolicyGuardProfile)
 	}
+	if opts.PolicyGuardBundlePath != "" {
+		args = append(args, "--policy-bundle", opts.PolicyGuardBundlePath)
+	}
 
 	if opts.ListenHost != "" {
 		args = append(args, "--listen-host", opts.ListenHost)

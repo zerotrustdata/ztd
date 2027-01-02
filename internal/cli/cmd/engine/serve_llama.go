@@ -7,10 +7,8 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -22,13 +20,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zerotrustdata/ztd/internal/constants"
 	eng "github.com/zerotrustdata/ztd/internal/services/engine"
 	"github.com/zerotrustdata/ztd/internal/services/engine/llama"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 )
-
-const maxBundleFileBytes = 1 << 20
 
 func runServe(cmd *cobra.Command, o serveOptions) error {
 	level := slog.LevelInfo
@@ -126,16 +121,23 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 	if err != nil {
 		return fmt.Errorf("engine serve: %w", err)
 	}
+	var reasoningBudget *int
+	if o.reasoningBudgetTokens >= 0 {
+		v := o.reasoningBudgetTokens
+		reasoningBudget = &v
+	}
 	srv, err := eng.NewServer(eng.ServerConfig{
-		Backend:         model,
-		Guard:           guard,
-		Logger:          logger,
-		JumpForward:     o.jump,
-		PromptCache:     cache,
-		AppendOnly:      o.appendOnly,
-		CanonicalPrompt: o.canonical,
-		HoistVolatile:   o.hoist,
-		AutoPrefetch:    o.prefetch,
+		Backend:                model,
+		Guard:                  guard,
+		Logger:                 logger,
+		JumpForward:            o.jump,
+		PromptCache:            cache,
+		AppendOnly:             o.appendOnly,
+		CanonicalPrompt:        o.canonical,
+		HoistVolatile:          o.hoist,
+		AutoPrefetch:           o.prefetch,
+		ReasoningBudgetTokens:  reasoningBudget,
+		ReasoningBudgetMessage: o.reasoningBudgetMessage,
 	})
 	if err != nil {
 		return fmt.Errorf("engine serve: %w", err)
@@ -179,31 +181,25 @@ func runServe(cmd *cobra.Command, o serveOptions) error {
 }
 
 func loadGovernanceBundle(spec string) (*governance.PolicyEngine, error) {
-	switch spec {
+	switch strings.ToLower(strings.TrimSpace(spec)) {
 	case "none":
 		return nil, nil
-	case "default", "":
+	case "default", "", "strict", "zero-trust-ipi":
 		engine, err := governance.NewPolicyEngine(governance.DefaultZeroTrustIPIPolicyBundle())
 		if err != nil {
 			return nil, fmt.Errorf("default bundle: %w", err)
 		}
 		return engine, nil
+	case "devops", "workspace-devops":
+		engine, err := governance.NewPolicyEngine(governance.DevOpsWorkspacePolicyBundle())
+		if err != nil {
+			return nil, fmt.Errorf("devops bundle: %w", err)
+		}
+		return engine, nil
 	default:
-		f, err := os.Open(spec)
+		b, err := governance.LoadPolicyBundle(spec)
 		if err != nil {
-			return nil, fmt.Errorf("open bundle: %w", err)
-		}
-		defer func() { _ = f.Close() }()
-		raw, err := io.ReadAll(io.LimitReader(f, maxBundleFileBytes+1))
-		if err != nil {
-			return nil, fmt.Errorf("read bundle: %w", err)
-		}
-		if len(raw) > maxBundleFileBytes {
-			return nil, fmt.Errorf("%w: bundle exceeds %d bytes", constants.ErrPolicyBundleInvalid, maxBundleFileBytes)
-		}
-		var b governance.PolicyBundle
-		if err := json.Unmarshal(raw, &b); err != nil {
-			return nil, fmt.Errorf("%w: %w", constants.ErrPolicyBundleInvalid, err)
+			return nil, fmt.Errorf("load bundle: %w", err)
 		}
 		engine, err := governance.NewPolicyEngine(b)
 		if err != nil {

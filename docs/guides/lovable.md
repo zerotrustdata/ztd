@@ -8,7 +8,7 @@ last_updated: 2026-12-29
 owners:
   - docs/guides/lovable.md
   - internal/cli/cmd/gw/gateway_connect.go
-  - ztd-adapter/
+  - web/ztd-adapter/
 related:
   - docs/guides/build_frontend.md
   - docs/guides/build_observe_frontend.md
@@ -17,7 +17,7 @@ when_to_read: Connecting a Lovable app or other browser-hosted frontend to a loc
 do_not_use_for:
   - Production Gateway configuration beyond the browser origin (use docs/guides/cloudflare_tunnel.md)
   - Operator or consensus configuration (use docs/devs/devs.md)
-  - Contract pack generation and testing (use ztd-adapter/contract-pack/README.md)
+  - Contract pack generation and testing (use web/ztd-adapter/contract-pack/README.md)
 ---
 
 # Connect a Lovable App to the Gateway
@@ -63,8 +63,8 @@ For the complete browser API, WebAuthn, SSE, and frontend reference, see [Build 
 | Connect output and frontend prompt | `internal/cli/cmd/gw/gateway_connect_render.go` | `./ztd gw connect --help` |
 | Frontend origin validation and RP ID derivation | `internal/cli/browserorigin/origin.go` | `./ztd gw connect --help` |
 | gw start flags | `internal/cli/cmd/gw/gateway.go` | `./ztd gw start --help` |
-| Contract pack generator | `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack` |
-| Contract pack README | `ztd-adapter/contract-pack/README.md` | Contract pack documentation |
+| Contract pack generator | `web/ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack` |
+| Contract pack README | `web/ztd-adapter/contract-pack/README.md` | Contract pack documentation |
 
 ## Procedures
 
@@ -116,11 +116,11 @@ Open the resulting app in a standalone, top-level browser tab, not embedded insi
 
 ### Observe Frontend Contract Pack
 
-For a read-only observe dashboard (lifecycle projections, evaluation summaries, downloads, live SSE narrative), use the deterministic contract pack at `ztd-adapter/contract-pack/`:
+For a read-only observe dashboard (lifecycle projections, evaluation summaries, downloads, live SSE narrative), use the deterministic contract pack at `web/ztd-adapter/contract-pack/`:
 
 1. Verify the pack is current:
    ```bash
-   npm run gen:contract-pack:check --prefix ztd-adapter
+   npm run gen:contract-pack:check --prefix web/ztd-adapter
    ```
 2. Pass `contract-pack/builder-prompt.md`, `models.ts`, `observe.openapi.json`, `event-schemas.json`, and `fixtures/` to Lovable.
 3. Deploy the resulting SPA at a top-level browser origin and connect it:

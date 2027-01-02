@@ -71,7 +71,7 @@ The `ztd compliance` command suite audits the live platform state against FedRAM
 
 ### 2. Evaluation Pipeline (`ztd eval`)
 
-The `ztd eval` command suite executes governance conformance verification, manages model registries, qualifies models, and enforces witness attestation during evaluation campaigns. Run `./ztd eval --help` for authoritative command usage and flags.
+The `ztd eval` command suite executes **Governed Scaling Index (GSI)** benchmarks — governance conformance verification, model-role and formation campaigns, stateful Pareto counterfactuals, and strict witness attestation (see [Evaluation Programs](../architecture/evals.md#governed-scaling-index-gsi-tracks)). Run `./ztd eval --help` for authoritative command usage and flags.
 
 | Subcommand | Function |
 | :--- | :--- |

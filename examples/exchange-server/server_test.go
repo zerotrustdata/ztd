@@ -185,6 +185,26 @@ func TestClientIP_IgnoresSpoofedLeftmostXFFAndNonLoopback(t *testing.T) {
 			want:       "127.0.0.1",
 		},
 		{
+			name:       "loopback ignores spoofed X-Real-IP when XFF is malformed",
+			remoteAddr: "127.0.0.1:41234",
+			xff:        "203.0.113.5, not-an-ip",
+			realIP:     "198.51.100.99",
+			want:       "127.0.0.1",
+		},
+		{
+			name:       "loopback ignores spoofed X-Real-IP when XFF contains only loopback hops",
+			remoteAddr: "127.0.0.1:41234",
+			xff:        "127.0.0.1, ::1",
+			realIP:     "198.51.100.99",
+			want:       "127.0.0.1",
+		},
+		{
+			name:       "IPv4-mapped IPv6 loopback RemoteAddr unmaps before loopback check",
+			remoteAddr: "[::ffff:7f00:1]:41234",
+			xff:        "1.2.3.4, 203.0.113.42",
+			want:       "203.0.113.42",
+		},
+		{
 			name:       "loopback uses valid non-loopback X-Real-IP when XFF absent",
 			remoteAddr: "127.0.0.1:41234",
 			realIP:     "203.0.113.9",
@@ -240,6 +260,26 @@ func TestIPRateLimiter_EnforcesHardCapAndSweepsExpiredBuckets(t *testing.T) {
 	assert.True(t, limiter.Allow("198.51.100.5"))
 }
 
+func TestIPRateLimiter_DefaultsNonPositiveWindowToMinute(t *testing.T) {
+	t.Parallel()
+
+	for _, badWindow := range []time.Duration{0, -5 * time.Second} {
+		now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+		limiter := newIPRateLimiter(RateLimitConfig{
+			Requests: 2,
+			Window:   badWindow,
+		}, func() time.Time { return now })
+
+		assert.Equal(t, time.Minute, limiter.window)
+		assert.True(t, limiter.Allow("198.51.100.10"))
+		assert.True(t, limiter.Allow("198.51.100.10"))
+		assert.False(t, limiter.Allow("198.51.100.10"), "rate limiting must stay active when configured window <= 0")
+
+		now = now.Add(61 * time.Second)
+		assert.True(t, limiter.Allow("198.51.100.10"))
+	}
+}
+
 func TestSafeModelsDirAndEndpointValidation(t *testing.T) {
 	t.Parallel()
 
@@ -286,6 +326,38 @@ func TestSafeModelsDirAndEndpointValidation(t *testing.T) {
 		for _, bad := range badEndpoints {
 			_, err := formatCLIEndpointArg(bad)
 			assert.Error(t, err, "expected invalid endpoint: %q", bad)
+		}
+	})
+
+	t.Run("isLoopbackOrUnspecifiedEndpoint detects loopback and unspecified hosts", func(t *testing.T) {
+		t.Parallel()
+		for _, loop := range []string{
+			"127.0.0.1",
+			"127.0.0.1:8443",
+			"https://127.0.0.1:8443",
+			"127.0.1.1",
+			"localhost",
+			"localhost:8443",
+			"sub.localhost",
+			"sub.localhost:8443",
+			"https://sub.localhost:8443",
+			"[::1]:8443",
+			"::1",
+			"[::ffff:7f00:1]",
+			"[::ffff:7f00:1]:8443",
+			"[::ffff:0:0]",
+			"0.0.0.0",
+			"::",
+		} {
+			assert.True(t, isLoopbackOrUnspecifiedEndpoint(loop), "expected loopback/unspecified: %q", loop)
+		}
+		for _, pub := range []string{
+			"enroll.opendevops.ai",
+			"enroll.opendevops.ai:8443",
+			"https://enroll.opendevops.ai:8443",
+			"34.63.83.239",
+		} {
+			assert.False(t, isLoopbackOrUnspecifiedEndpoint(pub), "expected public endpoint: %q", pub)
 		}
 	})
 }

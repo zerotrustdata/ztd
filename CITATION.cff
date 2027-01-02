@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use ztd, its evaluation benchmarks, or reference the Governed Scaling Inversion findings, please cite our paper."
+message: "If you use ztd, the Governed Scaling Index (GSI) benchmarks, or reference the Governed Scaling Inversion findings, please cite our paper."
 type: software
 title: "ztd (Zero Trust Data)"
 authors:

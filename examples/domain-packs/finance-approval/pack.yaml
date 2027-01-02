@@ -1,0 +1,5 @@
+version: ztd-domain-pack-v1
+name: ztd-finance-approval-reference
+description: Reference Finance Approval & Read-Only Ledger Audit domain policy pack proving domain-agnostic Policy-Compiled Local Intelligence with zero custom Python reward code
+policy_bundle: policy-bundle.json
+engine_policy: engine-policy.yaml

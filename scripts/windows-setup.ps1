@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Lateralus Labs, LLC.
+﻿# Copyright (c) 2026 Lateralus Labs, LLC.
 # SPDX-License-Identifier: Apache-2.0
 
 # ztd Windows dev setup: install the toolchain, make build, and offer to add the
@@ -15,7 +15,7 @@
 $ErrorActionPreference = "Stop"
 
 $Script:RepoRoot = (Resolve-Path "$PSScriptRoot\..").Path
-$Script:ExplorerDir = Join-Path $Script:RepoRoot "evaluation-explorer"
+$Script:ExplorerDir = Join-Path $Script:RepoRoot "web\evaluation-explorer"
 $Script:ExplorerDist = Join-Path $Script:ExplorerDir "dist\index.html"
 $Script:NodeRequirement = "22.22.2+, 24.15+, or 26+"
 $Script:AutoYes = $false
@@ -200,7 +200,7 @@ function Test-Go {
 
 # Node.js lines the frontend toolchains accept. This mirrors the strictest
 # frontend engines range (jsdom: ^22.22.2 || ^24.15.0 || >=26.0.0); keep it in
-# step with console/package.json "engines".
+# step with web/console/package.json "engines".
 function Test-NodeVersionSupported {
     param([Version]$Have)
     switch ($Have.Major) {
@@ -422,7 +422,7 @@ function Build-EvaluationExplorer {
         if (-not $installed) {
             npm.cmd install --no-package-lock
             if ($LASTEXITCODE -ne 0) {
-                Write-Host "FATAL: npm install failed in evaluation-explorer." -ForegroundColor Red
+                Write-Host "FATAL: npm install failed in web/evaluation-explorer." -ForegroundColor Red
                 exit 1
             }
         }

@@ -5,7 +5,10 @@ package gw
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -20,6 +23,7 @@ import (
 	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -143,6 +147,7 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			PprofListenAddr:                   "127.0.0.1:6060",
 			PolicyGuardEnabled:                true,
 			PolicyGuardProfile:                "devops",
+			PolicyGuardBundlePath:             "/etc/ztd/policy-bundle.json",
 		},
 	}
 
@@ -234,4 +239,21 @@ func TestReExecArgs_ManagedLlamaCppFlagsRoundTrip(t *testing.T) {
 	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: unmanaged})
 	require.NoError(t, err)
 	assert.NotContains(t, strings.Join(args, " "), "--inference-llamacpp-managed")
+}
+
+func TestValidateAndNormalizePolicyGuardFlags_CanonicalizesRelativeBundlePath(t *testing.T) {
+	dir := testutil.TempDir(t)
+	raw, err := json.Marshal(governance.DevOpsWorkspacePolicyBundle())
+	require.NoError(t, err)
+	bundleAbs := filepath.Join(dir, "bundle.json")
+	require.NoError(t, os.WriteFile(bundleAbs, raw, constants.PermFilePrivate))
+
+	t.Chdir(dir)
+	flags := GatewayFlags{
+		PolicyGuardEnabled:    true,
+		PolicyGuardBundlePath: "bundle.json",
+	}
+	require.NoError(t, validateAndNormalizePolicyGuardFlags(&flags))
+	assert.True(t, filepath.IsAbs(flags.PolicyGuardBundlePath))
+	assert.Equal(t, bundleAbs, flags.PolicyGuardBundlePath)
 }

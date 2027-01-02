@@ -74,7 +74,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
 
       - name: Build ztd binary
         run: make build-go
@@ -107,7 +107,7 @@ jobs:
 
       - name: Install wrangler
         if: steps.ver.outputs.publish == 'true'
-        run: npm ci --prefix website
+        run: npm ci --prefix web/website
 
       - name: Publish demo videos to Cloudflare R2
         if: steps.ver.outputs.publish == 'true'

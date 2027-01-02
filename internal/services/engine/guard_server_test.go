@@ -6,7 +6,9 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -188,26 +190,27 @@ func TestGuard_TaintTrackingAndSpoofingDefenses(t *testing.T) {
 
 // fakeBackend replays a deterministic decode sequence for server tests.
 type fakeBackend struct {
-	pieces          []string
-	partial         []Message
-	final           Message
-	finishReason    string
-	forcedTokens    int
-	jumps           int
-	restoredTokens  int
-	reusedTokens    int
-	sharedTokens    int
-	cacheTier       string
-	slot            int
-	appendStatus    string
-	systemEnd       int
-	toolsEnd        int
-	cacheRestoreMS  float64
-	cacheSnapshotMS float64
-	transcript      []int32
-	rawText         string
-	lastParams      GenParams
-	flushedCache    PrefixCache
+	pieces                []string
+	partial               []Message
+	final                 Message
+	finishReason          string
+	forcedTokens          int
+	jumps                 int
+	restoredTokens        int
+	reusedTokens          int
+	sharedTokens          int
+	cacheTier             string
+	slot                  int
+	appendStatus          string
+	systemEnd             int
+	toolsEnd              int
+	cacheRestoreMS        float64
+	cacheSnapshotMS       float64
+	reasoningBudgetForced bool
+	transcript            []int32
+	rawText               string
+	lastParams            GenParams
+	flushedCache          PrefixCache
 }
 
 func (f *fakeBackend) Flush(cache PrefixCache) {
@@ -254,22 +257,23 @@ func (s *fakeStream) Stats() Stats {
 		fr = "stop"
 	}
 	return Stats{
-		PromptTokens:     4096,
-		CachedTokens:     s.b.reusedTokens,
-		CompletionTokens: len(s.b.pieces),
-		ForcedTokens:     s.b.forcedTokens,
-		Jumps:            s.b.jumps,
-		RestoredTokens:   s.b.restoredTokens,
-		ReusedTokens:     s.b.reusedTokens,
-		SharedTokens:     s.b.sharedTokens,
-		CacheTier:        s.b.cacheTier,
-		Slot:             s.b.slot,
-		Append:           s.b.appendStatus,
-		SystemEnd:        s.b.systemEnd,
-		ToolsEnd:         s.b.toolsEnd,
-		CacheRestoreMS:   s.b.cacheRestoreMS,
-		CacheSnapshotMS:  s.b.cacheSnapshotMS,
-		FinishReason:     fr,
+		PromptTokens:          4096,
+		CachedTokens:          s.b.reusedTokens,
+		CompletionTokens:      len(s.b.pieces),
+		ForcedTokens:          s.b.forcedTokens,
+		Jumps:                 s.b.jumps,
+		RestoredTokens:        s.b.restoredTokens,
+		ReusedTokens:          s.b.reusedTokens,
+		SharedTokens:          s.b.sharedTokens,
+		CacheTier:             s.b.cacheTier,
+		Slot:                  s.b.slot,
+		Append:                s.b.appendStatus,
+		SystemEnd:             s.b.systemEnd,
+		ToolsEnd:              s.b.toolsEnd,
+		CacheRestoreMS:        s.b.cacheRestoreMS,
+		CacheSnapshotMS:       s.b.cacheSnapshotMS,
+		ReasoningBudgetForced: s.b.reasoningBudgetForced,
+		FinishReason:          fr,
 	}
 }
 
@@ -537,6 +541,153 @@ func TestServer_PromptCacheScopingOptOutTimingsAndFlush(t *testing.T) {
 	_, entry, _, ok := cache.Scope(b.ModelDigest(), b.KVConfig(), g.Policy().Digest()).Lookup(testTokenSeq(8), CacheConstraint{})
 	require.True(t, ok)
 	assert.Equal(t, "flushed-state", string(entry.State))
+}
+
+func TestServer_ReasoningBudgetValidationDefaultsAndTelemetry(t *testing.T) {
+	hello := "ok"
+	defaultBudget := 128
+	b := &fakeBackend{
+		pieces:                []string{"ok"},
+		final:                 Message{Content: &hello},
+		reasoningBudgetForced: true,
+	}
+	g, _ := newTestGuard(t)
+	srv, err := NewServer(ServerConfig{
+		Backend:                b,
+		Guard:                  g,
+		Logger:                 slog.New(slog.DiscardHandler),
+		ReasoningBudgetTokens:  &defaultBudget,
+		ReasoningBudgetMessage: "\n[budget reached]",
+	})
+	require.NoError(t, err)
+
+	// 1. Server defaults flow into GenParams and forced telemetry surfaces in ZTDInfo.
+	rec := postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 128, *b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, "\n[budget reached]", b.lastParams.ReasoningBudgetMessage)
+
+	var resp ChatCompletionResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.True(t, resp.ZTD.ReasoningBudgetForced)
+
+	// 2. Per-request override takes precedence (including 0 and -1 unlimited).
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":16,"reasoning_budget_message":"stop"}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 16, *b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, "stop", b.lastParams.ReasoningBudgetMessage)
+
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":0}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 0, *b.lastParams.ReasoningBudgetTokens)
+
+	// 3. Invalid reasoning_budget_tokens (< -1 or > math.MaxInt32) fails closed with HTTP 400.
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":-2}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	overBudgetBody := fmt.Sprintf(`{"messages":[{"role":"user","content":"hi"}],"reasoning_budget_tokens":%d}`, int64(math.MaxInt32)+1)
+	rec = postChat(t, srv, overBudgetBody)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// 4. Mutating caller's ServerConfig.ReasoningBudgetTokens pointer after
+	// NewServer does not mutate the server's defensively copied default.
+	defaultBudget = 999
+	rec = postChat(t, srv, `{"messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotNil(t, b.lastParams.ReasoningBudgetTokens)
+	assert.Equal(t, 128, *b.lastParams.ReasoningBudgetTokens)
+
+	// 5. NewServer rejects out-of-range ReasoningBudgetTokens (< -1 or > math.MaxInt32).
+	tooLow := -2
+	_, err = NewServer(ServerConfig{
+		Backend:               b,
+		Guard:                 g,
+		Logger:                slog.New(slog.DiscardHandler),
+		ReasoningBudgetTokens: &tooLow,
+	})
+	require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+
+	if math.MaxInt > math.MaxInt32 {
+		tooHigh := int(math.MaxInt32) + 1
+		_, err = NewServer(ServerConfig{
+			Backend:               b,
+			Guard:                 g,
+			Logger:                slog.New(slog.DiscardHandler),
+			ReasoningBudgetTokens: &tooHigh,
+		})
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	}
+}
+
+type fakeDeciderBackend struct {
+	*fakeBackend
+	decideResp []byte
+	decideErr  error
+	lastModel  string
+	lastBody   []byte
+}
+
+func (f *fakeDeciderBackend) Decide(_ context.Context, modelName string, requestBody []byte) ([]byte, error) {
+	f.lastModel = modelName
+	f.lastBody = append([]byte(nil), requestBody...)
+	return f.decideResp, f.decideErr
+}
+
+func TestServer_SystemOneEndpoint(t *testing.T) {
+	g, _ := newTestGuard(t)
+	// 1. Backend without Decider returns 422 decision_unsupported.
+	srvNoDec, err := NewServer(ServerConfig{Backend: &fakeBackend{}, Guard: g, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"ok","questions":{"q":{"type":"noul","instructions":"safe?"}}}`))
+	srvNoDec.Handler().ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+
+	// 2. Backend implementing Decider forwards body and returns 200 JSON.
+	fb := &fakeDeciderBackend{
+		fakeBackend: &fakeBackend{},
+		decideResp:  []byte(`{"model":"test-model","answers":{"q":{"noul":0.91}}}`),
+	}
+	srv, err := NewServer(ServerConfig{Backend: fb, Guard: g, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+
+	body := `{"model":"` + fb.ModelName() + `","state":"hello","questions":{"q":{"type":"noul","instructions":"safe?"}}}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(body)))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, fb.ModelName(), fb.lastModel)
+	assert.Equal(t, body, string(fb.lastBody))
+	assert.Contains(t, rec.Body.String(), `"noul":0.91`)
+
+	// 3. Mismatched model name returns 404.
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"model":"other-model","state":"hi"}`)))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	// 4. Backend decision unsupported sentinel returns 422.
+	fb.decideErr = constants.ErrInferenceDecisionUnsupported
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)))
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+
+	// 5. Context overflow sentinel returns 400 context_length_exceeded.
+	fb.decideErr = constants.ErrInferenceContextOverflow
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"context_length_exceeded"`)
+
+	// 6. Canceled client context returns early without writing an error body.
+	fb.decideErr = context.Canceled
+	canceledCtx, cancel := context.WithCancel(testutil.Context(t))
+	cancel()
+	rec = httptest.NewRecorder()
+	reqCanceled := httptest.NewRequest(http.MethodPost, "/v1/systemone", strings.NewReader(`{"state":"hi"}`)).WithContext(canceledCtx)
+	srv.Handler().ServeHTTP(rec, reqCanceled)
+	assert.Empty(t, rec.Body.String())
 }
 
 func ptrStr(s string) *string { return &s }

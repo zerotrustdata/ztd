@@ -307,7 +307,7 @@ jobs:
           # sha256 from upstream gitleaks_8.27.2_checksums.txt (v8.27.2 release)
           echo "141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c  /tmp/gitleaks_8.27.2_linux_x64.tar.gz" | sha256sum -c -
           tar xzf /tmp/gitleaks_8.27.2_linux_x64.tar.gz -C /tmp gitleaks
-          /tmp/gitleaks detect --source . --config .gitleaks.toml --verbose --no-banner
+          /tmp/gitleaks detect --source . --config .github/gitleaks.toml --verbose --no-banner
 
       - name: Test commit hygiene guard
         run: make test-commit-hygiene
@@ -367,54 +367,54 @@ jobs:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: |
-            console/package-lock.json
-            ztd-adapter/package-lock.json
-            evaluation-explorer/package-lock.json
+            web/console/package-lock.json
+            web/ztd-adapter/package-lock.json
+            web/evaluation-explorer/package-lock.json
 
       - name: Install dependencies
-        working-directory: console
+        working-directory: web/console
         run: npm ci
 
       - name: Typecheck and lint
-        working-directory: console
+        working-directory: web/console
         run: npm run typecheck && npm run lint
 
       - name: Run vitest suite
-        working-directory: console
+        working-directory: web/console
         run: npm test
 
       - name: Verify the embedded console is current
         run: |
-          npm run build --prefix console
-          diff -r console/dist internal/services/gateway/console/static || {
+          npm run build --prefix web/console
+          diff -r web/console/dist internal/services/gateway/console/static || {
             echo "ERROR: The embedded console (internal/services/gateway/console/static) is stale."
             echo "Run 'make ci' (or 'make console-embed') locally and commit the refreshed embed."
             exit 1
           }
 
       - name: Install evaluation explorer dependencies
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
         run: npm ci
 
       - name: Typecheck and lint the evaluation explorer
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
         run: npm run typecheck && npm run lint
 
       - name: Run evaluation explorer vitest suite
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
         run: npm test
 
       - name: Verify the embedded explorer is current
         run: |
-          npm run build --prefix evaluation-explorer
-          diff -r evaluation-explorer/dist internal/services/gateway/explorer/static || {
+          npm run build --prefix web/evaluation-explorer
+          diff -r web/evaluation-explorer/dist internal/services/gateway/explorer/static || {
             echo "ERROR: The embedded explorer (internal/services/gateway/explorer/static) is stale."
             echo "Run 'make ci' (or 'make explorer-embed') locally and commit the refreshed embed."
             exit 1
           }
 
       - name: Test ztd-adapter and verify its contract pack
-        working-directory: ztd-adapter
+        working-directory: web/ztd-adapter
         run: |
           npm ci
           npm test
@@ -444,18 +444,18 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: evaluation-explorer/package-lock.json
+          cache-dependency-path: web/evaluation-explorer/package-lock.json
 
       - name: Install dependencies
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
         run: npm ci
 
       - name: Install Chromium
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
         run: npx playwright install --with-deps chromium
 
       - name: Run browser tests
-        working-directory: evaluation-explorer
+        working-directory: web/evaluation-explorer
         run: npm run test:e2e
 
   website-tests:
@@ -471,14 +471,14 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: website/package-lock.json
+          cache-dependency-path: web/website/package-lock.json
 
       - name: Install dependencies
-        working-directory: website
+        working-directory: web/website
         run: npm ci
 
       - name: Test and build
-        working-directory: website
+        working-directory: web/website
         run: npm run check && npm run build
 
       - name: Validate Cloudflare bundle

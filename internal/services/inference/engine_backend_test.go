@@ -5,6 +5,7 @@ package inference
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -593,7 +594,7 @@ func TestEngineBackend_DecideSystemOne(t *testing.T) {
 	var gotModel string
 	var gotBody []byte
 	var deciderErr error
-	rawResp := `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.93},"action":{"type":"choice","choice":"approve","probabilities":{"approve":0.85,"deny":0.15},"confidence":0.7},"quality":{"type":"score","score":2.4,"probabilities":{"0":0.05,"1":0.15,"2":0.25,"3":0.45,"4":0.10},"confidence":0.5}},"usage":{"input_tokens":312,"output_tokens":0}}`
+	rawResp := `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.93},"action":{"type":"choice","choice":"approve","probabilities":{"approve":0.85,"deny":0.15},"confidence":0.7},"quality":{"type":"score","score":2.4,"probabilities":{"0":0.05,"1":0.15,"2":0.25,"3":0.45,"4":0.10},"confidence":0.5}},"usage":{"input_tokens":312,"output_tokens":0,"cached_tokens":200,"prompt_eval_duration_ns":14500000}}`
 
 	var loaded *fakeEngineModel
 	backend, err := newEngineBackendWithLoader(
@@ -673,6 +674,11 @@ func TestEngineBackend_DecideSystemOne(t *testing.T) {
 	assert.Equal(t, int32(0), resp.CompletionTokens)
 	assert.Equal(t, int32(312), resp.TotalTokens)
 	assert.True(t, resp.UsageReported)
+	require.NotNil(t, resp.CacheTokens)
+	assert.Equal(t, int32(200), *resp.CacheTokens)
+	require.NotNil(t, resp.PromptEvalDurationNS)
+	assert.Equal(t, int64(14_500_000), *resp.PromptEvalDurationNS)
+	assert.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp.TimingSource)
 	assert.Equal(t, "stop", resp.FinishReason)
 	assert.True(t, models.IsSHA256Hex(resp.NormalizedRequestHash))
 	assert.True(t, models.IsSHA256Hex(resp.OutputHash))
@@ -709,6 +715,11 @@ func TestEngineBackend_DecideSystemOne(t *testing.T) {
 
 	// Malformed response JSON fails closed with ErrInferenceDecisionResponseInvalid.
 	rawResp = `{"model":"tev1-4b","answers":{}}`
+	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", Input: decisionInput()})
+	require.ErrorIs(t, err, constants.ErrInferenceDecisionResponseInvalid)
+
+	// Cached tokens exceeding input tokens fails closed.
+	rawResp = `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.93}},"usage":{"input_tokens":10,"output_tokens":0,"cached_tokens":11}}`
 	_, err = backend.Decide(ctx, models.DecisionRequest{Model: "tev1-4b", Input: decisionInput()})
 	require.ErrorIs(t, err, constants.ErrInferenceDecisionResponseInvalid)
 
@@ -1143,4 +1154,162 @@ func TestEstimateModelVRAMBytes_RespectsCustomKVBytesPerTokenAndFallback(t *test
 	assert.Less(t, compact, fallback, "exact compact KV geometry must produce a smaller VRAM estimate than conservative fallback")
 	assert.Equal(t, uint64(0), estimateModelVRAMBytes(0, ctxSize, 18<<10))
 	assert.Equal(t, estimateModelVRAMBytes(weights, engineVRAMDefaultCtxSize, engineVRAMKVBytesPerToken), estimateModelVRAMBytes(weights, 0, 0))
+}
+
+func TestEngineBackend_GenerateRejectsCachedTokensExceedingPromptTokens(t *testing.T) {
+	t.Parallel()
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
+	finalContent := "ok"
+	model := &fakeEngineModel{
+		name:   "gemma4-e4b",
+		digest: digest,
+		nCtx:   16384,
+		makeStm: func(_ engine.GenParams) engine.Stream {
+			return &fakeEngineStream{
+				steps:    []fakeEngineStep{{piece: "ok", content: "ok", done: true}},
+				finalMsg: engine.Message{Role: "assistant", Content: &finalContent},
+				stats: engine.Stats{
+					PromptTokens:     10,
+					CachedTokens:     11,
+					CompletionTokens: 1,
+					FinishReason:     "stop",
+				},
+			}
+		},
+	}
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, _ engineLoadParams) (engineModel, error) { return model, nil },
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	_, err = backend.Generate(testutil.Context(t), models.GenerateRequest{
+		Model:       "gemma4-e4b",
+		ModelDigest: digest,
+		Messages:    engineUserMsg("hello"),
+	})
+	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+}
+
+func TestEngineBackend_GenerateSetsProviderTimingSourceWhenOnlyLoadDurationPresent(t *testing.T) {
+	t.Parallel()
+	root := testutil.TempDir(t)
+	digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
+	model := &fakeEngineModel{
+		name:   "gemma4-e4b",
+		digest: digest,
+		nCtx:   16384,
+		makeStm: func(_ engine.GenParams) engine.Stream {
+			return &fakeEngineStream{
+				steps:    []fakeEngineStep{{done: true}},
+				finalMsg: engine.Message{Role: "assistant"},
+				stats: engine.Stats{
+					PromptTokens:     5,
+					CompletionTokens: 0,
+					FinishReason:     "stop",
+				},
+			}
+		},
+	}
+	backend, err := newEngineBackendWithLoader(
+		root,
+		config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+		nil,
+		testutil.NewTestLogger(),
+		func(_ context.Context, _ engineLoadParams) (engineModel, error) { return model, nil },
+	)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, backend.Close()) }()
+
+	ctx := testutil.Context(t)
+	req := models.GenerateRequest{
+		Model:       "gemma4-e4b",
+		ModelDigest: digest,
+		Messages:    engineUserMsg("hello"),
+	}
+
+	resp, err := backend.Generate(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, resp.LoadDurationNS)
+	assert.Nil(t, resp.PromptEvalDurationNS)
+	assert.Nil(t, resp.GenerationDurationNS)
+	assert.Nil(t, resp.TimeToFirstTokenNS)
+	assert.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp.TimingSource)
+
+	resp2, err := backend.Generate(ctx, req)
+	require.NoError(t, err)
+	require.NotNil(t, resp2.LoadDurationNS)
+	assert.Equal(t, int64(0), *resp2.LoadDurationNS)
+	assert.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp2.TimingSource)
+}
+
+func TestEngineBackend_GenerateRejectsTokenUsageOverflow(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name             string
+		promptTokens     int
+		completionTokens int
+	}{
+		{
+			name:             "prompt tokens overflow int32 and wrap int64 sum",
+			promptTokens:     math.MaxInt,
+			completionTokens: 1,
+		},
+		{
+			name:             "completion tokens overflow int32 and wrap int64 sum",
+			promptTokens:     1,
+			completionTokens: math.MaxInt,
+		},
+		{
+			name:             "combined tokens exceed int32",
+			promptTokens:     math.MaxInt32,
+			completionTokens: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := testutil.TempDir(t)
+			digest := writeEngineTestGGUF(t, root, "gemma4-e4b.gguf", "gemma4")
+			finalContent := "ok"
+			model := &fakeEngineModel{
+				name:   "gemma4-e4b",
+				digest: digest,
+				nCtx:   16384,
+				makeStm: func(_ engine.GenParams) engine.Stream {
+					return &fakeEngineStream{
+						steps:    []fakeEngineStep{{piece: "ok", content: "ok", done: true}},
+						finalMsg: engine.Message{Role: "assistant", Content: &finalContent},
+						stats: engine.Stats{
+							PromptTokens:     tc.promptTokens,
+							CompletionTokens: tc.completionTokens,
+							FinishReason:     "stop",
+						},
+					}
+				},
+			}
+			backend, err := newEngineBackendWithLoader(
+				root,
+				config.LlamaCppTuning{CtxSize: 16384, GPULayers: "all", Device: "CUDA0", ModelsMax: 1},
+				nil,
+				testutil.NewTestLogger(),
+				func(_ context.Context, _ engineLoadParams) (engineModel, error) { return model, nil },
+			)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, backend.Close()) }()
+
+			_, err = backend.Generate(testutil.Context(t), models.GenerateRequest{
+				Model:       "gemma4-e4b",
+				ModelDigest: digest,
+				Messages:    engineUserMsg("hello"),
+			})
+			require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+		})
+	}
 }

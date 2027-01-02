@@ -25,11 +25,11 @@ new_repository() {
     git init -q
     git config user.name 'Hygiene Fixture'
     git config user.email 'hygiene@example.invalid'
-    mkdir scripts
+    mkdir scripts .github
     cp "$SOURCE_ROOT/scripts/check-commit-hygiene.sh" scripts/
-    cp "$SOURCE_ROOT/.gitleaks.toml" .
+    cp "$SOURCE_ROOT/.github/gitleaks.toml" .github/
     printf '.env\n' > .gitignore
-    git add scripts .gitignore .gitleaks.toml
+    git add scripts .gitignore .github/gitleaks.toml
     fixture_commit baseline
     BASE="$(git rev-parse HEAD)"
 }

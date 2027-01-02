@@ -38,6 +38,17 @@ type ProxyConfig struct {
 	GovernedInference *GovernedInferenceConfig
 }
 
+// EscalationEvent records one mid-flight role escalation inside a live
+// formation chat turn (for example Assistant Dash -> Primary Sage).
+type EscalationEvent struct {
+	FromRole             string   `json:"from_role"`
+	ToRole               string   `json:"to_role"`
+	Reason               string   `json:"reason"`
+	Round                int      `json:"round"`
+	Probability          *float64 `json:"probability,omitempty"`
+	TriggerTransactionID string   `json:"trigger_transaction_id,omitempty"`
+}
+
 // GovernanceProxyMetadata attaches cryptographically grounded ztd evidence to
 // every proxied OpenAI or Anthropic response.
 type GovernanceProxyMetadata struct {
@@ -45,6 +56,7 @@ type GovernanceProxyMetadata struct {
 	FormationID        string                    `json:"formation_id,omitempty"`
 	SelectedRole       string                    `json:"selected_role,omitempty"`
 	EscalatedToPrimary bool                      `json:"escalated_to_primary,omitempty"`
+	Escalations        []EscalationEvent         `json:"escalations,omitempty"`
 	ModelsInvoked      []string                  `json:"models_invoked,omitempty"`
 	Triage             *TriageMetadata           `json:"triage,omitempty"`
 	ToolRounds         int                       `json:"tool_rounds"`

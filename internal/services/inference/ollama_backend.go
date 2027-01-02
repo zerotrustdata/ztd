@@ -582,7 +582,7 @@ func (b *OllamaBackend) Generate(ctx context.Context, req models.GenerateRequest
 		return nil, ollamaContextOverflowError(promptTokens, *req.ContextLimit)
 	}
 	cacheTokens := chatResp.PromptEvalCachedCount
-	if cacheTokens != nil && *cacheTokens < 0 {
+	if cacheTokens != nil && (*cacheTokens < 0 || !usageReported || *cacheTokens > promptTokens) {
 		return nil, fmt.Errorf("ollama_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
 	}
 	timings := []*int64{chatResp.LoadDuration, chatResp.PromptEvalDuration, chatResp.EvalDuration, chatResp.TotalDuration, timeToFirstToken}

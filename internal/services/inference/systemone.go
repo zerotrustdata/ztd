@@ -39,8 +39,10 @@ type systemOneAnswer struct {
 	Confidence    *float64            `json:"confidence,omitempty"`
 }
 type systemOneUsage struct {
-	InputTokens  *int32 `json:"input_tokens"`
-	OutputTokens *int32 `json:"output_tokens"`
+	InputTokens          *int32 `json:"input_tokens"`
+	OutputTokens         *int32 `json:"output_tokens"`
+	CachedTokens         *int32 `json:"cached_tokens,omitempty"`
+	PromptEvalDurationNS *int64 `json:"prompt_eval_duration_ns,omitempty"`
 }
 type systemOneResponse struct {
 	Model   string                     `json:"model"`
@@ -103,7 +105,7 @@ func ValidateDecisionInference(req *operatorv1.InferenceRequested) error {
 	if req.GetDecision() == nil {
 		return nil
 	}
-	if len(req.Messages) != 0 || len(req.Tools) != 0 || req.Stream || req.Temperature != 0 || req.MaxTokens != 0 || req.TopP != nil || req.TopK != nil || req.Seed != nil || len(req.StopSequences) != 0 || req.ResponseFormat != nil || req.ToolChoice != nil || req.ParallelToolCalls != nil || req.Thinking != nil || req.ContextLimit != nil {
+	if len(req.Messages) != 0 || len(req.Tools) != 0 || req.Stream || req.Temperature != 0 || req.MaxTokens != 0 || req.TopP != nil || req.TopK != nil || req.Seed != nil || len(req.StopSequences) != 0 || req.ResponseFormat != nil || req.ToolChoice != nil || req.ParallelToolCalls != nil || req.Thinking != nil || req.ContextLimit != nil || req.GetEscalation() != nil {
 		return constants.ErrInferenceDecisionRequestInvalid
 	}
 	if req.RequestSchemaVersion != constants.InferenceRequestSchemaVersion {
@@ -197,6 +199,12 @@ func decodeSystemOneResponse(ctx context.Context, raw, body []byte, req models.D
 	if wire.Model != req.Model || wire.Usage == nil || wire.Usage.InputTokens == nil || wire.Usage.OutputTokens == nil || *wire.Usage.InputTokens < 0 || *wire.Usage.OutputTokens < 0 || int64(*wire.Usage.InputTokens)+int64(*wire.Usage.OutputTokens) > 2147483647 || len(wire.Answers) != len(req.Input.Questions) {
 		return nil, constants.ErrInferenceDecisionResponseInvalid
 	}
+	if wire.Usage.CachedTokens != nil && (*wire.Usage.CachedTokens < 0 || *wire.Usage.CachedTokens > *wire.Usage.InputTokens) {
+		return nil, constants.ErrInferenceDecisionResponseInvalid
+	}
+	if wire.Usage.PromptEvalDurationNS != nil && *wire.Usage.PromptEvalDurationNS < 0 {
+		return nil, constants.ErrInferenceDecisionResponseInvalid
+	}
 	result := &operatorv1.InferenceDecisionResult{}
 	for _, q := range req.Input.Questions {
 		v, ok := wire.Answers[q.Name]
@@ -246,7 +254,25 @@ func decodeSystemOneResponse(ctx context.Context, raw, body []byte, req models.D
 	if err != nil {
 		return nil, err
 	}
-	return &models.DecisionResponse{Decision: result, Model: wire.Model, PromptTokens: *wire.Usage.InputTokens, CompletionTokens: *wire.Usage.OutputTokens, TotalTokens: *wire.Usage.InputTokens + *wire.Usage.OutputTokens, UsageReported: true, FinishReason: "stop", NormalizedRequestHash: models.SHA256Hex(body), OutputHash: hash, ServedModelDigest: req.ModelDigest}, nil
+	timingSource := operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_UNSPECIFIED
+	if wire.Usage.PromptEvalDurationNS != nil {
+		timingSource = operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER
+	}
+	return &models.DecisionResponse{
+		Decision:              result,
+		Model:                 wire.Model,
+		PromptTokens:          *wire.Usage.InputTokens,
+		CompletionTokens:      *wire.Usage.OutputTokens,
+		TotalTokens:           *wire.Usage.InputTokens + *wire.Usage.OutputTokens,
+		UsageReported:         true,
+		CacheTokens:           wire.Usage.CachedTokens,
+		PromptEvalDurationNS:  wire.Usage.PromptEvalDurationNS,
+		TimingSource:          timingSource,
+		FinishReason:          "stop",
+		NormalizedRequestHash: models.SHA256Hex(body),
+		OutputHash:            hash,
+		ServedModelDigest:     req.ModelDigest,
+	}, nil
 }
 
 // ValidateDecisionDispatchRequest rejects mixed input before an HTTP stream is opened.
@@ -256,6 +282,6 @@ func ValidateDecisionDispatchRequest(req *operatorv1.InferenceDispatchRequest) e
 	}
 	return ValidateDecisionInference(&operatorv1.InferenceRequested{
 		Model: req.GetModel(), Decision: req.GetDecision(), Messages: req.GetMessages(), Tools: req.GetTools(), Stream: req.GetStream(),
-		Temperature: req.GetTemperature(), MaxTokens: req.GetMaxTokens(), TopP: req.TopP, TopK: req.TopK, Seed: req.Seed, StopSequences: req.GetStopSequences(), ResponseFormat: req.GetResponseFormat(), ToolChoice: req.GetToolChoice(), ParallelToolCalls: req.ParallelToolCalls, Thinking: req.GetThinking(), ContextLimit: req.ContextLimit, RequestSchemaVersion: req.GetRequestSchemaVersion(), KeepAlive: req.GetKeepAlive(),
+		Temperature: req.GetTemperature(), MaxTokens: req.GetMaxTokens(), TopP: req.TopP, TopK: req.TopK, Seed: req.Seed, StopSequences: req.GetStopSequences(), ResponseFormat: req.GetResponseFormat(), ToolChoice: req.GetToolChoice(), ParallelToolCalls: req.ParallelToolCalls, Thinking: req.GetThinking(), ContextLimit: req.ContextLimit, RequestSchemaVersion: req.GetRequestSchemaVersion(), KeepAlive: req.GetKeepAlive(), Escalation: req.GetEscalation(),
 	})
 }

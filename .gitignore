@@ -8,7 +8,7 @@
 #
 # Directory names that could collide with a source package (build/, logs/,
 # secrets/, reports/, env/) are anchored to the repo root with a leading "/".
-# Component rules live in console/ and evaluation-explorer/.
+# Component rules live in web/console/ and web/evaluation-explorer/.
 # ==============================================================================
 
 # --- OS ---
@@ -61,7 +61,7 @@ coverage/
 coverage.xml
 coverage.html
 coverage.txt
-# coverage.out, coverage_filtered.out
+# build/coverage/coverage.out, build/coverage/coverage_filtered.out (and legacy root *.out)
 *.out
 
 */__pycache__
@@ -101,8 +101,6 @@ datasets/
 /*.sha256
 /ztd
 /ztd-fips
-/ztd
-/ztd-fips
 /operator
 /buf
 /build/
@@ -128,7 +126,8 @@ node_modules/
 npm-debug.log*
 
 # --- Generated output (project-root defaults) ---
-# Gateway fixture run results (test/fixtures/gateway_fixture.go).
+# Gateway fixture run results default to build/test-results/ (covered by /build/);
+# keep legacy /test-results/ ignored as defense-in-depth.
 /test-results/
 # `ztd report` default --out.
 /reports/

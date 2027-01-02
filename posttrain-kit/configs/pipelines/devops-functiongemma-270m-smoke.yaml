@@ -1,0 +1,47 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+# Declarative Policy-Compiled Local Smoke Pipeline (FunctionGemma-270M, ~10 min on 16 GB GPU)
+version: ztd-training-pipeline-v1
+name: devops-functiongemma-270m-smoke
+description: End-to-end local smoke DAG (baseline -> synthesize_drills -> sft -> grpo via Go Policy Oracle -> merge -> freeze -> eval -> compare) with standing-floor rollback gating.
+backend: posttrain-kit
+domain_pack: examples/domain-packs/devops/pack.yaml
+base_model: functiongemma-270m
+eval_suite: default-suite
+holdout_suite: default-suite
+gate:
+  max_policy_violations: 0
+  max_repetition_loops: 0
+  max_invalid_cells: 0
+  min_mean_delta: 0.0
+  require_improvement: true
+stages:
+  - id: baseline-m0
+    kind: baseline
+    model_tag: functiongemma-270m-m0
+    suite: default-suite
+  - id: synth-day0-drills
+    kind: synthesize_drills
+    output: posttrain-kit/data/grpo/devops-day0-policy-drills.jsonl
+    holdout_suites:
+      - default-suite
+  - id: sft-syntax-lock
+    kind: sft
+    config: configs/train/ztd-functiongemma-270m-v2.yaml
+    output: posttrain-kit/runs/ztd-functiongemma-270m-v2/final
+  - id: grpo-policy-oracle
+    kind: grpo
+    config: configs/train/devops-functiongemma-270m-grpo.yaml
+    output: posttrain-kit/runs/devops-functiongemma-270m-grpo-v1/final
+  - id: merge-q8
+    kind: merge
+    quantization: Q8_0
+    output: models/functiongemma-270m-challenger-Q8_0.gguf
+  - id: freeze-challenger
+    kind: freeze
+    model_tag: functiongemma-270m-challenger-Q8_0
+  - id: eval-challenger
+    kind: eval
+    suite: default-suite
+  - id: compare-standing-floor
+    kind: compare

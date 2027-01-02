@@ -89,6 +89,14 @@ func TestDecisionInferenceRejectsChatControlsAndOversize(t *testing.T) {
 		func(r *operatorv1.InferenceRequested) { r.Stream = true },
 		func(r *operatorv1.InferenceRequested) { r.MaxTokens = 1 },
 		func(r *operatorv1.InferenceRequested) { r.Thinking = &operatorv1.InferenceThinkingControl{} },
+		func(r *operatorv1.InferenceRequested) {
+			r.Escalation = &operatorv1.InferenceEscalationContext{
+				FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+				ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+				Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+				Turn:     1,
+			}
+		},
 	} {
 		copy := proto.Clone(req).(*operatorv1.InferenceRequested)
 		edit(copy)
@@ -96,6 +104,35 @@ func TestDecisionInferenceRejectsChatControlsAndOversize(t *testing.T) {
 	}
 	req.Decision.State = strings.Repeat("x", maxDecisionBodyBytes)
 	require.ErrorIs(t, ValidateDecisionInference(req), constants.ErrInferenceRequestTooLarge)
+}
+
+func TestValidateDecisionDispatchRequest_RejectsEscalationContext(t *testing.T) {
+	t.Parallel()
+
+	esc := &operatorv1.InferenceEscalationContext{
+		FromRole: operatorv1.ModelRole_MODEL_ROLE_ASSISTANT,
+		ToRole:   operatorv1.ModelRole_MODEL_ROLE_PRIMARY,
+		Reason:   operatorv1.InferenceEscalationReason_INFERENCE_ESCALATION_REASON_SYSTEM_ONE_CONTROLLER,
+		Turn:     1,
+	}
+
+	validDecision := &operatorv1.InferenceDispatchRequest{
+		Model:                "tev1:0.8b",
+		Decision:             decisionInput(),
+		RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+	}
+	require.NoError(t, ValidateDecisionDispatchRequest(validDecision))
+
+	mixed := proto.Clone(validDecision).(*operatorv1.InferenceDispatchRequest)
+	mixed.Escalation = esc
+	require.ErrorIs(t, ValidateDecisionDispatchRequest(mixed), constants.ErrInferenceDecisionRequestInvalid)
+
+	chatWithEscalation := &operatorv1.InferenceDispatchRequest{
+		Model:                "primary-model",
+		RequestSchemaVersion: constants.InferenceRequestSchemaVersion,
+		Escalation:           esc,
+	}
+	require.NoError(t, ValidateDecisionDispatchRequest(chatWithEscalation))
 }
 
 type decisionStub struct {
@@ -161,4 +198,42 @@ func TestLlamaCppBackendDecideForwardsManagedRouterHeaders(t *testing.T) {
 	require.NotNil(t, resp.Decision)
 	require.Len(t, resp.Decision.GetAnswers(), 1)
 	require.InDelta(t, 0.95, resp.Decision.GetAnswers()[0].GetNoul(), 1e-6)
+}
+
+func TestDecodeSystemOneResponse_CacheTokensAndPrefillDuration(t *testing.T) {
+	t.Parallel()
+	req := models.DecisionRequest{Input: decisionInput(), Model: "tev1-4b"}
+	body, err := decisionBody(req)
+	require.NoError(t, err)
+
+	t.Run("optional cache tokens and prefill duration propagate with provider timing source", func(t *testing.T) {
+		raw := []byte(`{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":312,"output_tokens":0,"cached_tokens":240,"prompt_eval_duration_ns":18500000}}`)
+		resp, err := decodeSystemOneResponse(t.Context(), raw, body, req, maxEngineDecisionResponseBytes)
+		require.NoError(t, err)
+		require.NotNil(t, resp.CacheTokens)
+		require.Equal(t, int32(240), *resp.CacheTokens)
+		require.NotNil(t, resp.PromptEvalDurationNS)
+		require.Equal(t, int64(18_500_000), *resp.PromptEvalDurationNS)
+		require.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_PROVIDER, resp.TimingSource)
+	})
+
+	t.Run("absent optional telemetry stays nil with unspecified timing source", func(t *testing.T) {
+		raw := []byte(`{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":12,"output_tokens":0}}`)
+		resp, err := decodeSystemOneResponse(t.Context(), raw, body, req, maxEngineDecisionResponseBytes)
+		require.NoError(t, err)
+		require.Nil(t, resp.CacheTokens)
+		require.Nil(t, resp.PromptEvalDurationNS)
+		require.Equal(t, operatorv1.InferenceTimingSource_INFERENCE_TIMING_SOURCE_UNSPECIFIED, resp.TimingSource)
+	})
+
+	for name, raw := range map[string]string{
+		"negative cached tokens": `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":12,"output_tokens":0,"cached_tokens":-1}}`,
+		"cached exceeds input":   `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":12,"output_tokens":0,"cached_tokens":13}}`,
+		"negative prefill nanos": `{"model":"tev1-4b","answers":{"safe":{"type":"noul","noul":0.91}},"usage":{"input_tokens":12,"output_tokens":0,"prompt_eval_duration_ns":-5}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := decodeSystemOneResponse(t.Context(), []byte(raw), body, req, maxEngineDecisionResponseBytes)
+			require.ErrorIs(t, err, constants.ErrInferenceDecisionResponseInvalid)
+		})
+	}
 }

@@ -103,6 +103,9 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "jobs run", args: []string{"jobs", "run", "nightly"}},
 		{name: "jobs resume", args: []string{"jobs", "resume", "nightly"}},
 		{name: "jobs check", args: []string{"jobs", "check", "rows.jsonl"}},
+		{name: "jobs pipelines run", args: []string{"jobs", "pipelines", "run", "manifest.yaml"}},
+		{name: "jobs pipelines status", args: []string{"jobs", "pipelines", "status", "nightly"}},
+		{name: "jobs pipelines list", args: []string{"jobs", "pipelines", "list"}},
 
 		// gates
 		{name: "gates inference", args: []string{"gates", "inference", "--model", "qwen3:4b"}},
@@ -116,6 +119,7 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 
 		// query
 		{name: "query", args: []string{"query"}},
+		{name: "query surprises", args: []string{"query", "--surprises"}},
 
 		// compact
 		{name: "compact", args: []string{"compact"}},

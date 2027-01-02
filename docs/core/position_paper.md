@@ -3,8 +3,8 @@ doc_id: position-paper
 title: Governing Agentic Execution Without Surrendering Data Custody
 audience: researchers, security architects, compliance officers, builders, and coding agents
 status: current
-version: v1.18.2
-last_updated: 2026-12-28
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - protocol/
   - internal/services/governance/
@@ -220,11 +220,11 @@ The following external studies are cited for design context. They are not verifi
 
 | Evaluation | Benchmark Scope | Key Finding | Architectural Implication |
 | :--- | :--- | :--- | :--- |
-| **InjecAgent** [1] | Indirect prompt-injection test cases against tool-integrated agents | Reports substantial attack success via indirect injection | Tool calls require deterministic policy hard gates outside model context. |
-| **AgentDojo** [2] | Task-utility and security test cases for tool-using agents | Defenses fail to provide joint security and task completion | Security cannot rely on prompt-level instructions; execution must be constrained. |
-| **Agent Security Bench** [3] | Attacks and defenses across multiple scenarios, tools, and model backbones | Reports high average attack success rates across tested attacks | Vulnerabilities span memory, planning, and execution; multi-layer governance is required. |
-| **NIST AI 600-1** [4] | Lifecycle risk management framework | Classifies prompt injection and human-AI configuration as system-level risks | Governance must attach to the transaction boundary. |
-| **AI Safety Report 2026** [5] | Scientific consensus report | Agentic autonomy diminishes human intervention windows before damage occurs | Independent, transaction-bound human approval ceremonies are necessary for mutations. |
+| **InjecAgent** (Ref. 1) | Indirect prompt-injection test cases against tool-integrated agents | Reports substantial attack success via indirect injection | Tool calls require deterministic policy hard gates outside model context. |
+| **AgentDojo** (Ref. 2) | Task-utility and security test cases for tool-using agents | Defenses fail to provide joint security and task completion | Security cannot rely on prompt-level instructions; execution must be constrained. |
+| **Agent Security Bench** (Ref. 3) | Attacks and defenses across multiple scenarios, tools, and model backbones | Reports high average attack success rates across tested attacks | Vulnerabilities span memory, planning, and execution; multi-layer governance is required. |
+| **NIST AI 600-1** (Ref. 4) | Lifecycle risk management framework | Classifies prompt injection and human-AI configuration as system-level risks | Governance must attach to the transaction boundary. |
+| **AI Safety Report 2026** (Ref. 5) | Scientific consensus report | Agentic autonomy diminishes human intervention windows before damage occurs | Independent, transaction-bound human approval ceremonies are necessary for mutations. |
 
 ### 6.2 Published ztd Evidence
 
@@ -360,7 +360,7 @@ Governing execution does not require running expensive frontier monoliths at eve
 Belcak et al. argue that small, specialized models are suitable for targeted agentic tasks, reserving frontier models for general reasoning [9]. Multi-agent debate research similarly highlights trade-offs: Bertalanič and Fortuna report that unguided debate among homogeneous models increases token consumption without accuracy gains [10], whereas Lin et al. report that structured role separation (critic, defender, judge) enhances safety evaluation [11]. Our `v1.18.2` empirical results in Section 6.3 validate and extend this economic thesis into **Governed Scaling Inversion**:
 - **Cost & Sovereignty Parity:** On `default-suite@1.48.0`, compact `$0` local models (`solo-granite8b`, `local-3spec-granite8b`) beat Frontier `muse-spark-1.3` with `3×` its security remediation rate, while hybrid Ultra-Lite stacks (`hybrid-muse-ember` at `$0.13/100`, `hybrid-gemini-helium` at `$0.47/100`) match or beat frontier monoliths at `5×–25×` lower API cost.
 - **Closed-Loop `$0` Local Post-Training:** Because every governed execution produces sealed, verifiable traces, any builder with a single consumer GPU (`16 GB` VRAM) can curate clean SFT/SMPO/GRPO splits (`ztd eval query`) and train domain specialists or updated System One controllers locally via `posttrain-kit` ([Post-Training Guide](../guides/post-training.md)).
-- **Inclusive Open Reproducibility:** Rather than locking evaluation data behind proprietary SaaS paywalls, ztd publishes its core platform, built-in suites, cryptographic execution proofs, verified run exports, Parquet analytics rollups, and curated post-training corpora under **Apache License 2.0**—live-streamed on [opendevops.ai](https://opendevops.ai/), downloadable with Sigstore Cosign verification at [opendevops.ai/datasets](https://opendevops.ai/datasets) (`badoot/ztd-datasets`), and paired with interactive traces at [zerotrustdata.io/visualizer](https://zerotrustdata.io/visualizer/).
+- **Inclusive Open Reproducibility:** Rather than locking evaluation data behind proprietary SaaS paywalls, ztd publishes its core platform, built-in suites, cryptographic execution proofs, verified run exports, Parquet analytics rollups, and curated post-training corpora under **Apache License 2.0**—live-streamed through the **Governed Scaling Index (GSI)** on [opendevops.ai](https://opendevops.ai/) ([Evaluation Programs](../architecture/evals.md#governed-scaling-index-gsi-tracks)), downloadable with Sigstore Cosign verification at [opendevops.ai/datasets](https://opendevops.ai/datasets) (`badoot/ztd-datasets`), and paired with interactive traces at [zerotrustdata.io/visualizer](https://zerotrustdata.io/visualizer/).
 
 ztd remains strictly agnostic to reasoning topology and deployment scale: whether run by an individual developer on a laptop, a hybrid cloud/local SRE team, or an air-gapped sovereign fleet (measured up to `2,000` outbound-only Operators on one 12-CPU Gateway with `3.89 s` governed fan-out and `0` failures), no mutation executes without clearing the L4/L5 host boundary on the executing Operator.
 
@@ -416,4 +416,4 @@ ztd's thesis is that the data owner must retain custody of authoritative state, 
 - [Model Provenance](../architecture/model-provenance.md): Storage-side model weight attestation for campaign inference.
 - [Protocol Specification](../../protocol/docs/spec.md): Wire format definitions, message schemas, and transaction hashing.
 - [Glossary](../reference/glossary.md): Canonical platform terminology and concept definitions.
-- **Public Surfaces**: [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (Live Evaluation Explorer & [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))
+- **Public Surfaces**: [zerotrustdata.io](https://zerotrustdata.io/) (Platform, [3D Attack Visualizer](https://zerotrustdata.io/visualizer/), [Guided Demos](https://zerotrustdata.io/demos/), [Build in Public](https://zerotrustdata.io/build-in-public/)) · [opendevops.ai](https://opendevops.ai/) (**Governed Scaling Index (GSI)** & [Apache 2.0 Open Datasets](https://opendevops.ai/datasets))

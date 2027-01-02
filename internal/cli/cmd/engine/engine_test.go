@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	eng "github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -56,6 +59,23 @@ deny_patterns:
 	assert.Len(t, polRes.DigestSHA256, 64)
 	assert.Equal(t, []string{"read_file"}, polRes.AllowedTools)
 	assert.Equal(t, 1, polRes.DenyPatternCount)
+
+	// 1b. validate-pack validates the reference DevOps Domain Policy Pack.
+	packPath := filepath.Join("..", "..", "..", "..", "examples", "domain-packs", "devops", "pack.yaml")
+	out.Reset()
+	root = wrapWithJSONFlag(Cmd())
+	root.SetOut(&out)
+	root.SetArgs([]string{"engine", "validate-pack", packPath, "--json"})
+	require.NoError(t, root.Execute())
+
+	var packRes validatePackResult
+	require.NoError(t, json.Unmarshal(out.Bytes(), &packRes))
+	assert.True(t, packRes.Valid)
+	assert.Equal(t, governance.DomainPackVersion, packRes.Version)
+	assert.Equal(t, "ztd-devops-reference", packRes.Name)
+	assert.Len(t, packRes.PackDigestSHA256, 64)
+	assert.Len(t, packRes.PolicyBundleDigest, 64)
+	assert.Len(t, packRes.EnginePolicyDigest, 64)
 
 	// 2. keygen creates a key and refuses to overwrite it.
 	keyPath := filepath.Join(dir, "signing.key")
@@ -154,6 +174,23 @@ func TestEngineCLI_ServeValidatesPromptCacheAndKVFlags(t *testing.T) {
 			root.SetArgs(args)
 			err := root.Execute()
 			require.ErrorIs(t, err, constants.ErrEnginePromptCacheConfig)
+		})
+	}
+
+	t.Run("reasoning-budget-tokens below -1", func(t *testing.T) {
+		root := wrapWithJSONFlag(Cmd())
+		root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--reasoning-budget-tokens", "-2"})
+		err := root.Execute()
+		require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
+	})
+
+	if math.MaxInt > math.MaxInt32 {
+		t.Run("reasoning-budget-tokens exceeds int32", func(t *testing.T) {
+			root := wrapWithJSONFlag(Cmd())
+			over := strconv.FormatInt(int64(math.MaxInt32)+1, 10)
+			root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--reasoning-budget-tokens", over})
+			err := root.Execute()
+			require.ErrorIs(t, err, constants.ErrEngineRequestInvalid)
 		})
 	}
 }

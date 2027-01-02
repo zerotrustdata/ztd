@@ -88,7 +88,7 @@ func buildPublicModelActivity(records []*evalv1.ModelInferenceRecord) (*evalv1.P
 		if record == nil || !validModelRole(record.GetModelRole()) || !validPublicLabel(record.GetAgentPersona()) || !validPublicLabel(record.GetModelVariant().GetVariantId()) || record.GetUsageAvailability() > evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_UNAVAILABLE {
 			return nil, fmt.Errorf("evaluation: build public assignment evidence: malformed model activity record: %w", constants.ErrEvidenceArtifactMalformed)
 		}
-		if record.GetTotalDurationNanos() > maxPublicDurationMS*1_000_000 || record.GetGenerationDurationNanos() > maxPublicDurationMS*1_000_000 || uint64(record.GetRetryCount()) > maxPublicRetryCount {
+		if record.GetTotalDurationNanos() > maxPublicDurationMS*1_000_000 || record.GetGenerationDurationNanos() > maxPublicDurationMS*1_000_000 || record.GetPromptEvalDurationNanos() > maxPublicDurationMS*1_000_000 || uint64(record.GetRetryCount()) > maxPublicRetryCount {
 			return nil, fmt.Errorf("evaluation: build public assignment evidence: model activity value exceeds bound: %w", constants.ErrEvidenceArtifactMalformed)
 		}
 		finish := publicFinishState(record.GetFinishReason())
@@ -112,6 +112,10 @@ func buildPublicModelActivity(records []*evalv1.ModelInferenceRecord) (*evalv1.P
 				value := uint64(*record.CacheTokens)
 				out.CacheTokens = &value
 			}
+		}
+		if record.PromptEvalDurationNanos != nil {
+			value := *record.PromptEvalDurationNanos
+			out.PromptEvalDurationNanos = &value
 		}
 		if record.RetryCount != nil {
 			value := record.GetRetryCount()

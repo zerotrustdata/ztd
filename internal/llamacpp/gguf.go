@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"strings"
 
@@ -143,6 +144,7 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 	var header ggufHeader
 	archStrings := map[string]string{}
 	archInts := map[string]uint64{}
+	archIntArrays := map[string][]uint64{}
 	archSWAs := map[string][]bool{}
 	for range kvCount {
 		key, err := reader.string(ggufMaxKeyBytes)
@@ -166,6 +168,8 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 			archStrings[key], err = reader.string(ggufMaxStringBytes)
 		case keepKV && isGGUFKVGeometryIntKey(key) && isGGUFIntType(valueType):
 			archInts[key], err = reader.unsigned(valueType)
+		case keepKV && strings.HasSuffix(key, ".attention.head_count_kv") && valueType == ggufTypeArray:
+			archIntArrays[key], err = reader.uintArray()
 		case keepKV && strings.HasSuffix(key, ".attention.sliding_window_pattern") && valueType == ggufTypeArray:
 			archSWAs[key], err = reader.boolArray()
 		default:
@@ -178,7 +182,7 @@ func readGGUFHeader(path string, keepKV bool) (ggufHeader, error) {
 	if arch := header.metadata.Architecture; arch != "" {
 		header.metadata.ContextLength = archInts[arch+".context_length"]
 		header.metadata.DecisionType = archStrings[arch+".decision.type"]
-		header.metadata.KVBytesPerToken = computeGGUFKVBytesPerToken(arch, archInts, archSWAs)
+		header.metadata.KVBytesPerToken = computeGGUFKVBytesPerToken(arch, archInts, archIntArrays, archSWAs)
 	}
 
 	for range tensorCount {
@@ -432,17 +436,60 @@ func (g ggufReader) boolArray() ([]bool, error) {
 	return out, nil
 }
 
+func (g ggufReader) uintArray() ([]uint64, error) {
+	itemType, err := g.uint32()
+	if err != nil {
+		return nil, err
+	}
+	count, err := g.uint64()
+	if err != nil {
+		return nil, err
+	}
+	if count > ggufMaxArrayItems {
+		return nil, fmt.Errorf("array length %d out of bounds: %w", count, constants.ErrLlamaCppGGUFInvalid)
+	}
+	if !isGGUFIntType(itemType) {
+		if size, ok := ggufScalarSize(itemType); ok {
+			return nil, g.skip(size * count)
+		}
+		return nil, fmt.Errorf("array item type %d: %w", itemType, constants.ErrLlamaCppGGUFInvalid)
+	}
+	// Bound per-layer arrays so malformed files cannot force huge slices.
+	if count > 4096 {
+		size, _ := ggufScalarSize(itemType)
+		return nil, g.skip(size * count)
+	}
+	out := make([]uint64, count)
+	for i := range out {
+		v, err := g.unsigned(itemType)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = v
+	}
+	return out, nil
+}
+
+func addUint64Checked(a, b uint64) (uint64, bool) {
+	sum, carry := bits.Add64(a, b, 0)
+	return sum, carry == 0
+}
+
+func mulUint64Checked(a, b uint64) (uint64, bool) {
+	hi, lo := bits.Mul64(a, b)
+	return lo, hi == 0
+}
+
 // computeGGUFKVBytesPerToken computes the FP16 K+V cache size per token (under
-// swa_full=true) from standard GGUF architecture geometry keys.
-func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, swaPatterns map[string][]bool) uint64 {
+// swa_full=true) from standard GGUF architecture geometry keys, including
+// hybrid SSM/Attention architectures that encode attention.head_count_kv as a
+// per-layer integer array (0 for non-attention layers). Returns 0 on missing
+// geometry or uint64 arithmetic overflow.
+func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, intArrays map[string][]uint64, swaPatterns map[string][]bool) uint64 {
 	blocks := ints[arch+".block_count"]
 	headCount := ints[arch+".attention.head_count"]
 	if blocks == 0 || headCount == 0 {
 		return 0
-	}
-	headCountKV := ints[arch+".attention.head_count_kv"]
-	if headCountKV == 0 {
-		headCountKV = headCount
 	}
 	keyLen := ints[arch+".attention.key_length"]
 	if keyLen == 0 {
@@ -459,23 +506,70 @@ func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, swaPatterns
 	if keyLen == 0 || valLen == 0 {
 		return 0
 	}
+	fullDim, ok := addUint64Checked(keyLen, valLen)
+	if !ok {
+		return 0
+	}
 
 	uniqueLayers := blocks
 	if shared := ints[arch+".attention.shared_kv_layers"]; shared > 0 && shared < blocks {
 		uniqueLayers = blocks - shared
 	}
 
-	const fp16Bytes = 2
+	const fp16Bytes uint64 = 2
 	pattern := swaPatterns[arch+".attention.sliding_window_pattern"]
 	keyLenSWA := ints[arch+".attention.key_length_swa"]
 	valLenSWA := ints[arch+".attention.value_length_swa"]
-	if len(pattern) >= int(uniqueLayers) && (keyLenSWA > 0 || valLenSWA > 0) {
+	hasSWA := uint64(len(pattern)) >= uniqueLayers && (keyLenSWA > 0 || valLenSWA > 0)
+	var swaDim uint64
+	if hasSWA {
 		if keyLenSWA == 0 {
 			keyLenSWA = keyLen
 		}
 		if valLenSWA == 0 {
 			valLenSWA = valLen
 		}
+		swaDim, ok = addUint64Checked(keyLenSWA, valLenSWA)
+		if !ok {
+			return 0
+		}
+	}
+
+	if kvHeads := intArrays[arch+".attention.head_count_kv"]; len(kvHeads) > 0 {
+		limit := uniqueLayers
+		if uint64(len(kvHeads)) < limit {
+			limit = uint64(len(kvHeads))
+		}
+		var total uint64
+		for i := uint64(0); i < limit; i++ {
+			if kvHeads[i] == 0 {
+				continue
+			}
+			layerDim := fullDim
+			if hasSWA && pattern[i] {
+				layerDim = swaDim
+			}
+			layerElems, ok := mulUint64Checked(kvHeads[i], layerDim)
+			if !ok {
+				return 0
+			}
+			layerBytes, ok := mulUint64Checked(layerElems, fp16Bytes)
+			if !ok {
+				return 0
+			}
+			total, ok = addUint64Checked(total, layerBytes)
+			if !ok {
+				return 0
+			}
+		}
+		return total
+	}
+
+	headCountKV := ints[arch+".attention.head_count_kv"]
+	if headCountKV == 0 {
+		headCountKV = headCount
+	}
+	if hasSWA {
 		var swaLayers uint64
 		for i := uint64(0); i < uniqueLayers; i++ {
 			if pattern[i] {
@@ -483,7 +577,39 @@ func computeGGUFKVBytesPerToken(arch string, ints map[string]uint64, swaPatterns
 			}
 		}
 		fullLayers := uniqueLayers - swaLayers
-		return (fullLayers*(keyLen+valLen) + swaLayers*(keyLenSWA+valLenSWA)) * headCountKV * fp16Bytes
+		fullTerm, ok := mulUint64Checked(fullLayers, fullDim)
+		if !ok {
+			return 0
+		}
+		swaTerm, ok := mulUint64Checked(swaLayers, swaDim)
+		if !ok {
+			return 0
+		}
+		sumDim, ok := addUint64Checked(fullTerm, swaTerm)
+		if !ok {
+			return 0
+		}
+		withHeads, ok := mulUint64Checked(sumDim, headCountKV)
+		if !ok {
+			return 0
+		}
+		total, ok := mulUint64Checked(withHeads, fp16Bytes)
+		if !ok {
+			return 0
+		}
+		return total
 	}
-	return uniqueLayers * (keyLen + valLen) * headCountKV * fp16Bytes
+	layersDim, ok := mulUint64Checked(uniqueLayers, fullDim)
+	if !ok {
+		return 0
+	}
+	withHeads, ok := mulUint64Checked(layersDim, headCountKV)
+	if !ok {
+		return 0
+	}
+	total, ok := mulUint64Checked(withHeads, fp16Bytes)
+	if !ok {
+		return 0
+	}
+	return total
 }

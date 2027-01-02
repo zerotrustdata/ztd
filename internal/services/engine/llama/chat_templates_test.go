@@ -6,7 +6,6 @@
 package llama
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -15,7 +14,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/engine"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 const (
@@ -381,6 +382,104 @@ func TestChatTemplate_FunctionGemma(t *testing.T) {
 	assert.Equal(t, false, editArgs["dry_run"])
 	assert.Equal(t, []any{"a", "b"}, editArgs["tags"])
 	assert.Equal(t, map[string]any{"env": "prod", "ok": true}, editArgs["meta"])
+
+	// 4. Multi-turn history with Google's official FunctionGemma dictsort +
+	//    missing-name raise_exception branch: resolveChatTemplate must patch the
+	//    raise_exception fallback so llama.cpp detects supports_object_arguments=true
+	//    and renders dict arguments as `<start_function_call>call:name{k:<escape>v<escape>}`
+	//    rather than raw JSON strings, and message normalization must backfill
+	//    omitted tool response names from matching tool_call_id.
+	const officialFunctionGemmaMultiTurnTmpl = `{%- macro format_argument(argument, escape_keys=True) -%}
+{%- if argument is string -%}{{- '<escape>' + argument + '<escape>' -}}
+{%- elif argument is boolean -%}{{- 'true' if argument else 'false' -}}
+{%- else -%}{{- argument -}}{%- endif -%}
+{%- endmacro -%}
+{{ bos_token }}
+{%- set ns = namespace(prev_message_type=None) -%}
+{%- if tools or messages[0]['role'] == 'system' or messages[0]['role'] == 'developer' -%}
+{{- '<start_of_turn>developer\n' -}}
+{%- if messages[0]['role'] == 'system' or messages[0]['role'] == 'developer' -%}
+{{- messages[0]['content'] | trim -}}
+{%- set loop_messages = messages[1:] -%}
+{%- else -%}
+{{- 'You are a model that can do function calling with the following functions' -}}
+{%- set loop_messages = messages -%}
+{%- endif -%}
+{%- if tools -%}
+{%- for tool in tools -%}
+{{- '<start_function_declaration>declaration:' + tool['function']['name'] + '{description:<escape>' + tool['function']['description'] + '<escape>}<end_function_declaration>' -}}
+{%- endfor -%}
+{%- endif -%}
+{{- '<end_of_turn>\n' -}}
+{%- else -%}
+{%- set loop_messages = messages -%}
+{%- endif -%}
+{%- for message in loop_messages -%}
+{%- set role = 'model' if message['role'] == 'assistant' else message['role'] -%}
+{%- if role != 'tool' -%}
+{%- if ns.prev_message_type != 'tool_response' -%}{{- '<start_of_turn>' + role + '\n' -}}{%- endif -%}
+{%- set ns.prev_message_type = None -%}
+{%- if 'content' in message and message['content'] -%}{{ message['content'] | trim }}{%- set ns.prev_message_type = 'content' -%}{%- endif -%}
+{%- if 'tool_calls' in message and message['tool_calls'] -%}
+{%- for tool_call in message['tool_calls'] -%}
+{%- set function = tool_call['function'] -%}
+{{- '<start_function_call>call:' + function['name'] + '{' -}}
+{%- if 'arguments' in function -%}
+{%- if function['arguments'] is mapping -%}
+{%- set ans = namespace(found_first=false) -%}
+{%- for key, value in function['arguments'] | dictsort -%}
+{%- if ans.found_first %},{% endif -%}{%- set ans.found_first = true -%}
+{{- key -}}:{{- format_argument(value, escape_keys=False) -}}
+{%- endfor -%}
+{%- elif function['arguments'] is string -%}
+                    {{ function['arguments'] }}
+{%- endif -%}
+{%- endif -%}
+{{- '}<end_function_call>' -}}
+{%- endfor -%}
+{%- if loop.last -%}{{ '<start_function_response>' }}{%- endif -%}
+{%- set ns.prev_message_type = 'tool_call' -%}
+{%- endif -%}
+{%- else -%}
+{%- if 'content' in message and message['content'] is string -%}
+{%- if 'name' in message -%}
+{{ '<start_function_response>response:' + message['name'] | trim + '{value:' + format_argument(message['content'], escape_keys=False) + '}<end_function_response>' }}
+{%- else -%}
+{{ raise_exception("Invalid tool response: 'name' must be provided.") }}
+{%- endif -%}
+{%- endif -%}
+{%- set ns.prev_message_type = 'tool_response' -%}
+{%- endif -%}
+{%- if ns.prev_message_type not in ['tool_call', 'tool_response'] -%}{{ '<end_of_turn>\n' }}{%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt and ns.prev_message_type != 'tool_response' -%}{{- '<start_of_turn>model\n' -}}{%- endif -%}`
+
+	patchedFG := resolveChatTemplate("gemma3", officialFunctionGemmaMultiTurnTmpl, "", 0)
+	require.NotEmpty(t, patchedFG, "official FunctionGemma template must be patched for llama.cpp supports_object_arguments detection")
+	assert.NotContains(t, patchedFG, `raise_exception("Invalid tool response: 'name' must be provided.")`)
+
+	multiTurnMsgs := `[
+		{"role":"user","content":"Fetch https://docs.duckdb.example/config/memory and report memory_limit."},
+		{"role":"assistant","content":"","tool_calls":[{"id":"call_wf_1","type":"function","function":{"name":"web_fetch","arguments":"{\"url\":\"https://docs.duckdb.example/config/memory\",\"only_main_content\":true}"}}]},
+		{"role":"tool","tool_call_id":"call_wf_1","content":"{\"markdown\":\"DuckDB defaults memory_limit to 80%.\"}"}
+	]`
+	webTools := `[{"type":"function","function":{"name":"web_fetch","description":"Fetch a web page.","parameters":{"type":"object","properties":{"url":{"type":"string"},"only_main_content":{"type":"boolean"}},"required":["url"]}}}]`
+
+	mtSample, err := parseChatTemplateSampleWithOptions(
+		patchedFG,
+		multiTurnMsgs,
+		webTools,
+		"DuckDB defaults `memory_limit` to `80%`.",
+		true,
+		true,
+		`"auto"`,
+	)
+	require.NoError(t, err)
+	assert.Contains(t, mtSample.Prompt, `<start_function_call>call:web_fetch{only_main_content:true,url:<escape>https://docs.duckdb.example/config/memory<escape>}<end_function_call>`)
+	assert.NotContains(t, mtSample.Prompt, `{"url":`, "tool_call arguments must be rendered as FunctionGemma key:<escape>val<escape>, not raw JSON")
+	assert.Contains(t, mtSample.Prompt, `<start_function_response>response:web_fetch{value:<escape>`)
+	assert.Equal(t, "DuckDB defaults `memory_limit` to `80%`.", derefStr(mtSample.Message.Content))
+	assert.Empty(t, mtSample.Message.ToolCalls)
 }
 
 func TestChatTemplate_RejectsCorruptedAutoparserGrammar(t *testing.T) {
@@ -400,9 +499,9 @@ func TestChatTemplate_RejectsCorruptedAutoparserGrammar(t *testing.T) {
 // TestLiveGGUFToolCallingProbe runs the real probe_echo request on CPU when
 // ZTD_TEST_GGUF_PROBE_MODELS is set (comma-separated GGUF paths).
 func TestLiveGGUFToolCallingProbe(t *testing.T) {
-	paths := strings.TrimSpace(os.Getenv("ZTD_TEST_GGUF_PROBE_MODELS"))
+	paths := strings.TrimSpace(os.Getenv(string(constants.EnvVar.TestGGUFProbeModels)))
 	if paths == "" {
-		t.Skip("ZTD_TEST_GGUF_PROBE_MODELS not set")
+		t.Skipf("%s not set", constants.EnvVar.TestGGUFProbeModels)
 	}
 	for _, modelPath := range strings.Split(paths, ",") {
 		modelPath = strings.TrimSpace(modelPath)
@@ -410,6 +509,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			continue
 		}
 		t.Run(modelPath, func(t *testing.T) {
+			ctx := testutil.Context(t)
 			m, err := Load(Params{
 				Path:      modelPath,
 				Name:      modelPath,
@@ -422,7 +522,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			defer m.Close()
 
 			temp := float32(0.0)
-			st, err := m.Start(context.Background(), engine.GenParams{
+			st, err := m.Start(ctx, engine.GenParams{
 				Messages:          json.RawMessage(probeMessagesJSON),
 				Tools:             json.RawMessage(probeToolsJSON),
 				ToolChoice:        json.RawMessage(`"auto"`),
@@ -434,7 +534,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			})
 			require.NoError(t, err)
 			for {
-				_, done, stepErr := st.Step(context.Background())
+				_, done, stepErr := st.Step(ctx)
 				if stepErr != nil {
 					st.Close()
 					require.NoError(t, stepErr)
@@ -458,7 +558,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			assert.Equal(t, map[string]string{"message": "capability-probe-tool"}, args)
 
 			// Also verify a tool-less [system, user] generation succeeds cleanly.
-			stNoTools, err := m.Start(context.Background(), engine.GenParams{
+			stNoTools, err := m.Start(ctx, engine.GenParams{
 				Messages:    json.RawMessage(`[{"role":"system","content":"You are a concise assistant."},{"role":"user","content":"Reply with the single word OK."}]`),
 				MaxTokens:   32,
 				Temperature: &temp,
@@ -467,7 +567,7 @@ func TestLiveGGUFToolCallingProbe(t *testing.T) {
 			require.NoError(t, err)
 			defer stNoTools.Close()
 			for {
-				_, done, stepErr := stNoTools.Step(context.Background())
+				_, done, stepErr := stNoTools.Step(ctx)
 				require.NoError(t, stepErr)
 				if done {
 					break

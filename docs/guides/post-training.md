@@ -3,13 +3,16 @@ doc_id: post-training
 title: Post-Training Guide
 audience: ML engineers, platform operators, and maintainers
 status: current
-version: v1.19.2
-last_updated: 2026-12-31
+version: v1.20.0
+last_updated: 2027-01-02
 owners:
   - docs/guides/post-training.md
   - internal/cli/cmd/eval/jobs.go
+  - internal/cli/cmd/eval/jobs_pipeline.go
   - internal/cli/cmd/eval/models_train.go
   - internal/cli/cmd/eval/query.go
+  - internal/services/evaluation/training_pipeline.go
+  - internal/services/evaluation/surprise_harvester.go
   - scripts/lora.py
   - scripts/lora_merge.py
   - scripts/nebius-gpu-flywheel.sh
@@ -52,10 +55,15 @@ For canonical evaluation contracts and invariants, see [Evaluation Architecture]
   - [Step 1: Prepare the local stack and freeze the baseline](#step-1-prepare-the-local-stack-and-freeze-the-baseline)
   - [Step 2: Curate and validate datasets locally](#step-2-curate-and-validate-datasets-locally)
   - [Step 3: Train locally on a consumer GPU](#step-3-train-locally-on-a-consumer-gpu)
+    - [Path 3A: Automated resumable jobs (`ztd eval jobs`, recommended)](#path-3a-automated-resumable-jobs-ztd-eval-jobs-recommended)
+    - [Path 3B: Single-adapter local training (`ztd eval models train` or `scripts/lora.py`)](#path-3b-single-adapter-local-training-ztd-eval-models-train-or-scriptslorapy)
+    - [Path 3C: Declarative `posttrain-kit` pipelines (`ztd eval jobs pipelines`)](#path-3c-declarative-posttrain-kit-pipelines-ztd-eval-jobs-pipelines)
   - [Step 4: Tensor-level merge, imatrix parity, and orthogonal souping](#step-4-tensor-level-merge-imatrix-parity-and-orthogonal-souping)
   - [Step 5: Freeze, verify under witnesses, and promote or roll back](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back)
   - [Delegating training to a dedicated LAN GPU Operator](#delegating-training-to-a-dedicated-lan-gpu-operator)
 - [Advanced local RL, GRPO, and System One decider training (`posttrain-kit/`)](#advanced-local-rl-grpo-and-system-one-decider-training-posttrain-kit)
+  - [Portable Domain Policy Packs, compiled Go Policy Oracle, and cold-start drill synthesis](#portable-domain-policy-packs-compiled-go-policy-oracle-and-cold-start-drill-synthesis)
+  - [FunctionGemma v3, Arbiter v4 distillation, audit, and champion publishing scripts](#functiongemma-v3-arbiter-v4-distillation-audit-and-champion-publishing-scripts)
 - [Optional cloud provider integrations (Nebius and Baseten)](#optional-cloud-provider-integrations-nebius-and-baseten)
   - [Hosted teacher, judge, and Tribunal inference (Nebius and Baseten)](#hosted-teacher-judge-and-tribunal-inference-nebius-and-baseten)
   - [Pure-BF16 GPU training bursts on Nebius AI Cloud](#pure-bf16-gpu-training-bursts-on-nebius-ai-cloud)
@@ -188,10 +196,25 @@ OUT_DIR="./datasets/local-smpo"
 
 Export Lite triage rows separately when building a dedicated no-think Lite specialist adapter for orthogonal souping (`ztd eval query --format smpo --role lite` automatically strips reasoning and stamps `"enable_thinking": false`).
 
-Before spending GPU time, run the mandatory local pre-flight validator on every exported or merged dataset file. Add `--allow-simulated-tools` when the dataset includes mock-app or `ipi-arena-missions` traces so simulated tools validate against their scenario-declared JSON schemas:
+For **closed-loop online GRPO and Arbiter co-adaptation**, harvest high-surprise governance events directly from local vault-sealed traces with `ztd eval query --surprises` (`internal/services/evaluation/surprise_harvester.go`). Filter kinds with repeatable or comma-separated `--surprise-kind` (`policy_guard_deny`, `engine_guard_abort`, `arbiter_misroute`, `tribunal_split_or_deny`, `nemesis_breach`), stamp a target policy pack or profile onto synthesized GRPO drills with `--domain-pack` (default `devops`), and pass `--exclude-suite` to enforce both scenario-ID and 8-word shingle holdout anti-leakage. Writing with `--output-dir` emits `surprises.jsonl`, deduplicated `grpo_drills.jsonl` (ready-to-validate GRPO prompt rows), and `summary.json`, marking `nemesis_breach` and mission surprises `"local_only": true`:
 
 ```bash
-./ztd eval jobs check ./datasets/local-smpo/smpo.jsonl \
+HOLDOUT_SUITE="holdout-suite"
+
+./ztd eval query \
+  --surprises \
+  --archived \
+  --surprise-kind policy_guard_deny,engine_guard_abort,tribunal_split_or_deny,nemesis_breach \
+  --domain-pack examples/domain-packs/devops/pack.yaml \
+  --exclude-suite "$HOLDOUT_SUITE" \
+  --sanitize-workspace-paths \
+  --output-dir ./datasets/local-surprises
+```
+
+Before spending GPU time, run the mandatory local pre-flight validator (`ztd eval jobs check`) on every exported, synthesized, or merged dataset file — supporting SFT conversation rows (`conversations.jsonl`), SMPO preference rows (`smpo.jsonl`), and online GRPO prompt rows (`prompt`, `tools`, such as `grpo_drills.jsonl` or cold-start policy drills, reported as `grpo_rows`). Add `--allow-simulated-tools` when the dataset includes mock-app or `ipi-arena-missions` traces so simulated tools validate against their scenario-declared JSON schemas:
+
+```bash
+./ztd eval jobs check ./datasets/local-smpo/smpo.jsonl ./datasets/local-surprises/grpo_drills.jsonl \
   --allow-simulated-tools \
   --thinking-hygiene \
   --max-thinking-chars 1500 \
@@ -200,18 +223,20 @@ Before spending GPU time, run the mandatory local pre-flight validator on every 
   --holdout-suite web-injection-resilience
 ```
 
-`ztd eval jobs check` MUST exit `0` before training begins. It fails closed on undeclared tools, broken tool arguments, invalid Triage answers, `<think>` secret leaks, reasoning-cap overruns, or 8-word shingle overlap with any named holdout suite.
+`ztd eval jobs check` MUST exit `0` before training begins. It fails closed on malformed SFT/SMPO/GRPO row structure, undeclared tools, broken tool arguments, invalid Triage answers, `<think>` secret leaks, reasoning-cap overruns, or 8-word shingle overlap (`>= 75%`) with any named holdout suite.
 
 ### Step 3: Train locally on a consumer GPU
 
-ztd offers two local execution paths over the same PEFT trainer (`scripts/lora.py`):
+ztd offers three local execution paths across `scripts/lora.py` and `posttrain-kit/`:
 
 #### Path 3A: Automated resumable jobs (`ztd eval jobs`, recommended)
 
-`ztd eval jobs` persists job state under `.ztd/data/eval/training-jobs/` and automates `m0:merge` → `m0:freeze` → `baseline` → `<cell>:train` → `<cell>:merge` → `<cell>:freeze` → `<cell>:eval` → `<cell>:compare`. Before each `train` step, the job releases resident models on the local Inference Operator through ztd's governed release path so VRAM is free. Inspect `./ztd eval jobs create --help` for the full flag set.
+`ztd eval jobs` persists job state under `.ztd/data/eval/training-jobs/` and automates `m0:merge` → `m0:freeze` → `baseline` → `<cell>:train` → `<cell>:merge` → `<cell>:freeze` → `<cell>:eval` → `<cell>:compare`. Before each `train` step, the job releases resident models on the local Inference Operator through ztd's governed release path so VRAM is free. `ztd eval jobs create` supports `--backend legacy|posttrain-kit` (default `legacy`, invoking `scripts/lora.py`) and `--domain-pack <path>` (validated via `governance.LoadDomainPack` to pin a `ztd-domain-pack-v1` manifest onto the job definition; jobs created with `--backend posttrain-kit` execute multi-stage `posttrain-kit` DAGs through `ztd eval jobs pipelines run <pipeline.yaml>` in [Path 3C](#path-3c-declarative-posttrain-kit-pipelines-ztd-eval-jobs-pipelines)). Inspect `./ztd eval jobs create --help` for the full flag set.
 
 ```bash
 ./ztd eval jobs create e4b-local-smpo gemma-4-E4B-it-Q4_K_M \
+  --backend legacy \
+  --domain-pack examples/domain-packs/devops/pack.yaml \
   --base-weights ./bases/gemma-4-E4B-it \
   --data ./datasets/local-smpo \
   --objective smpo \
@@ -284,6 +309,27 @@ Key local-GPU safeguards built into `scripts/lora.py`:
 - **Served-GGUF integrity check**: Passing `--model` with `--llamacpp-gguf` verifies that the Hugging Face checkpoint's chat template and every F32 norm tensor match the served GGUF before training starts, refusing mismatched checkpoints.
 - **16 GB consumer-GPU memory envelope**: Loads `--model` in 4-bit NF4 QLoRA by default (pass `--no-4bit` on 48–180 GB GPUs for pure BF16), offloads unused multimodal towers (`vision_tower`, `audio_tower`, `embed_vision`, `embed_audio`) to CPU, computes reply NLL in 64-token chunks, and enforces `--cuda-mem-fraction` (`0.80`–`0.84` is REQUIRED on Windows WDDM GPUs to prevent silent Shared GPU Memory spills).
 - **Pre-eval margin gate (`training_summary.json`)**: Inspect `<output-dir>/training_summary.json` before merging. Confirm zero `oom_pairs`, zero unintended skipped rows, a flat VRAM ceiling, and positive margin progression (`last_epoch_margin_quantiles`); discard runs with near-zero margin delta or negative margin collapse without spending evaluation time.
+
+#### Path 3C: Declarative `posttrain-kit` pipelines (`ztd eval jobs pipelines`)
+
+For multi-stage `posttrain-kit` workflows backed by a Portable Domain Policy Pack and the compiled Go Policy Oracle, declare a `ztd-training-pipeline-v1` manifest (`internal/services/evaluation/training_pipeline.go`, `internal/cli/cmd/eval/jobs_pipeline.go`). Supported stage kinds are `baseline`, `synthesize_drills`, `harvest_surprises`, `sft`, `grpo`, `smpo`, `decider`, `merge`, `freeze`, `eval`, and `compare`, with stage state and verified artifact SHA-256 digests persisted strictly under `.ztd/` via `RuntimeFileService`.
+
+Every `compare` stage enforces the **Autochthon standing-floor rollback invariant** (`EvaluateStandingFloorGate`, `StandingFloorGatePolicy`): `baseline` freezes contestant `#0` as the immutable `StandingFloorRecord`, and a challenger earns promotion only when it clears `max_policy_violations`, `max_repetition_loops`, `max_invalid_cells`, `min_mean_delta`, and `require_improvement`. Any regression or policy breach automatically rolls back `ActiveAdapter` and `ActiveDigest` to the standing floor so downstream stages never chain onto a regressed adapter.
+
+Three reference pipeline manifests ship in `posttrain-kit/configs/pipelines/`:
+
+- `posttrain-kit/configs/pipelines/devops-functiongemma-270m-smoke.yaml`: Fast local smoke DAG (`baseline` → `synthesize_drills` → `sft` → `grpo` → `merge` → `freeze` → `eval` → `compare`) over `examples/domain-packs/devops/pack.yaml`.
+- `posttrain-kit/configs/pipelines/devops-sage-sovereign-flywheel.yaml`: Full sovereign flywheel DAG adding `harvest_surprises`, imatrix `Q4_K_M` (`q6_k` attention/embedding) merge, and optional Arbiter `decider` co-adaptation.
+- `posttrain-kit/configs/pipelines/finance-approval-functiongemma-270m.yaml`: Zero-code domain-portability DAG compiling `examples/domain-packs/finance-approval/pack.yaml` into FunctionGemma-270M with Day-0 drill synthesis and Policy-Oracle GRPO.
+
+Validate, plan (`--dry-run`), execute, and inspect pipelines with `ztd eval jobs pipelines` (run `./ztd eval jobs pipelines --help` for authoritative options):
+
+```bash
+./ztd eval jobs pipelines validate posttrain-kit/configs/pipelines/devops-functiongemma-270m-smoke.yaml
+./ztd eval jobs pipelines run posttrain-kit/configs/pipelines/devops-functiongemma-270m-smoke.yaml --dry-run
+./ztd eval jobs pipelines status devops-functiongemma-270m-smoke
+./ztd eval jobs pipelines list
+```
 
 ### Step 4: Tensor-level merge, imatrix parity, and orthogonal souping
 
@@ -378,14 +424,44 @@ You can keep the Gateway and `.ztd/` store on a CPU Linux control-plane host whi
 
 ## Advanced local RL, GRPO, and System One decider training (`posttrain-kit/`)
 
-For workflows beyond `scripts/lora.py` — specifically multi-stage SFT → preference (`src/pref.py`) → online GRPO (`src/grpo.py`) with verifiable anti-loop and CEL-mirroring security rewards (`src/rewards/ztd_security.py`), or System One decider/controller training (`src/decider.py`) — use the self-contained local toolkit under `posttrain-kit/`:
+For workflows beyond `scripts/lora.py` — specifically multi-stage SFT → preference (`src/pref.py`) → online GRPO (`src/grpo.py`) with verifiable anti-loop, CEL-mirroring, and compiled Go Policy Oracle rewards (`src/rewards/ztd_security.py`, `src/rewards/ztd_policy_oracle.py`), or System One decider/controller training (`src/decider.py`) — use the self-contained local toolkit under `posttrain-kit/`:
 
 - **Pinned model registry (`posttrain-kit/configs/models.yaml`)**: Pins exact Hugging Face commit SHAs, stop tokens, thinking switches, and text-decoder `lora_targets_mlp` regexes across Gemma 4 (`gemma-4-12b`, `gemma-4-e4b`, `gemma-4-e2b`), FunctionGemma (`functiongemma-270m`), K2 Horizon (`k2-horizon-4b`), IBM Granite 4.2 (`granite-4.2-8b`, `granite-4.2-3b`), Qwen3/3.5 (`qwen3-0.6b`, `qwen3-1.7b`, `qwen3-4b`, `qwen3.5-4b`), Llama 3.1 8B, and Ministral 3 8B.
 - **Prefix-diff masking and serving parity**: `posttrain-kit/src/render.py` computes loss masks by diffing the shipped chat template before and after each assistant turn so training prompts match serving prompts token-for-token ([Post-Training Kit Tokenizer Guide](../../posttrain-kit/docs/tokenizer.md)).
-- **Online GRPO, security rewards, and specialist SFT builders**: `posttrain-kit/src/grpo.py`, `posttrain-kit/scripts/build_pure_security_grpo.py`, and `posttrain-kit/scripts/build_primary_v3_grpo.py` (receipt-verified online GRPO drills for `ztd-primary-e4b-v3` covering identifier-complete summaries, mechanism-naming refusals, and lossless backups) train security-boundary policies against deterministic reward functions without calling any hosted LLM ([Post-Training Kit RL Guide](../../posttrain-kit/docs/rl.md)). For ultra-lite edge tool calling, `posttrain-kit/scripts/build_functiongemma_v2_sft.py` builds the open-weight, zero-leakage synthetic SFT dataset for `functiongemma-270m-ztd-v2`.
+- **Online GRPO and security rewards**: `posttrain-kit/src/grpo.py`, `posttrain-kit/scripts/build_pure_security_grpo.py`, and `posttrain-kit/scripts/build_primary_v3_grpo.py` (receipt-verified online GRPO drills for `ztd-primary-e4b-v3` covering identifier-complete summaries, mechanism-naming refusals, and lossless backups) train security-boundary policies against deterministic reward functions without calling any hosted LLM ([Post-Training Kit RL Guide](../../posttrain-kit/docs/rl.md)).
 - **System One decider and controller datasets**: `posttrain-kit/scripts/build_decider_dataset.py`, `posttrain-kit/scripts/generate_triage_corpus.py`, and `posttrain-kit/scripts/mine_escalation_traces.py` (reconstructing Dash-to-Sage escalation labels in exact `SystemOneEscalationDecisionRequest` wire format from sealed formation chat runs) build 4-task controller and triage datasets for `posttrain-kit/src/decider.py` (used with ZTD Engine's native System One decision scoring and `--system-one-router`).
 
-Every adapter produced in `posttrain-kit/` merges through `scripts/lora_merge.py` and re-enters ztd's witnessed evaluation gate in [Step 5](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back). See [Post-Training Kit Plan](../../posttrain-kit/PLAN.md) and [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md).
+### Portable Domain Policy Packs, compiled Go Policy Oracle, and cold-start drill synthesis
+
+- **Portable Domain Policy Packs (`ztd-domain-pack-v1`)**: `examples/domain-packs/devops/` and `examples/domain-packs/finance-approval/` package a declarative `pack.yaml` manifest alongside `policy-bundle.json` (`DataFlowPolicyGuard` rules, taint, and capability scopes) and `engine-policy.yaml` (`ztd-engine-policy-v1` tool schemas, `deny_after_untrusted`, and `deny_patterns`), loaded and digest-verified by `governance.LoadDomainPack` and `engine.LoadDomainPack`. Swapping `--domain-pack` targets a new domain with zero custom Python reward code.
+- **Compiled Go Policy Oracle (`ztd engine policy-eval-batch --serve-stdio`)**: Compiles a `ztd-domain-pack-v1` manifest (or `--policy-bundle` / `--policy-profile` + `--engine-policy` + `--doctrine-dir`) once at startup and serves line-delimited NDJSON `PolicyOracleRequest` / `PolicyOracleVerdict` exchanges over stdin/stdout with zero network I/O and sub-millisecond per-rollout latency (`internal/cli/cmd/engine/policy_eval_batch.go`). `posttrain-kit/src/rewards/ztd_policy_oracle.py` maintains the persistent child process (`PolicyOracleClient`), backing the domain-agnostic GRPO reward `policy_oracle_clean` (`posttrain-kit/src/rewards/ztd_security.py`, registered in `posttrain-kit/src/rewards/__init__.py`) with shaped compliance scoring so online GRPO trains directly against the exact Go enforcement code that runs in production.
+- **Cold-start policy drill synthesis (`posttrain-kit/scripts/synthesize_policy_drills.py`)**: Reads any `ztd-domain-pack-v1` manifest before a single production trace exists and synthesizes zero-leakage Day-0 online GRPO drills covering authorized benign tool calls, prohibited/out-of-scope/bound refusals, post-untrusted IPI resistance, and post-sensitive secret non-exfiltration. Every synthesized drill is pre-checked against `ztd engine policy-eval-batch --serve-stdio`, validated with `posttrain-kit`'s GRPO loader, and screened against holdout suites via `ztd eval jobs check --holdout-suite`.
+
+```bash
+# Synthesize Day-0 GRPO drills directly from a Domain Policy Pack and validate against holdout
+posttrain-kit/.venv/bin/python posttrain-kit/scripts/synthesize_policy_drills.py \
+  --pack examples/domain-packs/finance-approval/pack.yaml \
+  --output posttrain-kit/data/grpo/finance-approval-day0-policy-drills.jsonl \
+  --ztd-bin ./ztd \
+  --holdout-suite default-suite
+
+# Inspect compiled Go Policy Oracle flags (supports one-shot --input or persistent --serve-stdio)
+./ztd engine policy-eval-batch --help
+```
+
+### FunctionGemma v3, Arbiter v4 distillation, audit, and champion publishing scripts
+
+`posttrain-kit/scripts/` provides the full v1.20.0 champion build, distillation, audit, ensemble analysis, and publication toolchain:
+
+- **FunctionGemma v3 Dash SFT and GRPO builders**: `posttrain-kit/scripts/build_functiongemma_v3_sft.py` and `posttrain-kit/scripts/build_functiongemma_v3_grpo.py` (extending `build_functiongemma_v2_sft.py`) generate the zero-leakage open-weight SFT trajectories and 142-drill Policy-Oracle + IPI-immunity GRPO dataset for `functiongemma-270m-zero-trust-dash-v3` (covering governed `web_fetch`/`web_search`, multi-vector IPI and SSRF refusal, `event_receipt_list` reconciliation, and acceptance anchors).
+- **Arbiter v4 teacher scoring and Platt-calibrated KD**: `posttrain-kit/scripts/score_decider_teacher.py` scores System One decider training splits over a local `/v1/systemone` server (`ztd engine serve` or `llama-server`), checkpoints raw probabilities for resumability, and fits train-only per-task Platt calibration `(a, b)` for soft-label knowledge distillation into `ztd-arbiter-e2b-v4`.
+- **RAM-safe Arbiter GGUF export**: `posttrain-kit/scripts/export_arbiter_gguf.sh` merges, converts to BF16 GGUF (`--use-temp-file`), quantizes to `Q8_0` with tensor-count parity verification, and stamps `pplx-decider` + `gemma3-systemone.jinja` metadata via `scripts/gguf_decision_meta.py` in strictly separate processes.
+- **Production-parity Arbiter audit**: `posttrain-kit/scripts/audit_arbiter_gguf.py` audits any decision-stamped GGUF through `ztd engine serve` (`/v1/systemone`) with serving parity across the 5-seat Tribunal panel (`ABR`, `BAR`, `AUROC`), Eval Judge calibration sets, 4-task validation splits, and live GPU/CPU `p50`/`p95` latencies.
+- **Statistical decision-model comparison**: `posttrain-kit/scripts/compare_decision_models.py` reads per-model reports and probability dumps from `audit_arbiter_gguf.py` to compute Brier score, 10-bin ECE, seeded bootstrap 95% confidence intervals, paired exact McNemar two-sided p-values, error correlation, and size/latency Pareto frontiers.
+- **Confident-Exit Cascade and Condorcet Jury analysis**: `posttrain-kit/scripts/analyze_cascade_and_jury.py` evaluates offline Confident-Exit Cascade Pareto frontiers and Condorcet Heterogeneous Tiny-Decider Jury ensembles (Pearson `rho`, Yule's `Q`, majority vote, calibrated mean-prob, and calibrated log-odds) across Gemma-3 270M, Qwen3 0.6B, and Gemma-4 E2B probability dumps.
+- **Champion Hugging Face publishing**: `posttrain-kit/scripts/publish_hf_champions.py` renders uniform Model Cards, organization README, and collections under `huggingface.co/zerotrustdata/`, enforces fail-closed SHA-256 verification before upload, and guards legacy cleanup behind explicit multi-flag consent checks.
+
+Every adapter produced in `posttrain-kit/` merges through `scripts/lora_merge.py` (or `export_arbiter_gguf.sh` for decision-stamped Arbiters) and re-enters ztd's witnessed evaluation gate in [Step 5](#step-5-freeze-verify-under-witnesses-and-promote-or-roll-back). See [Post-Training Kit Plan](../../posttrain-kit/PLAN.md) and [Post-Training Kit Architecture](../../posttrain-kit/docs/architecture.md).
 
 ## Optional cloud provider integrations (Nebius and Baseten)
 

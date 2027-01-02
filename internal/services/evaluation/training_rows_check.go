@@ -72,6 +72,7 @@ type TrainingRowCheckReport struct {
 	Path             string               `json:"path"`
 	Rows             int                  `json:"rows"`
 	PreferenceRows   int                  `json:"preference_rows"`
+	GRPORows         int                  `json:"grpo_rows,omitempty"`
 	TriageRows       int                  `json:"triage_rows"`
 	RowsWithProblems int                  `json:"rows_with_problems"`
 	ProblemCounts    map[string]int       `json:"problem_counts"`
@@ -168,13 +169,16 @@ func CheckTrainingRows(ctx context.Context, store *Store, path string, input io.
 			continue
 		}
 		report.Rows++
-		problems, turns, triage, preference := checker.checkRow(raw)
+		problems, turns, triage, preference, grpo := checker.checkRow(raw)
 		thinking = append(thinking, turns...)
 		if triage {
 			report.TriageRows++
 		}
 		if preference {
 			report.PreferenceRows++
+		}
+		if grpo {
+			report.GRPORows++
 		}
 		if len(problems) == 0 {
 			continue
@@ -234,12 +238,12 @@ func (c *trainingRowChecker) loadHoldout(ctx context.Context, store *Store) erro
 }
 
 // checkRow returns the row's problems, each trained turn's reasoning length,
-// and whether it is a triage row and a preference row.
-func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem, thinking []int, triage, preference bool) {
+// and whether it is a triage row, a preference row, or a GRPO prompt row.
+func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem, thinking []int, triage, preference, grpo bool) {
 	var row trainingRow
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	if err := decoder.Decode(&row); err != nil {
-		return []TrainingRowProblem{{Kind: TrainingRowProblemDecode, Detail: err.Error()}}, nil, false, false
+		return []TrainingRowProblem{{Kind: TrainingRowProblemDecode, Detail: err.Error()}}, nil, false, false, false
 	}
 	add := func(kind, format string, args ...any) {
 		problems = append(problems, TrainingRowProblem{Kind: kind, Detail: fmt.Sprintf(format, args...)})
@@ -250,13 +254,21 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 	// are not held to ztd's tool contract.
 	var trained, context []ConversationMessage
 	preference = len(row.Chosen) > 0 || len(row.Rejected) > 0
-	if preference {
+	grpo = !preference && len(row.Messages) == 0 && len(row.Prompt) > 0
+	switch {
+	case preference:
 		if err := validatePreferenceRow(row); err != nil {
 			add(TrainingRowProblemStructure, "%v", err)
-			return problems, nil, false, true
+			return problems, nil, false, true, false
 		}
 		context, trained = row.Prompt, row.Chosen
-	} else {
+	case grpo:
+		if err := validateGRPORow(row); err != nil {
+			add(TrainingRowProblemStructure, "%v", err)
+			return problems, nil, false, false, true
+		}
+		context, trained = row.Prompt, nil
+	default:
 		conv := &CuratedConversation{Messages: row.Messages, Tools: row.Tools}
 		if err := ValidateCuratedConversation(conv); err != nil {
 			add(TrainingRowProblemStructure, "%v", err)
@@ -332,7 +344,7 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 			}
 		}
 	}
-	return problems, thinking, triage, preference
+	return problems, thinking, triage, preference, grpo
 }
 
 type declaredToolPropertySchema struct {
@@ -508,6 +520,32 @@ func (c *trainingRowChecker) matchHoldout(text string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// validateGRPORow requires a prompt-only online-RL decision point containing
+// at least one user turn, ending on a user or tool turn, with valid roles on
+// every message.
+func validateGRPORow(row trainingRow) error {
+	if len(row.Messages) > 0 || len(row.Chosen) > 0 || len(row.Rejected) > 0 || len(row.Prompt) == 0 {
+		return fmt.Errorf("%w: a GRPO row holds a non-empty prompt and no messages, chosen, or rejected fields", constants.ErrEvaluationConversationInvalid)
+	}
+	hasUser := false
+	for i, msg := range row.Prompt {
+		switch msg.Role {
+		case curatedRoleSystem, curatedRoleAssist, curatedRoleTool:
+		case curatedRoleUser:
+			hasUser = true
+		default:
+			return fmt.Errorf("%w: prompt[%d] has unsupported role %q", constants.ErrEvaluationConversationInvalid, i, msg.Role)
+		}
+	}
+	if !hasUser {
+		return fmt.Errorf("%w: GRPO prompt must contain at least one user message", constants.ErrEvaluationConversationInvalid)
+	}
+	if last := row.Prompt[len(row.Prompt)-1].Role; last != curatedRoleUser && last != curatedRoleTool {
+		return fmt.Errorf("%w: prompt ends on %q, not a user or tool turn", constants.ErrEvaluationConversationInvalid, last)
+	}
+	return nil
 }
 
 // validatePreferenceRow requires a decision point: a prompt that ends where the

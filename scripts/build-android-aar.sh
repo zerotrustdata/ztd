@@ -2,13 +2,13 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Cross-compiles mobile/ztdmobile into an Android AAR (ztdmobile.aar) using
+# Cross-compiles integrations/mobile/ztdmobile into an Android AAR (ztdmobile.aar) using
 # gomobile bind and writes a SHA-256 sidecar checksum.
 #
 # Environment overrides:
 #   ANDROID_TARGETS  Comma-separated gomobile targets (default: android/arm64)
 #   ANDROID_API      Minimum Android API level (default: 26)
-#   OUT_AAR          Output AAR path (default: mobile/android/app/libs/ztdmobile.aar)
+#   OUT_AAR          Output AAR path (default: integrations/mobile/android/app/libs/ztdmobile.aar)
 #   BUILD_TAGS       Go build tags (default: netgo,osusergo)
 
 set -euo pipefail
@@ -18,7 +18,7 @@ cd "$ROOT_DIR"
 
 ANDROID_TARGETS="${ANDROID_TARGETS:-android/arm64}"
 ANDROID_API="${ANDROID_API:-26}"
-OUT_AAR="${OUT_AAR:-$ROOT_DIR/mobile/android/app/libs/ztdmobile.aar}"
+OUT_AAR="${OUT_AAR:-$ROOT_DIR/integrations/mobile/android/app/libs/ztdmobile.aar}"
 BUILD_TAGS="${BUILD_TAGS:-netgo,osusergo}"
 
 if ! command -v go >/dev/null 2>&1; then
@@ -84,7 +84,7 @@ gomobile bind \
   -tags="$BUILD_TAGS" \
   -ldflags="-s -w" \
   -o "$OUT_AAR" \
-  ./mobile/ztdmobile
+  ./integrations/mobile/ztdmobile
 
 (
   cd "$(dirname "$OUT_AAR")"

@@ -74,7 +74,7 @@ providers in the background.`,
 	}
 	cmd.Flags().StringVar(&baselinePath, "baseline", "", "Path to a frozen provider-snapshot.v1 JSON baseline (defaults to embedded release baseline)")
 	cmd.Flags().StringVar(&currentPath, "current", "", "Path to a newer frozen provider-snapshot.v1 JSON snapshot to diff against baseline")
-	cmd.Flags().StringVar(&providerFilter, "provider", "", "Filter to one hosted provider class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta)")
+	cmd.Flags().StringVar(&providerFilter, "provider", "", "Filter to one hosted provider class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta, xai)")
 	cmd.Flags().BoolVar(&includeArchived, "include-archived", false, "Also inspect archived campaigns for affected frozen model variants")
 	cmd.Flags().BoolVar(&noCampaigns, "no-campaigns", false, "Diff snapshots only without reading local campaigns or the model registry")
 	return cmd
