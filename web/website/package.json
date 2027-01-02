@@ -9,7 +9,7 @@
     "deploy": "npm run check && npm run build && wrangler deploy"
   },
   "devDependencies": {
-    "marked": "18.4.4",
+    "marked": "18.4.5",
     "wrangler": "4.177.0"
   },
   "engines": {
